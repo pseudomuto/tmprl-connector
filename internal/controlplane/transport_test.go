@@ -19,10 +19,10 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/identity/pkitest"
 )
 
-// Denylisting an org only affects new handshakes, so MaxConnectionAge is what
-// forces an already-connected org to reconnect and get rejected. These tests
-// use the same established connection before and after the denial.
-func TestDeniedOrgLosesEstablishedConnection(t *testing.T) {
+// Denylisting an account only affects new handshakes, so MaxConnectionAge is
+// what forces an already-connected account to reconnect and get rejected. These
+// tests use the same established connection before and after the denial.
+func TestDeniedAccountLosesEstablishedConnection(t *testing.T) {
 	t.Parallel()
 
 	const reload, tick = 20 * time.Millisecond, 20 * time.Millisecond
@@ -35,7 +35,7 @@ func TestDeniedOrgLosesEstablishedConnection(t *testing.T) {
 		}
 
 		register, deny := startDenyableServer(t, aging, reload)
-		require.NoError(t, register(), "org should be accepted before it's denied")
+		require.NoError(t, register(), "account should be accepted before it's denied")
 
 		deny()
 		require.Eventually(t, func() bool { return register() != nil }, 5*time.Second, tick)
@@ -52,9 +52,9 @@ func TestDeniedOrgLosesEstablishedConnection(t *testing.T) {
 	})
 }
 
-// startDenyableServer runs a server built by newServer with one org client
+// startDenyableServer runs a server built by newServer with one account client
 // connection. It returns a function making a Register call on that single
-// connection, and one that denies the org's intermediate.
+// connection, and one that denies the account's intermediate.
 func startDenyableServer(
 	t *testing.T,
 	newServer func(controlplane.Config) (*controlplane.Server, error),
@@ -64,7 +64,7 @@ func startDenyableServer(
 	dir := t.TempDir()
 
 	root := pkitest.NewRoot(t, "root")
-	org := root.NewIntermediate(t, "acme intermediate", pkitest.OrgURI("acme"))
+	account := root.NewIntermediate(t, "acme intermediate", pkitest.AccountURI("acmeco"))
 
 	rootsFile := filepath.Join(dir, "roots.pem")
 	denyFile := filepath.Join(dir, "denied.txt")
@@ -90,7 +90,7 @@ func startDenyableServer(
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, lis) }()
 
-	leaf := org.IssueClient(t, "acme service")
+	leaf := account.IssueClient(t, "acme service")
 	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		RootCAs:      pkitest.Pool(root),
@@ -110,7 +110,7 @@ func startDenyableServer(
 		return err
 	}
 	deny = func() {
-		require.NoError(t, os.WriteFile(denyFile, []byte(pkitest.Fingerprint(org.Cert)+"\n"), 0o600))
+		require.NoError(t, os.WriteFile(denyFile, []byte(pkitest.Fingerprint(account.Cert)+"\n"), 0o600))
 	}
 	return register, deny
 }

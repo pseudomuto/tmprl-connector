@@ -1,10 +1,10 @@
 // Package pkitest builds throwaway X.509 hierarchies for tests of the control
-// plane's mTLS: a root CA, org intermediates, and the server and client
+// plane's mTLS: a root CA, account intermediates, and the server and client
 // certificates they issue.
 //
-// It mirrors the production layout: root -> org intermediate (pathlen 0, client
-// auth only, org ID in a URI SAN) -> client leaf, plus a server certificate
-// issued directly by the root.
+// It mirrors the production layout: root -> account intermediate (pathlen 0,
+// client auth only, account ID in a URI SAN) -> client leaf, plus a server
+// certificate issued directly by the root.
 package pkitest
 
 import (
@@ -40,10 +40,16 @@ type CA struct {
 	parent *CA // nil for roots
 }
 
-// OrgURI returns the URI SAN that identifies an org on its intermediate
+// AccountURI returns the URI SAN that identifies an account on its intermediate
 // certificate.
-func OrgURI(orgID string) string {
-	return "tmprl://orgs/" + orgID
+func AccountURI(accountID string) string {
+	return "tmprl://accounts/" + accountID
+}
+
+// AdminRoleURI returns the URI SAN that marks an intermediate certificate's
+// account as an admin.
+func AdminRoleURI() string {
+	return "tmprl://roles/admin"
 }
 
 // NewRoot creates a self-signed root CA.
@@ -114,8 +120,8 @@ func WriteKeyPair(t testing.TB, dir, name string, cert tls.Certificate) (certFil
 	return certFile, keyFile
 }
 
-// NewIntermediate issues an intermediate CA shaped like an org intermediate
-// (pathlen 0, client auth only) with the given URI SANs. Use OrgURI for a
+// NewIntermediate issues an intermediate CA shaped like an account intermediate
+// (pathlen 0, client auth only) with the given URI SANs. Use AccountURI for a
 // well-formed one; pass none, several, or malformed URIs to test rejection
 // paths.
 func (ca *CA) NewIntermediate(t testing.TB, commonName string, uris ...string) *CA {
@@ -161,12 +167,23 @@ func (ca *CA) IssueServer(t testing.TB) tls.Certificate {
 // IssueClient issues a client certificate. The returned certificate's chain
 // includes every intermediate between the leaf and the root, so a TLS client
 // sends what the server needs to verify it.
-func (ca *CA) IssueClient(t testing.TB, commonName string) tls.Certificate {
+//
+// Optional URI SANs go on the leaf. The server ignores leaf URIs, so they're
+// only useful to prove that, e.g. an AdminRoleURI on a leaf grants nothing.
+func (ca *CA) IssueClient(t testing.TB, commonName string, uris ...string) tls.Certificate {
 	t.Helper()
+
+	parsed := make([]*url.URL, 0, len(uris))
+	for _, u := range uris {
+		p, err := url.Parse(u)
+		require.NoError(t, err)
+		parsed = append(parsed, p)
+	}
 
 	return ca.issueLeaf(t, &x509.Certificate{
 		Subject:     pkix.Name{CommonName: commonName},
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		URIs:        parsed,
 	})
 }
 

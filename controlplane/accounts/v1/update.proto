@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package accounts.v1;
+
+import "accounts/v1/account.proto";
+import "accounts/v1/validate.proto";
+import "buf/validate/validate.proto";
+
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/accounts/v1;accounts";
+
+// UpdateRequest is the input to AccountsService.Update.
+message UpdateRequest {
+  // The ID of the account to update. Must be a valid account ID (see the
+  // account_id rule in validate.proto).
+  string id = 1 [(buf.validate.field).string.(accounts.v1.account_id) = true];
+
+  // The account's new name, 2 to 100 characters.
+  string name = 2 [(buf.validate.field).string = {
+    min_len: 2
+    max_len: 100
+  }];
+}
+
+// UpdateResponse is the result of AccountsService.Update.
+message UpdateResponse {
+  // The account after the update.
+  Account account = 1;
+}

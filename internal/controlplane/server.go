@@ -11,10 +11,12 @@ import (
 
 	"buf.build/go/protovalidate"
 	"github.com/go-logr/logr"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/auth"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
 	grpcprotovalidate "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/protovalidate"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/selector"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -25,6 +27,7 @@ import (
 	"google.golang.org/grpc/status"
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 
+	"github.com/pseudomuto/tmprl-connector/controlplane/accounts/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
@@ -43,15 +46,16 @@ type (
 		KeyFile  string
 
 		// ClientCAFile is the PEM bundle of root CAs for client certificates.
-		// Clients must present a chain of exactly leaf -> org intermediate ->
-		// root, where the intermediate carries the org's identity as a
-		// tmprl://orgs/<org-id> URI SAN. Several roots can be listed side by
-		// side (e.g. during root rotation). Reloaded every TrustReloadInterval.
+		// Clients must present a chain of exactly leaf -> account
+		// intermediate -> root, where the intermediate carries the account's
+		// identity as a tmprl://accounts/<account-id> URI SAN. Several roots
+		// can be listed side by side (e.g. during root rotation). Reloaded
+		// every TrustReloadInterval.
 		ClientCAFile string
 
-		// DeniedIntermediatesFile optionally lists SHA-256 fingerprints of org
-		// intermediates to reject, one per line, to cut off an org without
-		// rotating the root. Reloaded every TrustReloadInterval.
+		// DeniedIntermediatesFile optionally lists SHA-256 fingerprints of
+		// account intermediates to reject, one per line, to cut off an account
+		// without rotating the root. Reloaded every TrustReloadInterval.
 		DeniedIntermediatesFile string
 
 		// TrustReloadInterval is how often ClientCAFile and
@@ -162,7 +166,7 @@ func defaultTransport() transport {
 	return transport{
 		keepalive: keepalive.ServerParameters{
 			// Forces clients to reconnect, and so re-run the TLS checks, at
-			// least this often. This bounds how long an org stays connected
+			// least this often. This bounds how long an account stays connected
 			// after its intermediate is denied: roughly the trust reload
 			// interval + MaxConnectionAge + MaxConnectionAgeGrace. gRPC
 			// adds +/-10% jitter so clients don't reconnect in lockstep.
@@ -232,18 +236,21 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 			logging.UnaryServerInterceptor(interceptorLogger(cfg.Logger), logOpts...),
 			recovery.UnaryServerInterceptor(recovery.WithRecoveryHandlerContext(recoveryHandler(cfg.Logger))),
 			auth.UnaryServerInterceptor(identity.Authenticate),
+			selector.UnaryServerInterceptor(requireAdminUnary, selector.MatchFunc(isAdminOnly)),
 			grpcprotovalidate.UnaryServerInterceptor(validator),
 		),
 		grpc.ChainStreamInterceptor(
 			logging.StreamServerInterceptor(interceptorLogger(cfg.Logger), logOpts...),
 			recovery.StreamServerInterceptor(recovery.WithRecoveryHandlerContext(recoveryHandler(cfg.Logger))),
 			auth.StreamServerInterceptor(identity.Authenticate),
+			selector.StreamServerInterceptor(requireAdminStream, selector.MatchFunc(isAdminOnly)),
 			grpcprotovalidate.StreamServerInterceptor(validator),
 		),
 	)
 	srv := grpc.NewServer(opts...)
 
 	sites.RegisterSitesServiceServer(srv, &SitesService{})
+	accounts.RegisterAccountsServiceServer(srv, &AccountsService{})
 
 	healthSrv := health.NewServer()
 	healthpb.RegisterHealthServer(srv, healthSrv)
@@ -268,15 +275,16 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 	}, nil
 }
 
-// tenantLogFields adds the caller's org to RPC logs. It reads the connection
-// directly because the logging interceptor runs before auth puts the tenant in
-// the context.
+// tenantLogFields adds the caller's account, and whether it's an admin, to RPC
+// logs so admin calls can be audited. It reads the connection directly because
+// the logging interceptor runs before auth puts the tenant in the context.
 func tenantLogFields(ctx context.Context) logging.Fields {
 	t, err := identity.TenantFromPeer(ctx)
 	if err != nil {
 		return nil
 	}
-	return logging.Fields{"org", t.OrgID}
+
+	return logging.Fields{"account", t.AccountID, "admin", t.Admin}
 }
 
 // interceptorLogger adapts a logr.Logger to the go-grpc-middleware logging
@@ -302,4 +310,30 @@ func recoveryHandler(l logr.Logger) recovery.RecoveryHandlerFuncContext {
 		l.Error(fmt.Errorf("%v", p), "recovered from panic in gRPC handler", "stack", string(debug.Stack()))
 		return status.Error(codes.Internal, "internal error")
 	}
+}
+
+// isAdminOnly reports whether an RPC belongs to a service that only admin
+// tenants may call. It matches whole services, so RPCs added to one later are
+// covered without changes here.
+func isAdminOnly(_ context.Context, c interceptors.CallMeta) bool {
+	return c.Service == accounts.AccountsService_ServiceDesc.ServiceName
+}
+
+// requireAdminUnary rejects unary RPCs from non-admin tenants. It must run
+// after the auth interceptor, which puts the tenant in the context.
+func requireAdminUnary(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	if err := identity.RequireAdmin(ctx); err != nil {
+		return nil, err
+	}
+
+	return handler(ctx, req)
+}
+
+// requireAdminStream is requireAdminUnary for streaming RPCs.
+func requireAdminStream(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+	if err := identity.RequireAdmin(ss.Context()); err != nil {
+		return err
+	}
+
+	return handler(srv, ss)
 }

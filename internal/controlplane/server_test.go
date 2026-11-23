@@ -19,16 +19,17 @@ import (
 	reflectionpb "google.golang.org/grpc/reflection/grpc_reflection_v1"
 	"google.golang.org/grpc/status"
 
+	"github.com/pseudomuto/tmprl-connector/controlplane/accounts/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/controlplane"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/pkitest"
 )
 
-// testEnv is a root CA, a server certificate it issued, and one org ("acme")
-// intermediate, with the server's files written to disk.
+// testEnv is a root CA, a server certificate it issued, and one account
+// ("acmeco") intermediate, with the server's files written to disk.
 type testEnv struct {
-	Root *pkitest.CA
-	Org  *pkitest.CA
+	Root    *pkitest.CA
+	Account *pkitest.CA
 
 	RootFile       string
 	ServerCertFile string
@@ -40,12 +41,44 @@ func TestServerServesRegisterOverMTLS(t *testing.T) {
 
 	env := newTestEnv(t)
 	addr := startServer(t, env.Config(t))
-	conn := dial(t, addr, env.ClientTLS(env.OrgClient(t)))
+	conn := dial(t, addr, env.ClientTLS(env.AccountClient(t)))
 
 	resp, err := sites.NewSitesServiceClient(conn).Register(t.Context(), &sites.RegisterRequest{Id: "gcp-us-east1-001"})
 
 	require.NoError(t, err)
 	require.NotNil(t, resp)
+}
+
+// The admin rules themselves are tested in identity; this checks the Server
+// enforces them on AccountsService. A client that gets past the check sees
+// the stub's Unimplemented.
+func TestServerRequiresAdminForAccounts(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t)
+	addr := startServer(t, env.Config(t))
+	admin := env.Root.NewIntermediate(t, "ops intermediate", pkitest.AccountURI("opsadm"), pkitest.AdminRoleURI())
+	adminCert := admin.IssueClient(t, "ops service")
+
+	tests := []struct {
+		name     string
+		cert     *tls.Certificate
+		wantCode codes.Code
+	}{
+		{name: "admin client gets through", cert: &adminCert, wantCode: codes.Unimplemented},
+		{name: "non-admin client is denied", cert: env.AccountClient(t), wantCode: codes.PermissionDenied},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			conn := dial(t, addr, env.ClientTLS(tt.cert))
+			_, err := accounts.NewAccountsServiceClient(conn).Create(t.Context(), &accounts.CreateRequest{Name: "Acme Corp"})
+
+			require.Equal(t, tt.wantCode, status.Code(err), "error: %v", err)
+		})
+	}
 }
 
 func TestServerRejectsClientWithoutCertificate(t *testing.T) {
@@ -66,7 +99,7 @@ func TestServerValidatesRequests(t *testing.T) {
 
 	env := newTestEnv(t)
 	addr := startServer(t, env.Config(t))
-	conn := dial(t, addr, env.ClientTLS(env.OrgClient(t)))
+	conn := dial(t, addr, env.ClientTLS(env.AccountClient(t)))
 
 	resp, err := sites.NewSitesServiceClient(conn).Register(t.Context(), &sites.RegisterRequest{Id: "Not_A_Valid_Name"})
 	require.Nil(t, resp)
@@ -91,7 +124,7 @@ func TestServerReportsHealthy(t *testing.T) {
 
 	env := newTestEnv(t)
 	addr := startServer(t, env.Config(t))
-	conn := dial(t, addr, env.ClientTLS(env.OrgClient(t)))
+	conn := dial(t, addr, env.ClientTLS(env.AccountClient(t)))
 
 	resp, err := healthpb.NewHealthClient(conn).Check(t.Context(), &healthpb.HealthCheckRequest{})
 
@@ -104,7 +137,7 @@ func TestServerSupportsReflection(t *testing.T) {
 
 	env := newTestEnv(t)
 	addr := startServer(t, env.Config(t))
-	conn := dial(t, addr, env.ClientTLS(env.OrgClient(t)))
+	conn := dial(t, addr, env.ClientTLS(env.AccountClient(t)))
 
 	stream, err := reflectionpb.NewServerReflectionClient(conn).ServerReflectionInfo(t.Context())
 	require.NoError(t, err)
@@ -189,20 +222,20 @@ func TestServerRejectsDeniedIntermediate(t *testing.T) {
 	t.Parallel()
 
 	env := newTestEnv(t)
-	globex := env.Root.NewIntermediate(t, "globex intermediate", pkitest.OrgURI("globex"))
+	globex := env.Root.NewIntermediate(t, "globex intermediate", pkitest.AccountURI("globex"))
 	globexLeaf := globex.IssueClient(t, "globex service")
 
 	cfg := env.Config(t)
 	cfg.DeniedIntermediatesFile = filepath.Join(t.TempDir(), "denied.txt")
-	require.NoError(t, os.WriteFile(cfg.DeniedIntermediatesFile, []byte(pkitest.Fingerprint(env.Org.Cert)+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(cfg.DeniedIntermediatesFile, []byte(pkitest.Fingerprint(env.Account.Cert)+"\n"), 0o600))
 	addr := startServer(t, cfg)
 
-	requireRejected(t, dial(t, addr, env.ClientTLS(env.OrgClient(t))))
+	requireRejected(t, dial(t, addr, env.ClientTLS(env.AccountClient(t))))
 	requireAccepted(t, dial(t, addr, env.ClientTLS(&globexLeaf)))
 }
 
 // Reloading the denylist on a live server is covered by
-// TestDeniedOrgLosesEstablishedConnection.
+// TestDeniedAccountLosesEstablishedConnection.
 func TestServerAcceptsClientsUnderRotatedRoot(t *testing.T) {
 	t.Parallel()
 
@@ -213,8 +246,8 @@ func TestServerAcceptsClientsUnderRotatedRoot(t *testing.T) {
 	addr := startServer(t, cfg)
 
 	newRoot := pkitest.NewRoot(t, "new root")
-	newOrg := newRoot.NewIntermediate(t, "initech intermediate", pkitest.OrgURI("initech"))
-	newLeaf := newOrg.IssueClient(t, "initech service")
+	newAccount := newRoot.NewIntermediate(t, "initech intermediate", pkitest.AccountURI("initech"))
+	newLeaf := newAccount.IssueClient(t, "initech service")
 	// The client must trust whichever root signed the server cert, which is
 	// still the old one.
 	newClient := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pkitest.Pool(env.Root), Certificates: []tls.Certificate{newLeaf}}
@@ -243,9 +276,10 @@ func (e *testEnv) Config(t *testing.T) controlplane.Config {
 	}
 }
 
-// OrgClient issues a client certificate from the env's org intermediate.
-func (e *testEnv) OrgClient(t *testing.T) *tls.Certificate {
-	cert := e.Org.IssueClient(t, "acme service")
+// AccountClient issues a client certificate from the env's account
+// intermediate.
+func (e *testEnv) AccountClient(t *testing.T) *tls.Certificate {
+	cert := e.Account.IssueClient(t, "acme service")
 	return &cert
 }
 
@@ -266,7 +300,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	root := pkitest.NewRoot(t, "test root")
 	env := &testEnv{
 		Root:     root,
-		Org:      root.NewIntermediate(t, "acme intermediate", pkitest.OrgURI("acme")),
+		Account:  root.NewIntermediate(t, "acme intermediate", pkitest.AccountURI("acmeco")),
 		RootFile: filepath.Join(dir, "roots.pem"),
 	}
 

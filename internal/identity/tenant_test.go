@@ -20,7 +20,7 @@ func TestAuthenticateSetsTenant(t *testing.T) {
 	t.Parallel()
 
 	root := pkitest.NewRoot(t, "root")
-	acme := root.NewIntermediate(t, "acme", pkitest.OrgURI("acme"))
+	acme := root.NewIntermediate(t, "acme", pkitest.AccountURI("acmeco"))
 	leaf := acme.IssueClient(t, "svc").Leaf
 
 	ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{
@@ -32,7 +32,7 @@ func TestAuthenticateSetsTenant(t *testing.T) {
 
 	tenant, ok := identity.TenantFromContext(ctx)
 	require.True(t, ok, "tenant missing from context")
-	require.Equal(t, identity.Tenant{OrgID: "acme"}, tenant)
+	require.Equal(t, identity.Tenant{AccountID: "acmeco"}, tenant)
 }
 
 func TestAuthenticateRejectsMissingIdentity(t *testing.T) {
@@ -58,6 +58,56 @@ func TestAuthenticateRejectsMissingIdentity(t *testing.T) {
 
 			require.Nil(t, ctx)
 			require.Equal(t, codes.Unauthenticated, status.Code(err), "error: %v", err)
+		})
+	}
+}
+
+func TestRequireAdmin(t *testing.T) {
+	t.Parallel()
+
+	root := pkitest.NewRoot(t, "root")
+	admin := root.NewIntermediate(t, "ops", pkitest.AccountURI("opsadm"), pkitest.AdminRoleURI())
+	acme := root.NewIntermediate(t, "acme", pkitest.AccountURI("acmeco"))
+
+	authenticated := func(t *testing.T, ca *pkitest.CA) context.Context {
+		t.Helper()
+
+		ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{
+			VerifiedChains: [][]*x509.Certificate{{ca.IssueClient(t, "svc").Leaf, ca.Cert, root.Cert}},
+		}}})
+		ctx, err := identity.Authenticate(ctx)
+		require.NoError(t, err)
+		return ctx
+	}
+
+	tests := []struct {
+		name     string
+		ctx      func(*testing.T) context.Context
+		wantCode codes.Code
+	}{
+		{
+			name:     "admin tenant is allowed",
+			ctx:      func(t *testing.T) context.Context { return authenticated(t, admin) },
+			wantCode: codes.OK,
+		},
+		{
+			name:     "non-admin tenant is denied",
+			ctx:      func(t *testing.T) context.Context { return authenticated(t, acme) },
+			wantCode: codes.PermissionDenied,
+		},
+		{
+			name:     "missing tenant is unauthenticated",
+			ctx:      func(t *testing.T) context.Context { return t.Context() },
+			wantCode: codes.Unauthenticated,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := identity.RequireAdmin(tt.ctx(t))
+			require.Equal(t, tt.wantCode, status.Code(err), "error: %v", err)
 		})
 	}
 }

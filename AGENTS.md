@@ -40,11 +40,18 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 The control plane is multi-tenant, so treat these as hard rules. Changing any of them needs an explicit decision from a
 maintainer, not a drive-by fix.
 
-- A client chain must be exactly leaf -> org intermediate -> root. Leaves issued by the root are rejected.
-- The org comes only from the intermediate's single `tmprl://orgs/<org-id>` URI SAN, never from the leaf.
-- Every verified chain must agree on the org.
+- A client chain must be exactly leaf -> account intermediate -> root. Leaves issued by the root are rejected.
+- The account comes only from the intermediate's single `tmprl://accounts/<account-id>` URI SAN, never from the leaf.
+- Every account ID, whether from a certificate or a request, must pass `identity.ValidateAccountID`. Account ID fields
+  in protos must use the `(accounts.v1.account_id)` rule, which is kept in sync with it.
+- Admin status comes only from the intermediate's `tmprl://roles/admin` URI SAN, never from the leaf. Unknown or
+  malformed role URIs are rejected.
+- Every verified chain must agree on the account and on admin status.
 - A reload failure keeps the last good roots or denylist. Never fall back to "trust nothing" or "deny nothing".
-- Handlers get the caller's org from `identity.TenantFromContext`. Don't derive it from request fields.
+- Handlers get the caller's account from `identity.TenantFromContext`. Don't derive it from request fields.
+- The one exception is `accounts.v1.AccountsService`: its RPCs act on the account ID in the request, so the server
+  requires an admin tenant for every RPC on it. Admin-only services are matched in `isAdminOnly` in
+  `internal/controlplane/server.go`.
 
 ## Code conventions
 

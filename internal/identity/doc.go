@@ -1,17 +1,25 @@
-// Package identity establishes which tenant (org) a client belongs to, based on
-// its mTLS client certificate.
+// Package identity establishes which tenant (account) a client belongs to,
+// based on its mTLS client certificate.
 //
-// Client certificates must chain leaf -> org intermediate -> root. We issue the
-// intermediates, and each one carries the org's identity as a single
-// tmprl://orgs/<org-id> URI SAN. Since the org comes from the intermediate
-// rather than the leaf, whoever holds a leaf can't claim to be a different org.
+// Client certificates must chain leaf -> account intermediate -> root. We issue
+// the intermediates, and each one carries the account's identity as a single
+// tmprl://accounts/<account-id> URI SAN. Since the account comes from the
+// intermediate rather than the leaf, whoever holds a leaf can't claim to be a
+// different account.
+//
+// An intermediate may also carry a tmprl://roles/admin URI SAN, which makes
+// its account an admin (Tenant.Admin). Like the account, admin status comes
+// only from the intermediate, so it's granted when we issue one and revoked
+// with the denylist. RequireAdmin checks it for admin-only APIs.
 //
 // The package has two halves:
 //
 //   - TrustStore runs during the TLS handshake. It supplies the current root
 //     CAs (ConfigForClient), rejects chains that have the wrong shape, lack a
-//     valid org URI, or pass through a denied intermediate (VerifyConnection),
-//     and reloads the root bundle and denylist from disk (Run).
+//     valid account URI, have a malformed or unknown role URI, or pass through
+//     a denied intermediate
+//     (VerifyConnection), and reloads the root bundle and denylist from disk
+//     (Run).
 //   - Authenticate runs per RPC as a gRPC auth interceptor. It re-derives the
 //     Tenant from the connection's verified chains and stores it in the
 //     context, where handlers read it with TenantFromContext.

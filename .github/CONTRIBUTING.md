@@ -24,8 +24,9 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev image` | Build the `tmprl-connector:latest` Docker image with version, commit, and build time from git |
 | `dev run` | Run the operator against your current kubeconfig context |
 | `dev server` | Run the control plane gRPC server locally on `:8443` with dev mTLS certs |
-| `dev certs` | Regenerate the dev mTLS certificates in `.certs/` (root, server, `dev-org` intermediate, client) |
+| `dev certs` | Regenerate the dev mTLS certificates in `.certs/` (root, server, `devacct` and `devadmin` intermediates, clients) |
 | `dev curl` | Call a gRPC server with `buf curl` using the dev client cert |
+| `dev curl-admin` | Like `dev curl`, but with the dev admin client cert, for admin-only APIs such as `accounts.v1.AccountsService` |
 | `dev test` | Run the tests, including envtest-based controller tests. Pass `./paths` to limit which packages run |
 | `dev generate` | Regenerate protobuf code, deepcopy code, CRDs, and RBAC, and sync them into the Helm chart |
 | `dev fmt` | Format Go code |
@@ -127,22 +128,27 @@ dev curl -d '{"id": "gcp-us-east1-001"}' https://localhost:8443/sites.v1.SitesSe
 
 #### Client certificates and tenants
 
-The server is multi-tenant. A client certificate must chain **leaf -> org intermediate -> root**, and the org comes
-from the intermediate's `tmprl://orgs/<org-id>` URI SAN. We issue the intermediates, so a leaf can't claim another
-org. Leaves issued directly by the root are rejected. Handlers get the caller's org from
+The server is multi-tenant. A client certificate must chain **leaf -> account intermediate -> root**, and the account
+comes from the intermediate's `tmprl://accounts/<account-id>` URI SAN. We issue the intermediates, so a leaf can't claim
+another account. Leaves issued directly by the root are rejected. Handlers get the caller's account from
 `identity.TenantFromContext`.
 
-The first `dev server` run creates a matching throwaway PKI in `.certs/` (gitignored) for an org called `dev-org`;
-`dev certs` regenerates it. See `scripts/dev-certs.sh` for what each file is.
+An intermediate that also carries a `tmprl://roles/admin` URI SAN makes its account an admin. Only admins can call
+`accounts.v1.AccountsService`; everyone else gets `PermissionDenied`. Like the account, admin status comes only from the
+intermediate, so a leaf can't grant it, and denylisting the intermediate revokes it.
 
-To cut off an org without rotating the root, add its intermediate's fingerprint to the denylist
+The first `dev server` run creates a matching throwaway PKI in `.certs/` (gitignored) with an account called `devacct`
+and an admin account called `devadmin`; `dev certs` regenerates it. `dev curl` uses the `devacct` client and
+`dev curl-admin` the `devadmin` one. See `scripts/dev-certs.sh` for what each file is.
+
+To cut off an account without rotating the root, add its intermediate's fingerprint to the denylist
 (`--denied-intermediates-file`). The root bundle and denylist are re-read every 10 seconds, independently, so a bad
-edit to one can't block changes to the other. New connections from a denied org are refused right away; existing ones
-are closed within about 15 minutes, since the server makes every client reconnect (and re-check its certificate) at
+edit to one can't block changes to the other. New connections from a denied account are refused right away; existing
+ones are closed within about 15 minutes, since the server makes every client reconnect (and re-check its certificate) at
 least that often. Locally:
 
 ```sh
-openssl x509 -in .certs/org.pem -noout -fingerprint -sha256 >> .certs/denied.txt
+openssl x509 -in .certs/account.pem -noout -fingerprint -sha256 >> .certs/denied.txt
 ```
 
 To try the operator against a real cluster (e.g. kind), build the image and make it available to the cluster first.

@@ -43,7 +43,7 @@ commands:
         "$@"
 
   certs:
-    desc: Regenerate the dev mTLS certificates in .certs/ (root, server, dev-org intermediate, and client)
+    desc: Regenerate the dev mTLS certificates in .certs/ (root, server, devacct intermediate, and client)
     run: scripts/dev-certs.sh
 
   curl:
@@ -52,6 +52,13 @@ commands:
       set -eu
       [ -f .certs/root.pem ] || scripts/dev-certs.sh
       buf curl --protocol grpc --cacert .certs/root.pem --cert .certs/client.pem --key .certs/client-key.pem "$@"
+
+  curl-admin:
+    desc: Like `dev curl`, but with the dev admin client cert, for admin-only APIs such as accounts.v1.AccountsService
+    run: |
+      set -eu
+      [ -f .certs/admin-client.pem ] || scripts/dev-certs.sh
+      buf curl --protocol grpc --cacert .certs/root.pem --cert .certs/admin-client.pem --key .certs/admin-client-key.pem "$@"
 
   run:
     desc: Run the operator against the current kubeconfig context

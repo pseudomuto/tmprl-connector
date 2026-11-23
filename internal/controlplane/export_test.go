@@ -9,6 +9,10 @@ import "time"
 // real services, so there's no public way to make a handler panic.
 var RecoveryHandler = recoveryHandler
 
+// RequireAdminStream exposes the streaming admin check. No admin-only service
+// has a streaming RPC yet, so there's no public way to reach it.
+var RequireAdminStream = requireAdminStream
+
 // NewServerWithConnectionAge is NewServer with MaxConnectionAge and its grace
 // period overridden, so tests can watch connections age out quickly. The
 // limits aren't configurable outside tests yet.

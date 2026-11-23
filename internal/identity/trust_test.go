@@ -51,8 +51,8 @@ func TestTenantFromPeer(t *testing.T) {
 	t.Parallel()
 
 	root := pkitest.NewRoot(t, "root")
-	acme := root.NewIntermediate(t, "acme", pkitest.OrgURI("acme-123"))
-	globex := root.NewIntermediate(t, "globex", pkitest.OrgURI("globex"))
+	acme := root.NewIntermediate(t, "acme", pkitest.AccountURI("acme123"))
+	globex := root.NewIntermediate(t, "globex", pkitest.AccountURI("globex"))
 	acmeLeaf := acme.IssueClient(t, "svc").Leaf
 	rootLeaf := root.IssueClient(t, "svc").Leaf
 
@@ -62,20 +62,87 @@ func TestTenantFromPeer(t *testing.T) {
 	chain := func(certs ...*x509.Certificate) []*x509.Certificate { return certs }
 
 	tests := []struct {
-		name    string
-		chains  [][]*x509.Certificate
-		wantOrg string
-		wantErr string
+		name        string
+		chains      [][]*x509.Certificate
+		wantAccount string
+		wantAdmin   bool
+		wantErr     string
 	}{
 		{
-			name:    "org intermediate",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, acme.Cert, root.Cert)},
-			wantOrg: "acme-123",
+			name:        "account intermediate",
+			chains:      [][]*x509.Certificate{chain(acmeLeaf, acme.Cert, root.Cert)},
+			wantAccount: "acme123",
 		},
 		{
-			name:    "extra non-org URI SANs are ignored",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate("https://example.com", pkitest.OrgURI("acme")), root.Cert)},
-			wantOrg: "acme",
+			name:        "extra non-account URI SANs are ignored",
+			chains:      [][]*x509.Certificate{chain(acmeLeaf, intermediate("https://example.com", pkitest.AccountURI("acmeco")), root.Cert)},
+			wantAccount: "acmeco",
+		},
+		{
+			name:        "admin intermediate",
+			chains:      [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("opsadm"), pkitest.AdminRoleURI()), root.Cert)},
+			wantAccount: "opsadm",
+			wantAdmin:   true,
+		},
+		{
+			name: "admin role on the leaf is ignored",
+			chains: [][]*x509.Certificate{chain(
+				acme.IssueClient(t, "svc", pkitest.AdminRoleURI()).Leaf, acme.Cert, root.Cert,
+			)},
+			wantAccount: "acme123",
+		},
+		{
+			name:    "unknown role",
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), "tmprl://roles/root"), root.Cert)},
+			wantErr: "unknown role",
+		},
+		{
+			name:    "role URI with a query",
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), "tmprl://roles/admin?x=1"), root.Cert)},
+			wantErr: "malformed role URI",
+		},
+		{
+			name:    "role URI with user info",
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), "tmprl://u@roles/admin"), root.Cert)},
+			wantErr: "malformed role URI",
+		},
+		{
+			name:    "role URI with a fragment",
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), "tmprl://roles/admin#x"), root.Cert)},
+			wantErr: "malformed role URI",
+		},
+		{
+			name:    "role URI with a port",
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), "tmprl://roles:8443/admin"), root.Cert)},
+			wantErr: "malformed role URI",
+		},
+		{
+			name:    "role URI with nested path",
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), "tmprl://roles/admin/extra"), root.Cert)},
+			wantErr: "malformed role URI",
+		},
+		{
+			name:    "role URI with empty role",
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), "tmprl://roles/"), root.Cert)},
+			wantErr: "malformed role URI",
+		},
+		{
+			name:    "duplicate admin role",
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), pkitest.AdminRoleURI(), pkitest.AdminRoleURI()), root.Cert)},
+			wantErr: "has 2 role URI SANs",
+		},
+		{
+			name:    "admin role without an account URI",
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AdminRoleURI()), root.Cert)},
+			wantErr: "has no tmprl://accounts/<account-id> URI SAN",
+		},
+		{
+			name: "chains disagree on admin",
+			chains: [][]*x509.Certificate{
+				chain(acmeLeaf, acme.Cert, root.Cert),
+				chain(acmeLeaf, intermediate(pkitest.AccountURI("acme123"), pkitest.AdminRoleURI()), root.Cert),
+			},
+			wantErr: "disagree on admin",
 		},
 		{
 			name:    "no chains",
@@ -88,37 +155,42 @@ func TestTenantFromPeer(t *testing.T) {
 			wantErr: "got a chain of 2",
 		},
 		{
-			name:    "intermediate without org URI",
+			name:    "intermediate without account URI",
 			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(), root.Cert)},
-			wantErr: "has no tmprl://orgs/<org-id> URI SAN",
+			wantErr: "has no tmprl://accounts/<account-id> URI SAN",
 		},
 		{
-			name:    "intermediate with two org URIs",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.OrgURI("a"), pkitest.OrgURI("b")), root.Cert)},
-			wantErr: "has 2 org URI SANs",
+			name:    "intermediate with two account URIs",
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), pkitest.AccountURI("globex")), root.Cert)},
+			wantErr: "has 2 account URI SANs",
 		},
 		{
-			name:    "org URI with nested path",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate("tmprl://orgs/acme/extra"), root.Cert)},
-			wantErr: "malformed org URI",
+			name:    "account URI with nested path",
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate("tmprl://accounts/acme/extra"), root.Cert)},
+			wantErr: "malformed account URI",
 		},
 		{
-			name:    "org URI with wrong host",
+			name:    "account URI with wrong host",
 			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate("tmprl://users/acme"), root.Cert)},
-			wantErr: "malformed org URI",
+			wantErr: "malformed account URI",
 		},
 		{
-			name:    "org URI with empty org ID",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate("tmprl://orgs/"), root.Cert)},
-			wantErr: "malformed org URI",
+			name:    "account URI with empty account ID",
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate("tmprl://accounts/"), root.Cert)},
+			wantErr: "malformed account URI",
 		},
 		{
-			name: "chains disagree on org",
+			name:    "account URI with an invalid account ID",
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate("tmprl://accounts/Acme-Co"), root.Cert)},
+			wantErr: "invalid account ID",
+		},
+		{
+			name: "chains disagree on account",
 			chains: [][]*x509.Certificate{
 				chain(acmeLeaf, acme.Cert, root.Cert),
 				chain(acmeLeaf, globex.Cert, root.Cert),
 			},
-			wantErr: "multiple orgs",
+			wantErr: "multiple accounts",
 		},
 	}
 
@@ -133,7 +205,7 @@ func TestTenantFromPeer(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, tt.wantOrg, tenant.OrgID)
+			require.Equal(t, identity.Tenant{AccountID: tt.wantAccount, Admin: tt.wantAdmin}, tenant)
 		})
 	}
 }
@@ -142,9 +214,9 @@ func TestVerifyConnection(t *testing.T) {
 	t.Parallel()
 
 	root := pkitest.NewRoot(t, "root")
-	acme := root.NewIntermediate(t, "acme", pkitest.OrgURI("acme"))
-	acmeOld := root.NewIntermediate(t, "acme old", pkitest.OrgURI("acme"))
-	globex := root.NewIntermediate(t, "globex", pkitest.OrgURI("globex"))
+	acme := root.NewIntermediate(t, "acme", pkitest.AccountURI("acmeco"))
+	acmeOld := root.NewIntermediate(t, "acme old", pkitest.AccountURI("acmeco"))
+	globex := root.NewIntermediate(t, "globex", pkitest.AccountURI("globex"))
 	acmeLeaf := acme.IssueClient(t, "svc").Leaf
 	acmeOldLeaf := acmeOld.IssueClient(t, "svc").Leaf
 	globexLeaf := globex.IssueClient(t, "svc").Leaf
@@ -169,7 +241,7 @@ func TestVerifyConnection(t *testing.T) {
 			chains: [][]*x509.Certificate{chain(globexLeaf, globex.Cert, root.Cert)},
 		},
 		{
-			name:   "allowed intermediate for same org as a denied one",
+			name:   "allowed intermediate for same account as a denied one",
 			chains: [][]*x509.Certificate{chain(acmeLeaf, acme.Cert, root.Cert)},
 		},
 		{
@@ -210,7 +282,7 @@ func TestNewTrustStore(t *testing.T) {
 	t.Parallel()
 
 	root := pkitest.NewRoot(t, "root")
-	acme := root.NewIntermediate(t, "acme", pkitest.OrgURI("acme"))
+	acme := root.NewIntermediate(t, "acme", pkitest.AccountURI("acmeco"))
 	acmeChain := []*x509.Certificate{acme.IssueClient(t, "svc").Leaf, acme.Cert, root.Cert}
 
 	dir := t.TempDir()
@@ -264,7 +336,7 @@ func TestDenylistFormats(t *testing.T) {
 	t.Parallel()
 
 	root := pkitest.NewRoot(t, "root")
-	acme := root.NewIntermediate(t, "acme", pkitest.OrgURI("acme"))
+	acme := root.NewIntermediate(t, "acme", pkitest.AccountURI("acmeco"))
 	acmeChain := []*x509.Certificate{acme.IssueClient(t, "svc").Leaf, acme.Cert, root.Cert}
 
 	fp := pkitest.Fingerprint(acme.Cert)
@@ -559,7 +631,7 @@ func newRunHarness(t *testing.T) *runHarness {
 	t.Helper()
 
 	h := &runHarness{root: pkitest.NewRoot(t, "root")}
-	h.acme = h.root.NewIntermediate(t, "acme", pkitest.OrgURI("acme"))
+	h.acme = h.root.NewIntermediate(t, "acme", pkitest.AccountURI("acmeco"))
 	h.acmeConn = tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{
 		{h.acme.IssueClient(t, "svc").Leaf, h.acme.Cert, h.root.Cert},
 	}}

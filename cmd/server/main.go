@@ -27,10 +27,11 @@ func main() {
 	flag.StringVar(&cfg.CertFile, "tls-cert-file", "", "Server TLS certificate (PEM). Reloaded when it changes. Required.")
 	flag.StringVar(&cfg.KeyFile, "tls-key-file", "", "Server TLS private key (PEM). Reloaded when it changes. Required.")
 	flag.StringVar(&cfg.ClientCAFile, "tls-client-ca-file", "",
-		"Root CA bundle (PEM) for client certificates. Clients must present leaf -> org intermediate -> root, with the "+
-			"org in the intermediate's tmprl://orgs/<org-id> URI SAN. Reloaded periodically. Required.")
+		"Root CA bundle (PEM) for client certificates. Clients must present leaf -> account intermediate -> root, with the "+
+			"account in the intermediate's tmprl://accounts/<account-id> URI SAN. An intermediate that also has a "+
+			"tmprl://roles/admin URI SAN makes its account an admin. Reloaded periodically. Required.")
 	flag.StringVar(&cfg.DeniedIntermediatesFile, "denied-intermediates-file", "",
-		"Optional file of SHA-256 fingerprints of org intermediates to reject, one per line. Reloaded periodically.")
+		"Optional file of SHA-256 fingerprints of account intermediates to reject, one per line. Reloaded periodically.")
 	flag.DurationVar(&cfg.TrustReloadInterval, "trust-reload-interval", identity.DefaultTrustReloadInterval,
 		"How often to re-read --tls-client-ca-file and --denied-intermediates-file.")
 	flag.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", controlplane.DefaultShutdownTimeout,

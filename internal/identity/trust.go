@@ -23,26 +23,20 @@ const (
 	// intermediate denylist are re-read.
 	DefaultTrustReloadInterval = 10 * time.Second
 
-	orgURIScheme = "tmprl"
-	orgURIHost   = "orgs"
+	accountURIScheme = "tmprl"
+	accountURIHost   = "accounts"
+	roleURIHost      = "roles"
+	adminRole        = "admin"
 )
 
 type (
-	// Tenant is the org a client belongs to, established by its mTLS
-	// certificate chain.
-	Tenant struct {
-		// OrgID identifies the org. It comes from the tmprl://orgs/<org-id> URI
-		// SAN on the client's org intermediate.
-		OrgID string
-	}
-
 	// TrustStore holds the client trust configuration (root CAs and denied
 	// intermediates) and reloads it from disk.
 	//
-	// Client certificates must chain leaf -> org intermediate -> root. The
-	// intermediate is issued by us and carries the org's identity as a
-	// tmprl://orgs/<org-id> URI SAN, so the org can't be spoofed by whoever
-	// holds a leaf.
+	// Client certificates must chain leaf -> account intermediate -> root. The
+	// intermediate is issued by us and carries the account's identity as a
+	// tmprl://accounts/<account-id> URI SAN, so the account can't be spoofed by
+	// whoever holds a leaf.
 	//
 	// The root bundle and denylist reload independently, each keeping its own
 	// last good version, so a broken root bundle can't block a revocation and a
@@ -113,8 +107,8 @@ func (ts *TrustStore) ConfigForClient(base *tls.Config) func(*tls.ClientHelloInf
 	}
 }
 
-// VerifyConnection enforces the chain shape, org identity, and denylist after
-// the standard chain verification.
+// VerifyConnection enforces the chain shape, account identity, and denylist
+// after the standard chain verification.
 func (ts *TrustStore) VerifyConnection(cs tls.ConnectionState) error {
 	if _, err := tenantFromChains(cs.VerifiedChains); err != nil {
 		return err
@@ -200,66 +194,105 @@ func isDenied(denied map[string]struct{}, fp string) bool {
 }
 
 // tenantFromChains derives the client's tenant from its verified chains. Every
-// chain must be exactly leaf -> org intermediate -> root, and all of them must
-// agree on the org.
+// chain must be exactly leaf -> account intermediate -> root, and all of them
+// must agree on the account and on whether it's an admin.
 func tenantFromChains(chains [][]*x509.Certificate) (Tenant, error) {
 	if len(chains) == 0 {
 		return Tenant{}, errors.New("no verified client certificate chain")
 	}
 
-	var orgID string
-	for _, chain := range chains {
+	var (
+		accountID string
+		admin     bool
+	)
+	for i, chain := range chains {
 		if len(chain) != 3 {
 			return Tenant{}, fmt.Errorf(
-				"client certificate must be issued by an org intermediate (leaf -> intermediate -> root), got a chain of %d",
+				"client certificate must be issued by an account intermediate (leaf -> intermediate -> root), got a chain of %d",
 				len(chain))
 		}
 
-		id, err := orgFromIntermediate(chain[1])
+		id, isAdmin, err := identityFromIntermediate(chain[1])
 		if err != nil {
 			return Tenant{}, err
 		}
-		if orgID != "" && id != orgID {
-			return Tenant{}, fmt.Errorf("client certificate chains to multiple orgs (%q and %q)", orgID, id)
+		if i > 0 && isAdmin != admin {
+			return Tenant{}, errors.New("client certificate chains disagree on admin")
 		}
-		orgID = id
+		admin = isAdmin
+		if accountID != "" && id != accountID {
+			return Tenant{}, fmt.Errorf("client certificate chains to multiple accounts (%q and %q)", accountID, id)
+		}
+		accountID = id
 	}
 
-	return Tenant{OrgID: orgID}, nil
+	return Tenant{AccountID: accountID, Admin: admin}, nil
 }
 
-// orgFromIntermediate returns the org ID from an intermediate's
-// tmprl://orgs/<org-id> URI SAN. Exactly one such URI is required.
-func orgFromIntermediate(cert *x509.Certificate) (string, error) {
-	var ids []string
+// identityFromIntermediate returns the account ID from an intermediate's
+// tmprl://accounts/<account-id> URI SAN, and whether it carries the
+// tmprl://roles/admin URI SAN. Exactly one account URI is required.
+func identityFromIntermediate(cert *x509.Certificate) (string, bool, error) {
+	var (
+		ids   []string
+		roles int
+	)
 	for _, u := range cert.URIs {
-		if u.Scheme != orgURIScheme {
+		if u.Scheme != accountURIScheme {
 			continue
 		}
-		id, err := parseOrgURI(u)
+		if u.Hostname() == roleURIHost {
+			role, err := parseRoleURI(u)
+			if err != nil {
+				return "", false, fmt.Errorf("intermediate %q: %w", cert.Subject.CommonName, err)
+			}
+			if role != adminRole {
+				return "", false, fmt.Errorf("intermediate %q has unknown role %q in URI %q", cert.Subject.CommonName, role, u)
+			}
+			roles++
+			continue
+		}
+		id, err := parseAccountURI(u)
 		if err != nil {
-			return "", fmt.Errorf("intermediate %q: %w", cert.Subject.CommonName, err)
+			return "", false, fmt.Errorf("intermediate %q: %w", cert.Subject.CommonName, err)
 		}
 		ids = append(ids, id)
 	}
 
+	if roles > 1 {
+		return "", false, fmt.Errorf("intermediate %q has %d role URI SANs, want at most 1", cert.Subject.CommonName, roles)
+	}
+	admin := roles == 1
+
 	switch len(ids) {
 	case 0:
-		return "", fmt.Errorf("intermediate %q has no %s://%s/<org-id> URI SAN", cert.Subject.CommonName, orgURIScheme, orgURIHost)
+		return "", false, fmt.Errorf("intermediate %q has no %s://%s/<account-id> URI SAN", cert.Subject.CommonName, accountURIScheme, accountURIHost)
 	case 1:
-		return ids[0], nil
+		return ids[0], admin, nil
 	default:
-		return "", fmt.Errorf("intermediate %q has %d org URI SANs, want exactly 1", cert.Subject.CommonName, len(ids))
+		return "", false, fmt.Errorf("intermediate %q has %d account URI SANs, want exactly 1", cert.Subject.CommonName, len(ids))
 	}
 }
 
-func parseOrgURI(u *url.URL) (string, error) {
+func parseAccountURI(u *url.URL) (string, error) {
 	id := strings.TrimPrefix(u.Path, "/")
-	if u.Host != orgURIHost || u.User != nil || u.Port() != "" || u.RawQuery != "" || u.Fragment != "" ||
+	if u.Host != accountURIHost || u.User != nil || u.Port() != "" || u.RawQuery != "" || u.Fragment != "" ||
 		id == "" || strings.Contains(id, "/") {
-		return "", fmt.Errorf("malformed org URI %q, want %s://%s/<org-id>", u, orgURIScheme, orgURIHost)
+		return "", fmt.Errorf("malformed account URI %q, want %s://%s/<account-id>", u, accountURIScheme, accountURIHost)
+	}
+	if err := ValidateAccountID(id); err != nil {
+		return "", fmt.Errorf("account URI %q: %w", u, err)
 	}
 	return id, nil
+}
+
+func parseRoleURI(u *url.URL) (string, error) {
+	role := strings.TrimPrefix(u.Path, "/")
+	if u.Host != roleURIHost || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		role == "" || strings.Contains(role, "/") {
+		return "", fmt.Errorf("malformed role URI %q, want %s://%s/<role>", u, accountURIScheme, roleURIHost)
+	}
+	return role, nil
 }
 
 // parseDenylist parses one SHA-256 fingerprint per line. Colons, case, and a
