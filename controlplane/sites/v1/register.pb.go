@@ -24,10 +24,12 @@ const (
 
 type RegisterRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The site's ID. Must be a valid Kubernetes object name (DNS-1123 subdomain), since it maps to the Site's
-	// metadata.name: lowercase alphanumerics, '-', and '.', starting and ending with an alphanumeric, at most 253 chars.
+	// The site's ID. Must be a valid Kubernetes object name (DNS-1123 subdomain),
+	// since it maps to the Site's metadata.name: lowercase alphanumerics, '-',
+	// and '.', starting and ending with an alphanumeric, at most 253 chars.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Arbitrary key/value metadata about the site. Keys must contain at least one non-whitespace character.
+	// Arbitrary key/value metadata about the site. Keys must contain at least one
+	// non-whitespace character.
 	Metadata      map[string]string `protobuf:"bytes,2,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

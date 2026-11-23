@@ -16,6 +16,8 @@ import (
 )
 
 func TestSiteReconcilerMarksSiteReady(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
@@ -27,7 +29,8 @@ func TestSiteReconcilerMarksSiteReady(t *testing.T) {
 		},
 	}
 
-	// Watch before creating so the reconciler's status update can't land before we're listening.
+	// Watch before creating so the reconciler's status update can't land before
+	// we're listening.
 	w, err := k8sClient.Watch(ctx, &v1alpha1.SiteList{},
 		client.MatchingFields{"metadata.name": site.Name},
 	)
@@ -68,6 +71,8 @@ func TestSiteReconcilerMarksSiteReady(t *testing.T) {
 }
 
 func TestSiteRejectsEmptyAccountID(t *testing.T) {
+	t.Parallel()
+
 	site := &v1alpha1.Site{
 		Name: "empty-account",
 		Spec: v1alpha1.SiteSpec{AccountID: ""},

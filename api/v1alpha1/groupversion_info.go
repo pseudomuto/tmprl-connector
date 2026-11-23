@@ -1,6 +1,3 @@
-// Package v1alpha1 contains API Schema definitions for the tmprl v1alpha1 API group.
-// +kubebuilder:object:generate=true
-// +groupName=tmprl.pseudomuto.com
 package v1alpha1
 
 import (
@@ -13,7 +10,8 @@ var (
 	// GroupVersion is the group version used to register these objects.
 	GroupVersion = schema.GroupVersion{Group: "tmprl.pseudomuto.com", Version: "v1alpha1"}
 
-	// SchemeBuilder collects the functions that add this group-version's types to a scheme.
+	// SchemeBuilder collects the functions that add this group-version's types
+	// to a scheme.
 	SchemeBuilder = runtime.NewSchemeBuilder(addKnownTypes)
 
 	// AddToScheme adds the types in this group-version to the given scheme.

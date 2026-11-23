@@ -29,78 +29,123 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
-// DefaultShutdownTimeout is how long Serve waits for in-flight RPCs to finish before forcing the server to stop.
+// DefaultShutdownTimeout is how long Serve waits for in-flight RPCs to finish
+// before forcing the server to stop.
 const DefaultShutdownTimeout = 30 * time.Second
 
-// Config configures a Server.
-type Config struct {
-	// CertFile and KeyFile are the server's TLS certificate and private key (PEM). They're reloaded when the files
-	// change, so rotated certificates are picked up without a restart.
-	CertFile string
-	KeyFile  string
+type (
+	// Config configures a Server.
+	Config struct {
+		// CertFile and KeyFile are the server's TLS certificate and private key
+		// (PEM). They're reloaded when the files change, so rotated
+		// certificates are picked up without a restart.
+		CertFile string
+		KeyFile  string
 
-	// ClientCAFile is the PEM bundle of root CAs for client certificates. Clients must present a chain of exactly
-	// leaf -> org intermediate -> root, where the intermediate carries the org's identity as a tmprl://orgs/<org-id>
-	// URI SAN. Several roots can be listed side by side (e.g. during root rotation). Reloaded every
-	// TrustReloadInterval.
-	ClientCAFile string
+		// ClientCAFile is the PEM bundle of root CAs for client certificates.
+		// Clients must present a chain of exactly leaf -> org intermediate ->
+		// root, where the intermediate carries the org's identity as a
+		// tmprl://orgs/<org-id> URI SAN. Several roots can be listed side by
+		// side (e.g. during root rotation). Reloaded every TrustReloadInterval.
+		ClientCAFile string
 
-	// DeniedIntermediatesFile optionally lists SHA-256 fingerprints of org intermediates to reject, one per line, to
-	// cut off an org without rotating the root. Reloaded every TrustReloadInterval.
-	DeniedIntermediatesFile string
+		// DeniedIntermediatesFile optionally lists SHA-256 fingerprints of org
+		// intermediates to reject, one per line, to cut off an org without
+		// rotating the root. Reloaded every TrustReloadInterval.
+		DeniedIntermediatesFile string
 
-	// TrustReloadInterval is how often ClientCAFile and DeniedIntermediatesFile are re-read. Defaults to
-	// identity.DefaultTrustReloadInterval when zero.
-	TrustReloadInterval time.Duration
+		// TrustReloadInterval is how often ClientCAFile and
+		// DeniedIntermediatesFile are re-read. Defaults to
+		// identity.DefaultTrustReloadInterval when zero.
+		TrustReloadInterval time.Duration
 
-	// Logger receives RPC logs and recovered panics.
-	Logger logr.Logger
+		// Logger receives RPC logs and recovered panics.
+		Logger logr.Logger
 
-	// ShutdownTimeout bounds graceful shutdown. Defaults to DefaultShutdownTimeout when zero.
-	ShutdownTimeout time.Duration
+		// ShutdownTimeout bounds graceful shutdown. Defaults to
+		// DefaultShutdownTimeout when zero.
+		ShutdownTimeout time.Duration
+	}
+
+	// Server is the control plane gRPC server. It serves the control plane APIs
+	// plus the standard gRPC health and reflection services, over mTLS.
+	Server struct {
+		grpc            *grpc.Server
+		health          *health.Server
+		certs           *certwatcher.CertWatcher
+		trust           *identity.TrustStore
+		trustReload     time.Duration
+		shutdownTimeout time.Duration
+	}
+
+	// transport holds the gRPC connection limits. They aren't configurable yet;
+	// NewServer always uses defaultTransport, and tests use shorter values via
+	// newServer.
+	transport struct {
+		keepalive            keepalive.ServerParameters
+		keepalivePolicy      keepalive.EnforcementPolicy
+		maxConcurrentStreams uint32
+		handshakeTimeout     time.Duration
+	}
+)
+
+// NewServer builds a Server from cfg. It fails if the TLS files are missing or
+// invalid.
+func NewServer(cfg Config) (*Server, error) {
+	return newServer(cfg, defaultTransport())
 }
 
-// Server is the control plane gRPC server. It serves the control plane APIs plus the standard gRPC health and
-// reflection services, over mTLS.
-type Server struct {
-	grpc            *grpc.Server
-	health          *health.Server
-	certs           *certwatcher.CertWatcher
-	trust           *identity.TrustStore
-	trustReload     time.Duration
-	shutdownTimeout time.Duration
+// Serve accepts connections on lis until ctx is canceled, then shuts down
+// gracefully: health checks report NOT_SERVING, new RPCs are refused, and
+// in-flight RPCs get up to the shutdown timeout to finish before the server is
+// stopped forcefully.
+//
+// It returns nil after a shutdown triggered by ctx, or the error that stopped
+// the server otherwise.
+func (s *Server) Serve(ctx context.Context, lis net.Listener) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	go s.trust.Run(ctx, s.trustReload)
+
+	errs := make(chan error, 2)
+	go func() {
+		if err := s.certs.Start(ctx); err != nil {
+			errs <- fmt.Errorf("watching server certificate: %w", err)
+		}
+	}()
+	go func() {
+		// Serve only returns nil after Stop/GracefulStop, which only happens in
+		// s.stop below.
+		if err := s.grpc.Serve(lis); err != nil {
+			errs <- fmt.Errorf("serving gRPC: %w", err)
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+		s.stop()
+		return nil
+	case err := <-errs:
+		s.grpc.Stop()
+		return err
+	}
 }
 
-// transport holds the gRPC connection limits. They aren't configurable yet; NewServer always uses
-// defaultTransport, and tests use shorter values via newServer.
-type transport struct {
-	keepalive            keepalive.ServerParameters
-	keepalivePolicy      keepalive.EnforcementPolicy
-	maxConcurrentStreams uint32
-	handshakeTimeout     time.Duration
-}
+func (s *Server) stop() {
+	s.health.Shutdown()
 
-func defaultTransport() transport {
-	return transport{
-		keepalive: keepalive.ServerParameters{
-			// Forces clients to reconnect, and so re-run the TLS checks, at least this often. This bounds how long an
-			// org stays connected after its intermediate is denied: roughly the trust reload interval + MaxConnectionAge
-			// + MaxConnectionAgeGrace. gRPC adds +/-10% jitter so clients don't reconnect in lockstep.
-			MaxConnectionAge:      15 * time.Minute,
-			MaxConnectionAgeGrace: 30 * time.Second, // lets in-flight RPCs finish before an aged-out connection closes
-			MaxConnectionIdle:     15 * time.Minute,
-			Time:                  2 * time.Minute,  // ping idle clients to detect dead peers...
-			Timeout:               20 * time.Second, // ...and drop them if the ping isn't acknowledged
-		},
-		keepalivePolicy: keepalive.EnforcementPolicy{
-			// Clients may send keepalive pings (even with no active RPCs), but no more than once a minute. Faster
-			// pingers get disconnected (GOAWAY "too_many_pings"), so one tenant can't burn server resources.
-			MinTime:             time.Minute,
-			PermitWithoutStream: true,
-		},
-		maxConcurrentStreams: 100,
-		// gRPC's default is 120s; a client that connects and stalls the handshake shouldn't hold resources that long.
-		handshakeTimeout: 10 * time.Second,
+	done := make(chan struct{})
+	go func() {
+		s.grpc.GracefulStop()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(s.shutdownTimeout):
+		s.grpc.Stop()
+		<-done
 	}
 }
 
@@ -113,9 +158,33 @@ func (t transport) serverOptions() []grpc.ServerOption {
 	}
 }
 
-// NewServer builds a Server from cfg. It fails if the TLS files are missing or invalid.
-func NewServer(cfg Config) (*Server, error) {
-	return newServer(cfg, defaultTransport())
+func defaultTransport() transport {
+	return transport{
+		keepalive: keepalive.ServerParameters{
+			// Forces clients to reconnect, and so re-run the TLS checks, at
+			// least this often. This bounds how long an org stays connected
+			// after its intermediate is denied: roughly the trust reload
+			// interval + MaxConnectionAge + MaxConnectionAgeGrace. gRPC
+			// adds +/-10% jitter so clients don't reconnect in lockstep.
+			MaxConnectionAge:      15 * time.Minute,
+			MaxConnectionAgeGrace: 30 * time.Second, // lets in-flight RPCs finish before an aged-out connection closes
+			MaxConnectionIdle:     15 * time.Minute,
+			Time:                  2 * time.Minute,  // ping idle clients to detect dead peers...
+			Timeout:               20 * time.Second, // ...and drop them if the ping isn't acknowledged
+		},
+		keepalivePolicy: keepalive.EnforcementPolicy{
+			// Clients may send keepalive pings (even with no active RPCs), but
+			// no more than once a minute. Faster pingers get disconnected
+			// (GOAWAY "too_many_pings"), so one tenant can't burn server
+			// resources.
+			MinTime:             time.Minute,
+			PermitWithoutStream: true,
+		},
+		maxConcurrentStreams: 100,
+		// gRPC's default is 120s; a client that connects and stalls the
+		// handshake shouldn't hold resources that long.
+		handshakeTimeout: 10 * time.Second,
+	}
 }
 
 func newServer(cfg Config, tr transport) (*Server, error) {
@@ -153,8 +222,9 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 		logging.WithFieldsFromContext(tenantLogFields),
 	}
 
-	// Order matters: logging is outermost so it records the final status, including Internal errors produced by
-	// recovery. Recovery wraps everything below it. Auth runs before validation so unauthenticated callers learn
+	// Order matters: logging is outermost so it records the final status,
+	// including Internal errors produced by recovery. Recovery wraps everything
+	// below it. Auth runs before validation so unauthenticated callers learn
 	// nothing about the request schema.
 	opts := append(tr.serverOptions(),
 		grpc.Creds(credentials.NewTLS(tlsConfig)),
@@ -198,59 +268,9 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 	}, nil
 }
 
-// Serve accepts connections on lis until ctx is canceled, then shuts down gracefully: health checks report
-// NOT_SERVING, new RPCs are refused, and in-flight RPCs get up to the shutdown timeout to finish before the server is
-// stopped forcefully.
-//
-// It returns nil after a shutdown triggered by ctx, or the error that stopped the server otherwise.
-func (s *Server) Serve(ctx context.Context, lis net.Listener) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	go s.trust.Run(ctx, s.trustReload)
-
-	errs := make(chan error, 2)
-	go func() {
-		if err := s.certs.Start(ctx); err != nil {
-			errs <- fmt.Errorf("watching server certificate: %w", err)
-		}
-	}()
-	go func() {
-		// Serve only returns nil after Stop/GracefulStop, which only happens in s.stop below.
-		if err := s.grpc.Serve(lis); err != nil {
-			errs <- fmt.Errorf("serving gRPC: %w", err)
-		}
-	}()
-
-	select {
-	case <-ctx.Done():
-		s.stop()
-		return nil
-	case err := <-errs:
-		s.grpc.Stop()
-		return err
-	}
-}
-
-func (s *Server) stop() {
-	s.health.Shutdown()
-
-	done := make(chan struct{})
-	go func() {
-		s.grpc.GracefulStop()
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(s.shutdownTimeout):
-		s.grpc.Stop()
-		<-done
-	}
-}
-
-// tenantLogFields adds the caller's org to RPC logs. It reads the connection directly because the logging interceptor
-// runs before auth puts the tenant in the context.
+// tenantLogFields adds the caller's org to RPC logs. It reads the connection
+// directly because the logging interceptor runs before auth puts the tenant in
+// the context.
 func tenantLogFields(ctx context.Context) logging.Fields {
 	t, err := identity.TenantFromPeer(ctx)
 	if err != nil {
@@ -259,7 +279,8 @@ func tenantLogFields(ctx context.Context) logging.Fields {
 	return logging.Fields{"org", t.OrgID}
 }
 
-// interceptorLogger adapts a logr.Logger to the go-grpc-middleware logging interface.
+// interceptorLogger adapts a logr.Logger to the go-grpc-middleware logging
+// interface.
 func interceptorLogger(l logr.Logger) logging.Logger {
 	return logging.LoggerFunc(func(_ context.Context, lvl logging.Level, msg string, fields ...any) {
 		l := l.WithValues(fields...)
@@ -274,8 +295,8 @@ func interceptorLogger(l logr.Logger) logging.Logger {
 	})
 }
 
-// recoveryHandler logs a recovered panic with its stack and returns a generic Internal error, so panic details never
-// reach clients.
+// recoveryHandler logs a recovered panic with its stack and returns a generic
+// Internal error, so panic details never reach clients.
 func recoveryHandler(l logr.Logger) recovery.RecoveryHandlerFuncContext {
 	return func(_ context.Context, p any) error {
 		l.Error(fmt.Errorf("%v", p), "recovered from panic in gRPC handler", "stack", string(debug.Stack()))

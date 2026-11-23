@@ -1,9 +1,12 @@
 package controller_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -20,6 +23,11 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/controller"
 )
 
+// envtestVersion is the Kubernetes version the controller tests run against.
+// Keep it in sync with the `test` command in dev.yaml, which downloads the
+// binaries.
+const envtestVersion = "1.37.x"
+
 // k8sClient talks to the envtest API server. Set up once in TestMain.
 var k8sClient client.WithWatch
 
@@ -28,14 +36,16 @@ func TestMain(m *testing.M) {
 }
 
 func run(m *testing.M) int {
-	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		fmt.Fprintln(os.Stderr, "KUBEBUILDER_ASSETS is not set; run tests via `dev test` so envtest binaries are installed")
+	assets, err := binaryAssetsDirectory()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 
 	ctrl.SetLogger(zap.New(zap.UseDevMode(true), zap.WriteTo(os.Stderr)))
 
 	env := &envtest.Environment{
+		BinaryAssetsDirectory: assets,
 		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases")},
 		ErrorIfCRDPathMissing: true,
 	}
@@ -91,4 +101,24 @@ func run(m *testing.M) int {
 	}
 
 	return code
+}
+
+// binaryAssetsDirectory finds the envtest binaries (kube-apiserver, etcd) so
+// plain `go test` works, not just `dev test`. KUBEBUILDER_ASSETS wins when set.
+// Otherwise it asks setup-envtest for an installed copy of envtestVersion; it
+// never downloads, so a missing install is an error pointing at `dev test`.
+func binaryAssetsDirectory() (string, error) {
+	if dir := os.Getenv("KUBEBUILDER_ASSETS"); dir != "" {
+		return dir, nil
+	}
+
+	out, err := exec.Command("go", "tool", "setup-envtest", "use", "-i", "-p", "path", envtestVersion).Output()
+	if err != nil {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+			err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(exitErr.Stderr))
+		}
+		return "", fmt.Errorf("finding envtest %s binaries (run `dev test` once to install them): %w", envtestVersion, err)
+	}
+
+	return string(bytes.TrimSpace(out)), nil
 }

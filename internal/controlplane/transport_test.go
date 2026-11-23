@@ -1,4 +1,4 @@
-package controlplane
+package controlplane_test
 
 import (
 	"context"
@@ -15,20 +15,26 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/sites/v1"
+	"github.com/pseudomuto/tmprl-connector/internal/controlplane"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/pkitest"
 )
 
-// Denylisting an org only affects new handshakes, so MaxConnectionAge is what forces an already-connected org to
-// reconnect and get rejected. These tests use the same established connection before and after the denial.
+// Denylisting an org only affects new handshakes, so MaxConnectionAge is what
+// forces an already-connected org to reconnect and get rejected. These tests
+// use the same established connection before and after the denial.
 func TestDeniedOrgLosesEstablishedConnection(t *testing.T) {
+	t.Parallel()
+
 	const reload, tick = 20 * time.Millisecond, 20 * time.Millisecond
 
 	t.Run("connections are cut off once they age out", func(t *testing.T) {
-		tr := defaultTransport()
-		tr.keepalive.MaxConnectionAge = 300 * time.Millisecond
-		tr.keepalive.MaxConnectionAgeGrace = 100 * time.Millisecond
+		t.Parallel()
 
-		register, deny := startDenyableServer(t, tr, reload)
+		aging := func(cfg controlplane.Config) (*controlplane.Server, error) {
+			return controlplane.NewServerWithConnectionAge(cfg, 300*time.Millisecond, 100*time.Millisecond)
+		}
+
+		register, deny := startDenyableServer(t, aging, reload)
 		require.NoError(t, register(), "org should be accepted before it's denied")
 
 		deny()
@@ -36,7 +42,9 @@ func TestDeniedOrgLosesEstablishedConnection(t *testing.T) {
 	})
 
 	t.Run("without aging, the established connection outlives the denial", func(t *testing.T) {
-		register, deny := startDenyableServer(t, defaultTransport(), reload)
+		t.Parallel()
+
+		register, deny := startDenyableServer(t, controlplane.NewServer, reload)
 		require.NoError(t, register())
 
 		deny()
@@ -44,9 +52,14 @@ func TestDeniedOrgLosesEstablishedConnection(t *testing.T) {
 	})
 }
 
-// startDenyableServer runs a server with transport tr and one org client connection. It returns a function making a
-// Register call on that single connection, and one that denies the org's intermediate.
-func startDenyableServer(t *testing.T, tr transport, reload time.Duration) (register func() error, deny func()) {
+// startDenyableServer runs a server built by newServer with one org client
+// connection. It returns a function making a Register call on that single
+// connection, and one that denies the org's intermediate.
+func startDenyableServer(
+	t *testing.T,
+	newServer func(controlplane.Config) (*controlplane.Server, error),
+	reload time.Duration,
+) (register func() error, deny func()) {
 	t.Helper()
 	dir := t.TempDir()
 
@@ -59,7 +72,7 @@ func startDenyableServer(t *testing.T, tr transport, reload time.Duration) (regi
 	require.NoError(t, os.WriteFile(denyFile, nil, 0o600))
 	certFile, keyFile := pkitest.WriteKeyPair(t, dir, "server", root.IssueServer(t))
 
-	srv, err := newServer(Config{
+	srv, err := newServer(controlplane.Config{
 		CertFile:                certFile,
 		KeyFile:                 keyFile,
 		ClientCAFile:            rootsFile,
@@ -67,7 +80,7 @@ func startDenyableServer(t *testing.T, tr transport, reload time.Duration) (regi
 		TrustReloadInterval:     reload,
 		Logger:                  testr.New(t),
 		ShutdownTimeout:         time.Second,
-	}, tr)
+	})
 	require.NoError(t, err)
 
 	lis, err := net.Listen("tcp", "127.0.0.1:0")

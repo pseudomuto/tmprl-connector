@@ -1,23 +1,55 @@
-package identity
+package identity_test
 
 import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/go-logr/logr/funcr"
 	"github.com/go-logr/logr/testr"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
 
+	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/pkitest"
 )
 
-func TestTenantFromChains(t *testing.T) {
+// reloadInterval is how often Run reloads in TestRun. It's fake time inside
+// a synctest bubble, so the value only needs to be positive.
+const reloadInterval = 10 * time.Second
+
+type (
+	// logRecorder collects log lines. It's safe for concurrent use, since
+	// TrustStore.Run logs from its own goroutine.
+	logRecorder struct {
+		mu    sync.Mutex
+		lines []string
+	}
+
+	// runHarness is a TrustStore over temp trust files, with its logs recorded.
+	runHarness struct {
+		ts        *identity.TrustStore
+		logs      logRecorder
+		root      *pkitest.CA
+		acme      *pkitest.CA
+		acmeConn  tls.ConnectionState
+		rootsFile string
+		denyFile  string
+	}
+)
+
+func TestTenantFromPeer(t *testing.T) {
+	t.Parallel()
+
 	root := pkitest.NewRoot(t, "root")
 	acme := root.NewIntermediate(t, "acme", pkitest.OrgURI("acme-123"))
 	globex := root.NewIntermediate(t, "globex", pkitest.OrgURI("globex"))
@@ -92,7 +124,9 @@ func TestTenantFromChains(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tenant, err := tenantFromChains(tt.chains)
+			t.Parallel()
+
+			tenant, err := identity.TenantFromPeer(peerWithChains(t.Context(), tt.chains...))
 
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
@@ -104,103 +138,9 @@ func TestTenantFromChains(t *testing.T) {
 	}
 }
 
-func TestParseDenylist(t *testing.T) {
-	const fp = "4c0a2dcaa6d6fdda061d61440a7ec216e6588af5a49d6c54f2415e4cf10df379"
-
-	tests := []struct {
-		name    string
-		data    string
-		want    []string
-		wantErr string
-	}{
-		{name: "empty file", data: "", want: nil},
-		{name: "plain hex", data: fp + "\n", want: []string{fp}},
-		{
-			name: "openssl -fingerprint output",
-			data: "sha256 Fingerprint=4C:0A:2D:CA:A6:D6:FD:DA:06:1D:61:44:0A:7E:C2:16:E6:58:8A:F5:A4:9D:6C:54:F2:41:5E:4C:F1:0D:F3:79\n",
-			want: []string{fp},
-		},
-		{
-			name: "comments and blank lines",
-			data: "# revoked 2026-11-23: acme offboarded\n\n  " + fp + "  # acme\n",
-			want: []string{fp},
-		},
-		{name: "not hex", data: "not-a-fingerprint\n", wantErr: "line 1"},
-		{name: "SHA-1 length", data: "\n" + fp[:40] + "\n", wantErr: "line 2"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			denied, err := parseDenylist([]byte(tt.data))
-
-			if tt.wantErr != "" {
-				require.ErrorContains(t, err, tt.wantErr)
-				return
-			}
-			require.NoError(t, err)
-			require.Len(t, denied, len(tt.want))
-			for _, w := range tt.want {
-				require.Contains(t, denied, w)
-			}
-		})
-	}
-}
-
-func TestNewTrustStore(t *testing.T) {
-	root := pkitest.NewRoot(t, "root")
-	acme := root.NewIntermediate(t, "acme", pkitest.OrgURI("acme"))
-
-	dir := t.TempDir()
-	rootsFile := filepath.Join(dir, "roots.pem")
-	pkitest.WriteCAs(t, rootsFile, root)
-	notPEM := writeTestFile(t, dir, "not-pem", "definitely not PEM")
-	denyFile := writeTestFile(t, dir, "denied.txt", pkitest.Fingerprint(acme.Cert)+"\n")
-	badDeny := writeTestFile(t, dir, "bad-denied.txt", "not a fingerprint\n")
-	missing := filepath.Join(dir, "missing")
-
-	tests := []struct {
-		name       string
-		rootsFile  string
-		denyFile   string
-		wantErr    string
-		wantDenied []string
-	}{
-		{name: "roots only", rootsFile: rootsFile},
-		{name: "roots and denylist", rootsFile: rootsFile, denyFile: denyFile, wantDenied: []string{pkitest.Fingerprint(acme.Cert)}},
-		{name: "missing roots file", rootsFile: missing, wantErr: "reading root CAs"},
-		{name: "roots file has no certificates", rootsFile: notPEM, wantErr: "no PEM certificates found"},
-		{name: "missing denylist", rootsFile: rootsFile, denyFile: missing, wantErr: "reading intermediate denylist"},
-		{name: "malformed denylist", rootsFile: rootsFile, denyFile: badDeny, wantErr: "parsing intermediate denylist"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ts, err := NewTrustStore(tt.rootsFile, tt.denyFile, testr.New(t))
-			if tt.wantErr != "" {
-				require.Nil(t, ts)
-				require.ErrorContains(t, err, tt.wantErr)
-				return
-			}
-
-			require.NoError(t, err)
-			require.NotNil(t, ts.roots.Load().pool)
-			require.Len(t, ts.denied.Load().fingerprints, len(tt.wantDenied))
-			for _, fp := range tt.wantDenied {
-				require.Contains(t, ts.denied.Load().fingerprints, fp)
-			}
-		})
-	}
-}
-
-func writeTestFile(t *testing.T, dir, name, contents string) string {
-	t.Helper()
-
-	path := filepath.Join(dir, name)
-	require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
-	return path
-}
-
 func TestVerifyConnection(t *testing.T) {
+	t.Parallel()
+
 	root := pkitest.NewRoot(t, "root")
 	acme := root.NewIntermediate(t, "acme", pkitest.OrgURI("acme"))
 	acmeOld := root.NewIntermediate(t, "acme old", pkitest.OrgURI("acme"))
@@ -214,7 +154,7 @@ func TestVerifyConnection(t *testing.T) {
 	rootsFile := filepath.Join(dir, "roots.pem")
 	pkitest.WriteCAs(t, rootsFile, root)
 	denyFile := writeTestFile(t, dir, "denied.txt", pkitest.Fingerprint(acmeOld.Cert)+"\n")
-	ts, err := NewTrustStore(rootsFile, denyFile, testr.New(t))
+	ts, err := identity.NewTrustStore(rootsFile, denyFile, testr.New(t))
 	require.NoError(t, err)
 
 	chain := func(certs ...*x509.Certificate) []*x509.Certificate { return certs }
@@ -254,6 +194,8 @@ func TestVerifyConnection(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			err := ts.VerifyConnection(tls.ConnectionState{VerifiedChains: tt.chains})
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
@@ -264,166 +206,382 @@ func TestVerifyConnection(t *testing.T) {
 	}
 }
 
-func TestConfigForClient(t *testing.T) {
-	root := pkitest.NewRoot(t, "root")
-	newRoot := pkitest.NewRoot(t, "new root")
+func TestNewTrustStore(t *testing.T) {
+	t.Parallel()
 
-	rootsFile := filepath.Join(t.TempDir(), "roots.pem")
-	pkitest.WriteCAs(t, rootsFile, root)
-	ts, err := NewTrustStore(rootsFile, "", testr.New(t))
-	require.NoError(t, err)
-
-	base := &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert}
-	hook := ts.ConfigForClient(base)
-
-	cfg, err := hook(&tls.ClientHelloInfo{})
-	require.NoError(t, err)
-	require.True(t, cfg.ClientCAs.Equal(pkitest.Pool(root)), "should use the loaded roots")
-	require.Equal(t, base.MinVersion, cfg.MinVersion)
-	require.Equal(t, base.ClientAuth, cfg.ClientAuth)
-
-	pkitest.WriteCAs(t, rootsFile, root, newRoot)
-	changed, err := ts.reloadRoots()
-	require.NoError(t, err)
-	require.True(t, changed)
-
-	cfg, err = hook(&tls.ClientHelloInfo{})
-	require.NoError(t, err)
-	require.True(t, cfg.ClientCAs.Equal(pkitest.Pool(root, newRoot)), "should use the reloaded roots")
-	require.Nil(t, base.ClientCAs, "base config must not be modified")
-}
-
-func TestTrustStoreReload(t *testing.T) {
 	root := pkitest.NewRoot(t, "root")
 	acme := root.NewIntermediate(t, "acme", pkitest.OrgURI("acme"))
-	acmeFP := pkitest.Fingerprint(acme.Cert)
+	acmeChain := []*x509.Certificate{acme.IssueClient(t, "svc").Leaf, acme.Cert, root.Cert}
 
 	dir := t.TempDir()
 	rootsFile := filepath.Join(dir, "roots.pem")
 	pkitest.WriteCAs(t, rootsFile, root)
-	denyFile := writeTestFile(t, dir, "denied.txt", "")
-	ts, err := NewTrustStore(rootsFile, denyFile, testr.New(t))
-	require.NoError(t, err)
+	notPEM := writeTestFile(t, dir, "not-pem", "definitely not PEM")
+	denyFile := writeTestFile(t, dir, "denied.txt", pkitest.Fingerprint(acme.Cert)+"\n")
+	badDeny := writeTestFile(t, dir, "bad-denied.txt", "not a fingerprint\n")
+	missing := filepath.Join(dir, "missing")
 
-	t.Run("unchanged files report no change", func(t *testing.T) {
-		changed, err := ts.reloadRoots()
-		require.NoError(t, err)
-		require.False(t, changed)
-
-		changed, err = ts.reloadDenylist()
-		require.NoError(t, err)
-		require.False(t, changed)
-	})
-
-	t.Run("a corrupt root bundle keeps the previous roots", func(t *testing.T) {
-		writeTestFile(t, dir, "roots.pem", "corrupted")
-
-		changed, err := ts.reloadRoots()
-		require.ErrorContains(t, err, "no PEM certificates found")
-		require.False(t, changed)
-		require.True(t, ts.roots.Load().pool.Equal(pkitest.Pool(root)))
-	})
-
-	t.Run("the denylist reloads while the root bundle is broken", func(t *testing.T) {
-		writeTestFile(t, dir, "denied.txt", acmeFP+"\n")
-
-		changed, err := ts.reloadDenylist()
-		require.NoError(t, err)
-		require.True(t, changed)
-		require.Contains(t, ts.denied.Load().fingerprints, acmeFP)
-	})
-
-	t.Run("a corrupt denylist keeps the previous denylist", func(t *testing.T) {
-		writeTestFile(t, dir, "denied.txt", "not a fingerprint\n")
-
-		changed, err := ts.reloadDenylist()
-		require.ErrorContains(t, err, "parsing intermediate denylist")
-		require.False(t, changed)
-		require.Contains(t, ts.denied.Load().fingerprints, acmeFP)
-	})
-
-	t.Run("without a denylist file nothing is denied", func(t *testing.T) {
-		rootsFile := filepath.Join(t.TempDir(), "roots.pem")
-		pkitest.WriteCAs(t, rootsFile, root)
-
-		noDeny, err := NewTrustStore(rootsFile, "", testr.New(t))
-		require.NoError(t, err)
-		require.Empty(t, noDeny.denied.Load().fingerprints)
-
-		changed, err := noDeny.reloadDenylist()
-		require.NoError(t, err)
-		require.False(t, changed)
-	})
-}
-
-func TestLogReload(t *testing.T) {
-	var logs []string
-	ts := &TrustStore{logger: funcr.New(func(_, args string) { logs = append(logs, args) }, funcr.Options{})}
-
-	steps := []struct {
-		name     string
-		changed  bool
-		err      error
-		prevErr  string
-		wantErr  string
-		wantLogs []string
+	tests := []struct {
+		name       string
+		rootsFile  string
+		denyFile   string
+		wantErr    string
+		wantDenied bool
 	}{
-		{name: "change is logged", changed: true, wantLogs: []string{"reloaded root CAs"}},
-		{name: "no change is quiet"},
-		{name: "new error is logged", err: errors.New("boom"), wantErr: "boom", wantLogs: []string{"still using the previous version", "boom"}},
-		{name: "persistent error is logged once", err: errors.New("boom"), prevErr: "boom", wantErr: "boom"},
-		{name: "different error is logged", err: errors.New("bang"), prevErr: "boom", wantErr: "bang", wantLogs: []string{"bang"}},
-		{name: "recovery is logged", prevErr: "bang", wantLogs: []string{"root CAs is valid again"}},
-		{name: "recovery with a change logs the change", changed: true, prevErr: "bang", wantLogs: []string{"reloaded root CAs"}},
+		{name: "roots only", rootsFile: rootsFile},
+		{name: "roots and denylist", rootsFile: rootsFile, denyFile: denyFile, wantDenied: true},
+		{name: "missing roots file", rootsFile: missing, wantErr: "reading root CAs"},
+		{name: "roots file has no certificates", rootsFile: notPEM, wantErr: "no PEM certificates found"},
+		{name: "missing denylist", rootsFile: rootsFile, denyFile: missing, wantErr: "reading intermediate denylist"},
+		{name: "malformed denylist", rootsFile: rootsFile, denyFile: badDeny, wantErr: "parsing intermediate denylist"},
 	}
 
-	for _, s := range steps {
-		t.Run(s.name, func(t *testing.T) {
-			logs = nil
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-			got := ts.logReload("root CAs", s.prevErr, func() (bool, error) { return s.changed, s.err })
-
-			require.Equal(t, s.wantErr, got)
-			if len(s.wantLogs) == 0 {
-				require.Empty(t, logs)
+			ts, err := identity.NewTrustStore(tt.rootsFile, tt.denyFile, testr.New(t))
+			if tt.wantErr != "" {
+				require.Nil(t, ts)
+				require.ErrorContains(t, err, tt.wantErr)
 				return
 			}
-			require.Len(t, logs, 1)
-			for _, want := range s.wantLogs {
-				require.Contains(t, logs[0], want)
+			require.NoError(t, err)
+
+			require.True(t, clientCAs(t, ts).Equal(pkitest.Pool(root)), "should load the roots")
+
+			err = ts.VerifyConnection(tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{acmeChain}})
+			if tt.wantDenied {
+				require.ErrorContains(t, err, "denied intermediate")
+				return
 			}
+			require.NoError(t, err)
 		})
 	}
 }
 
-func TestRun(t *testing.T) {
+func TestDenylistFormats(t *testing.T) {
+	t.Parallel()
+
 	root := pkitest.NewRoot(t, "root")
-	newRoot := pkitest.NewRoot(t, "new root")
+	acme := root.NewIntermediate(t, "acme", pkitest.OrgURI("acme"))
+	acmeChain := []*x509.Certificate{acme.IssueClient(t, "svc").Leaf, acme.Cert, root.Cert}
+
+	fp := pkitest.Fingerprint(acme.Cert)
+	// The format `openssl x509 -noout -fingerprint -sha256` prints.
+	var pairs []string
+	for i := 0; i < len(fp); i += 2 {
+		pairs = append(pairs, strings.ToUpper(fp[i:i+2]))
+	}
+	opensslFP := "sha256 Fingerprint=" + strings.Join(pairs, ":")
+
+	dir := t.TempDir()
+	rootsFile := filepath.Join(dir, "roots.pem")
+	pkitest.WriteCAs(t, rootsFile, root)
+
+	tests := []struct {
+		name       string
+		data       string
+		wantDenied bool
+		wantErr    string
+	}{
+		{name: "empty file", data: ""},
+		{name: "plain hex", data: fp + "\n", wantDenied: true},
+		{name: "openssl -fingerprint output", data: opensslFP + "\n", wantDenied: true},
+		{
+			name:       "comments and blank lines",
+			data:       "# revoked 2026-11-23: acme offboarded\n\n  " + fp + "  # acme\n",
+			wantDenied: true,
+		},
+		{name: "not hex", data: "not-a-fingerprint\n", wantErr: "line 1"},
+		{name: "SHA-1 length", data: "\n" + fp[:40] + "\n", wantErr: "line 2"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			denyFile := writeTestFile(t, t.TempDir(), "denied.txt", tt.data)
+
+			ts, err := identity.NewTrustStore(rootsFile, denyFile, testr.New(t))
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+
+			err = ts.VerifyConnection(tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{acmeChain}})
+			if tt.wantDenied {
+				require.ErrorContains(t, err, "denied intermediate")
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestConfigForClient(t *testing.T) {
+	t.Parallel()
+
+	root := pkitest.NewRoot(t, "root")
 
 	rootsFile := filepath.Join(t.TempDir(), "roots.pem")
 	pkitest.WriteCAs(t, rootsFile, root)
-	ts, err := NewTrustStore(rootsFile, "", testr.New(t))
+	ts, err := identity.NewTrustStore(rootsFile, "", testr.New(t))
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ts.Run(ctx, 10*time.Millisecond)
-	}()
+	base := &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert}
 
-	pkitest.WriteCAs(t, rootsFile, root, newRoot)
-	require.Eventually(t, func() bool {
-		return ts.roots.Load().pool.Equal(pkitest.Pool(root, newRoot))
-	}, 2*time.Second, 10*time.Millisecond, "rotated roots should be picked up")
+	cfg, err := ts.ConfigForClient(base)(&tls.ClientHelloInfo{})
+	require.NoError(t, err)
+	require.True(t, cfg.ClientCAs.Equal(pkitest.Pool(root)), "should apply the loaded roots")
+	require.Equal(t, base.MinVersion, cfg.MinVersion)
+	require.Equal(t, base.ClientAuth, cfg.ClientAuth)
+	require.Nil(t, base.ClientCAs, "base config must not be modified")
+}
 
-	cancel()
-	require.Eventually(t, func() bool {
-		select {
-		case <-done:
-			return true
-		default:
-			return false
+func TestRun(t *testing.T) {
+	t.Parallel()
+
+	// Each case runs in its own synctest bubble, so Run's ticker uses a fake
+	// clock and h.tick() returns only once the reload it triggered is done.
+
+	t.Run("unchanged files are quiet", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			h := startRun(t)
+			h.tick(3)
+
+			require.Zero(t, h.logs.count(""))
+		})
+	})
+
+	t.Run("a rotated root is applied and logged", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			h := startRun(t)
+			newRoot := pkitest.NewRoot(t, "new root")
+			pkitest.WriteCAs(t, h.rootsFile, h.root, newRoot)
+			h.tick(1)
+
+			require.True(t, clientCAs(t, h.ts).Equal(pkitest.Pool(h.root, newRoot)))
+			require.Equal(t, 1, h.logs.count("reloaded root CAs"))
+		})
+	})
+
+	t.Run("a corrupt root bundle keeps the previous roots", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			h := startRun(t)
+			writeTestFile(t, filepath.Dir(h.rootsFile), "roots.pem", "corrupted")
+			h.tick(1)
+
+			require.Equal(t, 1, h.logs.count("no PEM certificates found"))
+			require.True(t, clientCAs(t, h.ts).Equal(pkitest.Pool(h.root)))
+		})
+	})
+
+	t.Run("a persistent failure is logged once", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			h := startRun(t)
+			writeTestFile(t, filepath.Dir(h.rootsFile), "roots.pem", "corrupted")
+			h.tick(5)
+
+			require.Equal(t, 1, h.logs.count("no PEM certificates found"))
+		})
+	})
+
+	t.Run("a different failure is logged", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			h := startRun(t)
+			writeTestFile(t, filepath.Dir(h.rootsFile), "roots.pem", "corrupted")
+			h.tick(1)
+			require.NoError(t, os.Remove(h.rootsFile))
+			h.tick(1)
+
+			require.Equal(t, 1, h.logs.count("no PEM certificates found"))
+			require.Equal(t, 1, h.logs.count("reading root CAs"))
+		})
+	})
+
+	t.Run("restoring the last good roots logs recovery", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			h := startRun(t)
+			writeTestFile(t, filepath.Dir(h.rootsFile), "roots.pem", "corrupted")
+			h.tick(1)
+			pkitest.WriteCAs(t, h.rootsFile, h.root)
+			h.tick(1)
+
+			require.Equal(t, 1, h.logs.count("root CAs is valid again"))
+			require.Zero(t, h.logs.count("reloaded root CAs"), "unchanged roots shouldn't log a reload")
+		})
+	})
+
+	t.Run("the denylist reloads while the root bundle is broken", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			h := startRun(t)
+			writeTestFile(t, filepath.Dir(h.rootsFile), "roots.pem", "corrupted")
+			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", pkitest.Fingerprint(h.acme.Cert)+"\n")
+			h.tick(1)
+
+			require.ErrorContains(t, h.ts.VerifyConnection(h.acmeConn), "denied intermediate")
+			require.Equal(t, 1, h.logs.count("reloaded intermediate denylist"))
+		})
+	})
+
+	t.Run("a corrupt denylist keeps the previous denylist", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			h := startRun(t)
+			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", pkitest.Fingerprint(h.acme.Cert)+"\n")
+			h.tick(1)
+			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", "not a fingerprint\n")
+			h.tick(1)
+
+			require.Equal(t, 1, h.logs.count("parsing intermediate denylist"))
+			require.ErrorContains(t, h.ts.VerifyConnection(h.acmeConn), "denied intermediate")
+		})
+	})
+
+	t.Run("recovering with a change logs the change", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			h := startRun(t)
+			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", "not a fingerprint\n")
+			h.tick(1)
+			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", pkitest.Fingerprint(h.acme.Cert)+"\n")
+			h.tick(1)
+
+			require.ErrorContains(t, h.ts.VerifyConnection(h.acmeConn), "denied intermediate")
+			require.Equal(t, 1, h.logs.count("reloaded intermediate denylist"))
+			require.Zero(t, h.logs.count("intermediate denylist is valid again"))
+		})
+	})
+
+	t.Run("stops when the context is canceled", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			h := newRunHarness(t)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				h.ts.Run(ctx, reloadInterval)
+			}()
+
+			cancel()
+			synctest.Wait()
+
+			select {
+			case <-done:
+			default:
+				require.FailNow(t, "Run should return once ctx is canceled")
+			}
+		})
+	})
+}
+
+func (r *logRecorder) logger() logr.Logger {
+	return funcr.New(func(_, args string) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.lines = append(r.lines, args)
+	}, funcr.Options{})
+}
+
+// count returns how many lines contain substr.
+func (r *logRecorder) count(substr string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	n := 0
+	for _, l := range r.lines {
+		if strings.Contains(l, substr) {
+			n++
 		}
-	}, 2*time.Second, 10*time.Millisecond, "Run should return once ctx is canceled")
+	}
+	return n
+}
+
+// tick advances the fake clock by n reload intervals, waiting after each for
+// Run to finish the reload it triggered.
+func (h *runHarness) tick(n int) {
+	for range n {
+		time.Sleep(reloadInterval)
+		synctest.Wait()
+	}
+}
+
+// peerWithChains returns a context for an RPC whose TLS handshake verified
+// chains.
+func peerWithChains(ctx context.Context, chains ...[]*x509.Certificate) context.Context {
+	return peer.NewContext(ctx, &peer.Peer{AuthInfo: credentials.TLSInfo{
+		State: tls.ConnectionState{VerifiedChains: chains},
+	}})
+}
+
+func writeTestFile(t *testing.T, dir, name, contents string) string {
+	t.Helper()
+
+	path := filepath.Join(dir, name)
+	require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
+	return path
+}
+
+// clientCAs returns the root CAs ts currently applies to handshakes.
+func clientCAs(t *testing.T, ts *identity.TrustStore) *x509.CertPool {
+	t.Helper()
+
+	cfg, err := ts.ConfigForClient(&tls.Config{})(&tls.ClientHelloInfo{})
+	require.NoError(t, err)
+	return cfg.ClientCAs
+}
+
+// newRunHarness writes a roots file (root) and an empty denylist, and builds a
+// TrustStore over them that logs to h.logs. It must be called in a synctest
+// bubble.
+func newRunHarness(t *testing.T) *runHarness {
+	t.Helper()
+
+	h := &runHarness{root: pkitest.NewRoot(t, "root")}
+	h.acme = h.root.NewIntermediate(t, "acme", pkitest.OrgURI("acme"))
+	h.acmeConn = tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{
+		{h.acme.IssueClient(t, "svc").Leaf, h.acme.Cert, h.root.Cert},
+	}}
+
+	dir := t.TempDir()
+	h.rootsFile = filepath.Join(dir, "roots.pem")
+	pkitest.WriteCAs(t, h.rootsFile, h.root)
+	h.denyFile = writeTestFile(t, dir, "denied.txt", "")
+
+	ts, err := identity.NewTrustStore(h.rootsFile, h.denyFile, h.logs.logger())
+	require.NoError(t, err)
+	h.ts = ts
+	return h
+}
+
+// startRun is newRunHarness plus Run, which stops when the bubble's test
+// context is canceled at the end of the test.
+func startRun(t *testing.T) *runHarness {
+	t.Helper()
+
+	h := newRunHarness(t)
+	go h.ts.Run(t.Context(), reloadInterval)
+	synctest.Wait()
+	return h
 }

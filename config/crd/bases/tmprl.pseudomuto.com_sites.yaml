@@ -30,8 +30,8 @@ spec:
         description: |-
           Site is the Schema for the sites API.
 
-          A Site's name is its site ID (e.g. gcp-us-east1-001). Names are immutable, so the ID is set once at creation and
-          can't change afterward.
+          A Site's name is its site ID (e.g. gcp-us-east1-001). Names are
+          immutable, so the ID is set once at creation and can't change afterward.
         properties:
           apiVersion:
             description: |-
@@ -51,7 +51,7 @@ spec:
           metadata:
             type: object
           spec:
-            description: SiteSpec defines the desired state of a Site.
+            description: Spec is the desired state of the Site.
             properties:
               accountId:
                 description: AccountID is the Temporal Cloud account ID.
@@ -64,11 +64,13 @@ spec:
             - accountId
             type: object
           status:
-            description: SiteStatus defines the observed state of a Site.
+            description: Status is the observed state of the Site, written by the
+              controller.
             properties:
               conditions:
-                description: Conditions represent the latest available observations
-                  of the Site's state.
+                description: |-
+                  Conditions represent the latest available observations of the Site's
+                  state.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -128,8 +130,9 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               observedGeneration:
-                description: ObservedGeneration is the most recent generation observed
-                  by the controller.
+                description: |-
+                  ObservedGeneration is the most recent generation observed by the
+                  controller.
                 format: int64
                 type: integer
             type: object

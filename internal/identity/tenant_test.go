@@ -1,4 +1,4 @@
-package identity
+package identity_test
 
 import (
 	"context"
@@ -12,10 +12,13 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
+	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/pkitest"
 )
 
 func TestAuthenticateSetsTenant(t *testing.T) {
+	t.Parallel()
+
 	root := pkitest.NewRoot(t, "root")
 	acme := root.NewIntermediate(t, "acme", pkitest.OrgURI("acme"))
 	leaf := acme.IssueClient(t, "svc").Leaf
@@ -24,15 +27,17 @@ func TestAuthenticateSetsTenant(t *testing.T) {
 		VerifiedChains: [][]*x509.Certificate{{leaf, acme.Cert, root.Cert}},
 	}}})
 
-	ctx, err := Authenticate(ctx)
+	ctx, err := identity.Authenticate(ctx)
 	require.NoError(t, err)
 
-	tenant, ok := TenantFromContext(ctx)
+	tenant, ok := identity.TenantFromContext(ctx)
 	require.True(t, ok, "tenant missing from context")
-	require.Equal(t, Tenant{OrgID: "acme"}, tenant)
+	require.Equal(t, identity.Tenant{OrgID: "acme"}, tenant)
 }
 
 func TestAuthenticateRejectsMissingIdentity(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		ctx  context.Context
@@ -47,7 +52,9 @@ func TestAuthenticateRejectsMissingIdentity(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, err := Authenticate(tt.ctx)
+			t.Parallel()
+
+			ctx, err := identity.Authenticate(tt.ctx)
 
 			require.Nil(t, ctx)
 			require.Equal(t, codes.Unauthenticated, status.Code(err), "error: %v", err)

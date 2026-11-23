@@ -9,10 +9,13 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/controlplane"
 )
 
-// Validation rules are tested next to the proto in controlplane/sites/v1, and the Server's interceptors (validation,
-// recovery, mTLS) in server_test.go. These tests cover the handlers themselves.
+// Validation rules are tested next to the proto in controlplane/sites/v1, and
+// the Server's interceptors (validation, recovery, mTLS) in server_test.go.
+// These tests cover the handlers themselves.
 
 func TestSitesServiceRegister(t *testing.T) {
+	t.Parallel()
+
 	svc := &controlplane.SitesService{}
 
 	resp, err := svc.Register(t.Context(), &sites.RegisterRequest{

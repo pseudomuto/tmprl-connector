@@ -1,8 +1,10 @@
-// Package pkitest builds throwaway X.509 hierarchies for tests of the control plane's mTLS: a root CA, org
-// intermediates, and the server and client certificates they issue.
+// Package pkitest builds throwaway X.509 hierarchies for tests of the control
+// plane's mTLS: a root CA, org intermediates, and the server and client
+// certificates they issue.
 //
-// It mirrors the production layout: root -> org intermediate (pathlen 0, client auth only, org ID in a URI SAN) ->
-// client leaf, plus a server certificate issued directly by the root.
+// It mirrors the production layout: root -> org intermediate (pathlen 0, client
+// auth only, org ID in a URI SAN) -> client leaf, plus a server certificate
+// issued directly by the root.
 package pkitest
 
 import (
@@ -26,17 +28,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// OrgURI returns the URI SAN that identifies an org on its intermediate certificate.
-func OrgURI(orgID string) string {
-	return "tmprl://orgs/" + orgID
-}
-
-// CA is a certificate authority that can issue certificates. It's either a root or an intermediate.
+// CA is a certificate authority that can issue certificates. It's either a root
+// or an intermediate.
 type CA struct {
+	// Cert is the CA's certificate.
 	Cert *x509.Certificate
-	Key  *ecdsa.PrivateKey
+
+	// Key is the CA's private key, which signs the certificates it issues.
+	Key *ecdsa.PrivateKey
 
 	parent *CA // nil for roots
+}
+
+// OrgURI returns the URI SAN that identifies an org on its intermediate
+// certificate.
+func OrgURI(orgID string) string {
+	return "tmprl://orgs/" + orgID
 }
 
 // NewRoot creates a self-signed root CA.
@@ -57,8 +64,60 @@ func NewRoot(t testing.TB, commonName string) *CA {
 	return &CA{Cert: sign(t, tmpl, tmpl, &key.PublicKey, key), Key: key}
 }
 
-// NewIntermediate issues an intermediate CA shaped like an org intermediate (pathlen 0, client auth only) with the
-// given URI SANs. Use OrgURI for a well-formed one; pass none, several, or malformed URIs to test rejection paths.
+// Pool returns a cert pool trusting the given CAs.
+func Pool(cas ...*CA) *x509.CertPool {
+	pool := x509.NewCertPool()
+	for _, ca := range cas {
+		pool.AddCert(ca.Cert)
+	}
+	return pool
+}
+
+// Fingerprint returns the certificate's SHA-256 fingerprint as lowercase hex,
+// the format the server's intermediate denylist uses.
+func Fingerprint(cert *x509.Certificate) string {
+	sum := sha256.Sum256(cert.Raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// WriteCAs writes the CAs' certificates to a single PEM bundle at path.
+func WriteCAs(t testing.TB, path string, cas ...*CA) {
+	t.Helper()
+
+	var data []byte
+	for _, ca := range cas {
+		data = append(data, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Cert.Raw})...)
+	}
+	writeFile(t, path, data)
+}
+
+// WriteKeyPair writes cert's chain and private key as PEM files in dir and
+// returns their paths.
+func WriteKeyPair(t testing.TB, dir, name string, cert tls.Certificate) (certFile, keyFile string) {
+	t.Helper()
+
+	var certPEM []byte
+	for _, der := range cert.Certificate {
+		certPEM = append(certPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+	}
+
+	key, ok := cert.PrivateKey.(*ecdsa.PrivateKey)
+	require.True(t, ok, "unexpected private key type %T", cert.PrivateKey)
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	require.NoError(t, err)
+
+	certFile = filepath.Join(dir, name+".pem")
+	keyFile = filepath.Join(dir, name+"-key.pem")
+	writeFile(t, certFile, certPEM)
+	writeFile(t, keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))
+
+	return certFile, keyFile
+}
+
+// NewIntermediate issues an intermediate CA shaped like an org intermediate
+// (pathlen 0, client auth only) with the given URI SANs. Use OrgURI for a
+// well-formed one; pass none, several, or malformed URIs to test rejection
+// paths.
 func (ca *CA) NewIntermediate(t testing.TB, commonName string, uris ...string) *CA {
 	t.Helper()
 
@@ -99,8 +158,9 @@ func (ca *CA) IssueServer(t testing.TB) tls.Certificate {
 	})
 }
 
-// IssueClient issues a client certificate. The returned certificate's chain includes every intermediate between the
-// leaf and the root, so a TLS client sends what the server needs to verify it.
+// IssueClient issues a client certificate. The returned certificate's chain
+// includes every intermediate between the leaf and the root, so a TLS client
+// sends what the server needs to verify it.
 func (ca *CA) IssueClient(t testing.TB, commonName string) tls.Certificate {
 	t.Helper()
 
@@ -127,55 +187,6 @@ func (ca *CA) issueLeaf(t testing.TB, tmpl *x509.Certificate) tls.Certificate {
 	}
 
 	return tls.Certificate{Certificate: chain, PrivateKey: key, Leaf: leaf}
-}
-
-// Pool returns a cert pool trusting the given CAs.
-func Pool(cas ...*CA) *x509.CertPool {
-	pool := x509.NewCertPool()
-	for _, ca := range cas {
-		pool.AddCert(ca.Cert)
-	}
-	return pool
-}
-
-// Fingerprint returns the certificate's SHA-256 fingerprint as lowercase hex, the format the server's intermediate
-// denylist uses.
-func Fingerprint(cert *x509.Certificate) string {
-	sum := sha256.Sum256(cert.Raw)
-	return hex.EncodeToString(sum[:])
-}
-
-// WriteCAs writes the CAs' certificates to a single PEM bundle at path.
-func WriteCAs(t testing.TB, path string, cas ...*CA) {
-	t.Helper()
-
-	var data []byte
-	for _, ca := range cas {
-		data = append(data, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Cert.Raw})...)
-	}
-	writeFile(t, path, data)
-}
-
-// WriteKeyPair writes cert's chain and private key as PEM files in dir and returns their paths.
-func WriteKeyPair(t testing.TB, dir, name string, cert tls.Certificate) (certFile, keyFile string) {
-	t.Helper()
-
-	var certPEM []byte
-	for _, der := range cert.Certificate {
-		certPEM = append(certPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
-	}
-
-	key, ok := cert.PrivateKey.(*ecdsa.PrivateKey)
-	require.True(t, ok, "unexpected private key type %T", cert.PrivateKey)
-	keyDER, err := x509.MarshalECPrivateKey(key)
-	require.NoError(t, err)
-
-	certFile = filepath.Join(dir, name+".pem")
-	keyFile = filepath.Join(dir, name+"-key.pem")
-	writeFile(t, certFile, certPEM)
-	writeFile(t, keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))
-
-	return certFile, keyFile
 }
 
 func sign(t testing.TB, tmpl, parent *x509.Certificate, pub *ecdsa.PublicKey, signer *ecdsa.PrivateKey) *x509.Certificate {

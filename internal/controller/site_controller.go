@@ -1,4 +1,5 @@
-// Package controller contains the reconcilers for the operator's custom resources.
+// Package controller contains the reconcilers for the operator's custom
+// resources.
 package controller
 
 import (
@@ -18,6 +19,9 @@ import (
 // SiteReconciler reconciles Site objects.
 type SiteReconciler struct {
 	client.Client
+
+	// Scheme is the manager's runtime scheme, which knows the core Kubernetes
+	// and tmprl API types.
 	Scheme *runtime.Scheme
 }
 

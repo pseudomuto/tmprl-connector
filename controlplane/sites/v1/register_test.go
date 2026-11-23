@@ -12,6 +12,8 @@ import (
 )
 
 func TestRegisterRequestValidationAccepts(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		req  *sites.RegisterRequest
@@ -32,12 +34,16 @@ func TestRegisterRequestValidationAccepts(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			require.NoError(t, protovalidate.Validate(tt.req))
 		})
 	}
 }
 
 func TestRegisterRequestValidationRejects(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name       string
 		req        *sites.RegisterRequest
@@ -66,6 +72,8 @@ func TestRegisterRequestValidationRejects(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			err := protovalidate.Validate(tt.req)
 
 			valErr, ok := errors.AsType[*protovalidate.ValidationError](err)

@@ -81,6 +81,7 @@ commands:
     desc: Run the tests (all packages, or only the ./paths given; installs envtest binaries if needed)
     run: |
       set -eu
+      # Keep the version in sync with envtestVersion in internal/controller/suite_test.go.
       KUBEBUILDER_ASSETS="$(go tool setup-envtest use -p path 1.37.x)"
       export KUBEBUILDER_ASSETS
 

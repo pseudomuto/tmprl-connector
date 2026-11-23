@@ -24,7 +24,20 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/identity/pkitest"
 )
 
+// testEnv is a root CA, a server certificate it issued, and one org ("acme")
+// intermediate, with the server's files written to disk.
+type testEnv struct {
+	Root *pkitest.CA
+	Org  *pkitest.CA
+
+	RootFile       string
+	ServerCertFile string
+	ServerKeyFile  string
+}
+
 func TestServerServesRegisterOverMTLS(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 	addr := startServer(t, env.Config(t))
 	conn := dial(t, addr, env.ClientTLS(env.OrgClient(t)))
@@ -36,6 +49,8 @@ func TestServerServesRegisterOverMTLS(t *testing.T) {
 }
 
 func TestServerRejectsClientWithoutCertificate(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 	addr := startServer(t, env.Config(t))
 	conn := dial(t, addr, env.ClientTLS(nil))
@@ -47,6 +62,8 @@ func TestServerRejectsClientWithoutCertificate(t *testing.T) {
 }
 
 func TestServerValidatesRequests(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 	addr := startServer(t, env.Config(t))
 	conn := dial(t, addr, env.ClientTLS(env.OrgClient(t)))
@@ -70,6 +87,8 @@ func TestServerValidatesRequests(t *testing.T) {
 }
 
 func TestServerReportsHealthy(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 	addr := startServer(t, env.Config(t))
 	conn := dial(t, addr, env.ClientTLS(env.OrgClient(t)))
@@ -81,6 +100,8 @@ func TestServerReportsHealthy(t *testing.T) {
 }
 
 func TestServerSupportsReflection(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 	addr := startServer(t, env.Config(t))
 	conn := dial(t, addr, env.ClientTLS(env.OrgClient(t)))
@@ -102,6 +123,8 @@ func TestServerSupportsReflection(t *testing.T) {
 }
 
 func TestNewServerRejectsBadTLSConfig(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 
 	notPEM := filepath.Join(t.TempDir(), "not-a-ca.pem")
@@ -147,6 +170,8 @@ func TestNewServerRejectsBadTLSConfig(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			tt.cfg.Logger = testr.New(t)
 
 			srv, err := controlplane.NewServer(tt.cfg)
@@ -157,10 +182,12 @@ func TestNewServerRejectsBadTLSConfig(t *testing.T) {
 	}
 }
 
-// The trust rules themselves are tested in the identity package. These tests only check that the server wires them
-// into the TLS handshake.
+// The trust rules themselves are tested in the identity package. These tests
+// only check that the server wires them into the TLS handshake.
 
 func TestServerRejectsDeniedIntermediate(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 	globex := env.Root.NewIntermediate(t, "globex intermediate", pkitest.OrgURI("globex"))
 	globexLeaf := globex.IssueClient(t, "globex service")
@@ -174,8 +201,11 @@ func TestServerRejectsDeniedIntermediate(t *testing.T) {
 	requireAccepted(t, dial(t, addr, env.ClientTLS(&globexLeaf)))
 }
 
-// Reloading the denylist on a live server is covered by TestDeniedOrgLosesEstablishedConnection.
+// Reloading the denylist on a live server is covered by
+// TestDeniedOrgLosesEstablishedConnection.
 func TestServerAcceptsClientsUnderRotatedRoot(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 
 	cfg := env.Config(t)
@@ -185,10 +215,12 @@ func TestServerAcceptsClientsUnderRotatedRoot(t *testing.T) {
 	newRoot := pkitest.NewRoot(t, "new root")
 	newOrg := newRoot.NewIntermediate(t, "initech intermediate", pkitest.OrgURI("initech"))
 	newLeaf := newOrg.IssueClient(t, "initech service")
-	// The client must trust whichever root signed the server cert, which is still the old one.
+	// The client must trust whichever root signed the server cert, which is
+	// still the old one.
 	newClient := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pkitest.Pool(env.Root), Certificates: []tls.Certificate{newLeaf}}
 
-	// A new connection (and so a new handshake) per attempt, since reloads only affect new connections.
+	// A new connection (and so a new handshake) per attempt, since reloads only
+	// affect new connections.
 	succeeds := func() bool {
 		_, err := sites.NewSitesServiceClient(dial(t, addr, newClient)).
 			Register(t.Context(), &sites.RegisterRequest{Id: "gcp-us-east1-001"})
@@ -198,34 +230,6 @@ func TestServerAcceptsClientsUnderRotatedRoot(t *testing.T) {
 	require.False(t, succeeds(), "client under an unknown root should be rejected before the reload")
 	pkitest.WriteCAs(t, env.RootFile, env.Root, newRoot)
 	require.Eventually(t, succeeds, 2*time.Second, 20*time.Millisecond)
-}
-
-// testEnv is a root CA, a server certificate it issued, and one org ("acme") intermediate, with the server's files
-// written to disk.
-type testEnv struct {
-	Root *pkitest.CA
-	Org  *pkitest.CA
-
-	RootFile       string
-	ServerCertFile string
-	ServerKeyFile  string
-}
-
-func newTestEnv(t *testing.T) *testEnv {
-	t.Helper()
-
-	dir := t.TempDir()
-	root := pkitest.NewRoot(t, "test root")
-	env := &testEnv{
-		Root:     root,
-		Org:      root.NewIntermediate(t, "acme intermediate", pkitest.OrgURI("acme")),
-		RootFile: filepath.Join(dir, "roots.pem"),
-	}
-
-	pkitest.WriteCAs(t, env.RootFile, root)
-	env.ServerCertFile, env.ServerKeyFile = pkitest.WriteKeyPair(t, dir, "server", root.IssueServer(t))
-
-	return env
 }
 
 // Config returns a server config using the env's certificates.
@@ -245,13 +249,31 @@ func (e *testEnv) OrgClient(t *testing.T) *tls.Certificate {
 	return &cert
 }
 
-// ClientTLS returns a client TLS config that trusts the env's root and presents cert, or no certificate when nil.
+// ClientTLS returns a client TLS config that trusts the env's root and presents
+// cert, or no certificate when nil.
 func (e *testEnv) ClientTLS(cert *tls.Certificate) *tls.Config {
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pkitest.Pool(e.Root)}
 	if cert != nil {
 		cfg.Certificates = []tls.Certificate{*cert}
 	}
 	return cfg
+}
+
+func newTestEnv(t *testing.T) *testEnv {
+	t.Helper()
+
+	dir := t.TempDir()
+	root := pkitest.NewRoot(t, "test root")
+	env := &testEnv{
+		Root:     root,
+		Org:      root.NewIntermediate(t, "acme intermediate", pkitest.OrgURI("acme")),
+		RootFile: filepath.Join(dir, "roots.pem"),
+	}
+
+	pkitest.WriteCAs(t, env.RootFile, root)
+	env.ServerCertFile, env.ServerKeyFile = pkitest.WriteKeyPair(t, dir, "server", root.IssueServer(t))
+
+	return env
 }
 
 // requireRejected asserts that an RPC on conn fails at the TLS handshake.
@@ -271,8 +293,9 @@ func requireAccepted(t *testing.T, conn *grpc.ClientConn) {
 	require.NoError(t, err)
 }
 
-// startServer runs a Server on a random localhost port for the duration of the test and returns its address. Cleanup
-// cancels it and requires a clean shutdown.
+// startServer runs a Server on a random localhost port for the duration of the
+// test and returns its address. Cleanup cancels it and requires a clean
+// shutdown.
 func startServer(t *testing.T, cfg controlplane.Config) string {
 	t.Helper()
 

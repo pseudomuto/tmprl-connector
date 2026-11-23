@@ -40,6 +40,7 @@ api/v1alpha1/          API types for the tmprl.pseudomuto.com group (Site, ...)
 internal/controller/   Reconcilers and their envtest tests
 controlplane/          Protobuf definitions for the gRPC control plane, plus generated Go code
 internal/controlplane/ gRPC server (mTLS, interceptors, health, reflection) and service implementations
+internal/identity/     Client trust (root CAs, intermediate denylist) and tenant identity from mTLS certs
 cmd/operator/          Operator entrypoint (manager wiring)
 cmd/server/            Control plane gRPC server entrypoint
 config/                Kustomize manifests (CRDs, RBAC, Deployment)
@@ -104,9 +105,9 @@ templates, values) is hand-written and fine to edit.
 ## Testing
 
 Controller tests use [envtest](https://book.kubebuilder.io/reference/envtest), which runs a real kube-apiserver and
-etcd locally. `dev test` downloads the binaries and sets `KUBEBUILDER_ASSETS` for you. Running `go test` directly on
-`internal/controller` fails fast with a message telling you to use `dev test`; other packages work with plain
-`go test`.
+etcd locally. `dev test` downloads the binaries and sets `KUBEBUILDER_ASSETS` for you. Plain `go test` works too: the
+controller tests find installed binaries on their own, but never download them, so on a fresh checkout run `dev test`
+once first.
 
 `dev test` runs every package by default. Pass package paths to narrow it, and any other `go test` flags as usual:
 
@@ -129,7 +130,7 @@ dev curl -d '{"id": "gcp-us-east1-001"}' https://localhost:8443/sites.v1.SitesSe
 The server is multi-tenant. A client certificate must chain **leaf -> org intermediate -> root**, and the org comes
 from the intermediate's `tmprl://orgs/<org-id>` URI SAN. We issue the intermediates, so a leaf can't claim another
 org. Leaves issued directly by the root are rejected. Handlers get the caller's org from
-`controlplane.TenantFromContext`.
+`identity.TenantFromContext`.
 
 The first `dev server` run creates a matching throwaway PKI in `.certs/` (gitignored) for an org called `dev-org`;
 `dev certs` regenerates it. See `scripts/dev-certs.sh` for what each file is.
