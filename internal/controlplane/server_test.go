@@ -1,0 +1,327 @@
+package controlplane_test
+
+import (
+	"context"
+	"crypto/tls"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
+	"github.com/go-logr/logr/testr"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	reflectionpb "google.golang.org/grpc/reflection/grpc_reflection_v1"
+	"google.golang.org/grpc/status"
+
+	"github.com/pseudomuto/tmprl-connector/controlplane/sites/v1"
+	"github.com/pseudomuto/tmprl-connector/internal/controlplane"
+	"github.com/pseudomuto/tmprl-connector/internal/controlplane/pkitest"
+)
+
+func TestServerServesRegisterOverMTLS(t *testing.T) {
+	env := newTestEnv(t)
+	addr := startServer(t, env.Config(t))
+	conn := dial(t, addr, env.ClientTLS(env.OrgClient(t)))
+
+	resp, err := sites.NewSitesServiceClient(conn).Register(t.Context(), &sites.RegisterRequest{Id: "gcp-us-east1-001"})
+
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+}
+
+func TestServerRejectsClientWithoutCertificate(t *testing.T) {
+	env := newTestEnv(t)
+	addr := startServer(t, env.Config(t))
+	conn := dial(t, addr, env.ClientTLS(nil))
+
+	_, err := sites.NewSitesServiceClient(conn).Register(t.Context(), &sites.RegisterRequest{Id: "gcp-us-east1-001"})
+
+	require.Error(t, err)
+	require.Equal(t, codes.Unavailable, status.Code(err), "error: %v", err)
+}
+
+func TestServerValidatesRequests(t *testing.T) {
+	env := newTestEnv(t)
+	addr := startServer(t, env.Config(t))
+	conn := dial(t, addr, env.ClientTLS(env.OrgClient(t)))
+
+	resp, err := sites.NewSitesServiceClient(conn).Register(t.Context(), &sites.RegisterRequest{Id: "Not_A_Valid_Name"})
+	require.Nil(t, resp)
+
+	st, ok := status.FromError(err)
+	require.True(t, ok, "expected a gRPC status error, got: %v", err)
+	require.Equal(t, codes.InvalidArgument, st.Code(), "error: %v", err)
+
+	var violations *validate.Violations
+	for _, d := range st.Details() {
+		if v, ok := d.(*validate.Violations); ok {
+			violations = v
+		}
+	}
+	require.NotNil(t, violations, "missing buf.validate.Violations detail; details: %v", st.Details())
+	require.NotEmpty(t, violations.GetViolations())
+	require.Equal(t, "id", violations.GetViolations()[0].GetField().GetElements()[0].GetFieldName())
+}
+
+func TestServerReportsHealthy(t *testing.T) {
+	env := newTestEnv(t)
+	addr := startServer(t, env.Config(t))
+	conn := dial(t, addr, env.ClientTLS(env.OrgClient(t)))
+
+	resp, err := healthpb.NewHealthClient(conn).Check(t.Context(), &healthpb.HealthCheckRequest{})
+
+	require.NoError(t, err)
+	require.Equal(t, healthpb.HealthCheckResponse_SERVING, resp.GetStatus())
+}
+
+func TestServerSupportsReflection(t *testing.T) {
+	env := newTestEnv(t)
+	addr := startServer(t, env.Config(t))
+	conn := dial(t, addr, env.ClientTLS(env.OrgClient(t)))
+
+	stream, err := reflectionpb.NewServerReflectionClient(conn).ServerReflectionInfo(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, stream.Send(&reflectionpb.ServerReflectionRequest{
+		MessageRequest: &reflectionpb.ServerReflectionRequest_ListServices{},
+	}))
+
+	resp, err := stream.Recv()
+	require.NoError(t, err)
+
+	var names []string
+	for _, svc := range resp.GetListServicesResponse().GetService() {
+		names = append(names, svc.GetName())
+	}
+	require.Contains(t, names, "sites.v1.SitesService")
+}
+
+func TestNewServerRejectsBadTLSConfig(t *testing.T) {
+	env := newTestEnv(t)
+
+	notPEM := filepath.Join(t.TempDir(), "not-a-ca.pem")
+	require.NoError(t, os.WriteFile(notPEM, []byte("definitely not PEM"), 0o600))
+
+	tests := []struct {
+		name    string
+		cfg     controlplane.Config
+		wantErr string
+	}{
+		{
+			name:    "no TLS files",
+			cfg:     controlplane.Config{},
+			wantErr: "all required",
+		},
+		{
+			name: "missing client CA",
+			cfg: controlplane.Config{
+				CertFile: env.ServerCertFile,
+				KeyFile:  env.ServerKeyFile,
+			},
+			wantErr: "all required",
+		},
+		{
+			name: "server cert file doesn't exist",
+			cfg: controlplane.Config{
+				CertFile:     filepath.Join(t.TempDir(), "missing.pem"),
+				KeyFile:      env.ServerKeyFile,
+				ClientCAFile: env.RootFile,
+			},
+			wantErr: "loading server certificate",
+		},
+		{
+			name: "client CA file has no certificates",
+			cfg: controlplane.Config{
+				CertFile:     env.ServerCertFile,
+				KeyFile:      env.ServerKeyFile,
+				ClientCAFile: notPEM,
+			},
+			wantErr: "no PEM certificates found",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.cfg.Logger = testr.New(t)
+
+			srv, err := controlplane.NewServer(tt.cfg)
+
+			require.Nil(t, srv)
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestServerRejectsLeafIssuedByRoot(t *testing.T) {
+	env := newTestEnv(t)
+	addr := startServer(t, env.Config(t))
+	leaf := env.Root.IssueClient(t, "no org")
+
+	requireRejected(t, dial(t, addr, env.ClientTLS(&leaf)))
+}
+
+func TestServerRejectsDeniedIntermediate(t *testing.T) {
+	env := newTestEnv(t)
+	globex := env.Root.NewIntermediate(t, "globex intermediate", pkitest.OrgURI("globex"))
+	globexLeaf := globex.IssueClient(t, "globex service")
+
+	cfg := env.Config(t)
+	cfg.DeniedIntermediatesFile = filepath.Join(t.TempDir(), "denied.txt")
+	require.NoError(t, os.WriteFile(cfg.DeniedIntermediatesFile, []byte(pkitest.Fingerprint(env.Org.Cert)+"\n"), 0o600))
+	addr := startServer(t, cfg)
+
+	requireRejected(t, dial(t, addr, env.ClientTLS(env.OrgClient(t))))
+	requireAccepted(t, dial(t, addr, env.ClientTLS(&globexLeaf)))
+}
+
+func TestServerReloadsTrustConfiguration(t *testing.T) {
+	env := newTestEnv(t)
+
+	cfg := env.Config(t)
+	cfg.DeniedIntermediatesFile = filepath.Join(t.TempDir(), "denied.txt")
+	cfg.TrustReloadInterval = 20 * time.Millisecond
+	require.NoError(t, os.WriteFile(cfg.DeniedIntermediatesFile, nil, 0o600))
+	addr := startServer(t, cfg)
+
+	// A new connection (and so a new handshake) per attempt, since reloads only affect new connections.
+	succeeds := func(tlsCfg *tls.Config) func() bool {
+		return func() bool {
+			_, err := sites.NewSitesServiceClient(dial(t, addr, tlsCfg)).
+				Register(t.Context(), &sites.RegisterRequest{Id: "gcp-us-east1-001"})
+			return err == nil
+		}
+	}
+	const waitFor, tick = 2 * time.Second, 20 * time.Millisecond
+
+	t.Run("root rotation: a client under a newly added root is accepted", func(t *testing.T) {
+		newRoot := pkitest.NewRoot(t, "new root")
+		newOrg := newRoot.NewIntermediate(t, "initech intermediate", pkitest.OrgURI("initech"))
+		newLeaf := newOrg.IssueClient(t, "initech service")
+		// The client must trust whichever root signed the server cert, which is still the old one.
+		newClient := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pkitest.Pool(env.Root), Certificates: []tls.Certificate{newLeaf}}
+
+		require.False(t, succeeds(newClient)(), "client under an unknown root should be rejected before the reload")
+		pkitest.WriteCAs(t, env.RootFile, env.Root, newRoot)
+		require.Eventually(t, succeeds(newClient), waitFor, tick)
+	})
+
+	t.Run("a corrupt root bundle is ignored", func(t *testing.T) {
+		require.NoError(t, os.WriteFile(env.RootFile, []byte("corrupted"), 0o600))
+		require.Never(t, func() bool { return !succeeds(env.ClientTLS(env.OrgClient(t)))() }, 10*tick, tick)
+	})
+
+	t.Run("denying an intermediate takes effect", func(t *testing.T) {
+		deny := []byte(pkitest.Fingerprint(env.Org.Cert) + "\n")
+		require.NoError(t, os.WriteFile(cfg.DeniedIntermediatesFile, deny, 0o600))
+		require.Eventually(t, func() bool { return !succeeds(env.ClientTLS(env.OrgClient(t)))() }, waitFor, tick)
+	})
+}
+
+// testEnv is a root CA, a server certificate it issued, and one org ("acme") intermediate, with the server's files
+// written to disk.
+type testEnv struct {
+	Root *pkitest.CA
+	Org  *pkitest.CA
+
+	RootFile       string
+	ServerCertFile string
+	ServerKeyFile  string
+}
+
+func newTestEnv(t *testing.T) *testEnv {
+	t.Helper()
+
+	dir := t.TempDir()
+	root := pkitest.NewRoot(t, "test root")
+	env := &testEnv{
+		Root:     root,
+		Org:      root.NewIntermediate(t, "acme intermediate", pkitest.OrgURI("acme")),
+		RootFile: filepath.Join(dir, "roots.pem"),
+	}
+
+	pkitest.WriteCAs(t, env.RootFile, root)
+	env.ServerCertFile, env.ServerKeyFile = pkitest.WriteKeyPair(t, dir, "server", root.IssueServer(t))
+
+	return env
+}
+
+// Config returns a server config using the env's certificates.
+func (e *testEnv) Config(t *testing.T) controlplane.Config {
+	return controlplane.Config{
+		CertFile:        e.ServerCertFile,
+		KeyFile:         e.ServerKeyFile,
+		ClientCAFile:    e.RootFile,
+		Logger:          testr.New(t),
+		ShutdownTimeout: 5 * time.Second,
+	}
+}
+
+// OrgClient issues a client certificate from the env's org intermediate.
+func (e *testEnv) OrgClient(t *testing.T) *tls.Certificate {
+	cert := e.Org.IssueClient(t, "acme service")
+	return &cert
+}
+
+// ClientTLS returns a client TLS config that trusts the env's root and presents cert, or no certificate when nil.
+func (e *testEnv) ClientTLS(cert *tls.Certificate) *tls.Config {
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pkitest.Pool(e.Root)}
+	if cert != nil {
+		cfg.Certificates = []tls.Certificate{*cert}
+	}
+	return cfg
+}
+
+// requireRejected asserts that an RPC on conn fails at the TLS handshake.
+func requireRejected(t *testing.T, conn *grpc.ClientConn) {
+	t.Helper()
+
+	_, err := sites.NewSitesServiceClient(conn).Register(t.Context(), &sites.RegisterRequest{Id: "gcp-us-east1-001"})
+	require.Error(t, err)
+	require.Equal(t, codes.Unavailable, status.Code(err), "error: %v", err)
+}
+
+// requireAccepted asserts that an RPC on conn succeeds.
+func requireAccepted(t *testing.T, conn *grpc.ClientConn) {
+	t.Helper()
+
+	_, err := sites.NewSitesServiceClient(conn).Register(t.Context(), &sites.RegisterRequest{Id: "gcp-us-east1-001"})
+	require.NoError(t, err)
+}
+
+// startServer runs a Server on a random localhost port for the duration of the test and returns its address. Cleanup
+// cancels it and requires a clean shutdown.
+func startServer(t *testing.T, cfg controlplane.Config) string {
+	t.Helper()
+
+	srv, err := controlplane.NewServer(cfg)
+	require.NoError(t, err)
+
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, lis) }()
+
+	t.Cleanup(func() {
+		cancel()
+		require.NoError(t, <-done, "Serve should return nil after a context-triggered shutdown")
+	})
+
+	return lis.Addr().String()
+}
+
+func dial(t *testing.T, addr string, tlsCfg *tls.Config) *grpc.ClientConn {
+	t.Helper()
+
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg)))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	return conn
+}

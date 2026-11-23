@@ -1,0 +1,276 @@
+package controlplane
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/go-logr/logr"
+)
+
+// DefaultTrustReloadInterval is how often the root CA bundle and intermediate denylist are re-read.
+const DefaultTrustReloadInterval = 10 * time.Second
+
+const (
+	orgURIScheme = "tmprl"
+	orgURIHost   = "orgs"
+)
+
+// Tenant is the org a client belongs to, established by its mTLS certificate chain.
+type Tenant struct {
+	OrgID string
+}
+
+// trustStore holds the client trust configuration (root CAs and denied intermediates) and reloads it from disk.
+//
+// Client certificates must chain leaf -> org intermediate -> root. The intermediate is issued by us and carries the
+// org's identity as a tmprl://orgs/<org-id> URI SAN, so the org can't be spoofed by whoever holds a leaf.
+//
+// The root bundle and denylist reload independently, each keeping its own last good version, so a broken root bundle
+// can't block a revocation and a broken denylist can't block a root rotation.
+type trustStore struct {
+	rootsFile string
+	denyFile  string // optional
+	logger    logr.Logger
+
+	roots  atomic.Pointer[rootsSnapshot]
+	denied atomic.Pointer[denySnapshot]
+
+	// Last reload error per file, so a persistent failure is logged once rather than every interval. Only touched by
+	// run.
+	rootsErr string
+	denyErr  string
+}
+
+type rootsSnapshot struct {
+	pool *x509.CertPool
+	raw  []byte // file contents, to detect changes
+}
+
+type denySnapshot struct {
+	fingerprints map[string]struct{} // lowercase hex SHA-256 fingerprints of intermediates
+	raw          []byte              // file contents, to detect changes
+}
+
+// newTrustStore loads both trust files. Unlike later reloads, any error here is fatal: there's no previous version to
+// fall back to.
+func newTrustStore(rootsFile, denyFile string, logger logr.Logger) (*trustStore, error) {
+	ts := &trustStore{rootsFile: rootsFile, denyFile: denyFile, logger: logger}
+	if _, err := ts.reloadRoots(); err != nil {
+		return nil, err
+	}
+	if _, err := ts.reloadDenylist(); err != nil {
+		return nil, err
+	}
+	return ts, nil
+}
+
+// reloadRoots re-reads the root CA bundle and swaps it in if it parses. It reports whether it changed. On error the
+// previous bundle stays in place.
+func (ts *trustStore) reloadRoots() (bool, error) {
+	raw, err := os.ReadFile(ts.rootsFile)
+	if err != nil {
+		return false, fmt.Errorf("reading root CAs: %w", err)
+	}
+	if prev := ts.roots.Load(); prev != nil && bytes.Equal(prev.raw, raw) {
+		return false, nil
+	}
+
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(raw) {
+		return false, fmt.Errorf("no PEM certificates found in %s", ts.rootsFile)
+	}
+
+	ts.roots.Store(&rootsSnapshot{pool: pool, raw: raw})
+	return true, nil
+}
+
+// reloadDenylist re-reads the intermediate denylist and swaps it in if it parses. It reports whether it changed. On
+// error the previous denylist stays in place. With no denylist file configured, nothing is denied.
+func (ts *trustStore) reloadDenylist() (bool, error) {
+	var raw []byte
+	if ts.denyFile != "" {
+		var err error
+		if raw, err = os.ReadFile(ts.denyFile); err != nil {
+			return false, fmt.Errorf("reading intermediate denylist: %w", err)
+		}
+	}
+	if prev := ts.denied.Load(); prev != nil && bytes.Equal(prev.raw, raw) {
+		return false, nil
+	}
+
+	fingerprints, err := parseDenylist(raw)
+	if err != nil {
+		return false, fmt.Errorf("parsing intermediate denylist %s: %w", ts.denyFile, err)
+	}
+
+	ts.denied.Store(&denySnapshot{fingerprints: fingerprints, raw: raw})
+	return true, nil
+}
+
+// run reloads the trust files every interval until ctx is canceled.
+func (ts *trustStore) run(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			ts.rootsErr = ts.logReload("root CAs", ts.rootsErr, ts.reloadRoots)
+			ts.denyErr = ts.logReload("intermediate denylist", ts.denyErr, ts.reloadDenylist)
+		}
+	}
+}
+
+// logReload runs reload and logs the outcome: changes, a new error (once, not every interval while it persists), and
+// recovery from an earlier error. It returns the current error message, or "" if the reload succeeded.
+func (ts *trustStore) logReload(what, prevErr string, reload func() (bool, error)) string {
+	changed, err := reload()
+	if err != nil {
+		if err.Error() != prevErr {
+			ts.logger.Error(err, "reloading "+what+" failed; still using the previous version")
+		}
+		return err.Error()
+	}
+
+	switch {
+	case changed:
+		ts.logger.Info("reloaded " + what)
+	case prevErr != "":
+		ts.logger.Info(what + " is valid again")
+	}
+	return ""
+}
+
+// configForClient returns a GetConfigForClient hook that applies the current root CAs to each handshake.
+func (ts *trustStore) configForClient(base *tls.Config) func(*tls.ClientHelloInfo) (*tls.Config, error) {
+	return func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		cfg := base.Clone()
+		cfg.ClientCAs = ts.roots.Load().pool
+		return cfg, nil
+	}
+}
+
+// verifyConnection enforces the chain shape, org identity, and denylist after the standard chain verification.
+func (ts *trustStore) verifyConnection(cs tls.ConnectionState) error {
+	if _, err := tenantFromChains(cs.VerifiedChains); err != nil {
+		return err
+	}
+
+	denied := ts.denied.Load().fingerprints
+	for _, chain := range cs.VerifiedChains {
+		if fp := fingerprint(chain[1]); isDenied(denied, fp) {
+			return fmt.Errorf("client certificate issued by denied intermediate %s", fp)
+		}
+	}
+	return nil
+}
+
+func isDenied(denied map[string]struct{}, fp string) bool {
+	_, ok := denied[fp]
+	return ok
+}
+
+// tenantFromChains derives the client's tenant from its verified chains. Every chain must be exactly
+// leaf -> org intermediate -> root, and all of them must agree on the org.
+func tenantFromChains(chains [][]*x509.Certificate) (Tenant, error) {
+	if len(chains) == 0 {
+		return Tenant{}, errors.New("no verified client certificate chain")
+	}
+
+	var orgID string
+	for _, chain := range chains {
+		if len(chain) != 3 {
+			return Tenant{}, fmt.Errorf(
+				"client certificate must be issued by an org intermediate (leaf -> intermediate -> root), got a chain of %d",
+				len(chain))
+		}
+
+		id, err := orgFromIntermediate(chain[1])
+		if err != nil {
+			return Tenant{}, err
+		}
+		if orgID != "" && id != orgID {
+			return Tenant{}, fmt.Errorf("client certificate chains to multiple orgs (%q and %q)", orgID, id)
+		}
+		orgID = id
+	}
+
+	return Tenant{OrgID: orgID}, nil
+}
+
+// orgFromIntermediate returns the org ID from an intermediate's tmprl://orgs/<org-id> URI SAN. Exactly one such URI
+// is required.
+func orgFromIntermediate(cert *x509.Certificate) (string, error) {
+	var ids []string
+	for _, u := range cert.URIs {
+		if u.Scheme != orgURIScheme {
+			continue
+		}
+		id, err := parseOrgURI(u)
+		if err != nil {
+			return "", fmt.Errorf("intermediate %q: %w", cert.Subject.CommonName, err)
+		}
+		ids = append(ids, id)
+	}
+
+	switch len(ids) {
+	case 0:
+		return "", fmt.Errorf("intermediate %q has no %s://%s/<org-id> URI SAN", cert.Subject.CommonName, orgURIScheme, orgURIHost)
+	case 1:
+		return ids[0], nil
+	default:
+		return "", fmt.Errorf("intermediate %q has %d org URI SANs, want exactly 1", cert.Subject.CommonName, len(ids))
+	}
+}
+
+func parseOrgURI(u *url.URL) (string, error) {
+	id := strings.TrimPrefix(u.Path, "/")
+	if u.Host != orgURIHost || u.User != nil || u.Port() != "" || u.RawQuery != "" || u.Fragment != "" ||
+		id == "" || strings.Contains(id, "/") {
+		return "", fmt.Errorf("malformed org URI %q, want %s://%s/<org-id>", u, orgURIScheme, orgURIHost)
+	}
+	return id, nil
+}
+
+// parseDenylist parses one SHA-256 fingerprint per line. Colons, case, and a leading "<label>=" are ignored, so
+// `openssl x509 -noout -fingerprint -sha256` output can be pasted as-is. Blank lines and anything after '#' are
+// skipped.
+func parseDenylist(data []byte) (map[string]struct{}, error) {
+	denied := make(map[string]struct{})
+
+	for i, line := range strings.Split(string(data), "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		if _, after, found := strings.Cut(line, "="); found {
+			line = after
+		}
+		line = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(line), ":", ""))
+		if line == "" {
+			continue
+		}
+
+		if b, err := hex.DecodeString(line); err != nil || len(b) != sha256.Size {
+			return nil, fmt.Errorf("line %d: %q is not a SHA-256 fingerprint", i+1, line)
+		}
+		denied[line] = struct{}{}
+	}
+
+	return denied, nil
+}
+
+func fingerprint(cert *x509.Certificate) string {
+	sum := sha256.Sum256(cert.Raw)
+	return hex.EncodeToString(sum[:])
+}

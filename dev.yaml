@@ -30,6 +30,29 @@ commands:
         --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         -t tmprl-connector:latest "$@" .
 
+  server:
+    desc: Run the API server locally with dev mTLS certs (generated on first run)
+    run: |
+      set -eu
+      [ -f .certs/root.pem ] || scripts/dev-certs.sh
+      go run ./cmd/server \
+        --tls-cert-file .certs/server.pem \
+        --tls-key-file .certs/server-key.pem \
+        --tls-client-ca-file .certs/root.pem \
+        --denied-intermediates-file .certs/denied.txt \
+        "$@"
+
+  certs:
+    desc: Regenerate the dev mTLS certificates in .certs/ (root, server, dev-org intermediate, and client)
+    run: scripts/dev-certs.sh
+
+  curl:
+    desc: Call a gRPC server with buf curl and the dev client cert (e.g. `dev curl --list-services https://localhost:8443`)
+    run: |
+      set -eu
+      [ -f .certs/root.pem ] || scripts/dev-certs.sh
+      buf curl --protocol grpc --cacert .certs/root.pem --cert .certs/client.pem --key .certs/client-key.pem "$@"
+
   run:
     desc: Run the operator against the current kubeconfig context
     run: go run ./cmd/operator "$@"

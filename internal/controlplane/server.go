@@ -1,0 +1,235 @@
+package controlplane
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"runtime/debug"
+	"time"
+
+	"buf.build/go/protovalidate"
+	"github.com/go-logr/logr"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/auth"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
+	grpcprotovalidate "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/protovalidate"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/reflection"
+	"google.golang.org/grpc/status"
+	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
+
+	"github.com/pseudomuto/tmprl-connector/controlplane/sites/v1"
+)
+
+// DefaultShutdownTimeout is how long Serve waits for in-flight RPCs to finish before forcing the server to stop.
+const DefaultShutdownTimeout = 30 * time.Second
+
+// Config configures a Server.
+type Config struct {
+	// CertFile and KeyFile are the server's TLS certificate and private key (PEM). They're reloaded when the files
+	// change, so rotated certificates are picked up without a restart.
+	CertFile string
+	KeyFile  string
+
+	// ClientCAFile is the PEM bundle of root CAs for client certificates. Clients must present a chain of exactly
+	// leaf -> org intermediate -> root, where the intermediate carries the org's identity as a tmprl://orgs/<org-id>
+	// URI SAN. Several roots can be listed side by side (e.g. during root rotation). Reloaded every
+	// TrustReloadInterval.
+	ClientCAFile string
+
+	// DeniedIntermediatesFile optionally lists SHA-256 fingerprints of org intermediates to reject, one per line, to
+	// cut off an org without rotating the root. Reloaded every TrustReloadInterval.
+	DeniedIntermediatesFile string
+
+	// TrustReloadInterval is how often ClientCAFile and DeniedIntermediatesFile are re-read. Defaults to
+	// DefaultTrustReloadInterval when zero.
+	TrustReloadInterval time.Duration
+
+	// Logger receives RPC logs and recovered panics.
+	Logger logr.Logger
+
+	// ShutdownTimeout bounds graceful shutdown. Defaults to DefaultShutdownTimeout when zero.
+	ShutdownTimeout time.Duration
+}
+
+// Server is the control plane gRPC server. It serves the control plane APIs plus the standard gRPC health and
+// reflection services, over mTLS.
+type Server struct {
+	grpc            *grpc.Server
+	health          *health.Server
+	certs           *certwatcher.CertWatcher
+	trust           *trustStore
+	trustReload     time.Duration
+	shutdownTimeout time.Duration
+}
+
+// NewServer builds a Server from cfg. It fails if the TLS files are missing or invalid.
+func NewServer(cfg Config) (*Server, error) {
+	if cfg.CertFile == "" || cfg.KeyFile == "" || cfg.ClientCAFile == "" {
+		return nil, errors.New("CertFile, KeyFile, and ClientCAFile are all required (the server only supports mTLS)")
+	}
+
+	certs, err := certwatcher.New(cfg.CertFile, cfg.KeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("loading server certificate: %w", err)
+	}
+
+	trust, err := newTrustStore(cfg.ClientCAFile, cfg.DeniedIntermediatesFile, cfg.Logger.WithName("trust"))
+	if err != nil {
+		return nil, fmt.Errorf("loading client trust configuration: %w", err)
+	}
+
+	validator, err := protovalidate.New()
+	if err != nil {
+		return nil, fmt.Errorf("creating validator: %w", err)
+	}
+
+	baseTLS := &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		GetCertificate:   certs.GetCertificate,
+		ClientAuth:       tls.RequireAndVerifyClientCert,
+		VerifyConnection: trust.verifyConnection,
+	}
+	// Per-handshake config so reloaded root CAs apply to new connections.
+	tlsConfig := baseTLS.Clone()
+	tlsConfig.GetConfigForClient = trust.configForClient(baseTLS)
+
+	logOpts := []logging.Option{
+		logging.WithLogOnEvents(logging.FinishCall),
+		logging.WithFieldsFromContext(tenantLogFields),
+	}
+
+	// Order matters: logging is outermost so it records the final status, including Internal errors produced by
+	// recovery. Recovery wraps everything below it. Auth runs before validation so unauthenticated callers learn
+	// nothing about the request schema.
+	srv := grpc.NewServer(
+		grpc.Creds(credentials.NewTLS(tlsConfig)),
+		grpc.ChainUnaryInterceptor(
+			logging.UnaryServerInterceptor(interceptorLogger(cfg.Logger), logOpts...),
+			recovery.UnaryServerInterceptor(recovery.WithRecoveryHandlerContext(recoveryHandler(cfg.Logger))),
+			auth.UnaryServerInterceptor(authenticate),
+			grpcprotovalidate.UnaryServerInterceptor(validator),
+		),
+		grpc.ChainStreamInterceptor(
+			logging.StreamServerInterceptor(interceptorLogger(cfg.Logger), logOpts...),
+			recovery.StreamServerInterceptor(recovery.WithRecoveryHandlerContext(recoveryHandler(cfg.Logger))),
+			auth.StreamServerInterceptor(authenticate),
+			grpcprotovalidate.StreamServerInterceptor(validator),
+		),
+	)
+
+	sites.RegisterSitesServiceServer(srv, &SitesService{})
+
+	healthSrv := health.NewServer()
+	healthpb.RegisterHealthServer(srv, healthSrv)
+	reflection.Register(srv)
+
+	shutdownTimeout := cfg.ShutdownTimeout
+	if shutdownTimeout == 0 {
+		shutdownTimeout = DefaultShutdownTimeout
+	}
+	trustReload := cfg.TrustReloadInterval
+	if trustReload == 0 {
+		trustReload = DefaultTrustReloadInterval
+	}
+
+	return &Server{
+		grpc:            srv,
+		health:          healthSrv,
+		certs:           certs,
+		trust:           trust,
+		trustReload:     trustReload,
+		shutdownTimeout: shutdownTimeout,
+	}, nil
+}
+
+// Serve accepts connections on lis until ctx is canceled, then shuts down gracefully: health checks report
+// NOT_SERVING, new RPCs are refused, and in-flight RPCs get up to the shutdown timeout to finish before the server is
+// stopped forcefully.
+//
+// It returns nil after a shutdown triggered by ctx, or the error that stopped the server otherwise.
+func (s *Server) Serve(ctx context.Context, lis net.Listener) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	go s.trust.run(ctx, s.trustReload)
+
+	errs := make(chan error, 2)
+	go func() {
+		if err := s.certs.Start(ctx); err != nil {
+			errs <- fmt.Errorf("watching server certificate: %w", err)
+		}
+	}()
+	go func() {
+		// Serve only returns nil after Stop/GracefulStop, which only happens in s.stop below.
+		if err := s.grpc.Serve(lis); err != nil {
+			errs <- fmt.Errorf("serving gRPC: %w", err)
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+		s.stop()
+		return nil
+	case err := <-errs:
+		s.grpc.Stop()
+		return err
+	}
+}
+
+func (s *Server) stop() {
+	s.health.Shutdown()
+
+	done := make(chan struct{})
+	go func() {
+		s.grpc.GracefulStop()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(s.shutdownTimeout):
+		s.grpc.Stop()
+		<-done
+	}
+}
+
+// tenantLogFields adds the caller's org to RPC logs. It reads the connection directly because the logging interceptor
+// runs before auth puts the tenant in the context.
+func tenantLogFields(ctx context.Context) logging.Fields {
+	t, err := tenantFromPeer(ctx)
+	if err != nil {
+		return nil
+	}
+	return logging.Fields{"org", t.OrgID}
+}
+
+// interceptorLogger adapts a logr.Logger to the go-grpc-middleware logging interface.
+func interceptorLogger(l logr.Logger) logging.Logger {
+	return logging.LoggerFunc(func(_ context.Context, lvl logging.Level, msg string, fields ...any) {
+		l := l.WithValues(fields...)
+		switch lvl {
+		case logging.LevelDebug:
+			l.V(1).Info(msg)
+		case logging.LevelError:
+			l.Error(nil, msg)
+		default:
+			l.Info(msg)
+		}
+	})
+}
+
+// recoveryHandler logs a recovered panic with its stack and returns a generic Internal error, so panic details never
+// reach clients.
+func recoveryHandler(l logr.Logger) recovery.RecoveryHandlerFuncContext {
+	return func(_ context.Context, p any) error {
+		l.Error(fmt.Errorf("%v", p), "recovered from panic in gRPC handler", "stack", string(debug.Stack()))
+		return status.Error(codes.Internal, "internal error")
+	}
+}

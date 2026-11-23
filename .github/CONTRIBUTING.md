@@ -23,6 +23,9 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev build` | Build the operator binary into `dist/` (embeds git info when available) |
 | `dev image` | Build the `tmprl-connector:latest` Docker image with version, commit, and build time from git |
 | `dev run` | Run the operator against your current kubeconfig context |
+| `dev server` | Run the control plane gRPC server locally on `:8443` with dev mTLS certs |
+| `dev certs` | Regenerate the dev mTLS certificates in `.certs/` (root, server, `dev-org` intermediate, client) |
+| `dev curl` | Call a gRPC server with `buf curl` using the dev client cert |
 | `dev test` | Run the tests, including envtest-based controller tests. Pass `./paths` to limit which packages run |
 | `dev generate` | Regenerate protobuf code, deepcopy code, CRDs, and RBAC, and sync them into the Helm chart |
 | `dev fmt` | Format Go code |
@@ -36,8 +39,9 @@ install. Run them with `go tool <name>` if you need to call them directly.
 api/v1alpha1/          API types for the tmprl.pseudomuto.com group (Site, ...)
 internal/controller/   Reconcilers and their envtest tests
 controlplane/          Protobuf definitions for the gRPC control plane, plus generated Go code
-internal/controlplane/ gRPC service implementations
+internal/controlplane/ gRPC server (mTLS, interceptors, health, reflection) and service implementations
 cmd/operator/          Operator entrypoint (manager wiring)
+cmd/server/            Control plane gRPC server entrypoint
 config/                Kustomize manifests (CRDs, RBAC, Deployment)
 charts/tmprl-connector Helm chart
 ```
@@ -109,6 +113,33 @@ etcd locally. `dev test` downloads the binaries and sets `KUBEBUILDER_ASSETS` fo
 ```sh
 dev test ./internal/controlplane/
 dev test -run TestSiteRejectsEmptyAccountID ./internal/controller/
+```
+
+To try the control plane server locally, run `dev server` in one terminal and call it from another. `dev curl` wraps
+`buf curl` (gRPC protocol, dev certs filled in), so other `buf curl` flags work as usual:
+
+```sh
+dev server
+dev curl --list-services https://localhost:8443
+dev curl -d '{"id": "gcp-us-east1-001"}' https://localhost:8443/sites.v1.SitesService/Register
+```
+
+#### Client certificates and tenants
+
+The server is multi-tenant. A client certificate must chain **leaf -> org intermediate -> root**, and the org comes
+from the intermediate's `tmprl://orgs/<org-id>` URI SAN. We issue the intermediates, so a leaf can't claim another
+org. Leaves issued directly by the root are rejected. Handlers get the caller's org from
+`controlplane.TenantFromContext`.
+
+The first `dev server` run creates a matching throwaway PKI in `.certs/` (gitignored) for an org called `dev-org`;
+`dev certs` regenerates it. See `scripts/dev-certs.sh` for what each file is.
+
+To cut off an org without rotating the root, add its intermediate's fingerprint to the denylist
+(`--denied-intermediates-file`). The root bundle and denylist are re-read every 10 seconds, independently, so a bad
+edit to one can't block changes to the other. Locally:
+
+```sh
+openssl x509 -in .certs/org.pem -noout -fingerprint -sha256 >> .certs/denied.txt
 ```
 
 To try the operator against a real cluster (e.g. kind), build the image and make it available to the cluster first.
