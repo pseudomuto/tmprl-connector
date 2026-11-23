@@ -12,9 +12,12 @@ spec:
     listKind: SiteList
     plural: sites
     singular: site
-  scope: Namespaced
+  scope: Cluster
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.accountId
+      name: Account
+      type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
@@ -24,7 +27,11 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: Site is the Schema for the sites API.
+        description: |-
+          Site is the Schema for the sites API.
+
+          A Site's name is its site ID (e.g. gcp-us-east1-001). Names are immutable, so the ID is set once at creation and
+          can't change afterward.
         properties:
           apiVersion:
             description: |-
@@ -44,10 +51,17 @@ spec:
           metadata:
             type: object
           spec:
-            description: |-
-              SiteSpec defines the desired state of a Site.
-
-              Placeholder: real fields get added once Site behavior is defined.
+            description: SiteSpec defines the desired state of a Site.
+            properties:
+              accountId:
+                description: AccountID is the Temporal Cloud account ID.
+                minLength: 1
+                type: string
+              description:
+                description: Description is a brief description of this site.
+                type: string
+            required:
+            - accountId
             type: object
           status:
             description: SiteStatus defines the observed state of a Site.

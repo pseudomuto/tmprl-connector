@@ -1,5 +1,7 @@
 apiVersion: tmprl.pseudomuto.com/v1alpha1
 kind: Site
 metadata:
-  name: site-sample
-spec: {}
+  name: gcp-us-east1-001
+spec:
+  accountId: my-account
+  description: Primary site in GCP us-east1

@@ -26,7 +26,7 @@ type SiteReconciler struct {
 // +kubebuilder:rbac:groups=tmprl.pseudomuto.com,resources=sites/finalizers,verbs=update
 
 // Reconcile moves a Site toward its desired state. For now it only marks the
-// Site as Ready; real behavior lands once SiteSpec has fields.
+// Site as Ready; the real reconciliation logic hasn't been written yet.
 func (r *SiteReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
@@ -48,7 +48,7 @@ func (r *SiteReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	site.Status.ObservedGeneration = site.Generation
 
 	if err := r.Status().Update(ctx, &site); err != nil {
-		return ctrl.Result{}, fmt.Errorf("updating status for site %s: %w", req.NamespacedName, err)
+		return ctrl.Result{}, fmt.Errorf("updating status for site %s: %w", req.Name, err)
 	}
 
 	return ctrl.Result{}, nil

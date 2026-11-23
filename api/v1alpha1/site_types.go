@@ -8,9 +8,15 @@ import (
 const ConditionReady = "Ready"
 
 // SiteSpec defines the desired state of a Site.
-//
-// Placeholder: real fields get added once Site behavior is defined.
-type SiteSpec struct{}
+type SiteSpec struct {
+	// AccountID is the Temporal Cloud account ID.
+	// +kubebuilder:validation:MinLength=1
+	AccountID string `json:"accountId"`
+
+	// Description is a brief description of this site.
+	// +optional
+	Description string `json:"description,omitempty"`
+}
 
 // SiteStatus defines the observed state of a Site.
 type SiteStatus struct {
@@ -26,11 +32,16 @@ type SiteStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:resource:scope=Cluster
 // +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="Account",type="string",JSONPath=".spec.accountId"
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].status"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 
 // Site is the Schema for the sites API.
+//
+// A Site's name is its site ID (e.g. gcp-us-east1-001). Names are immutable, so the ID is set once at creation and
+// can't change afterward.
 type Site struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

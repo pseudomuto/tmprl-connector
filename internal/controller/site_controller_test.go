@@ -5,13 +5,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-
-	"github.com/stretchr/testify/require"
 
 	"github.com/pseudomuto/tmprl-connector/api/v1alpha1"
 )
@@ -21,13 +20,15 @@ func TestSiteReconcilerMarksSiteReady(t *testing.T) {
 	defer cancel()
 
 	site := &v1alpha1.Site{
-		Name:      "ready-site",
-		Namespace: "default",
+		Name: "ready-site",
+		Spec: v1alpha1.SiteSpec{
+			AccountID:   "test-account",
+			Description: "site used by the reconciler test",
+		},
 	}
 
 	// Watch before creating so the reconciler's status update can't land before we're listening.
 	w, err := k8sClient.Watch(ctx, &v1alpha1.SiteList{},
-		client.InNamespace(site.Namespace),
 		client.MatchingFields{"metadata.name": site.Name},
 	)
 	require.NoError(t, err, "watching sites")
@@ -64,4 +65,16 @@ func TestSiteReconcilerMarksSiteReady(t *testing.T) {
 			return
 		}
 	}
+}
+
+func TestSiteRejectsEmptyAccountID(t *testing.T) {
+	site := &v1alpha1.Site{
+		Name: "empty-account",
+		Spec: v1alpha1.SiteSpec{AccountID: ""},
+	}
+
+	err := k8sClient.Create(t.Context(), site)
+	require.Error(t, err, "creating a site with an empty accountId should fail")
+	require.True(t, apierrors.IsInvalid(err), "expected an Invalid error, got: %v", err)
+	require.ErrorContains(t, err, "spec.accountId")
 }
