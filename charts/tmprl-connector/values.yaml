@@ -1,0 +1,26 @@
+image:
+  repository: tmprl-connector
+  # Defaults to the chart appVersion when empty.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+leaderElect: true
+
+metrics:
+  port: 8080
+
+probes:
+  port: 8081
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 64Mi
+  limits:
+    memory: 128Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

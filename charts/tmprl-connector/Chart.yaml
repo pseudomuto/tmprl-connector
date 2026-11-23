@@ -1,0 +1,6 @@
+apiVersion: v2
+name: tmprl-connector
+description: Kubernetes operator for tmprl-connector
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

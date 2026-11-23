@@ -1,0 +1,71 @@
+name: tmprl-connector
+
+deps:
+  go: "1.27"
+  golangci-lint: "2.15"
+  actionlint: "1.7"
+  helm: "4.2"
+  shellcheck: "0.11"
+
+commands:
+  build:
+    desc: Build the project (git info is embedded when available, otherwise defaults are kept)
+    run: |
+      set -eu
+      pkg=github.com/pseudomuto/tmprl-connector/internal/build
+      ldflags="-X $pkg.BuildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      if commit="$(git rev-parse HEAD 2>/dev/null)"; then
+        ldflags="$ldflags -X $pkg.Commit=$commit -X $pkg.Version=$(git describe --tags --always --dirty)"
+      fi
+      go build -ldflags "$ldflags" -o dist/ ./... "$@"
+
+  image:
+    desc: Build the operator Docker image with real build info (requires at least one commit)
+    run: |
+      set -eu
+      docker build \
+        --build-arg VERSION="$(git describe --tags --always --dirty)" \
+        --build-arg COMMIT="$(git rev-parse HEAD)" \
+        --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        -t tmprl-connector:latest "$@" .
+
+  run:
+    desc: Run the operator against the current kubeconfig context
+    run: go run ./cmd/operator "$@"
+
+  generate:
+    desc: Generate deepcopy code, CRDs, and RBAC, and sync them into the Helm chart
+    run: |
+      set -eu
+      go tool controller-gen object paths=./api/...
+      go tool controller-gen crd rbac:roleName=tmprl-connector-manager-role paths=./... \
+        output:crd:dir=config/crd/bases output:rbac:dir=config/rbac
+      rm -f charts/tmprl-connector/crds/*.yaml
+      cp config/crd/bases/*.yaml charts/tmprl-connector/crds/
+      cp config/rbac/role.yaml charts/tmprl-connector/files/role.yaml
+
+  test:
+    desc: Run the tests (installs envtest binaries if needed)
+    run: |
+      set -eu
+      KUBEBUILDER_ASSETS="$(go tool setup-envtest use -p path 1.37.x)"
+      export KUBEBUILDER_ASSETS
+      go test -race -covermode=atomic -coverprofile=coverage.out ./... "$@"
+
+  fmt:
+    desc: Format Go code
+    run: |
+      go fix ./...
+      golangci-lint fmt
+
+  lint:
+    desc: Lint Go code
+    run: golangci-lint run ./... "$@"
+
+  lint:actions:
+    desc: Lint the GitHub Actions workflows
+    run: actionlint "$@"
+
+  lint:chart:
+    desc: Lint the Helm chart
+    run: helm lint charts/tmprl-connector "$@"

@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: go-${{ runner.os }}-${{ hashFiles('**/go.mod', '**/go.sum') }}
+          restore-keys: go-${{ runner.os }}-
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+      - uses: pseudomuto/dev@f76f2446f3a5b94be90a9d07300c5a27b7b7a5a7 # v0.4.0
+
+      - name: Check generated files are up to date
+        run: |
+          dev generate
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::Generated files are stale. Run 'dev generate' and commit the result."
+            git status --porcelain
+            git diff
+            exit 1
+          fi
+
+      - run: dev lint && dev lint:actions && dev lint:chart
+      - run: dev test

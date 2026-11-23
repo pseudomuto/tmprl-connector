@@ -1,0 +1,5 @@
+apiVersion: tmprl.pseudomuto.com/v1alpha1
+kind: Site
+metadata:
+  name: site-sample
+spec: {}
