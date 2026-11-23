@@ -1,6 +1,7 @@
 name: tmprl-connector
 
 deps:
+  buf: "1.72"
   go: "1.27"
   golangci-lint: "2.15"
   actionlint: "1.7"
@@ -34,23 +35,41 @@ commands:
     run: go run ./cmd/operator "$@"
 
   generate:
-    desc: Generate deepcopy code, CRDs, and RBAC, and sync them into the Helm chart
+    desc: Generate protos, deepcopy code, CRDs, and RBAC, and sync them into the Helm chart
     run: |
       set -eu
+      # Sync buf.lock with buf.yaml. Keep deps pinned to a version in buf.yaml, otherwise this picks up new upstream
+      # releases on every run and CI's stale-files check fails.
+      buf dep update
+      buf generate
+      # Generated protos can import modules go.mod doesn't have yet.
+      go mod tidy
+
+      # Only the packages with API types and RBAC markers, so unrelated packages can't break CRD generation.
       go tool controller-gen object paths=./api/...
-      go tool controller-gen crd rbac:roleName=tmprl-connector-manager-role paths=./... \
+      go tool controller-gen crd rbac:roleName=tmprl-connector-manager-role \
+        paths="./api/...;./internal/controller/..." \
         output:crd:dir=config/crd/bases output:rbac:dir=config/rbac
       rm -f charts/tmprl-connector/crds/*.yaml
       cp config/crd/bases/*.yaml charts/tmprl-connector/crds/
       cp config/rbac/role.yaml charts/tmprl-connector/files/role.yaml
 
   test:
-    desc: Run the tests (installs envtest binaries if needed)
+    desc: Run the tests (all packages, or only the ./paths given; installs envtest binaries if needed)
     run: |
       set -eu
       KUBEBUILDER_ASSETS="$(go tool setup-envtest use -p path 1.37.x)"
       export KUBEBUILDER_ASSETS
-      go test -race -covermode=atomic -coverprofile=coverage.out ./... "$@"
+
+      # Default to every package unless the caller passed package paths.
+      pkgs=./...
+      for arg in "$@"; do
+        case "$arg" in
+          ./*|../*) pkgs= ;;
+        esac
+      done
+
+      go test -race -covermode=atomic -coverprofile=coverage.out ${pkgs:+"$pkgs"} "$@"
 
   fmt:
     desc: Format Go code
