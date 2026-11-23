@@ -1,4 +1,4 @@
-package controlplane
+package identity
 
 import (
 	"context"
@@ -12,8 +12,8 @@ import (
 
 type tenantKey struct{}
 
-// TenantFromContext returns the tenant of the client making the current RPC. It's set by the Server's auth
-// interceptor for every RPC, so handlers can rely on it being present.
+// TenantFromContext returns the tenant of the client making the current RPC. It's set by Authenticate, so handlers
+// on a server that installs Authenticate as its auth interceptor can rely on it being present.
 func TenantFromContext(ctx context.Context) (Tenant, bool) {
 	t, ok := ctx.Value(tenantKey{}).(Tenant)
 	return t, ok
@@ -23,19 +23,19 @@ func withTenant(ctx context.Context, t Tenant) context.Context {
 	return context.WithValue(ctx, tenantKey{}, t)
 }
 
-// authenticate is the auth interceptor's AuthFunc: it derives the tenant from the connection's verified client
+// Authenticate is the auth interceptor's AuthFunc: it derives the tenant from the connection's verified client
 // certificate chain and stores it in the context.
-func authenticate(ctx context.Context) (context.Context, error) {
-	t, err := tenantFromPeer(ctx)
+func Authenticate(ctx context.Context) (context.Context, error) {
+	t, err := TenantFromPeer(ctx)
 	if err != nil {
 		return nil, status.Error(codes.Unauthenticated, err.Error())
 	}
 	return withTenant(ctx, t), nil
 }
 
-// tenantFromPeer derives the tenant from the RPC's TLS connection. The TLS handshake has already enforced the chain
-// rules (see trustStore.verifyConnection); this re-derives the org from the same verified chains.
-func tenantFromPeer(ctx context.Context) (Tenant, error) {
+// TenantFromPeer derives the tenant from the RPC's TLS connection. The TLS handshake has already enforced the chain
+// rules (see TrustStore.VerifyConnection); this re-derives the org from the same verified chains.
+func TenantFromPeer(ctx context.Context) (Tenant, error) {
 	p, ok := peer.FromContext(ctx)
 	if !ok {
 		return Tenant{}, errors.New("no peer information on the connection")

@@ -15,7 +15,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/sites/v1"
-	"github.com/pseudomuto/tmprl-connector/internal/controlplane/pkitest"
+	"github.com/pseudomuto/tmprl-connector/internal/identity/pkitest"
 )
 
 // Denylisting an org only affects new handshakes, so MaxConnectionAge is what forces an already-connected org to

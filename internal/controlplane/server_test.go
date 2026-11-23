@@ -21,7 +21,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/controlplane"
-	"github.com/pseudomuto/tmprl-connector/internal/controlplane/pkitest"
+	"github.com/pseudomuto/tmprl-connector/internal/identity/pkitest"
 )
 
 func TestServerServesRegisterOverMTLS(t *testing.T) {
@@ -157,13 +157,8 @@ func TestNewServerRejectsBadTLSConfig(t *testing.T) {
 	}
 }
 
-func TestServerRejectsLeafIssuedByRoot(t *testing.T) {
-	env := newTestEnv(t)
-	addr := startServer(t, env.Config(t))
-	leaf := env.Root.IssueClient(t, "no org")
-
-	requireRejected(t, dial(t, addr, env.ClientTLS(&leaf)))
-}
+// The trust rules themselves are tested in the identity package. These tests only check that the server wires them
+// into the TLS handshake.
 
 func TestServerRejectsDeniedIntermediate(t *testing.T) {
 	env := newTestEnv(t)
@@ -179,47 +174,30 @@ func TestServerRejectsDeniedIntermediate(t *testing.T) {
 	requireAccepted(t, dial(t, addr, env.ClientTLS(&globexLeaf)))
 }
 
-func TestServerReloadsTrustConfiguration(t *testing.T) {
+// Reloading the denylist on a live server is covered by TestDeniedOrgLosesEstablishedConnection.
+func TestServerAcceptsClientsUnderRotatedRoot(t *testing.T) {
 	env := newTestEnv(t)
 
 	cfg := env.Config(t)
-	cfg.DeniedIntermediatesFile = filepath.Join(t.TempDir(), "denied.txt")
 	cfg.TrustReloadInterval = 20 * time.Millisecond
-	require.NoError(t, os.WriteFile(cfg.DeniedIntermediatesFile, nil, 0o600))
 	addr := startServer(t, cfg)
 
+	newRoot := pkitest.NewRoot(t, "new root")
+	newOrg := newRoot.NewIntermediate(t, "initech intermediate", pkitest.OrgURI("initech"))
+	newLeaf := newOrg.IssueClient(t, "initech service")
+	// The client must trust whichever root signed the server cert, which is still the old one.
+	newClient := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pkitest.Pool(env.Root), Certificates: []tls.Certificate{newLeaf}}
+
 	// A new connection (and so a new handshake) per attempt, since reloads only affect new connections.
-	succeeds := func(tlsCfg *tls.Config) func() bool {
-		return func() bool {
-			_, err := sites.NewSitesServiceClient(dial(t, addr, tlsCfg)).
-				Register(t.Context(), &sites.RegisterRequest{Id: "gcp-us-east1-001"})
-			return err == nil
-		}
+	succeeds := func() bool {
+		_, err := sites.NewSitesServiceClient(dial(t, addr, newClient)).
+			Register(t.Context(), &sites.RegisterRequest{Id: "gcp-us-east1-001"})
+		return err == nil
 	}
-	const waitFor, tick = 2 * time.Second, 20 * time.Millisecond
 
-	t.Run("root rotation: a client under a newly added root is accepted", func(t *testing.T) {
-		newRoot := pkitest.NewRoot(t, "new root")
-		newOrg := newRoot.NewIntermediate(t, "initech intermediate", pkitest.OrgURI("initech"))
-		newLeaf := newOrg.IssueClient(t, "initech service")
-		// The client must trust whichever root signed the server cert, which is still the old one.
-		newClient := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pkitest.Pool(env.Root), Certificates: []tls.Certificate{newLeaf}}
-
-		require.False(t, succeeds(newClient)(), "client under an unknown root should be rejected before the reload")
-		pkitest.WriteCAs(t, env.RootFile, env.Root, newRoot)
-		require.Eventually(t, succeeds(newClient), waitFor, tick)
-	})
-
-	t.Run("a corrupt root bundle is ignored", func(t *testing.T) {
-		require.NoError(t, os.WriteFile(env.RootFile, []byte("corrupted"), 0o600))
-		require.Never(t, func() bool { return !succeeds(env.ClientTLS(env.OrgClient(t)))() }, 10*tick, tick)
-	})
-
-	t.Run("denying an intermediate takes effect", func(t *testing.T) {
-		deny := []byte(pkitest.Fingerprint(env.Org.Cert) + "\n")
-		require.NoError(t, os.WriteFile(cfg.DeniedIntermediatesFile, deny, 0o600))
-		require.Eventually(t, func() bool { return !succeeds(env.ClientTLS(env.OrgClient(t)))() }, waitFor, tick)
-	})
+	require.False(t, succeeds(), "client under an unknown root should be rejected before the reload")
+	pkitest.WriteCAs(t, env.RootFile, env.Root, newRoot)
+	require.Eventually(t, succeeds, 2*time.Second, 20*time.Millisecond)
 }
 
 // testEnv is a root CA, a server certificate it issued, and one org ("acme") intermediate, with the server's files

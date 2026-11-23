@@ -1,4 +1,4 @@
-package controlplane
+package identity
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
-	"github.com/pseudomuto/tmprl-connector/internal/controlplane/pkitest"
+	"github.com/pseudomuto/tmprl-connector/internal/identity/pkitest"
 )
 
 func TestAuthenticateSetsTenant(t *testing.T) {
@@ -24,7 +24,7 @@ func TestAuthenticateSetsTenant(t *testing.T) {
 		VerifiedChains: [][]*x509.Certificate{{leaf, acme.Cert, root.Cert}},
 	}}})
 
-	ctx, err := authenticate(ctx)
+	ctx, err := Authenticate(ctx)
 	require.NoError(t, err)
 
 	tenant, ok := TenantFromContext(ctx)
@@ -47,7 +47,7 @@ func TestAuthenticateRejectsMissingIdentity(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, err := authenticate(tt.ctx)
+			ctx, err := Authenticate(tt.ctx)
 
 			require.Nil(t, ctx)
 			require.Equal(t, codes.Unauthenticated, status.Code(err), "error: %v", err)

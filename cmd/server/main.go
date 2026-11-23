@@ -13,6 +13,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/internal/build"
 	"github.com/pseudomuto/tmprl-connector/internal/controlplane"
+	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
 func main() {
@@ -30,7 +31,7 @@ func main() {
 			"org in the intermediate's tmprl://orgs/<org-id> URI SAN. Reloaded periodically. Required.")
 	flag.StringVar(&cfg.DeniedIntermediatesFile, "denied-intermediates-file", "",
 		"Optional file of SHA-256 fingerprints of org intermediates to reject, one per line. Reloaded periodically.")
-	flag.DurationVar(&cfg.TrustReloadInterval, "trust-reload-interval", controlplane.DefaultTrustReloadInterval,
+	flag.DurationVar(&cfg.TrustReloadInterval, "trust-reload-interval", identity.DefaultTrustReloadInterval,
 		"How often to re-read --tls-client-ca-file and --denied-intermediates-file.")
 	flag.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", controlplane.DefaultShutdownTimeout,
 		"How long to wait for in-flight RPCs on shutdown before stopping forcefully.")

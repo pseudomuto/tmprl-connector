@@ -26,6 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/sites/v1"
+	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
 // DefaultShutdownTimeout is how long Serve waits for in-flight RPCs to finish before forcing the server to stop.
@@ -49,7 +50,7 @@ type Config struct {
 	DeniedIntermediatesFile string
 
 	// TrustReloadInterval is how often ClientCAFile and DeniedIntermediatesFile are re-read. Defaults to
-	// DefaultTrustReloadInterval when zero.
+	// identity.DefaultTrustReloadInterval when zero.
 	TrustReloadInterval time.Duration
 
 	// Logger receives RPC logs and recovered panics.
@@ -65,7 +66,7 @@ type Server struct {
 	grpc            *grpc.Server
 	health          *health.Server
 	certs           *certwatcher.CertWatcher
-	trust           *trustStore
+	trust           *identity.TrustStore
 	trustReload     time.Duration
 	shutdownTimeout time.Duration
 }
@@ -127,7 +128,7 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 		return nil, fmt.Errorf("loading server certificate: %w", err)
 	}
 
-	trust, err := newTrustStore(cfg.ClientCAFile, cfg.DeniedIntermediatesFile, cfg.Logger.WithName("trust"))
+	trust, err := identity.NewTrustStore(cfg.ClientCAFile, cfg.DeniedIntermediatesFile, cfg.Logger.WithName("trust"))
 	if err != nil {
 		return nil, fmt.Errorf("loading client trust configuration: %w", err)
 	}
@@ -141,11 +142,11 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 		MinVersion:       tls.VersionTLS13,
 		GetCertificate:   certs.GetCertificate,
 		ClientAuth:       tls.RequireAndVerifyClientCert,
-		VerifyConnection: trust.verifyConnection,
+		VerifyConnection: trust.VerifyConnection,
 	}
 	// Per-handshake config so reloaded root CAs apply to new connections.
 	tlsConfig := baseTLS.Clone()
-	tlsConfig.GetConfigForClient = trust.configForClient(baseTLS)
+	tlsConfig.GetConfigForClient = trust.ConfigForClient(baseTLS)
 
 	logOpts := []logging.Option{
 		logging.WithLogOnEvents(logging.FinishCall),
@@ -160,13 +161,13 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 		grpc.ChainUnaryInterceptor(
 			logging.UnaryServerInterceptor(interceptorLogger(cfg.Logger), logOpts...),
 			recovery.UnaryServerInterceptor(recovery.WithRecoveryHandlerContext(recoveryHandler(cfg.Logger))),
-			auth.UnaryServerInterceptor(authenticate),
+			auth.UnaryServerInterceptor(identity.Authenticate),
 			grpcprotovalidate.UnaryServerInterceptor(validator),
 		),
 		grpc.ChainStreamInterceptor(
 			logging.StreamServerInterceptor(interceptorLogger(cfg.Logger), logOpts...),
 			recovery.StreamServerInterceptor(recovery.WithRecoveryHandlerContext(recoveryHandler(cfg.Logger))),
-			auth.StreamServerInterceptor(authenticate),
+			auth.StreamServerInterceptor(identity.Authenticate),
 			grpcprotovalidate.StreamServerInterceptor(validator),
 		),
 	)
@@ -184,7 +185,7 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 	}
 	trustReload := cfg.TrustReloadInterval
 	if trustReload == 0 {
-		trustReload = DefaultTrustReloadInterval
+		trustReload = identity.DefaultTrustReloadInterval
 	}
 
 	return &Server{
@@ -206,7 +207,7 @@ func (s *Server) Serve(ctx context.Context, lis net.Listener) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	go s.trust.run(ctx, s.trustReload)
+	go s.trust.Run(ctx, s.trustReload)
 
 	errs := make(chan error, 2)
 	go func() {
@@ -251,7 +252,7 @@ func (s *Server) stop() {
 // tenantLogFields adds the caller's org to RPC logs. It reads the connection directly because the logging interceptor
 // runs before auth puts the tenant in the context.
 func tenantLogFields(ctx context.Context) logging.Fields {
-	t, err := tenantFromPeer(ctx)
+	t, err := identity.TenantFromPeer(ctx)
 	if err != nil {
 		return nil
 	}
