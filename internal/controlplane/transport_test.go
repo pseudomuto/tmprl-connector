@@ -1,0 +1,103 @@
+package controlplane
+
+import (
+	"context"
+	"crypto/tls"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/go-logr/logr/testr"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+
+	"github.com/pseudomuto/tmprl-connector/controlplane/sites/v1"
+	"github.com/pseudomuto/tmprl-connector/internal/controlplane/pkitest"
+)
+
+// Denylisting an org only affects new handshakes, so MaxConnectionAge is what forces an already-connected org to
+// reconnect and get rejected. These tests use the same established connection before and after the denial.
+func TestDeniedOrgLosesEstablishedConnection(t *testing.T) {
+	const reload, tick = 20 * time.Millisecond, 20 * time.Millisecond
+
+	t.Run("connections are cut off once they age out", func(t *testing.T) {
+		tr := defaultTransport()
+		tr.keepalive.MaxConnectionAge = 300 * time.Millisecond
+		tr.keepalive.MaxConnectionAgeGrace = 100 * time.Millisecond
+
+		register, deny := startDenyableServer(t, tr, reload)
+		require.NoError(t, register(), "org should be accepted before it's denied")
+
+		deny()
+		require.Eventually(t, func() bool { return register() != nil }, 5*time.Second, tick)
+	})
+
+	t.Run("without aging, the established connection outlives the denial", func(t *testing.T) {
+		register, deny := startDenyableServer(t, defaultTransport(), reload)
+		require.NoError(t, register())
+
+		deny()
+		require.Never(t, func() bool { return register() != nil }, time.Second, tick)
+	})
+}
+
+// startDenyableServer runs a server with transport tr and one org client connection. It returns a function making a
+// Register call on that single connection, and one that denies the org's intermediate.
+func startDenyableServer(t *testing.T, tr transport, reload time.Duration) (register func() error, deny func()) {
+	t.Helper()
+	dir := t.TempDir()
+
+	root := pkitest.NewRoot(t, "root")
+	org := root.NewIntermediate(t, "acme intermediate", pkitest.OrgURI("acme"))
+
+	rootsFile := filepath.Join(dir, "roots.pem")
+	denyFile := filepath.Join(dir, "denied.txt")
+	pkitest.WriteCAs(t, rootsFile, root)
+	require.NoError(t, os.WriteFile(denyFile, nil, 0o600))
+	certFile, keyFile := pkitest.WriteKeyPair(t, dir, "server", root.IssueServer(t))
+
+	srv, err := newServer(Config{
+		CertFile:                certFile,
+		KeyFile:                 keyFile,
+		ClientCAFile:            rootsFile,
+		DeniedIntermediatesFile: denyFile,
+		TrustReloadInterval:     reload,
+		Logger:                  testr.New(t),
+		ShutdownTimeout:         time.Second,
+	}, tr)
+	require.NoError(t, err)
+
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, lis) }()
+
+	leaf := org.IssueClient(t, "acme service")
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		RootCAs:      pkitest.Pool(root),
+		Certificates: []tls.Certificate{leaf},
+	})))
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		_ = conn.Close()
+		cancel()
+		require.NoError(t, <-done)
+	})
+
+	client := sites.NewSitesServiceClient(conn)
+	register = func() error {
+		_, err := client.Register(t.Context(), &sites.RegisterRequest{Id: "gcp-us-east1-001"})
+		return err
+	}
+	deny = func() {
+		require.NoError(t, os.WriteFile(denyFile, []byte(pkitest.Fingerprint(org.Cert)+"\n"), 0o600))
+	}
+	return register, deny
+}

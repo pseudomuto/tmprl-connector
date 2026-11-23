@@ -136,7 +136,9 @@ The first `dev server` run creates a matching throwaway PKI in `.certs/` (gitign
 
 To cut off an org without rotating the root, add its intermediate's fingerprint to the denylist
 (`--denied-intermediates-file`). The root bundle and denylist are re-read every 10 seconds, independently, so a bad
-edit to one can't block changes to the other. Locally:
+edit to one can't block changes to the other. New connections from a denied org are refused right away; existing ones
+are closed within about 15 minutes, since the server makes every client reconnect (and re-check its certificate) at
+least that often. Locally:
 
 ```sh
 openssl x509 -in .certs/org.pem -noout -fingerprint -sha256 >> .certs/denied.txt
