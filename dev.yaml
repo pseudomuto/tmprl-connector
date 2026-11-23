@@ -71,7 +71,7 @@ commands:
       # Only the packages with API types and RBAC markers, so unrelated packages can't break CRD generation.
       go tool controller-gen object paths=./api/...
       go tool controller-gen crd rbac:roleName=tmprl-connector-manager-role \
-        paths="./api/...;./internal/controller/..." \
+        paths="./api/...;./internal/reconciler/..." \
         output:crd:dir=config/crd/bases output:rbac:dir=config/rbac
       rm -f charts/tmprl-connector/crds/*.yaml
       cp config/crd/bases/*.yaml charts/tmprl-connector/crds/
@@ -81,7 +81,7 @@ commands:
     desc: Run the tests (all packages, or only the ./paths given; installs envtest binaries if needed)
     run: |
       set -eu
-      # Keep the version in sync with envtestVersion in internal/controller/suite_test.go.
+      # Keep the version in sync with envtestVersion in internal/reconciler/reconcilertest/reconcilertest.go.
       KUBEBUILDER_ASSETS="$(go tool setup-envtest use -p path 1.37.x)"
       export KUBEBUILDER_ASSETS
 

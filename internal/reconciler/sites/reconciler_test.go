@@ -1,4 +1,4 @@
-package controller_test
+package sites_test
 
 import (
 	"context"
@@ -10,17 +10,16 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/pseudomuto/tmprl-connector/api/v1alpha1"
-	"github.com/pseudomuto/tmprl-connector/internal/controller"
+	"github.com/pseudomuto/tmprl-connector/internal/reconciler/sites"
 )
 
-func TestSiteReconcilerMarksSiteReady(t *testing.T) {
+func TestReconcilerMarksSiteReady(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -75,22 +74,22 @@ func TestSiteReconcilerMarksSiteReady(t *testing.T) {
 	}
 }
 
-func TestSiteReconcilerIgnoresDeletedSite(t *testing.T) {
+func TestReconcilerIgnoresDeletedSite(t *testing.T) {
 	t.Parallel()
 
 	// A Site deleted between being queued and reconciled is a normal race, not
 	// an error, so the controller shouldn't requeue it.
-	r := &controller.SiteReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+	r := &sites.Reconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
 
 	res, err := r.Reconcile(t.Context(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "deleted-site"},
+		Name: "deleted-site",
 	})
 
 	require.NoError(t, err)
 	require.Equal(t, ctrl.Result{}, res)
 }
 
-func TestSiteReconcilerReturnsStatusUpdateErrors(t *testing.T) {
+func TestReconcilerReturnsStatusUpdateErrors(t *testing.T) {
 	t.Parallel()
 
 	// Returning the error makes controller-runtime requeue the Site, so a
@@ -105,10 +104,10 @@ func TestSiteReconcilerReturnsStatusUpdateErrors(t *testing.T) {
 			return errUpdate
 		},
 	})
-	r := &controller.SiteReconciler{Client: c, Scheme: k8sClient.Scheme()}
+	r := &sites.Reconciler{Client: c, Scheme: k8sClient.Scheme()}
 
 	_, err := r.Reconcile(t.Context(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "conflicted-site"},
+		Name: "conflicted-site",
 	})
 
 	require.ErrorIs(t, err, errUpdate)

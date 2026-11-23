@@ -15,7 +15,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/api/v1alpha1"
 	"github.com/pseudomuto/tmprl-connector/internal/build"
-	"github.com/pseudomuto/tmprl-connector/internal/controller"
+	"github.com/pseudomuto/tmprl-connector/internal/reconciler/sites"
 )
 
 const leaderElectionID = "tmprl-connector.tmprl.pseudomuto.com"
@@ -61,7 +61,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := (&controller.SiteReconciler{
+	if err := (&sites.Reconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
 	}).SetupWithManager(mgr); err != nil {

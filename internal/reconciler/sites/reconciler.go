@@ -1,6 +1,5 @@
-// Package controller contains the reconcilers for the operator's custom
-// resources.
-package controller
+// Package sites contains the reconciler for the Site custom resource.
+package sites
 
 import (
 	"context"
@@ -16,8 +15,8 @@ import (
 	"github.com/pseudomuto/tmprl-connector/api/v1alpha1"
 )
 
-// SiteReconciler reconciles Site objects.
-type SiteReconciler struct {
+// Reconciler reconciles Site objects.
+type Reconciler struct {
 	client.Client
 
 	// Scheme is the manager's runtime scheme, which knows the core Kubernetes
@@ -31,7 +30,7 @@ type SiteReconciler struct {
 
 // Reconcile moves a Site toward its desired state. For now it only marks the
 // Site as Ready; the real reconciliation logic hasn't been written yet.
-func (r *SiteReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
 	var site v1alpha1.Site
@@ -59,7 +58,7 @@ func (r *SiteReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 }
 
 // SetupWithManager registers the reconciler with the manager.
-func (r *SiteReconciler) SetupWithManager(mgr ctrl.Manager) error {
+func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&v1alpha1.Site{}).
 		Named("site").

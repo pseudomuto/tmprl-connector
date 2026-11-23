@@ -5,7 +5,7 @@ command, the project layout, and which files are generated. This file only adds 
 
 ## What this is
 
-A Kubernetes operator (`cmd/operator`, `internal/controller`, `api/v1alpha1`) plus a multi-tenant gRPC control plane
+A Kubernetes operator (`cmd/operator`, `internal/reconciler`, `api/v1alpha1`) plus a multi-tenant gRPC control plane
 (`cmd/server`, `internal/controlplane`) that sites register with. Clients are identified by mTLS (`internal/identity`).
 
 ## Verifying a change
@@ -19,8 +19,8 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 | Test           | `dev test` or `dev test ./internal/identity/` | runs with `-race`; sets up envtest                                    |
 | Generated code | `dev generate`                                | needed after changing protos, `api/` types, or `+kubebuilder` markers |
 
-- Plain `go test` works for every package. `internal/controller` finds the envtest binaries itself but never downloads
-  them, so a `finding envtest ... binaries` failure means they aren't installed yet: run `dev test` once.
+- Plain `go test` works for every package. The `internal/reconciler` packages find the envtest binaries themselves but
+  never download them, so a `finding envtest ... binaries` failure means they aren't installed yet: run `dev test` once.
 - CI fails if `dev generate` produces a diff. Commit regenerated files with the change that caused them.
 - Never hand-edit generated files (`*.pb.go`, `zz_generated.deepcopy.go`, CRDs, `config/rbac/role.yaml`, chart copies).
   The full list is in `CONTRIBUTING.md`.
@@ -32,6 +32,8 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 - `internal/controlplane` owns the gRPC server and services. It consumes `identity` through its exported API and
   shouldn't reimplement any trust logic.
 - `internal/identity/pkitest` builds throwaway X.509 hierarchies for tests. Use it instead of hand-rolling certs.
+- `internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls
+  `reconcilertest.Run` to get envtest and a manager, and registers its reconcilers in the setup callback.
 
 ## Security invariants
 

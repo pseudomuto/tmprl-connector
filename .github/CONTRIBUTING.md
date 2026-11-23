@@ -37,7 +37,7 @@ install. Run them with `go tool <name>` if you need to call them directly.
 
 ```
 api/v1alpha1/          API types for the tmprl.pseudomuto.com group (Site, ...)
-internal/controller/   Reconcilers and their envtest tests
+internal/reconciler/   Reconcilers, one subpackage per kind (sites/, ...), with their envtest tests
 controlplane/          Protobuf definitions for the gRPC control plane, plus generated Go code
 internal/controlplane/ gRPC server (mTLS, interceptors, health, reflection) and service implementations
 internal/identity/     Client trust (root CAs, intermediate denylist) and tenant identity from mTLS certs
@@ -58,7 +58,7 @@ These files are produced by tooling. **Do not edit them by hand**; your changes 
 | `buf.lock` | Dependencies pinned in `buf.yaml` | `buf dep update` |
 | `api/v1alpha1/zz_generated.deepcopy.go` | Go types in `api/v1alpha1/` | `controller-gen object` |
 | `config/crd/bases/*.yaml` | Go types and `+kubebuilder` markers in `api/` | `controller-gen crd` |
-| `config/rbac/role.yaml` | `+kubebuilder:rbac` markers in `internal/controller/` | `controller-gen rbac` |
+| `config/rbac/role.yaml` | `+kubebuilder:rbac` markers in `internal/reconciler/` | `controller-gen rbac` |
 | `charts/tmprl-connector/crds/*.yaml` | `config/crd/bases/` | copied by `dev generate` |
 | `charts/tmprl-connector/files/role.yaml` | `config/rbac/role.yaml` | copied by `dev generate` |
 | `.dev/mise.toml` | `dev.yaml` | `dev up` |
@@ -91,14 +91,14 @@ templates, values) is hand-written and fine to edit.
 
 ### Adding or changing controller permissions
 
-1. Add or update `+kubebuilder:rbac` markers on the reconciler in `internal/controller/`.
+1. Add or update `+kubebuilder:rbac` markers on the reconciler in `internal/reconciler/<kind>/`.
 2. Run `dev generate`. Both `config/rbac/role.yaml` and the Helm chart's ClusterRole pick up the change.
 
 ### Adding a new API kind
 
 1. Add `<kind>_types.go` in `api/v1alpha1/` and register the kind and its list type in `addKnownTypes` in
    `api/v1alpha1/groupversion_info.go`.
-2. Add a reconciler in `internal/controller/` and register it in `cmd/operator/main.go`.
+2. Add a reconciler in a new `internal/reconciler/<kind>/` package and register it in `cmd/operator/main.go`.
 3. Add the new CRD file to `config/crd/kustomization.yaml`.
 4. Run `dev generate` and add an envtest test for the reconciler.
 
@@ -113,7 +113,7 @@ once first.
 
 ```sh
 dev test ./internal/controlplane/
-dev test -run TestSiteRejectsEmptyAccountID ./internal/controller/
+dev test -run TestSiteRejectsEmptyAccountID ./internal/reconciler/sites/
 ```
 
 To try the control plane server locally, run `dev server` in one terminal and call it from another. `dev curl` wraps
