@@ -2,6 +2,7 @@ package controller_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -9,10 +10,14 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/pseudomuto/tmprl-connector/api/v1alpha1"
+	"github.com/pseudomuto/tmprl-connector/internal/controller"
 )
 
 func TestSiteReconcilerMarksSiteReady(t *testing.T) {
@@ -68,6 +73,46 @@ func TestSiteReconcilerMarksSiteReady(t *testing.T) {
 			return
 		}
 	}
+}
+
+func TestSiteReconcilerIgnoresDeletedSite(t *testing.T) {
+	t.Parallel()
+
+	// A Site deleted between being queued and reconciled is a normal race, not
+	// an error, so the controller shouldn't requeue it.
+	r := &controller.SiteReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+
+	res, err := r.Reconcile(t.Context(), ctrl.Request{
+		NamespacedName: types.NamespacedName{Name: "deleted-site"},
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, ctrl.Result{}, res)
+}
+
+func TestSiteReconcilerReturnsStatusUpdateErrors(t *testing.T) {
+	t.Parallel()
+
+	// Returning the error makes controller-runtime requeue the Site, so a
+	// failed status write (e.g. a conflict) is retried rather than dropped.
+	errUpdate := errors.New("conflict")
+	c := interceptor.NewClient(k8sClient, interceptor.Funcs{
+		Get: func(_ context.Context, _ client.WithWatch, key client.ObjectKey, obj client.Object, _ ...client.GetOption) error {
+			obj.(*v1alpha1.Site).Name = key.Name
+			return nil
+		},
+		SubResourceUpdate: func(context.Context, client.Client, string, client.Object, ...client.SubResourceUpdateOption) error {
+			return errUpdate
+		},
+	})
+	r := &controller.SiteReconciler{Client: c, Scheme: k8sClient.Scheme()}
+
+	_, err := r.Reconcile(t.Context(), ctrl.Request{
+		NamespacedName: types.NamespacedName{Name: "conflicted-site"},
+	})
+
+	require.ErrorIs(t, err, errUpdate)
+	require.ErrorContains(t, err, "updating status for site conflicted-site")
 }
 
 func TestSiteRejectsEmptyAccountID(t *testing.T) {
