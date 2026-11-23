@@ -16,7 +16,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/controlplane"
-	"github.com/pseudomuto/tmprl-connector/internal/identity/pkitest"
+	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 )
 
 // Denylisting an account only affects new handshakes, so MaxConnectionAge is
@@ -63,14 +63,14 @@ func startDenyableServer(
 	t.Helper()
 	dir := t.TempDir()
 
-	root := pkitest.NewRoot(t, "root")
-	account := root.NewIntermediate(t, "acme intermediate", pkitest.AccountURI("acmeco"))
+	root := identitytest.NewRoot(t, "root")
+	account := root.NewIntermediate(t, "acme intermediate", identitytest.AccountURI("acmeco"))
 
 	rootsFile := filepath.Join(dir, "roots.pem")
 	denyFile := filepath.Join(dir, "denied.txt")
-	pkitest.WriteCAs(t, rootsFile, root)
+	identitytest.WriteCAs(t, rootsFile, root)
 	require.NoError(t, os.WriteFile(denyFile, nil, 0o600))
-	certFile, keyFile := pkitest.WriteKeyPair(t, dir, "server", root.IssueServer(t))
+	certFile, keyFile := identitytest.WriteKeyPair(t, dir, "server", root.IssueServer(t))
 
 	srv, err := newServer(controlplane.Config{
 		CertFile:                certFile,
@@ -93,7 +93,7 @@ func startDenyableServer(
 	leaf := account.IssueClient(t, "acme service")
 	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
 		MinVersion:   tls.VersionTLS13,
-		RootCAs:      pkitest.Pool(root),
+		RootCAs:      identitytest.Pool(root),
 		Certificates: []tls.Certificate{leaf},
 	})))
 	require.NoError(t, err)
@@ -110,7 +110,7 @@ func startDenyableServer(
 		return err
 	}
 	deny = func() {
-		require.NoError(t, os.WriteFile(denyFile, []byte(pkitest.Fingerprint(account.Cert)+"\n"), 0o600))
+		require.NoError(t, os.WriteFile(denyFile, []byte(identitytest.Fingerprint(account.Cert)+"\n"), 0o600))
 	}
 	return register, deny
 }

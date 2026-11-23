@@ -15,7 +15,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/internal/controlplane"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
-	"github.com/pseudomuto/tmprl-connector/internal/identity/pkitest"
+	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 )
 
 // fakeStream is a grpc.ServerStream that only carries a context.
@@ -32,13 +32,13 @@ func (s fakeStream) Context() context.Context { return s.ctx }
 func TestRequireAdminStream(t *testing.T) {
 	t.Parallel()
 
-	root := pkitest.NewRoot(t, "root")
-	admin := root.NewIntermediate(t, "ops", pkitest.AccountURI("opsadm"), pkitest.AdminRoleURI())
-	acme := root.NewIntermediate(t, "acme", pkitest.AccountURI("acmeco"))
+	root := identitytest.NewRoot(t, "root")
+	admin := root.NewIntermediate(t, "ops", identitytest.AccountURI("opsadm"), identitytest.AdminRoleURI())
+	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
 
 	tests := []struct {
 		name        string
-		ca          *pkitest.CA
+		ca          *identitytest.CA
 		wantCode    codes.Code
 		wantHandled bool
 	}{

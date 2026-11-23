@@ -20,7 +20,7 @@ import (
 	"google.golang.org/grpc/peer"
 
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
-	"github.com/pseudomuto/tmprl-connector/internal/identity/pkitest"
+	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 )
 
 // reloadInterval is how often Run reloads in TestRun. It's fake time inside
@@ -39,8 +39,8 @@ type (
 	runHarness struct {
 		ts        *identity.TrustStore
 		logs      logRecorder
-		root      *pkitest.CA
-		acme      *pkitest.CA
+		root      *identitytest.CA
+		acme      *identitytest.CA
 		acmeConn  tls.ConnectionState
 		rootsFile string
 		denyFile  string
@@ -50,9 +50,9 @@ type (
 func TestTenantFromPeer(t *testing.T) {
 	t.Parallel()
 
-	root := pkitest.NewRoot(t, "root")
-	acme := root.NewIntermediate(t, "acme", pkitest.AccountURI("acme123"))
-	globex := root.NewIntermediate(t, "globex", pkitest.AccountURI("globex"))
+	root := identitytest.NewRoot(t, "root")
+	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acme123"))
+	globex := root.NewIntermediate(t, "globex", identitytest.AccountURI("globex"))
 	acmeLeaf := acme.IssueClient(t, "svc").Leaf
 	rootLeaf := root.IssueClient(t, "svc").Leaf
 
@@ -75,72 +75,72 @@ func TestTenantFromPeer(t *testing.T) {
 		},
 		{
 			name:        "extra non-account URI SANs are ignored",
-			chains:      [][]*x509.Certificate{chain(acmeLeaf, intermediate("https://example.com", pkitest.AccountURI("acmeco")), root.Cert)},
+			chains:      [][]*x509.Certificate{chain(acmeLeaf, intermediate("https://example.com", identitytest.AccountURI("acmeco")), root.Cert)},
 			wantAccount: "acmeco",
 		},
 		{
 			name:        "admin intermediate",
-			chains:      [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("opsadm"), pkitest.AdminRoleURI()), root.Cert)},
+			chains:      [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("opsadm"), identitytest.AdminRoleURI()), root.Cert)},
 			wantAccount: "opsadm",
 			wantAdmin:   true,
 		},
 		{
 			name: "admin role on the leaf is ignored",
 			chains: [][]*x509.Certificate{chain(
-				acme.IssueClient(t, "svc", pkitest.AdminRoleURI()).Leaf, acme.Cert, root.Cert,
+				acme.IssueClient(t, "svc", identitytest.AdminRoleURI()).Leaf, acme.Cert, root.Cert,
 			)},
 			wantAccount: "acme123",
 		},
 		{
 			name:    "unknown role",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), "tmprl://roles/root"), root.Cert)},
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), "tmprl://roles/root"), root.Cert)},
 			wantErr: "unknown role",
 		},
 		{
 			name:    "role URI with a query",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), "tmprl://roles/admin?x=1"), root.Cert)},
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), "tmprl://roles/admin?x=1"), root.Cert)},
 			wantErr: "malformed role URI",
 		},
 		{
 			name:    "role URI with user info",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), "tmprl://u@roles/admin"), root.Cert)},
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), "tmprl://u@roles/admin"), root.Cert)},
 			wantErr: "malformed role URI",
 		},
 		{
 			name:    "role URI with a fragment",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), "tmprl://roles/admin#x"), root.Cert)},
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), "tmprl://roles/admin#x"), root.Cert)},
 			wantErr: "malformed role URI",
 		},
 		{
 			name:    "role URI with a port",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), "tmprl://roles:8443/admin"), root.Cert)},
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), "tmprl://roles:8443/admin"), root.Cert)},
 			wantErr: "malformed role URI",
 		},
 		{
 			name:    "role URI with nested path",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), "tmprl://roles/admin/extra"), root.Cert)},
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), "tmprl://roles/admin/extra"), root.Cert)},
 			wantErr: "malformed role URI",
 		},
 		{
 			name:    "role URI with empty role",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), "tmprl://roles/"), root.Cert)},
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), "tmprl://roles/"), root.Cert)},
 			wantErr: "malformed role URI",
 		},
 		{
 			name:    "duplicate admin role",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), pkitest.AdminRoleURI(), pkitest.AdminRoleURI()), root.Cert)},
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), identitytest.AdminRoleURI(), identitytest.AdminRoleURI()), root.Cert)},
 			wantErr: "has 2 role URI SANs",
 		},
 		{
 			name:    "admin role without an account URI",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AdminRoleURI()), root.Cert)},
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AdminRoleURI()), root.Cert)},
 			wantErr: "has no tmprl://accounts/<account-id> URI SAN",
 		},
 		{
 			name: "chains disagree on admin",
 			chains: [][]*x509.Certificate{
 				chain(acmeLeaf, acme.Cert, root.Cert),
-				chain(acmeLeaf, intermediate(pkitest.AccountURI("acme123"), pkitest.AdminRoleURI()), root.Cert),
+				chain(acmeLeaf, intermediate(identitytest.AccountURI("acme123"), identitytest.AdminRoleURI()), root.Cert),
 			},
 			wantErr: "disagree on admin",
 		},
@@ -161,7 +161,7 @@ func TestTenantFromPeer(t *testing.T) {
 		},
 		{
 			name:    "intermediate with two account URIs",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(pkitest.AccountURI("acmeco"), pkitest.AccountURI("globex")), root.Cert)},
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), identitytest.AccountURI("globex")), root.Cert)},
 			wantErr: "has 2 account URI SANs",
 		},
 		{
@@ -213,10 +213,10 @@ func TestTenantFromPeer(t *testing.T) {
 func TestVerifyConnection(t *testing.T) {
 	t.Parallel()
 
-	root := pkitest.NewRoot(t, "root")
-	acme := root.NewIntermediate(t, "acme", pkitest.AccountURI("acmeco"))
-	acmeOld := root.NewIntermediate(t, "acme old", pkitest.AccountURI("acmeco"))
-	globex := root.NewIntermediate(t, "globex", pkitest.AccountURI("globex"))
+	root := identitytest.NewRoot(t, "root")
+	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
+	acmeOld := root.NewIntermediate(t, "acme old", identitytest.AccountURI("acmeco"))
+	globex := root.NewIntermediate(t, "globex", identitytest.AccountURI("globex"))
 	acmeLeaf := acme.IssueClient(t, "svc").Leaf
 	acmeOldLeaf := acmeOld.IssueClient(t, "svc").Leaf
 	globexLeaf := globex.IssueClient(t, "svc").Leaf
@@ -224,8 +224,8 @@ func TestVerifyConnection(t *testing.T) {
 
 	dir := t.TempDir()
 	rootsFile := filepath.Join(dir, "roots.pem")
-	pkitest.WriteCAs(t, rootsFile, root)
-	denyFile := writeTestFile(t, dir, "denied.txt", pkitest.Fingerprint(acmeOld.Cert)+"\n")
+	identitytest.WriteCAs(t, rootsFile, root)
+	denyFile := writeTestFile(t, dir, "denied.txt", identitytest.Fingerprint(acmeOld.Cert)+"\n")
 	ts, err := identity.NewTrustStore(rootsFile, denyFile, testr.New(t))
 	require.NoError(t, err)
 
@@ -247,7 +247,7 @@ func TestVerifyConnection(t *testing.T) {
 		{
 			name:    "denied intermediate",
 			chains:  [][]*x509.Certificate{chain(acmeOldLeaf, acmeOld.Cert, root.Cert)},
-			wantErr: "issued by denied intermediate " + pkitest.Fingerprint(acmeOld.Cert),
+			wantErr: "issued by denied intermediate " + identitytest.Fingerprint(acmeOld.Cert),
 		},
 		{
 			name: "any chain through a denied intermediate",
@@ -281,15 +281,15 @@ func TestVerifyConnection(t *testing.T) {
 func TestNewTrustStore(t *testing.T) {
 	t.Parallel()
 
-	root := pkitest.NewRoot(t, "root")
-	acme := root.NewIntermediate(t, "acme", pkitest.AccountURI("acmeco"))
+	root := identitytest.NewRoot(t, "root")
+	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
 	acmeChain := []*x509.Certificate{acme.IssueClient(t, "svc").Leaf, acme.Cert, root.Cert}
 
 	dir := t.TempDir()
 	rootsFile := filepath.Join(dir, "roots.pem")
-	pkitest.WriteCAs(t, rootsFile, root)
+	identitytest.WriteCAs(t, rootsFile, root)
 	notPEM := writeTestFile(t, dir, "not-pem", "definitely not PEM")
-	denyFile := writeTestFile(t, dir, "denied.txt", pkitest.Fingerprint(acme.Cert)+"\n")
+	denyFile := writeTestFile(t, dir, "denied.txt", identitytest.Fingerprint(acme.Cert)+"\n")
 	badDeny := writeTestFile(t, dir, "bad-denied.txt", "not a fingerprint\n")
 	missing := filepath.Join(dir, "missing")
 
@@ -320,7 +320,7 @@ func TestNewTrustStore(t *testing.T) {
 			}
 			require.NoError(t, err)
 
-			require.True(t, clientCAs(t, ts).Equal(pkitest.Pool(root)), "should load the roots")
+			require.True(t, clientCAs(t, ts).Equal(identitytest.Pool(root)), "should load the roots")
 
 			err = ts.VerifyConnection(tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{acmeChain}})
 			if tt.wantDenied {
@@ -335,11 +335,11 @@ func TestNewTrustStore(t *testing.T) {
 func TestDenylistFormats(t *testing.T) {
 	t.Parallel()
 
-	root := pkitest.NewRoot(t, "root")
-	acme := root.NewIntermediate(t, "acme", pkitest.AccountURI("acmeco"))
+	root := identitytest.NewRoot(t, "root")
+	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
 	acmeChain := []*x509.Certificate{acme.IssueClient(t, "svc").Leaf, acme.Cert, root.Cert}
 
-	fp := pkitest.Fingerprint(acme.Cert)
+	fp := identitytest.Fingerprint(acme.Cert)
 	// The format `openssl x509 -noout -fingerprint -sha256` prints.
 	var pairs []string
 	for i := 0; i < len(fp); i += 2 {
@@ -349,7 +349,7 @@ func TestDenylistFormats(t *testing.T) {
 
 	dir := t.TempDir()
 	rootsFile := filepath.Join(dir, "roots.pem")
-	pkitest.WriteCAs(t, rootsFile, root)
+	identitytest.WriteCAs(t, rootsFile, root)
 
 	tests := []struct {
 		name       string
@@ -395,10 +395,10 @@ func TestDenylistFormats(t *testing.T) {
 func TestConfigForClient(t *testing.T) {
 	t.Parallel()
 
-	root := pkitest.NewRoot(t, "root")
+	root := identitytest.NewRoot(t, "root")
 
 	rootsFile := filepath.Join(t.TempDir(), "roots.pem")
-	pkitest.WriteCAs(t, rootsFile, root)
+	identitytest.WriteCAs(t, rootsFile, root)
 	ts, err := identity.NewTrustStore(rootsFile, "", testr.New(t))
 	require.NoError(t, err)
 
@@ -406,7 +406,7 @@ func TestConfigForClient(t *testing.T) {
 
 	cfg, err := ts.ConfigForClient(base)(&tls.ClientHelloInfo{})
 	require.NoError(t, err)
-	require.True(t, cfg.ClientCAs.Equal(pkitest.Pool(root)), "should apply the loaded roots")
+	require.True(t, cfg.ClientCAs.Equal(identitytest.Pool(root)), "should apply the loaded roots")
 	require.Equal(t, base.MinVersion, cfg.MinVersion)
 	require.Equal(t, base.ClientAuth, cfg.ClientAuth)
 	require.Nil(t, base.ClientCAs, "base config must not be modified")
@@ -434,11 +434,11 @@ func TestRun(t *testing.T) {
 
 		synctest.Test(t, func(t *testing.T) {
 			h := startRun(t)
-			newRoot := pkitest.NewRoot(t, "new root")
-			pkitest.WriteCAs(t, h.rootsFile, h.root, newRoot)
+			newRoot := identitytest.NewRoot(t, "new root")
+			identitytest.WriteCAs(t, h.rootsFile, h.root, newRoot)
 			h.tick(1)
 
-			require.True(t, clientCAs(t, h.ts).Equal(pkitest.Pool(h.root, newRoot)))
+			require.True(t, clientCAs(t, h.ts).Equal(identitytest.Pool(h.root, newRoot)))
 			require.Equal(t, 1, h.logs.count("reloaded root CAs"))
 		})
 	})
@@ -452,7 +452,7 @@ func TestRun(t *testing.T) {
 			h.tick(1)
 
 			require.Equal(t, 1, h.logs.count("no PEM certificates found"))
-			require.True(t, clientCAs(t, h.ts).Equal(pkitest.Pool(h.root)))
+			require.True(t, clientCAs(t, h.ts).Equal(identitytest.Pool(h.root)))
 		})
 	})
 
@@ -490,7 +490,7 @@ func TestRun(t *testing.T) {
 			h := startRun(t)
 			writeTestFile(t, filepath.Dir(h.rootsFile), "roots.pem", "corrupted")
 			h.tick(1)
-			pkitest.WriteCAs(t, h.rootsFile, h.root)
+			identitytest.WriteCAs(t, h.rootsFile, h.root)
 			h.tick(1)
 
 			require.Equal(t, 1, h.logs.count("root CAs is valid again"))
@@ -504,7 +504,7 @@ func TestRun(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := startRun(t)
 			writeTestFile(t, filepath.Dir(h.rootsFile), "roots.pem", "corrupted")
-			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", pkitest.Fingerprint(h.acme.Cert)+"\n")
+			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", identitytest.Fingerprint(h.acme.Cert)+"\n")
 			h.tick(1)
 
 			require.ErrorContains(t, h.ts.VerifyConnection(h.acmeConn), "denied intermediate")
@@ -517,7 +517,7 @@ func TestRun(t *testing.T) {
 
 		synctest.Test(t, func(t *testing.T) {
 			h := startRun(t)
-			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", pkitest.Fingerprint(h.acme.Cert)+"\n")
+			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", identitytest.Fingerprint(h.acme.Cert)+"\n")
 			h.tick(1)
 			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", "not a fingerprint\n")
 			h.tick(1)
@@ -534,7 +534,7 @@ func TestRun(t *testing.T) {
 			h := startRun(t)
 			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", "not a fingerprint\n")
 			h.tick(1)
-			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", pkitest.Fingerprint(h.acme.Cert)+"\n")
+			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", identitytest.Fingerprint(h.acme.Cert)+"\n")
 			h.tick(1)
 
 			require.ErrorContains(t, h.ts.VerifyConnection(h.acmeConn), "denied intermediate")
@@ -630,15 +630,15 @@ func clientCAs(t *testing.T, ts *identity.TrustStore) *x509.CertPool {
 func newRunHarness(t *testing.T) *runHarness {
 	t.Helper()
 
-	h := &runHarness{root: pkitest.NewRoot(t, "root")}
-	h.acme = h.root.NewIntermediate(t, "acme", pkitest.AccountURI("acmeco"))
+	h := &runHarness{root: identitytest.NewRoot(t, "root")}
+	h.acme = h.root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
 	h.acmeConn = tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{
 		{h.acme.IssueClient(t, "svc").Leaf, h.acme.Cert, h.root.Cert},
 	}}
 
 	dir := t.TempDir()
 	h.rootsFile = filepath.Join(dir, "roots.pem")
-	pkitest.WriteCAs(t, h.rootsFile, h.root)
+	identitytest.WriteCAs(t, h.rootsFile, h.root)
 	h.denyFile = writeTestFile(t, dir, "denied.txt", "")
 
 	ts, err := identity.NewTrustStore(h.rootsFile, h.denyFile, h.logs.logger())

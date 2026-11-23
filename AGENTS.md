@@ -31,7 +31,7 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   deriving the `Tenant` from a verified chain. Its `doc.go` describes the model and how a server wires it up.
 - `internal/controlplane` owns the gRPC server and services. It consumes `identity` through its exported API and
   shouldn't reimplement any trust logic.
-- `internal/identity/pkitest` builds throwaway X.509 hierarchies for tests. Use it instead of hand-rolling certs.
+- `internal/identity/identitytest` builds throwaway X.509 hierarchies for tests. Use it instead of hand-rolling certs.
 - `internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls
   `reconcilertest.Run` to get envtest and a manager, and registers its reconcilers in the setup callback.
 

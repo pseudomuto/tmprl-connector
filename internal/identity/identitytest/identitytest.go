@@ -1,11 +1,11 @@
-// Package pkitest builds throwaway X.509 hierarchies for tests of the control
-// plane's mTLS: a root CA, account intermediates, and the server and client
-// certificates they issue.
+// Package identitytest builds throwaway X.509 hierarchies for tests of the
+// control plane's mTLS: a root CA, account intermediates, and the server and
+// client certificates they issue.
 //
 // It mirrors the production layout: root -> account intermediate (pathlen 0,
 // client auth only, account ID in a URI SAN) -> client leaf, plus a server
 // certificate issued directly by the root.
-package pkitest
+package identitytest
 
 import (
 	"crypto/ecdsa"

@@ -22,14 +22,14 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/accounts/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/controlplane"
-	"github.com/pseudomuto/tmprl-connector/internal/identity/pkitest"
+	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 )
 
 // testEnv is a root CA, a server certificate it issued, and one account
 // ("acmeco") intermediate, with the server's files written to disk.
 type testEnv struct {
-	Root    *pkitest.CA
-	Account *pkitest.CA
+	Root    *identitytest.CA
+	Account *identitytest.CA
 
 	RootFile       string
 	ServerCertFile string
@@ -57,7 +57,7 @@ func TestServerRequiresAdminForAccounts(t *testing.T) {
 
 	env := newTestEnv(t)
 	addr := startServer(t, env.Config(t))
-	admin := env.Root.NewIntermediate(t, "ops intermediate", pkitest.AccountURI("opsadm"), pkitest.AdminRoleURI())
+	admin := env.Root.NewIntermediate(t, "ops intermediate", identitytest.AccountURI("opsadm"), identitytest.AdminRoleURI())
 	adminCert := admin.IssueClient(t, "ops service")
 
 	tests := []struct {
@@ -222,12 +222,12 @@ func TestServerRejectsDeniedIntermediate(t *testing.T) {
 	t.Parallel()
 
 	env := newTestEnv(t)
-	globex := env.Root.NewIntermediate(t, "globex intermediate", pkitest.AccountURI("globex"))
+	globex := env.Root.NewIntermediate(t, "globex intermediate", identitytest.AccountURI("globex"))
 	globexLeaf := globex.IssueClient(t, "globex service")
 
 	cfg := env.Config(t)
 	cfg.DeniedIntermediatesFile = filepath.Join(t.TempDir(), "denied.txt")
-	require.NoError(t, os.WriteFile(cfg.DeniedIntermediatesFile, []byte(pkitest.Fingerprint(env.Account.Cert)+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(cfg.DeniedIntermediatesFile, []byte(identitytest.Fingerprint(env.Account.Cert)+"\n"), 0o600))
 	addr := startServer(t, cfg)
 
 	requireRejected(t, dial(t, addr, env.ClientTLS(env.AccountClient(t))))
@@ -245,12 +245,12 @@ func TestServerAcceptsClientsUnderRotatedRoot(t *testing.T) {
 	cfg.TrustReloadInterval = 20 * time.Millisecond
 	addr := startServer(t, cfg)
 
-	newRoot := pkitest.NewRoot(t, "new root")
-	newAccount := newRoot.NewIntermediate(t, "initech intermediate", pkitest.AccountURI("initech"))
+	newRoot := identitytest.NewRoot(t, "new root")
+	newAccount := newRoot.NewIntermediate(t, "initech intermediate", identitytest.AccountURI("initech"))
 	newLeaf := newAccount.IssueClient(t, "initech service")
 	// The client must trust whichever root signed the server cert, which is
 	// still the old one.
-	newClient := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pkitest.Pool(env.Root), Certificates: []tls.Certificate{newLeaf}}
+	newClient := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: identitytest.Pool(env.Root), Certificates: []tls.Certificate{newLeaf}}
 
 	// A new connection (and so a new handshake) per attempt, since reloads only
 	// affect new connections.
@@ -261,7 +261,7 @@ func TestServerAcceptsClientsUnderRotatedRoot(t *testing.T) {
 	}
 
 	require.False(t, succeeds(), "client under an unknown root should be rejected before the reload")
-	pkitest.WriteCAs(t, env.RootFile, env.Root, newRoot)
+	identitytest.WriteCAs(t, env.RootFile, env.Root, newRoot)
 	require.Eventually(t, succeeds, 2*time.Second, 20*time.Millisecond)
 }
 
@@ -286,7 +286,7 @@ func (e *testEnv) AccountClient(t *testing.T) *tls.Certificate {
 // ClientTLS returns a client TLS config that trusts the env's root and presents
 // cert, or no certificate when nil.
 func (e *testEnv) ClientTLS(cert *tls.Certificate) *tls.Config {
-	cfg := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pkitest.Pool(e.Root)}
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: identitytest.Pool(e.Root)}
 	if cert != nil {
 		cfg.Certificates = []tls.Certificate{*cert}
 	}
@@ -297,15 +297,15 @@ func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 
 	dir := t.TempDir()
-	root := pkitest.NewRoot(t, "test root")
+	root := identitytest.NewRoot(t, "test root")
 	env := &testEnv{
 		Root:     root,
-		Account:  root.NewIntermediate(t, "acme intermediate", pkitest.AccountURI("acmeco")),
+		Account:  root.NewIntermediate(t, "acme intermediate", identitytest.AccountURI("acmeco")),
 		RootFile: filepath.Join(dir, "roots.pem"),
 	}
 
-	pkitest.WriteCAs(t, env.RootFile, root)
-	env.ServerCertFile, env.ServerKeyFile = pkitest.WriteKeyPair(t, dir, "server", root.IssueServer(t))
+	identitytest.WriteCAs(t, env.RootFile, root)
+	env.ServerCertFile, env.ServerKeyFile = identitytest.WriteKeyPair(t, dir, "server", root.IssueServer(t))
 
 	return env
 }
