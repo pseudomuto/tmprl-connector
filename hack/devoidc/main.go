@@ -24,8 +24,9 @@
 // requires; pass --groups tmprl-owners for a devacct account admin.
 //
 // --base-url sets the URL the issuers are reachable at, such as the in-cluster
-// service URL in the kind environment (scripts/dev-cluster.sh). serve and mint
-// must agree on it, and it must match the issuers.yaml the server loads.
+// service URL in the kind environment (hack/cluster/app/devoidc.yaml). serve
+// and mint must agree on it, and it must match the issuers.yaml the server
+// loads.
 package main
 
 import (

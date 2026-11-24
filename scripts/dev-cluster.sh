@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Manages a local kind cluster running the whole stack: cert-manager, the control plane and data plane servers, the dev
-# OIDC issuers (hack/devoidc), a Temporal dev server, and the operator (charts/tmprl-connector). Manifests live in
-# hack/cluster/.
+# Manages the local kind cluster's static infrastructure, backing the kind cluster dependency in dev.yaml: the cluster
+# itself, cert-manager, and hack/cluster/infra (the namespace, the throwaway PKI, and a Temporal dev server). Our own
+# services (both API planes, the dev OIDC issuers, and the operator) are deployed and kept up to date by Tilt instead
+# (see the Tiltfile and `dev tilt`).
 #
-#   scripts/dev-cluster.sh up     create the cluster if needed, then build, load, and (re)deploy everything
+#   scripts/dev-cluster.sh met    exit 0 when everything below is in place (always, in CI, which never needs a cluster)
+#   scripts/dev-cluster.sh up     create the cluster if needed and apply the infrastructure; idempotent
 #   scripts/dev-cluster.sh down   delete the cluster and the exported certs
 #
-# `up` is idempotent: run it again after a code change to rebuild the images and restart both planes, devoidc, and the
-# operator. The Temporal dev server is left alone, so its in-memory state survives. It finishes by exporting the root CA
-# and the dev-client cert into $CLUSTER_CERTS_DIR (default hack/cluster/.certs) for `dev curl --cluster`.
+# `up` finishes by exporting the root CA and the dev-client cert into $CLUSTER_CERTS_DIR (default hack/cluster/.certs)
+# for `dev curl --cluster`.
 #
 # Every kubectl and helm call is pinned to the kind context, so this never touches whatever cluster is current.
 # Never use any of this outside local dev.
@@ -21,20 +22,6 @@ cert_manager_version="v1.21.3"
 certs_dir="${CLUSTER_CERTS_DIR:-hack/cluster/.certs}"
 
 kc() { kubectl --context "$context" "$@"; }
-
-build_images() {
-  local args=(
-    --build-arg VERSION="$(git describe --tags --always --dirty)"
-    --build-arg COMMIT="$(git rev-parse HEAD)"
-    --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  )
-  docker build "${args[@]}" --target operator -t tmprl-connector:dev .
-  docker build "${args[@]}" --target controlplane -t tmprl-controlplane:dev .
-  docker build "${args[@]}" --target dataplane -t tmprl-dataplane:dev .
-  docker build "${args[@]}" --target devoidc -t tmprl-devoidc:dev .
-  kind load docker-image --name "$cluster" \
-    tmprl-connector:dev tmprl-controlplane:dev tmprl-dataplane:dev tmprl-devoidc:dev
-}
 
 # ensure_signing_key creates the devoidc signing key Secret once. cert-manager can't make a bare key, and regenerating
 # it would invalidate every token minted so far.
@@ -64,18 +51,30 @@ export_secret() {
   echo "wrote $file"
 }
 
+# met reports whether the infrastructure is up: the cluster (with the data plane's port mapping), cert-manager, the
+# PKI, the signing key, Temporal, and the exported certs. It's quiet, since dev runs it on every `dev up`.
+met() {
+  # CI runs `dev up` for its tools, but never needs a cluster.
+  [[ -n ${CI:-} ]] && return 0
+
+  kind get clusters 2>/dev/null | grep -qx "$cluster" &&
+    docker port "$cluster-control-plane" 30943 >/dev/null 2>&1 &&
+    kc -n cert-manager wait --for=condition=Available deployment --all --timeout=5s >/dev/null 2>&1 &&
+    kc -n "$ns" wait --for=condition=Ready certificate --all --timeout=5s >/dev/null 2>&1 &&
+    kc -n "$ns" get secret devoidc-signing-key >/dev/null 2>&1 &&
+    kc -n "$ns" wait --for=condition=Available deployment/temporal --timeout=5s >/dev/null 2>&1 &&
+    [[ -f $certs_dir/root.pem && -f $certs_dir/client.pem && -f $certs_dir/client-key.pem ]]
+}
+
 up() {
   if kind get clusters 2>/dev/null | grep -qx "$cluster"; then
-    existed=true
     # kind only applies port mappings at creation, so a cluster from before the data plane can't expose it (and its old
     # tmprl-server Service still holds the control plane's NodePort).
     if ! docker port "$cluster-control-plane" 30943 >/dev/null 2>&1; then
-      echo "error: cluster \"$cluster\" predates the data plane's port mapping; recreate it:" >&2
-      echo "  dev cluster:down && dev cluster:up" >&2
+      echo "error: cluster \"$cluster\" predates the data plane's port mapping; recreate it: dev down && dev up" >&2
       exit 1
     fi
   else
-    existed=false
     kind create cluster --config hack/cluster/kind.yaml
   fi
 
@@ -83,27 +82,11 @@ up() {
     --kube-context "$context" --namespace cert-manager --create-namespace \
     --version "$cert_manager_version" --set crds.enabled=true --wait
 
-  build_images
-
-  kc apply -f hack/cluster/namespace.yaml
+  kc apply -k hack/cluster/infra
   ensure_signing_key
-  kc apply -k hack/cluster
-
-  helm upgrade --install tmprl-connector charts/tmprl-connector \
-    --kube-context "$context" --namespace "$ns" \
-    --set image.tag=dev --set image.pullPolicy=IfNotPresent --wait
-  kc apply -f config/samples/site.yaml
-
-  # Same :dev tag, new image: only a restart picks it up.
-  if [[ $existed == true ]]; then
-    kc -n "$ns" rollout restart \
-      deployment/tmprl-controlplane deployment/tmprl-dataplane deployment/devoidc deployment/tmprl-connector
-  fi
 
   kc -n "$ns" wait --for=condition=Ready certificate --all --timeout=2m
-  for d in tmprl-controlplane tmprl-dataplane devoidc temporal tmprl-connector; do
-    kc -n "$ns" rollout status "deployment/$d" --timeout=3m
-  done
+  kc -n "$ns" rollout status deployment/temporal --timeout=3m
 
   mkdir -p "$certs_dir"
   export_secret dev-root-ca tls.crt "$certs_dir/root.pem" 644
@@ -112,7 +95,7 @@ up() {
 
   cat <<EOF
 
-cluster "$cluster" is up:
+cluster "$cluster" is up. Run \`dev tilt\` to deploy and live-update our services:
   control plane   https://localhost:18443   (users: dev curl-admin --cluster ...)
   data plane      https://localhost:19443   (service accounts: dev curl --cluster ..., dev curl-sa --cluster ...)
   temporal        localhost:7233, UI at http://localhost:8233
@@ -125,10 +108,11 @@ down() {
 }
 
 case "${1:-}" in
+  met) met ;;
   up) up ;;
   down) down ;;
   *)
-    echo "usage: scripts/dev-cluster.sh up|down" >&2
+    echo "usage: scripts/dev-cluster.sh met|up|down" >&2
     exit 2
     ;;
 esac

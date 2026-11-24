@@ -33,8 +33,7 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev curl-sa` | Like `dev curl`, but sends a service account assertion signed by the client cert's key instead of using mTLS |
 | `dev issue-sa` | Issue a cert for a `devacct` service account through the control plane as an account admin (needs `dev start`) |
 | `dev curl-admin` | Call the control plane as a global admin with a platform token, for APIs such as `accounts.v1.AccountsService` |
-| `dev cluster:up` | Create or update the local kind cluster with the whole stack; rerun after changes (see [Local cluster](#local-cluster)) |
-| `dev cluster:down` | Delete the local kind cluster |
+| `dev tilt` | Deploy our services into the kind cluster from `dev up` and redeploy them as the code changes (see [Local cluster](#local-cluster)) |
 | `dev test` | Run the tests, including envtest-based controller tests. Pass `./paths` to limit which packages run |
 | `dev generate` | Regenerate protobuf code, deepcopy code, CRDs, and RBAC, and sync them into the Helm chart |
 | `dev fmt` | Format Go code |
@@ -60,7 +59,7 @@ config/                Kustomize manifests (CRDs, RBAC, Deployment)
 charts/tmprl-connector Helm chart
 hack/devoidc/          Throwaway OIDC issuer for local dev (`dev oidc`, `dev token`)
 hack/devassertion/     Mints service account assertions for local dev (`dev curl-sa`)
-hack/cluster/          kind config and dev-only manifests for `dev cluster:up`
+hack/cluster/          kind config plus dev-only manifests: infra/ (applied by `dev up`) and app/ (deployed by Tilt)
 ```
 
 ## Generated files
@@ -228,30 +227,39 @@ echo "service-account devacct/dev-client" >> hack/.certs/denied.txt
 
 ### Local cluster
 
-`dev cluster:up` runs the whole stack in a local [kind](https://kind.sigs.k8s.io/) cluster named `tmprl-connector`:
-cert-manager, the control plane and data plane, the dev OIDC issuers, a Temporal dev server, and the operator
-(installed from the Helm chart, with the sample Site applied). The manifests are in `hack/cluster/` and are for local
-dev only.
+The whole stack also runs in a local [kind](https://kind.sigs.k8s.io/) cluster named `tmprl-connector`, split by how
+often each part changes:
+
+- **`dev up` creates the cluster and its static infrastructure**: cert-manager, the throwaway PKI, and a Temporal dev
+  server (`hack/cluster/infra/`, via `scripts/dev-cluster.sh`). It's a custom dependency in `dev.yaml`, so `dev up`
+  only does the work when something's missing, and `dev down` deletes the cluster. CI skips it, since it never needs a
+  cluster. Docker has to be running.
+- **`dev tilt` deploys our services and keeps them up to date**: the control plane, the data plane, the dev OIDC
+  issuers (`hack/cluster/app/`), and the operator (from the Helm chart, with the sample Site applied). It runs
+  `tilt up` with the `Tiltfile`, which rebuilds and redeploys whatever you change, and shows each service's status and
+  logs at http://localhost:10350. Stopping it leaves everything deployed. `tilt ci` deploys once and exits when
+  everything's ready.
 
 ```sh
-dev cluster:up
+dev up
+dev tilt
 dev curl --cluster --list-services https://localhost:19443
 dev curl --cluster -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
 dev curl-sa --cluster -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
 dev curl-admin --cluster --list-services https://localhost:18443
 kubectl --context kind-tmprl-connector get sites
-dev cluster:down
+dev down
 ```
 
-- **Rerun `dev cluster:up` after a change.** It's idempotent: it rebuilds the images, reapplies the manifests, and
-  restarts both planes, devoidc, and the operator. The Temporal dev server keeps running, so its state survives.
 - **Ports:** the control plane is on `localhost:18443` and the data plane on `localhost:19443` (so they don't clash
   with `dev start`), Temporal on `localhost:7233`, and the Temporal UI on `http://localhost:8233`. kind only applies
-  port mappings when it creates the cluster, so after they change, recreate it with
-  `dev cluster:down && dev cluster:up`; `dev cluster:up` tells you when.
+  port mappings when it creates the cluster, so after they change, recreate it with `dev down && dev up`; `dev up`
+  tells you when.
 - **PKI:** cert-manager issues the same chain shape as `dev certs` (root, issuing CA, `devacct/dev-client` leaf).
-  `dev cluster:up` exports the root and the client cert to `hack/cluster/.certs/` for `--cluster`. Admin tokens are
-  minted inside the devoidc pod, so the signing key never leaves the cluster.
+  `dev up` exports the root and the client cert to `hack/cluster/.certs/` for `--cluster`. Admin tokens are minted
+  inside the devoidc pod, so the signing key never leaves the cluster.
 - **Trust config** lives in the `denylist` (both planes) and `oidc-issuers` (control plane) ConfigMaps in
-  `tmprl-system`. The servers pick up edits within about a minute; `dev cluster:up` resets them.
-- Every command pins the `kind-tmprl-connector` context, so your current kubeconfig context is never touched.
+  `tmprl-system`. The servers pick up edits within about a minute; Tilt reapplies the ConfigMaps when it starts or
+  their manifests change, which resets local edits.
+- Every command pins the `kind-tmprl-connector` context, and the `Tiltfile` refuses any other, so your current
+  kubeconfig context is never touched.

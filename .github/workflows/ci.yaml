@@ -24,7 +24,7 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-      - uses: pseudomuto/dev@f76f2446f3a5b94be90a9d07300c5a27b7b7a5a7 # v0.4.0
+      - uses: pseudomuto/dev@fea7aebaa48e2a0b57d3edc4fdcf8f9e6901565d # v0.5.0
 
       - name: Check generated files are up to date
         run: |

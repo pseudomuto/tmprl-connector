@@ -5,7 +5,7 @@
 #   localhost:19443  data plane gRPC server (9443 is left for `dev dataplane`)
 #
 # kind only applies port mappings when it creates the cluster, so changing
-# them means recreating it (`dev cluster:down && dev cluster:up`).
+# them means recreating it (`dev down && dev up`).
 #   localhost:7233   Temporal dev server frontend
 #   localhost:8233   Temporal dev server UI
 kind: Cluster

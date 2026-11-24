@@ -2,7 +2,8 @@
 # certificates and identities, and both refuse to sign certificates for denied
 # identities. It's a plain resource (no kustomize hash suffix) so edits update
 # the mounted file in place and reach the servers through their reload loops.
-# `dev cluster:up` reapplies it, which resets any local edits.
+# Tilt reapplies it when it starts or the manifest changes, which resets any
+# local edits.
 apiVersion: v1
 kind: ConfigMap
 metadata:

@@ -10,6 +10,15 @@ deps:
   helm: "4.2"
   kind: "0.33"
   shellcheck: "0.11"
+  tilt: "0.37"
+
+  # The local kind cluster and its static infrastructure (cert-manager, the PKI,
+  # Temporal). Tilt deploys our services on top: `dev tilt`. Skipped in CI.
+  custom:
+    - name: kind cluster (tmprl-connector)
+      met: scripts/dev-cluster.sh met
+      meet: scripts/dev-cluster.sh up
+      down: scripts/dev-cluster.sh down
 
 commands:
   build:
@@ -90,11 +99,11 @@ commands:
     run: go run ./hack/devoidc mint --dir hack/.certs "$@"
 
   curl:
-    desc: Call the data plane with buf curl and the dev client cert (e.g. `dev curl --list-services https://localhost:9443`); --cluster targets `dev cluster:up`
+    desc: Call the data plane with buf curl and the dev client cert (e.g. `dev curl --list-services https://localhost:9443`); --cluster targets the kind cluster (`dev up`, `dev tilt`)
     run: scripts/dev-curl.sh client "$@"
 
   curl-sa:
-    desc: Like `dev curl` (the data plane), but sends a service account assertion signed by the dev client cert's key instead of using mTLS; --cluster targets `dev cluster:up`
+    desc: Like `dev curl` (the data plane), but sends a service account assertion signed by the dev client cert's key instead of using mTLS; --cluster targets the kind cluster (`dev up`, `dev tilt`)
     run: scripts/dev-curl.sh sa "$@"
 
   issue-sa:
@@ -105,13 +114,9 @@ commands:
     desc: Call the control plane as a global admin with a platform token, for APIs such as accounts.v1.AccountsService (needs `dev start`, or --cluster)
     run: scripts/dev-curl.sh admin "$@"
 
-  cluster:up:
-    desc: Create or update the local kind cluster (server, devoidc, operator, cert-manager, Temporal dev); rerun after changes
-    run: scripts/dev-cluster.sh up
-
-  cluster:down:
-    desc: Delete the local kind cluster
-    run: scripts/dev-cluster.sh down
+  tilt:
+    desc: Deploy our services into the kind cluster from `dev up` and redeploy them as the code changes (tilt up)
+    run: exec tilt up "$@"
 
   run:
     desc: Run the operator against the current kubeconfig context

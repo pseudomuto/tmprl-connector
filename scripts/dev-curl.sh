@@ -7,7 +7,7 @@
 #   scripts/dev-curl.sh admin  [--cluster] <buf curl args...>   control plane, as a global admin with a platform token
 #
 # Without --cluster it uses the dev certs in $CERTS_DIR (default hack/.certs, made by scripts/dev-certs.sh) and mints
-# tokens locally, for a server from `dev start`. With --cluster it uses the certs `dev cluster:up` exported to
+# tokens locally, for a server from `dev start`. With --cluster it uses the certs `dev up` exported to
 # $CLUSTER_CERTS_DIR (default hack/cluster/.certs) and mints tokens inside the kind cluster's devoidc pod. --cluster
 # may appear anywhere in the args and is not passed on to buf curl. The server URL is always yours to pass.
 set -euo pipefail
@@ -29,7 +29,7 @@ done
 if [[ $cluster == true ]]; then
   dir="${CLUSTER_CERTS_DIR:-hack/cluster/.certs}"
   if [[ ! -f $dir/root.pem ]]; then
-    echo "error: no cluster certs in $dir; run \`dev cluster:up\` first" >&2
+    echo "error: no cluster certs in $dir; run \`dev up\` (and \`dev tilt\` for the services) first" >&2
     exit 1
   fi
 elif [[ ! -f $dir/issuing-ca.pem ]]; then

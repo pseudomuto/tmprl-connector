@@ -4,8 +4,8 @@
 # denylist) reach it through its normal reload loop.
 #
 # The ConfigMap is a plain resource (no kustomize hash suffix) so that edits
-# update the mounted file in place. `dev cluster:up` reapplies it, which
-# resets any local edits.
+# update the mounted file in place. Tilt reapplies it when it starts or the
+# manifest changes, which resets any local edits.
 apiVersion: v1
 kind: ConfigMap
 metadata:

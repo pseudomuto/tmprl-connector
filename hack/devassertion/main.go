@@ -8,10 +8,11 @@
 //	devassertion --cert FILE --key FILE --aud URL [--lifetime 1m]
 //
 // --cert is the client certificate chain (PEM), the leaf followed by its
-// issuing CA, as `dev issue-sa` and `dev cluster:up` write it. Every
-// certificate in it goes into x5c as is, so the server decides whether the
-// chain is acceptable. --key is the leaf's private key (PEM: SEC 1, PKCS #1,
-// or PKCS #8). --aud must match the server's --sa-assertion-audience.
+// issuing CA, as `dev issue-sa` and `dev up` (for the kind cluster) write
+// it. Every certificate in it goes into x5c as is, so the server decides
+// whether the chain is acceptable. --key is the leaf's private key (PEM: SEC
+// 1, PKCS #1, or PKCS #8). --aud must match the server's
+// --sa-assertion-audience.
 package main
 
 import (
