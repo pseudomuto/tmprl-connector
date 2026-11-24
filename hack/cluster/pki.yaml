@@ -1,0 +1,131 @@
+# Throwaway PKI issued by cert-manager, mirroring scripts/dev-certs.sh and the
+# chain shape the server requires (leaf -> issuing CA -> root):
+#
+#   dev-root      self-signed root; signs the server and devoidc certs and the
+#                 issuing CA. The server trusts it for client certs and OIDC.
+#   issuing-ca    issues client leaves, both here (dev-client) and through the
+#                 server's ServiceAccountsService. Carries no identity.
+#   dev-client    leaf for the "dev-client" service account in "devacct", used
+#                 by `dev curl --cluster`.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: dev-root
+spec:
+  isCA: true
+  commonName: tmprl-connector dev root CA
+  secretName: dev-root-ca
+  duration: 87600h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    kind: Issuer
+    name: selfsigned
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: dev-root
+spec:
+  ca:
+    secretName: dev-root-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: issuing-ca
+spec:
+  isCA: true
+  commonName: tmprl-connector dev issuing CA
+  secretName: issuing-ca
+  duration: 8760h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  usages:
+    - cert sign
+    - client auth
+  issuerRef:
+    kind: Issuer
+    name: dev-root
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: dev-issuing
+spec:
+  ca:
+    secretName: issuing-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: server
+spec:
+  commonName: tmprl-server
+  secretName: server-tls
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  dnsNames:
+    - tmprl-server
+    - tmprl-server.tmprl-system.svc
+    - tmprl-server.tmprl-system.svc.cluster.local
+    - localhost
+  ipAddresses:
+    - 127.0.0.1
+  usages:
+    - digital signature
+    - server auth
+  issuerRef:
+    kind: Issuer
+    name: dev-root
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: devoidc
+spec:
+  commonName: devoidc
+  secretName: devoidc-tls
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  dnsNames:
+    - devoidc
+    - devoidc.tmprl-system.svc
+    - devoidc.tmprl-system.svc.cluster.local
+  usages:
+    - digital signature
+    - server auth
+  issuerRef:
+    kind: Issuer
+    name: dev-root
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: dev-client
+spec:
+  commonName: dev-client
+  secretName: dev-client-tls
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  uris:
+    - tmprl://accounts/devacct
+    - tmprl://service-accounts/dev-client
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    kind: Issuer
+    name: dev-issuing

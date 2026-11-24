@@ -1,8 +1,10 @@
-# Only the Go sources are needed to build the image.
+# Only the Go sources are needed to build the images.
 *
 !go.mod
 !go.sum
 !api/
 !cmd/
+!controlplane/
+!hack/devoidc/
 !internal/
 **/*_test.go

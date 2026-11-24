@@ -15,10 +15,10 @@
 #   denied.txt                     empty denylist (--denylist-file); add `account devacct`,
 #                                  `service-account devacct/dev-client`, or a cert fingerprint to try revocation
 #
-# Everything goes in .certs/ (gitignored), replacing whatever was there. Never use these outside local dev.
+# Everything goes in hack/.certs/ (gitignored), replacing whatever was there. Never use these outside local dev.
 set -euo pipefail
 
-dir="${1:-.certs}"
+dir="${1:-hack/.certs}"
 account_id="devacct"
 service_account="dev-client"
 days=365

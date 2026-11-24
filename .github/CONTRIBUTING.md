@@ -21,16 +21,18 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | Command | What it does |
 | --- | --- |
 | `dev build` | Build the operator binary into `dist/` (embeds git info when available) |
-| `dev image` | Build the `tmprl-connector:latest` Docker image with version, commit, and build time from git |
+| `dev image` | Build the `tmprl-connector:latest` operator image with version, commit, and build time from git |
 | `dev run` | Run the operator against your current kubeconfig context |
 | `dev start` | Run `dev server` and `dev oidc` together (`Procfile`, via goreman); Ctrl-C stops both |
 | `dev server` | Run the control plane gRPC server locally on `:8443` with dev mTLS certs and the dev OIDC issuers |
-| `dev certs` | Regenerate the dev certs and OIDC config in `.certs/` (root, server, issuing CA, `devacct` client, OIDC key) |
+| `dev certs` | Regenerate the dev certs and OIDC config in `hack/.certs/` (root, server, issuing CA, `devacct` client, OIDC key) |
 | `dev oidc` | Run the dev OIDC issuers (platform and `devacct`) on `https://localhost:8444` |
 | `dev token` | Print a dev bearer token, e.g. `dev token --issuer devacct --groups tmprl-owners` |
-| `dev curl` | Call a gRPC server with `buf curl` using the dev client cert (a service account) |
+| `dev curl` | Call a gRPC server with `buf curl` using the dev client cert (a service account). `--cluster` targets the local cluster |
 | `dev issue-sa` | Issue a cert for a `devacct` service account through the API as an account admin (needs `dev start`) |
 | `dev curl-admin` | Like `dev curl`, but as a global admin with a platform token, for APIs such as `accounts.v1.AccountsService` |
+| `dev cluster:up` | Create or update the local kind cluster with the whole stack; rerun after changes (see [Local cluster](#local-cluster)) |
+| `dev cluster:down` | Delete the local kind cluster |
 | `dev test` | Run the tests, including envtest-based controller tests. Pass `./paths` to limit which packages run |
 | `dev generate` | Regenerate protobuf code, deepcopy code, CRDs, and RBAC, and sync them into the Helm chart |
 | `dev fmt` | Format Go code |
@@ -51,6 +53,7 @@ cmd/server/            Control plane gRPC server entrypoint
 config/                Kustomize manifests (CRDs, RBAC, Deployment)
 charts/tmprl-connector Helm chart
 hack/devoidc/          Throwaway OIDC issuer for local dev (`dev oidc`, `dev token`)
+hack/cluster/          kind config and dev-only manifests for `dev cluster:up`
 ```
 
 ## Generated files
@@ -153,7 +156,7 @@ There are two kinds of admin, and certificates grant neither:
   separate `platform` issuer registration, which isn't tied to an account, so no customer's identity provider can grant
   it. Global admins can't call tenant-scoped APIs, since they don't belong to an account.
 
-The first `dev start` (or `dev server`) run creates a throwaway PKI and OIDC config in `.certs/` (gitignored) for an
+The first `dev start` (or `dev server`) run creates a throwaway PKI and OIDC config in `hack/.certs/` (gitignored) for an
 account called `devacct`; `dev certs` regenerates it. `dev curl` uses the `devacct` client cert. For tokens, the dev
 OIDC issuers that `dev start` runs serve a `platform` issuer and a `devacct` issuer. `dev curl-admin` calls as a global
 admin, and `dev token` mints other tokens to use with plain `buf curl` (not `dev curl`, which already sends a client
@@ -162,7 +165,7 @@ See `scripts/dev-certs.sh` and `hack/devoidc` for details.
 
 ```sh
 dev curl-admin -d '{"name": "Acme"}' https://localhost:8443/accounts.v1.AccountsService/Create
-buf curl --protocol grpc --cacert .certs/root.pem --reflect-header '*' \
+buf curl --protocol grpc --cacert hack/.certs/root.pem --reflect-header '*' \
   -H "Authorization: Bearer $(dev token --issuer devacct --groups tmprl-owners)" \
   -d '{"id": "gcp-us-east1-001"}' https://localhost:8443/sites.v1.SitesService/Register
 ```
@@ -174,8 +177,8 @@ the service account renews its own with `RenewCertificate` before it expires. Bo
 never leaves the client. Locally:
 
 ```sh
-dev issue-sa ci   # writes .certs/ci.pem and .certs/ci-key.pem
-buf curl --protocol grpc --cacert .certs/root.pem --cert .certs/ci.pem --key .certs/ci-key.pem \
+dev issue-sa ci   # writes hack/.certs/ci.pem and hack/.certs/ci-key.pem
+buf curl --protocol grpc --cacert hack/.certs/root.pem --cert hack/.certs/ci.pem --key hack/.certs/ci-key.pem \
   -d '{"id": "gcp-us-east1-001"}' https://localhost:8443/sites.v1.SitesService/Register
 ```
 
@@ -188,16 +191,31 @@ that often. Each rejected certificate (revoked, expired, or from an unknown CA) 
 certificate` with the peer address, reason, and certificate details. Locally:
 
 ```sh
-echo "service-account devacct/dev-client" >> .certs/denied.txt
+echo "service-account devacct/dev-client" >> hack/.certs/denied.txt
 ```
 
-To try the operator against a real cluster (e.g. kind), build the image and make it available to the cluster first.
-The manifests reference `tmprl-connector:latest`.
+### Local cluster
+
+`dev cluster:up` runs the whole stack in a local [kind](https://kind.sigs.k8s.io/) cluster named `tmprl-connector`:
+cert-manager, the control plane server, the dev OIDC issuers, a Temporal dev server, and the operator (installed from
+the Helm chart, with the sample Site applied). The manifests are in `hack/cluster/` and are for local dev only.
 
 ```sh
-dev image
-kind load docker-image tmprl-connector:latest
-kubectl apply -k config/default
-kubectl apply -f config/samples/site.yaml
-kubectl get sites
+dev cluster:up
+dev curl --cluster --list-services https://localhost:18443
+dev curl --cluster -d '{"id": "gcp-us-east1-001"}' https://localhost:18443/sites.v1.SitesService/Register
+dev curl-admin --cluster --list-services https://localhost:18443
+kubectl --context kind-tmprl-connector get sites
+dev cluster:down
 ```
+
+- **Rerun `dev cluster:up` after a change.** It's idempotent: it rebuilds the images, reapplies the manifests, and
+  restarts the server, devoidc, and the operator. The Temporal dev server keeps running, so its state survives.
+- **Ports:** the server is on `localhost:18443` (so it doesn't clash with `dev server`), Temporal on `localhost:7233`,
+  and the Temporal UI on `http://localhost:8233`.
+- **PKI:** cert-manager issues the same chain shape as `dev certs` (root, issuing CA, `devacct/dev-client` leaf).
+  `dev cluster:up` exports the root and the client cert to `hack/cluster/.certs/` for `--cluster`. Admin tokens are
+  minted inside the devoidc pod, so the signing key never leaves the cluster.
+- **Trust config** lives in the `denylist` and `oidc-issuers` ConfigMaps in `tmprl-system`. The server picks up edits
+  within about a minute; `dev cluster:up` resets them.
+- Every command pins the `kind-tmprl-connector` context, so your current kubeconfig context is never touched.

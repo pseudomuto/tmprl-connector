@@ -16,12 +16,16 @@
 //
 // Usage:
 //
-//	devoidc serve [--dir .certs] [--addr localhost:8444]
-//	devoidc mint --issuer platform|devacct [--sub dev-user] [--groups a,b] [--dir .certs]
+//	devoidc serve [--dir hack/.certs] [--addr localhost:8444] [--base-url URL]
+//	devoidc mint --issuer platform|devacct [--sub dev-user] [--groups a,b] [--dir hack/.certs]
 //
 // mint prints a token valid for an hour. Platform tokens get the
 // tmprl-platform-admins group by default, which the dev issuers.yaml
 // requires; pass --groups tmprl-owners for a devacct account admin.
+//
+// --base-url sets the URL the issuers are reachable at, such as the in-cluster
+// service URL in the kind environment (scripts/dev-cluster.sh). serve and mint
+// must agree on it, and it must match the issuers.yaml the server loads.
 package main
 
 import (
@@ -45,10 +49,10 @@ import (
 )
 
 const (
-	// baseURL must match the issuer URLs scripts/dev-certs.sh writes to
+	// defaultBaseURL must match the issuer URLs scripts/dev-certs.sh writes to
 	// issuers.yaml.
-	baseURL     = "https://localhost:8444"
-	defaultAddr = "localhost:8444"
+	defaultBaseURL = "https://localhost:8444"
+	defaultAddr    = "localhost:8444"
 
 	// audience must match the audience in issuers.yaml.
 	audience = "tmprl-connector"
@@ -87,8 +91,9 @@ func usage() {
 // serve runs both issuers until the process is stopped.
 func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	dir := fs.String("dir", ".certs", "Dev certificate directory (scripts/dev-certs.sh output).")
+	dir := fs.String("dir", "hack/.certs", "Dev certificate directory (scripts/dev-certs.sh output).")
 	addr := fs.String("addr", defaultAddr, "Address to listen on.")
+	baseURL := fs.String("base-url", defaultBaseURL, "URL the issuers are reachable at. Issuer URLs are <base-url>/<name>.")
 	_ = fs.Parse(args)
 
 	key, err := loadKey(*dir)
@@ -102,25 +107,26 @@ func serve(args []string) error {
 			PublicKeys: []oidctest.PublicKey{{PublicKey: &key.PublicKey, KeyID: keyID(key), Algorithm: "ES256"}},
 			Algorithms: []string{"ES256"},
 		}
-		issuer.SetIssuer(baseURL + "/" + name)
+		issuer.SetIssuer(*baseURL + "/" + name)
 		// oidctest.Server serves /.well-known/openid-configuration and /keys
 		// at its root, so strip the issuer's path prefix.
 		mux.Handle("/"+name+"/", http.StripPrefix("/"+name, issuer))
 	}
 
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	log.Printf("dev OIDC issuers listening on %s: %s/%s and %s/%s", *addr, baseURL, platformIssuer, baseURL, accountIssuer)
+	log.Printf("dev OIDC issuers listening on %s: %s/%s and %s/%s", *addr, *baseURL, platformIssuer, *baseURL, accountIssuer)
 	return srv.ListenAndServeTLS(filepath.Join(*dir, "server.pem"), filepath.Join(*dir, "server-key.pem"))
 }
 
 // mint prints a signed token from one of the dev issuers.
 func mint(args []string) error {
 	fs := flag.NewFlagSet("mint", flag.ExitOnError)
-	dir := fs.String("dir", ".certs", "Dev certificate directory (scripts/dev-certs.sh output).")
+	dir := fs.String("dir", "hack/.certs", "Dev certificate directory (scripts/dev-certs.sh output).")
 	issuer := fs.String("issuer", "", "Issuer to mint from: platform or devacct. Required.")
 	sub := fs.String("sub", "dev-user", "Token subject (the user's ID).")
 	email := fs.String("email", "", "Optional email claim.")
 	groups := fs.String("groups", "", "Comma-separated groups claim. Defaults to "+platformAdminGroup+" for platform tokens.")
+	baseURL := fs.String("base-url", defaultBaseURL, "URL the issuers are reachable at. Must match serve's --base-url.")
 	_ = fs.Parse(args)
 
 	if *issuer != platformIssuer && *issuer != accountIssuer {
@@ -137,7 +143,7 @@ func mint(args []string) error {
 
 	now := time.Now()
 	claims := map[string]any{
-		"iss": baseURL + "/" + *issuer,
+		"iss": *baseURL + "/" + *issuer,
 		"aud": audience,
 		"sub": *sub,
 		"iat": now.Unix(),

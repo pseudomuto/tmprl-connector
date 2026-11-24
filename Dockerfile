@@ -1,6 +1,10 @@
 # syntax=docker/dockerfile:1
 
-FROM golang:1.27 AS builder
+# One build stage per binary, so BuildKit only compiles what the requested
+# target needs. Targets: operator (the default, so it must stay last), server,
+# and devoidc (local dev only, see hack/devoidc).
+
+FROM golang:1.27 AS base
 
 ARG TARGETOS
 ARG TARGETARCH
@@ -13,32 +17,55 @@ ARG BUILD_TIME
 
 WORKDIR /src
 
-# Download modules first so they're cached unless go.mod/go.sum change.
-COPY go.mod go.sum ./
-RUN --mount=type=cache,target=/go/pkg/mod go mod download
-
-COPY api/ api/
-COPY cmd/ cmd/
-COPY internal/ internal/
-
 RUN if [ -z "$VERSION" ] || [ -z "$COMMIT" ] || [ -z "$BUILD_TIME" ]; then \
       echo "error: VERSION, COMMIT, and BUILD_TIME build args are required (use 'dev image')" >&2; \
       exit 1; \
     fi
 
+ENV CGO_ENABLED=0 \
+    GOOS=${TARGETOS:-linux} \
+    GOARCH=${TARGETARCH} \
+    LDFLAGS="-s -w \
+      -X github.com/pseudomuto/tmprl-connector/internal/build.Version=${VERSION} \
+      -X github.com/pseudomuto/tmprl-connector/internal/build.Commit=${COMMIT} \
+      -X github.com/pseudomuto/tmprl-connector/internal/build.BuildTime=${BUILD_TIME}"
+
+# Download modules first so they're cached unless go.mod/go.sum change.
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+
+COPY cmd/ cmd/
+COPY internal/ internal/
+
+FROM base AS build-operator
+COPY api/ api/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
-    go build -trimpath \
-      -ldflags="-s -w \
-        -X github.com/pseudomuto/tmprl-connector/internal/build.Version=${VERSION} \
-        -X github.com/pseudomuto/tmprl-connector/internal/build.Commit=${COMMIT} \
-        -X github.com/pseudomuto/tmprl-connector/internal/build.BuildTime=${BUILD_TIME}" \
-      -o /out/operator ./cmd/operator
+    go build -trimpath -ldflags="$LDFLAGS" -o /out/operator ./cmd/operator
 
-FROM gcr.io/distroless/static:nonroot
+FROM base AS build-server
+COPY controlplane/ controlplane/
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go build -trimpath -ldflags="$LDFLAGS" -o /out/server ./cmd/server
 
-COPY --from=builder /out/operator /operator
+FROM base AS build-devoidc
+COPY hack/ hack/
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go build -trimpath -o /out/devoidc ./hack/devoidc
+
+FROM gcr.io/distroless/static:nonroot AS devoidc
+COPY --from=build-devoidc /out/devoidc /devoidc
 USER 65532:65532
+ENTRYPOINT ["/devoidc"]
 
+FROM gcr.io/distroless/static:nonroot AS server
+COPY --from=build-server /out/server /server
+USER 65532:65532
+ENTRYPOINT ["/server"]
+
+FROM gcr.io/distroless/static:nonroot AS operator
+COPY --from=build-operator /out/operator /operator
+USER 65532:65532
 ENTRYPOINT ["/operator"]

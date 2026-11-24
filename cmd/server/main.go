@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	crlog "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	"github.com/pseudomuto/tmprl-connector/internal/build"
@@ -72,6 +73,10 @@ func main() {
 	}
 
 	log := zap.New(zap.UseFlagOptions(&zapOpts))
+	// The TLS and issuing CA certwatchers log through controller-runtime's
+	// global logger. Unset, it drops their output (including failed reloads)
+	// and prints a "SetLogger was never called" stack trace after 30s.
+	crlog.SetLogger(log)
 	cfg.Logger = log.WithName("grpc")
 
 	if oidcCAFile != "" {

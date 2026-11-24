@@ -6,13 +6,13 @@
 #   scripts/dev-issue-sa.sh <name> [addr]
 #
 # Writes <name>.pem (the leaf followed by the issuing CA, ready to present as a client cert) and <name>-key.pem to
-# $CERTS_DIR (default .certs). The private key never leaves this machine: only a CSR is sent. Never use these outside
-# local dev.
+# $CERTS_DIR (default hack/.certs). The private key never leaves this machine: only a CSR is sent. Never use these
+# outside local dev.
 set -euo pipefail
 
 name="${1:?usage: scripts/dev-issue-sa.sh <name> [addr]}"
 addr="${2:-https://localhost:8443}"
-dir="${CERTS_DIR:-.certs}"
+dir="${CERTS_DIR:-hack/.certs}"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -20,7 +20,7 @@ trap 'rm -rf "$tmp"' EXIT
 openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/key.pem"
 openssl req -new -key "$tmp/key.pem" -subj "/CN=$name" -out "$tmp/csr.pem"
 
-# An account admin token for devacct (see hack/devoidc and .certs/issuers.yaml).
+# An account admin token for devacct (see hack/devoidc and hack/.certs/issuers.yaml).
 token="$(go run ./hack/devoidc mint --dir "$dir" --issuer devacct --sub dev-owner --groups tmprl-owners)"
 
 # Proto JSON encodes bytes fields as base64.

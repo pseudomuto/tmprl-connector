@@ -8,6 +8,7 @@ deps:
   jq: "1.8"
   actionlint: "1.7"
   helm: "4.2"
+  kind: "0.33"
   shellcheck: "0.11"
 
 commands:
@@ -39,7 +40,7 @@ commands:
       # Generate certs once up front: each Procfile task would otherwise do it
       # on a fresh checkout, and two concurrent runs of dev-certs.sh (which
       # starts with rm -rf) would race.
-      [ -f .certs/issuing-ca.pem ] || scripts/dev-certs.sh
+      [ -f hack/.certs/issuing-ca.pem ] || scripts/dev-certs.sh
       # -rpc-server=false: goreman's control RPC otherwise listens on 0.0.0.0.
       exec goreman -rpc-server=false -exit-on-error start "$@"
 
@@ -47,52 +48,52 @@ commands:
     desc: Run the API server locally with dev mTLS certs and dev OIDC issuers (generated on first run)
     run: |
       set -eu
-      [ -f .certs/issuing-ca.pem ] || scripts/dev-certs.sh
+      [ -f hack/.certs/issuing-ca.pem ] || scripts/dev-certs.sh
       go run ./cmd/server \
-        --tls-cert-file .certs/server.pem \
-        --tls-key-file .certs/server-key.pem \
-        --tls-client-ca-file .certs/root.pem \
-        --denylist-file .certs/denied.txt \
-        --oidc-issuers-file .certs/issuers.yaml \
-        --oidc-ca-file .certs/root.pem \
-        --sa-issuing-ca-cert-file .certs/issuing-ca.pem \
-        --sa-issuing-ca-key-file .certs/issuing-ca-key.pem \
+        --tls-cert-file hack/.certs/server.pem \
+        --tls-key-file hack/.certs/server-key.pem \
+        --tls-client-ca-file hack/.certs/root.pem \
+        --denylist-file hack/.certs/denied.txt \
+        --oidc-issuers-file hack/.certs/issuers.yaml \
+        --oidc-ca-file hack/.certs/root.pem \
+        --sa-issuing-ca-cert-file hack/.certs/issuing-ca.pem \
+        --sa-issuing-ca-key-file hack/.certs/issuing-ca-key.pem \
         "$@"
 
   certs:
-    desc: Regenerate the dev certs and OIDC issuer config in .certs/ (root, server, issuing CA, devacct client, OIDC key)
+    desc: Regenerate the dev certs and OIDC issuer config in hack/.certs/ (root, server, issuing CA, devacct client, OIDC key)
     run: scripts/dev-certs.sh
 
   oidc:
     desc: Run the dev OIDC issuers (platform and devacct) on https://localhost:8444, for token auth against `dev server`
     run: |
       set -eu
-      [ -f .certs/issuing-ca.pem ] || scripts/dev-certs.sh
-      go run ./hack/devoidc serve --dir .certs "$@"
+      [ -f hack/.certs/issuing-ca.pem ] || scripts/dev-certs.sh
+      go run ./hack/devoidc serve --dir hack/.certs "$@"
 
   token:
     desc: Print a dev bearer token (e.g. `dev token --issuer devacct --groups tmprl-owners`); see hack/devoidc
-    run: go run ./hack/devoidc mint --dir .certs "$@"
+    run: go run ./hack/devoidc mint --dir hack/.certs "$@"
 
   curl:
-    desc: Call a gRPC server with buf curl and the dev client cert (e.g. `dev curl --list-services https://localhost:8443`)
-    run: |
-      set -eu
-      [ -f .certs/issuing-ca.pem ] || scripts/dev-certs.sh
-      buf curl --protocol grpc --cacert .certs/root.pem --cert .certs/client.pem --key .certs/client-key.pem "$@"
+    desc: Call a gRPC server with buf curl and the dev client cert (e.g. `dev curl --list-services https://localhost:8443`); --cluster targets `dev cluster:up`
+    run: scripts/dev-curl.sh client "$@"
 
   issue-sa:
     desc: Issue a cert for a devacct service account via the API as an account admin (needs `dev start`), e.g. `dev issue-sa ci`
     run: scripts/dev-issue-sa.sh "$@"
 
   curl-admin:
-    desc: Like `dev curl`, but as a global admin with a platform token, for APIs such as accounts.v1.AccountsService (needs `dev oidc`)
-    run: |
-      set -eu
-      [ -f .certs/issuing-ca.pem ] || scripts/dev-certs.sh
-      token="$(go run ./hack/devoidc mint --dir .certs --issuer platform)"
-      # --reflect-header sends the token with buf's reflection requests too, which also need auth.
-      buf curl --protocol grpc --cacert .certs/root.pem -H "Authorization: Bearer $token" --reflect-header '*' "$@"
+    desc: Like `dev curl`, but as a global admin with a platform token, for APIs such as accounts.v1.AccountsService (needs `dev oidc`, or --cluster)
+    run: scripts/dev-curl.sh admin "$@"
+
+  cluster:up:
+    desc: Create or update the local kind cluster (server, devoidc, operator, cert-manager, Temporal dev); rerun after changes
+    run: scripts/dev-cluster.sh up
+
+  cluster:down:
+    desc: Delete the local kind cluster
+    run: scripts/dev-cluster.sh down
 
   run:
     desc: Run the operator against the current kubeconfig context
