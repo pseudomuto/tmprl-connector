@@ -1,4 +1,4 @@
-package controlplane
+package apiserver
 
 import (
 	"crypto/sha256"

@@ -1,4 +1,4 @@
-package controlplane_test
+package apiserver_test
 
 import (
 	"context"
@@ -9,14 +9,15 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/pseudomuto/tmprl-connector/internal/controlplane"
+	"github.com/pseudomuto/tmprl-connector/internal/apiserver"
+	"github.com/pseudomuto/tmprl-connector/internal/apiserver/apiservertest"
 )
 
 func TestHealthHandler(t *testing.T) {
 	t.Parallel()
 
-	env := newTestEnv(t)
-	srv, err := controlplane.NewServer(env.Config(t))
+	env := apiservertest.NewEnv(t)
+	srv, err := apiserver.New(env.Config(t), mtlsPlane(t, env, ""))
 	require.NoError(t, err)
 	h := srv.HealthHandler()
 
@@ -47,8 +48,8 @@ func TestHealthHandler(t *testing.T) {
 func TestHealthHandlerIsNotReadyAfterShutdown(t *testing.T) {
 	t.Parallel()
 
-	env := newTestEnv(t)
-	srv, err := controlplane.NewServer(env.Config(t))
+	env := apiservertest.NewEnv(t)
+	srv, err := apiserver.New(env.Config(t), mtlsPlane(t, env, ""))
 	require.NoError(t, err)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

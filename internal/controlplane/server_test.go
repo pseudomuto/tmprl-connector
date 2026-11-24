@@ -154,7 +154,12 @@ func TestNewServerRejectsBadTLSConfig(t *testing.T) {
 		{
 			name:    "no TLS files",
 			cfg:     controlplane.Config{},
-			wantErr: "all required",
+			wantErr: "ClientCAFile is required",
+		},
+		{
+			name:    "no server certificate files",
+			cfg:     controlplane.Config{ClientCAFile: env.RootFile},
+			wantErr: "CertFile and KeyFile are required",
 		},
 		{
 			name: "missing client CA",
@@ -162,7 +167,7 @@ func TestNewServerRejectsBadTLSConfig(t *testing.T) {
 				CertFile: env.ServerCertFile,
 				KeyFile:  env.ServerKeyFile,
 			},
-			wantErr: "all required",
+			wantErr: "ClientCAFile is required",
 		},
 		{
 			name: "server cert file doesn't exist",

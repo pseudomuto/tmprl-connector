@@ -4,10 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
 	"flag"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -17,20 +15,15 @@ import (
 	crlog "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
+	"github.com/pseudomuto/tmprl-connector/internal/apiserver"
 	"github.com/pseudomuto/tmprl-connector/internal/build"
 	"github.com/pseudomuto/tmprl-connector/internal/controlplane"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
-const (
-	// oidcHTTPTimeout bounds each OIDC discovery and key fetch, matching the
-	// IssuerStore's default client.
-	oidcHTTPTimeout = 10 * time.Second
-
-	// healthReadHeaderTimeout bounds how long the health listener waits for a
-	// request's headers, so a slow client can't hold a connection open.
-	healthReadHeaderTimeout = 5 * time.Second
-)
+// oidcHTTPTimeout bounds each OIDC discovery and key fetch, matching the
+// IssuerStore's default client.
+const oidcHTTPTimeout = 10 * time.Second
 
 func main() {
 	var (
@@ -70,11 +63,11 @@ func main() {
 			"--sa-issuing-ca-key-file to serve serviceaccounts.v1.ServiceAccountsService. Reloaded when it changes.")
 	flag.StringVar(&cfg.ServiceAccountCAKeyFile, "sa-issuing-ca-key-file", "",
 		"Private key (PEM) for --sa-issuing-ca-cert-file.")
-	flag.DurationVar(&cfg.ServiceAccountCertLifetime, "sa-cert-lifetime", controlplane.DefaultServiceAccountCertLifetime,
+	flag.DurationVar(&cfg.ServiceAccountCertLifetime, "sa-cert-lifetime", apiserver.DefaultServiceAccountCertLifetime,
 		"How long issued service account certificates are valid, capped at the issuing CA's expiry.")
 	flag.DurationVar(&cfg.TrustReloadInterval, "trust-reload-interval", identity.DefaultTrustReloadInterval,
 		"How often to re-read --tls-client-ca-file, --denylist-file, and --oidc-issuers-file.")
-	flag.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", controlplane.DefaultShutdownTimeout,
+	flag.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", apiserver.DefaultShutdownTimeout,
 		"How long to wait for in-flight RPCs on shutdown before stopping forcefully.")
 	flag.BoolVar(&printVersion, "version", false, "Print build information and exit.")
 
@@ -109,44 +102,15 @@ func main() {
 		os.Exit(1)
 	}
 
-	lis, err := net.Listen("tcp", bindAddr)
-	if err != nil {
-		log.Error(err, "unable to listen", "address", bindAddr)
-		os.Exit(1)
-	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	var health *http.Server
-	if healthAddr != "" {
-		healthLis, err := net.Listen("tcp", healthAddr)
-		if err != nil {
-			log.Error(err, "unable to listen for health checks", "address", healthAddr)
-			os.Exit(1)
-		}
-		health = &http.Server{Handler: srv.HealthHandler(), ReadHeaderTimeout: healthReadHeaderTimeout}
-		go func() {
-			if err := health.Serve(healthLis); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				log.Error(err, "health check server exited")
-			}
-		}()
-		log.Info("serving health checks", "address", healthLis.Addr().String())
-	}
-
-	log.Info("starting gRPC server",
-		"address", lis.Addr().String(),
+	log.Info("starting server",
 		"version", build.Version,
 		"commit", build.Commit,
 		"buildTime", build.BuildTime,
 	)
-	// Serve returns only after a graceful stop, so /readyz reports 503 for the
-	// whole drain before the health server goes away.
-	err = srv.Serve(ctx, lis)
-	if health != nil {
-		_ = health.Close()
-	}
-	if err != nil {
+	if err := apiserver.ListenAndServe(ctx, srv, bindAddr, healthAddr, log); err != nil {
 		log.Error(err, "server exited with error")
 		os.Exit(1)
 	}

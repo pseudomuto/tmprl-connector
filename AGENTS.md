@@ -6,8 +6,8 @@ command, the project layout, and which files are generated. This file only adds 
 ## What this is
 
 A Kubernetes operator (`cmd/operator`, `internal/reconciler`, `api/v1alpha1`) plus a multi-tenant gRPC control plane
-(`cmd/server`, `internal/controlplane`) that sites register with. Clients are identified by client certificates
-(service accounts, over mTLS or as signed assertions) or OIDC bearer tokens (users) (`internal/identity`).
+(`cmd/server`, `internal/controlplane`) that sites register with. Clients are identified by client certificates (service
+accounts, over mTLS or as signed assertions) or OIDC bearer tokens (users) (`internal/identity`).
 
 ## Verifying a change
 
@@ -28,11 +28,14 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 
 ## Package boundaries
 
-- `internal/identity` owns client trust and tenancy: the root CA bundle, the denylist, the OIDC issuer
-  registrations, reloading all three, and deriving the `Tenant` from a verified chain or bearer token. Its `doc.go`
-  describes the model and how a server wires it up.
-- `internal/controlplane` owns the gRPC server and services. It consumes `identity` through its exported API and
-  shouldn't reimplement any trust logic.
+- `internal/identity` owns client trust and tenancy: the root CA bundle, the denylist, the OIDC issuer registrations,
+  reloading all three, and deriving the `Tenant` from a verified chain or bearer token. Its `doc.go` describes the model
+  and how a server wires it up.
+- `internal/apiserver` owns the gRPC server plumbing every API server shares: TLS, connection limits, the interceptor
+  chain, `Policy` authorization, health and reflection, and the service account `CertificateSigner`. It hosts no
+  services and makes no trust decisions; a `Plane` supplies those. `apiservertest` has its test helpers.
+- `internal/controlplane` owns its server's `Plane` (auth, `policy`, services) and the service implementations. It
+  consumes `identity` and `apiserver` through their exported APIs and shouldn't reimplement any trust logic.
 - `internal/identity/identitytest` builds throwaway X.509 hierarchies and OIDC issuers for tests. Use it instead of
   hand-rolling certs or tokens.
 - `internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls
@@ -65,8 +68,8 @@ maintainer, not a drive-by fix.
   `identity.CertificateIssuer`, which sets every identity field itself (a CSR only contributes its public key).
   `IssueCertificate` requires an account admin; `RenewCertificate` requires the service account itself and keeps its
   identity. Neither takes an account ID from the request, and both refuse identities the denylist blocks.
-- Per-method access rules for tenant-scoped services live in `methodRules` in `internal/controlplane/server.go`. A
-  service listed there denies any method without a rule.
+- Per-method access rules for tenant-scoped services live in `policy.MethodRules` (an `apiserver.Policy`) in
+  `internal/controlplane/server.go`. A service listed there denies any method without a rule.
 - For users, the account comes only from the issuer registration that matches the token's `iss`, never from a claim.
   Issuers are unique across all registrations.
 - Account admin comes only from the claim the account's registration names. Global admin comes only from the platform
@@ -79,15 +82,15 @@ maintainer, not a drive-by fix.
 - Every verified chain must agree on the account.
 - A reload failure keeps the last good roots, denylist, or issuers. Never fall back to "trust nothing" or "deny
   nothing".
-- The health port (`controlplane.Server.HealthHandler`, `--health-bind-address`) is unauthenticated plain HTTP for load
+- The health port (`apiserver.Server.HealthHandler`, `--health-bind-address`) is unauthenticated plain HTTP for load
   balancers and kubelet probes. It only reports liveness and readiness; never add routes that reveal tenant, trust, or
   request data, and never serve it on the gRPC port.
 - Handlers get the caller's account from `identity.TenantFromContext`. Don't derive it from request fields.
 - Tenant-scoped RPCs require an account (`identity.RequireAccount`), so a global admin can't reach a handler with an
-  empty account ID. Services are tenant-scoped unless listed otherwise in `authorize` in
-  `internal/controlplane/server.go`.
+  empty account ID. Services are tenant-scoped (`policy.Tenant`) unless listed otherwise in `policy` in
+  `internal/controlplane/server.go`; `apiserver.Policy` documents how it's applied.
 - The one exception is `accounts.v1.AccountsService`: its RPCs act on the account ID in the request, so the server
-  requires a global admin for every RPC on it. Global-admin-only services are matched in `isGlobalAdminOnly` in
+  requires a global admin for every RPC on it. Global-admin-only services are listed in `policy.GlobalAdminOnly` in
   `internal/controlplane/server.go`.
 
 ## Code conventions

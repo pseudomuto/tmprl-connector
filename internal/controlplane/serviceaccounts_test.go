@@ -160,7 +160,7 @@ func TestNewServerRequiresBothIssuingCAFiles(t *testing.T) {
 	srv, err := controlplane.NewServer(cfg)
 
 	require.Nil(t, srv)
-	require.ErrorContains(t, err, "ServiceAccountCACertFile and ServiceAccountCAKeyFile must be set together")
+	require.ErrorContains(t, err, "must be set together")
 }
 
 // withIssuance returns cfg with the env's issuing CA configured for issuing

@@ -48,7 +48,8 @@ api/v1alpha1/          API types for the tmprl.pseudomuto.com group (Site, ...)
 internal/reconciler/   Reconcilers, one subpackage per kind (sites/, ...), with their envtest tests
 controlplane/          Protobuf definitions for the gRPC control plane (users), plus generated Go code
 dataplane/             Protobuf definitions for the gRPC data plane (service accounts), plus generated Go code
-internal/controlplane/ gRPC server (mTLS, interceptors, health, reflection) and service implementations
+internal/apiserver/    gRPC server plumbing shared by the API servers (TLS, interceptors, authorization, health)
+internal/controlplane/ Control plane server wiring and service implementations
 internal/identity/     Client trust (root CAs, denylist, OIDC issuers) and tenant identity
 cmd/operator/          Operator entrypoint (manager wiring)
 cmd/server/            Control plane gRPC server entrypoint
