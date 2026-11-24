@@ -35,7 +35,7 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev fmt` | Format Go code |
 | `dev lint` | Lint Go code |
 | `dev lint:actions` | Lint GitHub Actions workflows |
-| `dev lint:chart` | Lint the Helm chart |
+| `dev lint:chart` | Lint the Helm charts |
 
 ## Project layout
 
@@ -52,8 +52,8 @@ controlplane/          The control plane (users), self-contained:
 dataplane/             The data plane (service accounts), laid out the same way as controlplane/
 internal/server/       gRPC server plumbing shared by the API servers (TLS, interceptors, authorization, health)
 internal/identity/     Client trust (root CAs, denylist, OIDC issuers) and tenant identity
-charts/tmprl-connector Helm chart
-hack/devoidc/          Throwaway OIDC issuer for local dev (`dev oidc`, `dev token`)
+charts/                Helm charts: tmprl-connector (the operator) and tmprl-connector-api (the API planes)
+hack/devoidc/          Throwaway OIDC issuer for the kind cluster (`dev token`)
 hack/devassertion/     Mints service account assertions for local dev (`dev curl-sa`)
 hack/cluster/          kind config plus dev-only manifests: infra/ (applied by `dev up`) and app/ (deployed by Tilt)
 ```
@@ -221,10 +221,11 @@ changes to the other. New connections from a denied client are refused right awa
 every RPC; existing mTLS connections are closed within about 15 minutes, since the data plane makes every client
 reconnect (and re-check its certificate) at least that often. Each rejected certificate (revoked, expired, or from an
 unknown CA) is logged as `rejected client certificate` with the peer address, reason, and certificate details. In the
-cluster, edit the `denylist` ConfigMap:
+cluster, edit the `tmprl-connector-api-denylist` ConfigMap (or set `denylist.entries` in
+`hack/cluster/api-values.yaml` to keep the change):
 
 ```sh
-kubectl --context kind-tmprl-connector -n tmprl-system patch configmap denylist --type merge \
+kubectl --context kind-tmprl-connector -n tmprl-system patch configmap tmprl-connector-api-denylist --type merge \
   -p '{"data":{"denied.txt":"service-account devacct/dev-client\n"}}'
 ```
 
@@ -237,9 +238,11 @@ each part changes:
   `localhost:5001`, which Tilt pushes to instead of loading whole images into the node), cert-manager, the throwaway
   PKI, and a Temporal dev server (`hack/cluster/infra/`, via `scripts/dev-cluster.sh`). It's a custom dependency in
   `dev.yaml`, so `dev up` only does the work when something's missing, and `dev down` deletes the cluster and the
-  registry. CI skips it, since it never needs a cluster. Docker has to be running.
-- **`dev tilt` deploys our services and keeps them up to date**: the control plane, the data plane, the dev OIDC
-  issuers (`hack/cluster/app/`), and the operator (from the Helm chart, with the sample Site applied). It runs
+  registry. CI skips it, since it never needs a cluster. Docker has to be running. After changing
+  `hack/cluster/infra/`, run `scripts/dev-cluster.sh up` to apply it to an existing cluster.
+- **`dev tilt` deploys our services and keeps them up to date**: the control plane and data plane (from the
+  `tmprl-connector-api` chart with `hack/cluster/api-values.yaml`), the dev OIDC issuers (`hack/cluster/app/`), and
+  the operator (from the `tmprl-connector` chart, with the sample Site applied). It runs
   `tilt up` with the `Tiltfile`, which rebuilds and redeploys whatever you change, and shows each service's status and
   logs at http://localhost:10350. Stopping it leaves everything deployed. `tilt ci` deploys once and exits when
   everything's ready.
@@ -261,8 +264,8 @@ dev down
 - **PKI:** cert-manager issues the chain shape the data plane requires (root, issuing CA, `devacct/dev-client` leaf).
   `dev up` exports the root and the client cert to `hack/cluster/.certs/` for the `dev curl` helpers. Tokens are
   minted inside the devoidc pod, so the signing key never leaves the cluster.
-- **Trust config** lives in the `denylist` (both planes) and `oidc-issuers` (control plane) ConfigMaps in
-  `tmprl-system`. The servers pick up edits within about a minute; Tilt reapplies the ConfigMaps when it starts or
-  their manifests change, which resets local edits.
+- **Trust config** lives in the `tmprl-connector-api-denylist` (both planes) and `tmprl-connector-api-oidc-issuers`
+  (control plane) ConfigMaps in `tmprl-system`, rendered from `hack/cluster/api-values.yaml`. The servers pick up edits
+  within about a minute; Tilt reapplies the chart when it starts or its values change, which resets local edits.
 - Every command pins the `kind-tmprl-connector` context, and the `Tiltfile` refuses any other, so your current
   kubeconfig context is never touched.

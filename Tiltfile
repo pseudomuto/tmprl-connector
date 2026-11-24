@@ -38,6 +38,12 @@ image("tmprl-connector", "operator", ["operator"])
 
 k8s_yaml(kustomize("hack/cluster/app"))
 k8s_yaml(helm(
+    "charts/tmprl-connector-api",
+    name = "tmprl-connector-api",
+    namespace = "tmprl-system",
+    values = ["hack/cluster/api-values.yaml"],
+))
+k8s_yaml(helm(
     "charts/tmprl-connector",
     name = "tmprl-connector",
     namespace = "tmprl-system",
@@ -46,6 +52,6 @@ k8s_yaml(helm(
 k8s_yaml("operator/config/samples/site.yaml")
 
 k8s_resource("devoidc", labels = ["identity"])
-k8s_resource("tmprl-controlplane", labels = ["api"], resource_deps = ["devoidc"])
-k8s_resource("tmprl-dataplane", labels = ["api"])
+k8s_resource("tmprl-connector-api-controlplane", labels = ["api"], resource_deps = ["devoidc"])
+k8s_resource("tmprl-connector-api-dataplane", labels = ["api"])
 k8s_resource("tmprl-connector", labels = ["operator"])

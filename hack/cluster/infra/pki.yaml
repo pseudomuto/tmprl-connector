@@ -72,15 +72,15 @@ kind: Certificate
 metadata:
   name: controlplane
 spec:
-  commonName: tmprl-controlplane
+  commonName: tmprl-connector-api-controlplane
   secretName: controlplane-tls
   privateKey:
     algorithm: ECDSA
     size: 256
   dnsNames:
-    - tmprl-controlplane
-    - tmprl-controlplane.tmprl-system.svc
-    - tmprl-controlplane.tmprl-system.svc.cluster.local
+    - tmprl-connector-api-controlplane
+    - tmprl-connector-api-controlplane.tmprl-system.svc
+    - tmprl-connector-api-controlplane.tmprl-system.svc.cluster.local
     - localhost
   ipAddresses:
     - 127.0.0.1
@@ -96,15 +96,15 @@ kind: Certificate
 metadata:
   name: dataplane
 spec:
-  commonName: tmprl-dataplane
+  commonName: tmprl-connector-api-dataplane
   secretName: dataplane-tls
   privateKey:
     algorithm: ECDSA
     size: 256
   dnsNames:
-    - tmprl-dataplane
-    - tmprl-dataplane.tmprl-system.svc
-    - tmprl-dataplane.tmprl-system.svc.cluster.local
+    - tmprl-connector-api-dataplane
+    - tmprl-connector-api-dataplane.tmprl-system.svc
+    - tmprl-connector-api-dataplane.tmprl-system.svc.cluster.local
     - localhost
   ipAddresses:
     - 127.0.0.1

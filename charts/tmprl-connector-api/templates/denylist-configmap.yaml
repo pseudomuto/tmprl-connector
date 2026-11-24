@@ -1,0 +1,15 @@
+{{- if and (not .Values.denylist.existingConfigMap) (or .Values.dataplane.enabled .Values.controlplane.enabled) }}
+# Loaded by both planes, which re-read it every trustReloadInterval.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "tmprl-connector-api.denylistConfigMap" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tmprl-connector-api.labels" (dict "ctx" . "component" "denylist") | nindent 4 }}
+data:
+  denied.txt: |
+    {{- range .Values.denylist.entries }}
+    {{ . }}
+    {{- end }}
+{{- end }}

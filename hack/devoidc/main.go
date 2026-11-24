@@ -13,7 +13,8 @@
 // Both sign with the same ES256 key (oidc-key.pem, from the
 // devoidc-signing-key Secret `dev up` creates) and serve TLS with devoidc's
 // cert-manager certificate (server.pem, server-key.pem). The control plane's
-// oidc-issuers ConfigMap registers them.
+// issuers (controlplane.oidc.issuers in hack/cluster/api-values.yaml) register
+// them.
 //
 // Usage, inside the pod (the defaults match it):
 //
@@ -50,8 +51,8 @@ import (
 )
 
 const (
-	// defaultBaseURL must match the issuer URLs in the control plane's
-	// oidc-issuers ConfigMap (hack/cluster/app/controlplane.yaml).
+	// defaultBaseURL must match the issuer URLs the control plane registers
+	// (controlplane.oidc.issuers in hack/cluster/api-values.yaml).
 	defaultBaseURL = "https://devoidc.tmprl-system.svc:8444"
 	defaultAddr    = ":8444"
 

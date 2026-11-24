@@ -1,0 +1,9 @@
+apiVersion: v2
+name: tmprl-connector-api
+description: >-
+  The tmprl-connector API servers: the data plane, which service accounts such
+  as the operator call, and the control plane, which users call. Enable
+  either or both.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

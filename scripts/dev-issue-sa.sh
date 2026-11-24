@@ -20,7 +20,7 @@ trap 'rm -rf "$tmp"' EXIT
 openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/key.pem"
 openssl req -new -key "$tmp/key.pem" -subj "/CN=$name" -out "$tmp/csr.pem"
 
-# An account admin token for devacct (see hack/devoidc and the control plane's oidc-issuers ConfigMap).
+# An account admin token for devacct (see hack/devoidc and controlplane.oidc.issuers in hack/cluster/api-values.yaml).
 token="$(scripts/dev-token.sh --issuer devacct --sub dev-owner --groups tmprl-owners)"
 
 # Proto JSON encodes bytes fields as base64.

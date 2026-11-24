@@ -1,0 +1,150 @@
+{{- if .Values.dataplane.enabled }}
+{{- $dp := .Values.dataplane -}}
+{{- $name := include "tmprl-connector-api.componentName" (dict "ctx" . "component" "dataplane") -}}
+{{- $tlsSecret := required "dataplane.tls.secretName is required when the data plane is enabled: it only serves TLS" $dp.tls.secretName -}}
+{{- $clientCASecret := required "dataplane.clientCA.secretName is required when the data plane is enabled: it authenticates service accounts by client certificate" $dp.clientCA.secretName -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tmprl-connector-api.labels" (dict "ctx" . "component" "dataplane") | nindent 4 }}
+spec:
+  replicas: {{ $dp.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "tmprl-connector-api.selectorLabels" (dict "ctx" . "component" "dataplane") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "tmprl-connector-api.selectorLabels" (dict "ctx" . "component" "dataplane") | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: dataplane
+          image: {{ include "tmprl-connector-api.image" (dict "ctx" . "image" $dp.image) | quote }}
+          imagePullPolicy: {{ $dp.image.pullPolicy }}
+          args:
+            - --bind-address=:{{ $dp.service.port }}
+            - --health-bind-address=:{{ $dp.healthPort }}
+            - --tls-cert-file=/etc/tmprl/server/tls.crt
+            - --tls-key-file=/etc/tmprl/server/tls.key
+            - --tls-client-ca-file=/etc/tmprl/client-ca/ca.pem
+            - --denylist-file=/etc/tmprl/denylist/denied.txt
+            - --trust-reload-interval={{ .Values.trustReloadInterval }}
+            - --shutdown-timeout={{ .Values.shutdownTimeout }}
+            {{- with $dp.assertionAudience }}
+            - --sa-assertion-audience={{ . }}
+            {{- end }}
+            {{- if .Values.issuingCA.secretName }}
+            - --sa-issuing-ca-cert-file=/etc/tmprl/issuing-ca/tls.crt
+            - --sa-issuing-ca-key-file=/etc/tmprl/issuing-ca/tls.key
+            - --sa-cert-lifetime={{ .Values.issuingCA.certLifetime }}
+            {{- end }}
+            {{- range $dp.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          ports:
+            - name: grpc
+              containerPort: {{ $dp.service.port }}
+            - name: health
+              containerPort: {{ $dp.healthPort }}
+          # The gRPC health service requires authentication, which kubelet
+          # probes can't do, so they use the plain HTTP health port.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml $dp.resources | nindent 12 }}
+          volumeMounts:
+            - name: server-tls
+              mountPath: /etc/tmprl/server
+              readOnly: true
+            - name: client-ca
+              mountPath: /etc/tmprl/client-ca
+              readOnly: true
+            - name: denylist
+              mountPath: /etc/tmprl/denylist
+              readOnly: true
+            {{- if .Values.issuingCA.secretName }}
+            - name: issuing-ca
+              mountPath: /etc/tmprl/issuing-ca
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: server-tls
+          secret:
+            secretName: {{ $tlsSecret }}
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+        # Only the CA certificates; the server never needs a CA key here.
+        - name: client-ca
+          secret:
+            secretName: {{ $clientCASecret }}
+            items:
+              - {key: {{ $dp.clientCA.key }}, path: ca.pem}
+        - name: denylist
+          configMap:
+            name: {{ include "tmprl-connector-api.denylistConfigMap" . }}
+        {{- with .Values.issuingCA.secretName }}
+        - name: issuing-ca
+          secret:
+            secretName: {{ . }}
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+        {{- end }}
+      {{- with $dp.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $dp.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $dp.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tmprl-connector-api.labels" (dict "ctx" . "component" "dataplane") | nindent 4 }}
+  {{- with $dp.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $dp.service.type }}
+  selector:
+    {{- include "tmprl-connector-api.selectorLabels" (dict "ctx" . "component" "dataplane") | nindent 4 }}
+  ports:
+    - name: grpc
+      port: {{ $dp.service.port }}
+      targetPort: grpc
+      {{- if and (eq $dp.service.type "NodePort") $dp.service.nodePort }}
+      nodePort: {{ $dp.service.nodePort }}
+      {{- end }}
+{{- end }}

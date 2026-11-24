@@ -126,5 +126,11 @@ commands:
     run: actionlint "$@"
 
   lint:chart:
-    desc: Lint the Helm chart
-    run: helm lint charts/tmprl-connector "$@"
+    desc: Lint the Helm charts (the API chart with its CI values and the kind dev values)
+    run: |
+      set -eu
+      helm lint --strict charts/tmprl-connector "$@"
+      # The API chart requires its Secret names, so it can't lint with defaults.
+      for values in charts/tmprl-connector-api/ci/*-values.yaml hack/cluster/api-values.yaml; do
+        helm lint --strict charts/tmprl-connector-api -f "$values" "$@"
+      done

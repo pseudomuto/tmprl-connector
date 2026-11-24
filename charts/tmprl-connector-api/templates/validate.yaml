@@ -1,0 +1,4 @@
+{{- /* Renders nothing; fails a release that would deploy no API server. */ -}}
+{{- if not (or .Values.dataplane.enabled .Values.controlplane.enabled) }}
+{{- fail "enable dataplane.enabled and/or controlplane.enabled: this release would deploy nothing" }}
+{{- end }}

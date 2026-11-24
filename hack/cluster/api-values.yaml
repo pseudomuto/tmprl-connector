@@ -1,0 +1,46 @@
+# Values for charts/tmprl-connector-api in the local kind cluster, deployed by
+# Tilt (see the Tiltfile). The Secrets come from cert-manager (hack/cluster/
+# infra/pki.yaml), and the NodePorts match the host ports in kind.yaml.
+# Dev only.
+
+issuingCA:
+  secretName: issuing-ca
+
+dataplane:
+  enabled: true
+  tls:
+    secretName: dataplane-tls
+  clientCA:
+    # The root's own Secret: its tls.crt is the root certificate.
+    secretName: dev-root-ca
+    key: tls.crt
+  # Clients reach the server at this URL through the kind port mapping;
+  # `dev curl-sa` mints assertions for it.
+  assertionAudience: https://localhost:19443
+  service:
+    type: NodePort
+    nodePort: 30943
+
+controlplane:
+  enabled: true
+  tls:
+    secretName: controlplane-tls
+  oidc:
+    # Matches hack/devoidc's issuers and audience (hack/cluster/app/devoidc.yaml).
+    issuers:
+      platform:
+        issuer: https://devoidc.tmprl-system.svc:8444/platform
+        audience: tmprl-connector
+        requiredClaim: {name: groups, value: tmprl-platform-admins}
+      accounts:
+        - issuer: https://devoidc.tmprl-system.svc:8444/devacct
+          account: devacct
+          audience: tmprl-connector
+          accountAdminClaim: {name: groups, value: tmprl-owners}
+    # devoidc's serving cert is issued by the dev root.
+    ca:
+      secretName: dev-root-ca
+      key: tls.crt
+  service:
+    type: NodePort
+    nodePort: 30443

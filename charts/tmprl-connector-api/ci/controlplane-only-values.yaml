@@ -1,0 +1,12 @@
+# The control plane alone, as when the data plane is deployed elsewhere.
+controlplane:
+  enabled: true
+  tls:
+    secretName: controlplane-tls
+  oidc:
+    issuers:
+      accounts:
+        - issuer: https://idp.example.com/acme
+          account: acmeco
+          audience: tmprl-connector
+          accountAdminClaim: {name: groups, value: tmprl-owners}

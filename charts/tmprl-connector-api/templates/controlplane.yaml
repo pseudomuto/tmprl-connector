@@ -1,0 +1,176 @@
+{{- if .Values.controlplane.enabled }}
+{{- $cp := .Values.controlplane -}}
+{{- $name := include "tmprl-connector-api.componentName" (dict "ctx" . "component" "controlplane") -}}
+{{- $tlsSecret := required "controlplane.tls.secretName is required when the control plane is enabled" $cp.tls.secretName -}}
+{{- if and (not $cp.oidc.issuers) (not $cp.oidc.existingConfigMap) }}
+{{- fail "controlplane.oidc.issuers (or controlplane.oidc.existingConfigMap) is required when the control plane is enabled: users are its only callers" }}
+{{- end }}
+{{- if not $cp.oidc.existingConfigMap }}
+# The OIDC issuers whose tokens the control plane accepts, re-read every
+# trustReloadInterval.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "tmprl-connector-api.oidcConfigMap" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tmprl-connector-api.labels" (dict "ctx" . "component" "controlplane") | nindent 4 }}
+data:
+  issuers.yaml: |
+    {{- toYaml $cp.oidc.issuers | nindent 4 }}
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tmprl-connector-api.labels" (dict "ctx" . "component" "controlplane") | nindent 4 }}
+spec:
+  replicas: {{ $cp.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "tmprl-connector-api.selectorLabels" (dict "ctx" . "component" "controlplane") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "tmprl-connector-api.selectorLabels" (dict "ctx" . "component" "controlplane") | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: controlplane
+          image: {{ include "tmprl-connector-api.image" (dict "ctx" . "image" $cp.image) | quote }}
+          imagePullPolicy: {{ $cp.image.pullPolicy }}
+          args:
+            - --bind-address=:{{ $cp.service.port }}
+            - --health-bind-address=:{{ $cp.healthPort }}
+            - --tls-cert-file=/etc/tmprl/server/tls.crt
+            - --tls-key-file=/etc/tmprl/server/tls.key
+            - --oidc-issuers-file=/etc/tmprl/oidc/issuers.yaml
+            - --denylist-file=/etc/tmprl/denylist/denied.txt
+            - --trust-reload-interval={{ .Values.trustReloadInterval }}
+            - --shutdown-timeout={{ .Values.shutdownTimeout }}
+            {{- if $cp.oidc.ca.secretName }}
+            - --oidc-ca-file=/etc/tmprl/oidc-ca/ca.pem
+            {{- end }}
+            {{- if .Values.issuingCA.secretName }}
+            - --sa-issuing-ca-cert-file=/etc/tmprl/issuing-ca/tls.crt
+            - --sa-issuing-ca-key-file=/etc/tmprl/issuing-ca/tls.key
+            - --sa-cert-lifetime={{ .Values.issuingCA.certLifetime }}
+            {{- end }}
+            {{- range $cp.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          ports:
+            - name: grpc
+              containerPort: {{ $cp.service.port }}
+            - name: health
+              containerPort: {{ $cp.healthPort }}
+          # The gRPC health service requires authentication, which kubelet
+          # probes can't do, so they use the plain HTTP health port.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml $cp.resources | nindent 12 }}
+          volumeMounts:
+            - name: server-tls
+              mountPath: /etc/tmprl/server
+              readOnly: true
+            - name: oidc-issuers
+              mountPath: /etc/tmprl/oidc
+              readOnly: true
+            - name: denylist
+              mountPath: /etc/tmprl/denylist
+              readOnly: true
+            {{- if $cp.oidc.ca.secretName }}
+            - name: oidc-ca
+              mountPath: /etc/tmprl/oidc-ca
+              readOnly: true
+            {{- end }}
+            {{- if .Values.issuingCA.secretName }}
+            - name: issuing-ca
+              mountPath: /etc/tmprl/issuing-ca
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: server-tls
+          secret:
+            secretName: {{ $tlsSecret }}
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+        - name: oidc-issuers
+          configMap:
+            name: {{ include "tmprl-connector-api.oidcConfigMap" . }}
+        - name: denylist
+          configMap:
+            name: {{ include "tmprl-connector-api.denylistConfigMap" . }}
+        {{- with $cp.oidc.ca.secretName }}
+        - name: oidc-ca
+          secret:
+            secretName: {{ . }}
+            items:
+              - {key: {{ $cp.oidc.ca.key }}, path: ca.pem}
+        {{- end }}
+        {{- with .Values.issuingCA.secretName }}
+        - name: issuing-ca
+          secret:
+            secretName: {{ . }}
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+        {{- end }}
+      {{- with $cp.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $cp.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $cp.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tmprl-connector-api.labels" (dict "ctx" . "component" "controlplane") | nindent 4 }}
+  {{- with $cp.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $cp.service.type }}
+  selector:
+    {{- include "tmprl-connector-api.selectorLabels" (dict "ctx" . "component" "controlplane") | nindent 4 }}
+  ports:
+    - name: grpc
+      port: {{ $cp.service.port }}
+      targetPort: grpc
+      {{- if and (eq $cp.service.type "NodePort") $cp.service.nodePort }}
+      nodePort: {{ $cp.service.nodePort }}
+      {{- end }}
+{{- end }}

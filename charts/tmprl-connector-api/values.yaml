@@ -1,0 +1,154 @@
+# The chart never handles key material: every certificate and key comes from a
+# Secret you create (e.g. with cert-manager or external-secrets) and name here.
+#
+# Enable the data plane, the control plane, or both. To run them in different
+# places (e.g. separate clusters or namespaces), install the chart once per
+# plane with only that plane enabled.
+
+# The CA that signs service account certificates: the control plane's
+# IssueCertificate and the data plane's Renew. Optional; without it neither
+# plane serves those RPCs and the key needn't be in the cluster.
+issuingCA:
+  # A Secret with tls.crt and tls.key, such as one cert-manager issued.
+  secretName: ""
+  # How long issued certificates are valid, capped at the CA's own expiry.
+  certLifetime: 24h
+
+# Identities and certificates to reject, loaded by both planes: the data plane
+# rejects denied client certificates and identities, and neither plane signs a
+# certificate for a denied identity. One entry per line, e.g.
+# `account <account-id>`, `service-account <account-id>/<name>`, or a SHA-256
+# certificate fingerprint.
+denylist:
+  entries: []
+  # Use an existing ConfigMap (key denied.txt) instead of rendering entries,
+  # e.g. to change the denylist without a release. The servers re-read it every
+  # trustReloadInterval.
+  existingConfigMap: ""
+
+# How often the servers re-read their trust files (root CAs, denylist, OIDC
+# issuers). A failed reload keeps the last good version.
+trustReloadInterval: 10s
+
+# How long a server waits for in-flight RPCs on shutdown.
+shutdownTimeout: 30s
+
+# The data plane, for service accounts (mTLS or signed assertions).
+dataplane:
+  enabled: false
+
+  image:
+    repository: tmprl-dataplane
+    # Defaults to the chart appVersion when empty.
+    tag: ""
+    pullPolicy: IfNotPresent
+
+  replicaCount: 1
+
+  # The server's serving certificate: a Secret with tls.crt and tls.key.
+  # Required when enabled.
+  tls:
+    secretName: ""
+
+  # The root CA bundle client certificates must chain to. Required when
+  # enabled.
+  clientCA:
+    secretName: ""
+    # The key holding the PEM bundle, e.g. ca.crt for a cert-manager CA
+    # Secret's chain or tls.crt for the root's own Secret.
+    key: ca.crt
+
+  # Enables service account assertions (bearer JWTs signed by a service
+  # account's certificate key), for clients behind a TLS-terminating proxy.
+  # It's the aud they must carry: a value unique to this data plane, such as
+  # its public URL. Empty disables them, so client certificates are required at
+  # the TLS handshake.
+  assertionAudience: ""
+
+  service:
+    type: ClusterIP
+    port: 9443
+    # Only used when type is NodePort.
+    nodePort: null
+    annotations: {}
+
+  # Unauthenticated plain HTTP health checks (/healthz, /readyz) for probes.
+  healthPort: 9081
+
+  # Extra server flags, e.g. --zap-log-level=debug.
+  extraArgs: []
+
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# The control plane, for users with OIDC bearer tokens. It never asks for
+# client certificates, so it can sit behind any TLS-terminating proxy.
+controlplane:
+  enabled: false
+
+  image:
+    repository: tmprl-controlplane
+    # Defaults to the chart appVersion when empty.
+    tag: ""
+    pullPolicy: IfNotPresent
+
+  replicaCount: 1
+
+  # The server's serving certificate: a Secret with tls.crt and tls.key.
+  # Required when enabled.
+  tls:
+    secretName: ""
+
+  oidc:
+    # The issuers file: an optional platform issuer for global admins and one
+    # issuer per account (see identity.IssuerStore for the format). Required
+    # when enabled, unless existingConfigMap is set. For example:
+    #
+    #   platform:
+    #     issuer: https://idp.example.com/platform
+    #     audience: tmprl-connector
+    #     requiredClaim: {name: groups, value: tmprl-platform-admins}
+    #   accounts:
+    #     - issuer: https://idp.example.com/acme
+    #       account: acmeco
+    #       audience: tmprl-connector
+    #       accountAdminClaim: {name: groups, value: tmprl-owners}
+    issuers: {}
+    # Use an existing ConfigMap (key issuers.yaml) instead.
+    existingConfigMap: ""
+    # Extra root CAs to trust when fetching issuers' discovery documents and
+    # keys, on top of the system roots, for identity providers behind a
+    # private CA. Optional.
+    ca:
+      secretName: ""
+      key: ca.crt
+
+  service:
+    type: ClusterIP
+    port: 8443
+    # Only used when type is NodePort.
+    nodePort: null
+    annotations: {}
+
+  # Unauthenticated plain HTTP health checks (/healthz, /readyz) for probes.
+  healthPort: 8081
+
+  # Extra server flags, e.g. --zap-log-level=debug.
+  extraArgs: []
+
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}

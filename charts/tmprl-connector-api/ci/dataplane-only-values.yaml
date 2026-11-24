@@ -1,0 +1,7 @@
+# The smallest valid release: the data plane alone, mTLS only, no issuance.
+dataplane:
+  enabled: true
+  tls:
+    secretName: dataplane-tls
+  clientCA:
+    secretName: client-root-ca
