@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Manages the local kind cluster's static infrastructure, backing the kind cluster dependency in dev.yaml: the cluster
-# itself, cert-manager, and hack/cluster/infra (the namespace, the throwaway PKI, and a Temporal dev server). Our own
+# itself, a local image registry, cert-manager, and hack/cluster/infra (the namespace, the throwaway PKI, and a Temporal
+# dev server). Our own
 # services (both API planes, the dev OIDC issuers, and the operator) are deployed and kept up to date by Tilt instead
 # (see the Tiltfile and `dev tilt`).
 #
 #   scripts/dev-cluster.sh met    exit 0 when everything below is in place (always, in CI, which never needs a cluster)
 #   scripts/dev-cluster.sh up     create the cluster if needed and apply the infrastructure; idempotent
-#   scripts/dev-cluster.sh down   delete the cluster and the exported certs
+#   scripts/dev-cluster.sh down   delete the cluster, the registry, and the exported certs
 #
 # `up` finishes by exporting the root CA and the dev-client cert into $CLUSTER_CERTS_DIR (default hack/cluster/.certs)
 # for `dev curl --cluster`.
@@ -21,6 +22,14 @@ ns="tmprl-system"
 cert_manager_version="v1.21.3"
 certs_dir="${CLUSTER_CERTS_DIR:-hack/cluster/.certs}"
 
+# The local registry Tilt pushes images to, instead of loading every image into the node (kind load). It follows
+# https://kind.sigs.k8s.io/docs/user/local-registry/: port 5001 because macOS's AirPlay receiver takes 5000. kind's
+# node images (v0.27+) run containerd 2, which reads registry hosts from /etc/containerd/certs.d by default, so no
+# containerd patch (or cluster recreation) is needed, even though `containerd config dump` shows config_path = ''.
+reg_name="kind-registry"
+reg_port="5001"
+reg_hosts_dir="/etc/containerd/certs.d/localhost:$reg_port"
+
 kc() { kubectl --context "$context" "$@"; }
 
 # ensure_signing_key creates the devoidc signing key Secret once. cert-manager can't make a bare key, and regenerating
@@ -33,6 +42,38 @@ ensure_signing_key() {
   openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/oidc-key.pem"
   kc -n "$ns" create secret generic devoidc-signing-key --from-file=oidc-key.pem="$tmp/oidc-key.pem"
   rm -rf "$tmp"
+}
+
+# ensure_registry starts the registry, aliases localhost:$reg_port on every node to it (localhost inside a node isn't
+# the host's), puts it on the cluster's network, and advertises it with the standard local-registry-hosting ConfigMap,
+# which is how Tilt finds it. Every step is idempotent, so it also wires a registry into an existing cluster.
+ensure_registry() {
+  if [[ "$(docker inspect -f '{{.State.Running}}' "$reg_name" 2>/dev/null || true)" != true ]]; then
+    docker rm -f "$reg_name" >/dev/null 2>&1 || true
+    docker run -d --restart=always -p "127.0.0.1:$reg_port:5000" --network bridge --name "$reg_name" registry:3
+  fi
+
+  local node
+  for node in $(kind get nodes --name "$cluster"); do
+    docker exec "$node" mkdir -p "$reg_hosts_dir"
+    printf '[host."http://%s:5000"]\n' "$reg_name" | docker exec -i "$node" cp /dev/stdin "$reg_hosts_dir/hosts.toml"
+  done
+
+  if [[ "$(docker inspect -f '{{json .NetworkSettings.Networks.kind}}' "$reg_name")" == null ]]; then
+    docker network connect kind "$reg_name"
+  fi
+
+  kc apply -f - <<EOF
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: local-registry-hosting
+  namespace: kube-public
+data:
+  localRegistryHosting.v1: |
+    host: "localhost:$reg_port"
+    help: "https://kind.sigs.k8s.io/docs/user/local-registry/"
+EOF
 }
 
 # export_secret SECRET KEY FILE MODE writes one Secret key to FILE, only when FILE is missing or differs.
@@ -51,14 +92,18 @@ export_secret() {
   echo "wrote $file"
 }
 
-# met reports whether the infrastructure is up: the cluster (with the data plane's port mapping), cert-manager, the
-# PKI, the signing key, Temporal, and the exported certs. It's quiet, since dev runs it on every `dev up`.
+# met reports whether the infrastructure is up: the cluster (with the data plane's port mapping), the registry,
+# cert-manager, the PKI, the signing key, Temporal, and the exported certs. It's quiet, since dev runs it on every `dev up`.
 met() {
   # CI runs `dev up` for its tools, but never needs a cluster.
   [[ -n ${CI:-} ]] && return 0
 
   kind get clusters 2>/dev/null | grep -qx "$cluster" &&
     docker port "$cluster-control-plane" 30943 >/dev/null 2>&1 &&
+    [[ "$(docker inspect -f '{{.State.Running}}' "$reg_name" 2>/dev/null)" == true ]] &&
+    [[ "$(docker inspect -f '{{json .NetworkSettings.Networks.kind}}' "$reg_name" 2>/dev/null)" != null ]] &&
+    docker exec "$cluster-control-plane" test -f "$reg_hosts_dir/hosts.toml" 2>/dev/null &&
+    kc -n kube-public get configmap local-registry-hosting >/dev/null 2>&1 &&
     kc -n cert-manager wait --for=condition=Available deployment --all --timeout=5s >/dev/null 2>&1 &&
     kc -n "$ns" wait --for=condition=Ready certificate --all --timeout=5s >/dev/null 2>&1 &&
     kc -n "$ns" get secret devoidc-signing-key >/dev/null 2>&1 &&
@@ -77,6 +122,8 @@ up() {
   else
     kind create cluster --config hack/cluster/kind.yaml
   fi
+
+  ensure_registry
 
   helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
     --kube-context "$context" --namespace cert-manager --create-namespace \
@@ -104,6 +151,7 @@ EOF
 
 down() {
   kind delete cluster --name "$cluster"
+  docker rm -f "$reg_name" >/dev/null 2>&1 || true
   rm -rf "$certs_dir"
 }
 

@@ -231,10 +231,11 @@ echo "service-account devacct/dev-client" >> hack/.certs/denied.txt
 The whole stack also runs in a local [kind](https://kind.sigs.k8s.io/) cluster named `tmprl-connector`, split by how
 often each part changes:
 
-- **`dev up` creates the cluster and its static infrastructure**: cert-manager, the throwaway PKI, and a Temporal dev
-  server (`hack/cluster/infra/`, via `scripts/dev-cluster.sh`). It's a custom dependency in `dev.yaml`, so `dev up`
-  only does the work when something's missing, and `dev down` deletes the cluster. CI skips it, since it never needs a
-  cluster. Docker has to be running.
+- **`dev up` creates the cluster and its static infrastructure**: a local image registry (`kind-registry` on
+  `localhost:5001`, which Tilt pushes to instead of loading whole images into the node), cert-manager, the throwaway
+  PKI, and a Temporal dev server (`hack/cluster/infra/`, via `scripts/dev-cluster.sh`). It's a custom dependency in
+  `dev.yaml`, so `dev up` only does the work when something's missing, and `dev down` deletes the cluster and the
+  registry. CI skips it, since it never needs a cluster. Docker has to be running.
 - **`dev tilt` deploys our services and keeps them up to date**: the control plane, the data plane, the dev OIDC
   issuers (`hack/cluster/app/`), and the operator (from the Helm chart, with the sample Site applied). It runs
   `tilt up` with the `Tiltfile`, which rebuilds and redeploys whatever you change, and shows each service's status and
