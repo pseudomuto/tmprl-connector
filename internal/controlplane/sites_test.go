@@ -5,11 +5,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/pseudomuto/tmprl-connector/controlplane/sites/v1"
+	"github.com/pseudomuto/tmprl-connector/dataplane/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/controlplane"
 )
 
-// Validation rules are tested next to the proto in controlplane/sites/v1, and
+// Validation rules are tested next to the proto in dataplane/sites/v1, and
 // the Server's interceptors (validation, recovery, mTLS) in server_test.go.
 // These tests cover the handlers themselves.
 

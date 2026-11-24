@@ -45,6 +45,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 FROM base AS build-server
 COPY controlplane/ controlplane/
+COPY dataplane/ dataplane/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags="$LDFLAGS" -o /out/server ./cmd/server

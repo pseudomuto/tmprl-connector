@@ -111,6 +111,10 @@ commands:
       # Sync buf.lock with buf.yaml. Keep deps pinned to a version in buf.yaml, otherwise this picks up new upstream
       # releases on every run and CI's stale-files check fails.
       buf dep update
+      # buf generate never deletes, so a moved or removed proto would leave its
+      # old *.pb.go behind, still compiling and invisible to the stale-files
+      # check. Start from a clean slate.
+      find controlplane dataplane -name '*.pb.go' -delete
       buf generate
       # Generated protos can import modules go.mod doesn't have yet.
       go mod tidy

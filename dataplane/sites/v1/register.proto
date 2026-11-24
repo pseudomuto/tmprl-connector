@@ -4,7 +4,7 @@ package sites.v1;
 
 import "buf/validate/validate.proto";
 
-option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/sites/v1;sites";
+option go_package = "github.com/pseudomuto/tmprl-connector/dataplane/sites/v1;sites";
 
 message RegisterRequest {
   // The site's ID. Must be a valid Kubernetes object name (DNS-1123 subdomain),

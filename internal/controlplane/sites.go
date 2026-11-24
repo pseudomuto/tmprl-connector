@@ -3,7 +3,7 @@ package controlplane
 import (
 	"context"
 
-	"github.com/pseudomuto/tmprl-connector/controlplane/sites/v1"
+	"github.com/pseudomuto/tmprl-connector/dataplane/sites/v1"
 )
 
 // SitesService implements the sites.v1.SitesService gRPC API.

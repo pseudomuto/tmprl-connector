@@ -5,6 +5,7 @@ deps:
 
 modules:
   - path: controlplane
+  - path: dataplane
 
 lint:
   disallow_comment_ignores: true

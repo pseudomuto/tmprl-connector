@@ -126,8 +126,8 @@ const file_sites_v1_register_proto_rawDesc = "" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x12\n" +
-	"\x10RegisterResponseB\xa1\x01\n" +
-	"\fcom.sites.v1B\rRegisterProtoP\x01ZAgithub.com/pseudomuto/tmprl-connector/controlplane/sites/v1;sites\xa2\x02\x03SXX\xaa\x02\bSites.V1\xca\x02\bSites\\V1\xe2\x02\x14Sites\\V1\\GPBMetadata\xea\x02\tSites::V1b\x06proto3"
+	"\x10RegisterResponseB\x9e\x01\n" +
+	"\fcom.sites.v1B\rRegisterProtoP\x01Z>github.com/pseudomuto/tmprl-connector/dataplane/sites/v1;sites\xa2\x02\x03SXX\xaa\x02\bSites.V1\xca\x02\bSites\\V1\xe2\x02\x14Sites\\V1\\GPBMetadata\xea\x02\tSites::V1b\x06proto3"
 
 var (
 	file_sites_v1_register_proto_rawDescOnce sync.Once

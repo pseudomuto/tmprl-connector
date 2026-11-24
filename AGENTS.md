@@ -111,7 +111,7 @@ maintainer, not a drive-by fix.
   previous denylist").
 - Test behavior where it lives: unit test a package directly, and keep cross-package tests to checking the wiring (for
   example, `controlplane` tests prove the trust hooks are installed; `identity` tests cover the trust rules).
-- Proto validation rules are tested next to the proto (e.g. `controlplane/sites/v1/register_test.go`).
+- Proto validation rules are tested next to the proto (e.g. `dataplane/sites/v1/register_test.go`).
 - Prefer `require.Eventually`/`require.Never` with short intervals over sleeps for anything asynchronous, and run
   concurrency-sensitive tests with `-race` (`dev test` does).
 - Tests should test the public API and be in their own `_test` package.

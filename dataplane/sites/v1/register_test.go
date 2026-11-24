@@ -8,7 +8,7 @@ import (
 	"buf.build/go/protovalidate"
 	"github.com/stretchr/testify/require"
 
-	"github.com/pseudomuto/tmprl-connector/controlplane/sites/v1"
+	"github.com/pseudomuto/tmprl-connector/dataplane/sites/v1"
 )
 
 func TestRegisterRequestValidationAccepts(t *testing.T) {
