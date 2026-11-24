@@ -1,78 +1,48 @@
-# The control plane gRPC server, exposed on localhost:18443 via the kind port
-# mapping. Its trust inputs are mounted files, so edits to the denylist or
-# issuers ConfigMaps reach the server through its normal reload loop.
-#
-# The ConfigMaps are plain resources (no kustomize hash suffix) so that edits
-# update the mounted files in place. `dev cluster:up` reapplies them, which
-# resets any local edits.
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: oidc-issuers
-data:
-  # Matches hack/devoidc's issuers and audience; the URLs match its --base-url
-  # in devoidc.yaml.
-  issuers.yaml: |
-    platform:
-      issuer: https://devoidc.tmprl-system.svc:8444/platform
-      audience: tmprl-connector
-      requiredClaim: {name: groups, value: tmprl-platform-admins}
-    accounts:
-      - issuer: https://devoidc.tmprl-system.svc:8444/devacct
-        account: devacct
-        audience: tmprl-connector
-        accountAdminClaim: {name: groups, value: tmprl-owners}
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: denylist
-data:
-  denied.txt: ""
----
+# The data plane, for service accounts over mTLS or assertions, exposed on
+# localhost:19443 via the kind port mapping. Its trust inputs are mounted
+# files, so edits to the shared denylist reach it through its normal reload
+# loop.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: tmprl-server
+  name: tmprl-dataplane
   labels:
-    app.kubernetes.io/name: tmprl-server
+    app.kubernetes.io/name: tmprl-dataplane
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: tmprl-server
+      app.kubernetes.io/name: tmprl-dataplane
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: tmprl-server
+        app.kubernetes.io/name: tmprl-dataplane
     spec:
       securityContext:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: server
-          image: tmprl-connector-server:dev
+        - name: dataplane
+          image: tmprl-dataplane:dev
           imagePullPolicy: IfNotPresent
           args:
-            - --bind-address=:8443
+            - --bind-address=:9443
+            - --health-bind-address=:9081
             - --tls-cert-file=/etc/tmprl/server/tls.crt
             - --tls-key-file=/etc/tmprl/server/tls.key
             - --tls-client-ca-file=/etc/tmprl/root/root.pem
             - --denylist-file=/etc/tmprl/denylist/denied.txt
-            - --oidc-issuers-file=/etc/tmprl/oidc/issuers.yaml
-            - --oidc-ca-file=/etc/tmprl/root/root.pem
             - --sa-issuing-ca-cert-file=/etc/tmprl/issuing-ca/tls.crt
             - --sa-issuing-ca-key-file=/etc/tmprl/issuing-ca/tls.key
-            - --health-bind-address=:8081
             # Clients reach the server at this URL through the kind port
             # mapping; `dev curl-sa --cluster` mints assertions for it.
-            - --sa-assertion-audience=https://localhost:18443
+            - --sa-assertion-audience=https://localhost:19443
           ports:
             - name: grpc
-              containerPort: 8443
+              containerPort: 9443
             - name: health
-              containerPort: 8081
+              containerPort: 9081
           # The gRPC health service requires authentication, which kubelet
           # probes can't do, so they use the plain HTTP health port.
           readinessProbe:
@@ -104,13 +74,10 @@ spec:
             - name: denylist
               mountPath: /etc/tmprl/denylist
               readOnly: true
-            - name: oidc-issuers
-              mountPath: /etc/tmprl/oidc
-              readOnly: true
       volumes:
         - name: server-tls
           secret:
-            secretName: server-tls
+            secretName: dataplane-tls
             items:
               - {key: tls.crt, path: tls.crt}
               - {key: tls.key, path: tls.key}
@@ -129,20 +96,17 @@ spec:
         - name: denylist
           configMap:
             name: denylist
-        - name: oidc-issuers
-          configMap:
-            name: oidc-issuers
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: tmprl-server
+  name: tmprl-dataplane
 spec:
   type: NodePort
   selector:
-    app.kubernetes.io/name: tmprl-server
+    app.kubernetes.io/name: tmprl-dataplane
   ports:
     - name: grpc
-      port: 8443
+      port: 9443
       targetPort: grpc
-      nodePort: 30443
+      nodePort: 30943

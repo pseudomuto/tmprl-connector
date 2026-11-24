@@ -1,7 +1,11 @@
 # kind cluster for local dev (scripts/dev-cluster.sh). The port mappings expose
 # NodePort services on the host:
 #
-#   localhost:18443  control plane gRPC server (8443 is left for `dev server`)
+#   localhost:18443  control plane gRPC server (8443 is left for `dev controlplane`)
+#   localhost:19443  data plane gRPC server (9443 is left for `dev dataplane`)
+#
+# kind only applies port mappings when it creates the cluster, so changing
+# them means recreating it (`dev cluster:down && dev cluster:up`).
 #   localhost:7233   Temporal dev server frontend
 #   localhost:8233   Temporal dev server UI
 kind: Cluster
@@ -12,6 +16,9 @@ nodes:
     extraPortMappings:
       - containerPort: 30443
         hostPort: 18443
+        listenAddress: 127.0.0.1
+      - containerPort: 30943
+        hostPort: 19443
         listenAddress: 127.0.0.1
       - containerPort: 30233
         hostPort: 7233

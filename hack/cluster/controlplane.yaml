@@ -1,0 +1,139 @@
+# The control plane, for users with OIDC tokens, exposed on localhost:18443 via
+# the kind port mapping. It never asks for client certificates. Its trust
+# inputs are mounted files, so edits to the issuers ConfigMap (or the shared
+# denylist) reach it through its normal reload loop.
+#
+# The ConfigMap is a plain resource (no kustomize hash suffix) so that edits
+# update the mounted file in place. `dev cluster:up` reapplies it, which
+# resets any local edits.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: oidc-issuers
+data:
+  # Matches hack/devoidc's issuers and audience; the URLs match its --base-url
+  # in devoidc.yaml.
+  issuers.yaml: |
+    platform:
+      issuer: https://devoidc.tmprl-system.svc:8444/platform
+      audience: tmprl-connector
+      requiredClaim: {name: groups, value: tmprl-platform-admins}
+    accounts:
+      - issuer: https://devoidc.tmprl-system.svc:8444/devacct
+        account: devacct
+        audience: tmprl-connector
+        accountAdminClaim: {name: groups, value: tmprl-owners}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tmprl-controlplane
+  labels:
+    app.kubernetes.io/name: tmprl-controlplane
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tmprl-controlplane
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tmprl-controlplane
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: controlplane
+          image: tmprl-controlplane:dev
+          imagePullPolicy: IfNotPresent
+          args:
+            - --bind-address=:8443
+            - --health-bind-address=:8081
+            - --tls-cert-file=/etc/tmprl/server/tls.crt
+            - --tls-key-file=/etc/tmprl/server/tls.key
+            - --denylist-file=/etc/tmprl/denylist/denied.txt
+            - --oidc-issuers-file=/etc/tmprl/oidc/issuers.yaml
+            # devoidc's serving cert is issued by the dev root.
+            - --oidc-ca-file=/etc/tmprl/root/root.pem
+            - --sa-issuing-ca-cert-file=/etc/tmprl/issuing-ca/tls.crt
+            - --sa-issuing-ca-key-file=/etc/tmprl/issuing-ca/tls.key
+          ports:
+            - name: grpc
+              containerPort: 8443
+            - name: health
+              containerPort: 8081
+          # The gRPC health service requires authentication, which kubelet
+          # probes can't do, so they use the plain HTTP health port.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: server-tls
+              mountPath: /etc/tmprl/server
+              readOnly: true
+            - name: root
+              mountPath: /etc/tmprl/root
+              readOnly: true
+            - name: issuing-ca
+              mountPath: /etc/tmprl/issuing-ca
+              readOnly: true
+            - name: denylist
+              mountPath: /etc/tmprl/denylist
+              readOnly: true
+            - name: oidc-issuers
+              mountPath: /etc/tmprl/oidc
+              readOnly: true
+      volumes:
+        - name: server-tls
+          secret:
+            secretName: controlplane-tls
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+        # Only the root certificate; the server never needs the root key.
+        - name: root
+          secret:
+            secretName: dev-root-ca
+            items:
+              - {key: tls.crt, path: root.pem}
+        - name: issuing-ca
+          secret:
+            secretName: issuing-ca
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+        - name: denylist
+          configMap:
+            name: denylist
+        - name: oidc-issuers
+          configMap:
+            name: oidc-issuers
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tmprl-controlplane
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: tmprl-controlplane
+  ports:
+    - name: grpc
+      port: 8443
+      targetPort: grpc
+      nodePort: 30443

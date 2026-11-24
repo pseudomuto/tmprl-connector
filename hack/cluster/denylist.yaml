@@ -1,0 +1,11 @@
+# The denylist both planes load: the data plane rejects denied client
+# certificates and identities, and both refuse to sign certificates for denied
+# identities. It's a plain resource (no kustomize hash suffix) so edits update
+# the mounted file in place and reach the servers through their reload loops.
+# `dev cluster:up` reapplies it, which resets any local edits.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: denylist
+data:
+  denied.txt: ""

@@ -1,10 +1,12 @@
 # Throwaway PKI issued by cert-manager, mirroring scripts/dev-certs.sh and the
 # chain shape the server requires (leaf -> issuing CA -> root):
 #
-#   dev-root      self-signed root; signs the server and devoidc certs and the
-#                 issuing CA. The server trusts it for client certs and OIDC.
+#   dev-root      self-signed root; signs the servers' and devoidc's certs and
+#                 the issuing CA. The data plane trusts it for client certs,
+#                 and the control plane for reaching devoidc.
 #   issuing-ca    issues client leaves, both here (dev-client) and through the
-#                 server's ServiceAccountsService. Carries no identity.
+#                 control plane's ServiceAccountsService and the data plane's
+#                 CertificatesService. Carries no identity.
 #   dev-client    leaf for the "dev-client" service account in "devacct", used
 #                 by `dev curl --cluster`.
 apiVersion: cert-manager.io/v1
@@ -68,17 +70,41 @@ spec:
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: server
+  name: controlplane
 spec:
-  commonName: tmprl-server
-  secretName: server-tls
+  commonName: tmprl-controlplane
+  secretName: controlplane-tls
   privateKey:
     algorithm: ECDSA
     size: 256
   dnsNames:
-    - tmprl-server
-    - tmprl-server.tmprl-system.svc
-    - tmprl-server.tmprl-system.svc.cluster.local
+    - tmprl-controlplane
+    - tmprl-controlplane.tmprl-system.svc
+    - tmprl-controlplane.tmprl-system.svc.cluster.local
+    - localhost
+  ipAddresses:
+    - 127.0.0.1
+  usages:
+    - digital signature
+    - server auth
+  issuerRef:
+    kind: Issuer
+    name: dev-root
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: dataplane
+spec:
+  commonName: tmprl-dataplane
+  secretName: dataplane-tls
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  dnsNames:
+    - tmprl-dataplane
+    - tmprl-dataplane.tmprl-system.svc
+    - tmprl-dataplane.tmprl-system.svc.cluster.local
     - localhost
   ipAddresses:
     - 127.0.0.1

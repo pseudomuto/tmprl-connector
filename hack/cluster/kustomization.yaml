@@ -6,6 +6,8 @@ namespace: tmprl-system
 resources:
   - namespace.yaml
   - pki.yaml
-  - server.yaml
+  - denylist.yaml
+  - controlplane.yaml
+  - dataplane.yaml
   - devoidc.yaml
   - temporal.yaml

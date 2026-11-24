@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Manages a local kind cluster running the whole stack: cert-manager, the control plane server, the dev OIDC issuers
-# (hack/devoidc), a Temporal dev server, and the operator (charts/tmprl-connector). Manifests live in hack/cluster/.
+# Manages a local kind cluster running the whole stack: cert-manager, the control plane and data plane servers, the dev
+# OIDC issuers (hack/devoidc), a Temporal dev server, and the operator (charts/tmprl-connector). Manifests live in
+# hack/cluster/.
 #
 #   scripts/dev-cluster.sh up     create the cluster if needed, then build, load, and (re)deploy everything
 #   scripts/dev-cluster.sh down   delete the cluster and the exported certs
 #
-# `up` is idempotent: run it again after a code change to rebuild the images and restart the server, devoidc, and the
+# `up` is idempotent: run it again after a code change to rebuild the images and restart both planes, devoidc, and the
 # operator. The Temporal dev server is left alone, so its in-memory state survives. It finishes by exporting the root CA
 # and the dev-client cert into $CLUSTER_CERTS_DIR (default hack/cluster/.certs) for `dev curl --cluster`.
 #
@@ -28,9 +29,11 @@ build_images() {
     --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   )
   docker build "${args[@]}" --target operator -t tmprl-connector:dev .
-  docker build "${args[@]}" --target server -t tmprl-connector-server:dev .
+  docker build "${args[@]}" --target controlplane -t tmprl-controlplane:dev .
+  docker build "${args[@]}" --target dataplane -t tmprl-dataplane:dev .
   docker build "${args[@]}" --target devoidc -t tmprl-devoidc:dev .
-  kind load docker-image --name "$cluster" tmprl-connector:dev tmprl-connector-server:dev tmprl-devoidc:dev
+  kind load docker-image --name "$cluster" \
+    tmprl-connector:dev tmprl-controlplane:dev tmprl-dataplane:dev tmprl-devoidc:dev
 }
 
 # ensure_signing_key creates the devoidc signing key Secret once. cert-manager can't make a bare key, and regenerating
@@ -64,6 +67,13 @@ export_secret() {
 up() {
   if kind get clusters 2>/dev/null | grep -qx "$cluster"; then
     existed=true
+    # kind only applies port mappings at creation, so a cluster from before the data plane can't expose it (and its old
+    # tmprl-server Service still holds the control plane's NodePort).
+    if ! docker port "$cluster-control-plane" 30943 >/dev/null 2>&1; then
+      echo "error: cluster \"$cluster\" predates the data plane's port mapping; recreate it:" >&2
+      echo "  dev cluster:down && dev cluster:up" >&2
+      exit 1
+    fi
   else
     existed=false
     kind create cluster --config hack/cluster/kind.yaml
@@ -86,11 +96,12 @@ up() {
 
   # Same :dev tag, new image: only a restart picks it up.
   if [[ $existed == true ]]; then
-    kc -n "$ns" rollout restart deployment/tmprl-server deployment/devoidc deployment/tmprl-connector
+    kc -n "$ns" rollout restart \
+      deployment/tmprl-controlplane deployment/tmprl-dataplane deployment/devoidc deployment/tmprl-connector
   fi
 
   kc -n "$ns" wait --for=condition=Ready certificate --all --timeout=2m
-  for d in tmprl-server devoidc temporal tmprl-connector; do
+  for d in tmprl-controlplane tmprl-dataplane devoidc temporal tmprl-connector; do
     kc -n "$ns" rollout status "deployment/$d" --timeout=3m
   done
 
@@ -102,7 +113,8 @@ up() {
   cat <<EOF
 
 cluster "$cluster" is up:
-  control plane   https://localhost:18443   (dev curl --cluster ..., dev curl-admin --cluster ...)
+  control plane   https://localhost:18443   (users: dev curl-admin --cluster ...)
+  data plane      https://localhost:19443   (service accounts: dev curl --cluster ..., dev curl-sa --cluster ...)
   temporal        localhost:7233, UI at http://localhost:8233
 EOF
 }
