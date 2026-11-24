@@ -3,25 +3,19 @@ syntax = "proto3";
 package serviceaccounts.v1;
 
 import "serviceaccounts/v1/issue_certificate.proto";
-import "serviceaccounts/v1/renew_certificate.proto";
 
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/serviceaccounts/v1;serviceaccounts";
 
 // ServiceAccountsService issues the client certificates service accounts,
-// such as the controller in a customer's cluster, use to authenticate. Both
-// RPCs act on the caller's own account; neither takes an account ID.
+// such as the controller in a customer's cluster, use to authenticate to the
+// data plane. It acts on the caller's own account and never takes an account
+// ID.
 //
-// Certificates are short-lived, so a service account renews its own before
-// it expires. Revoking a service account (or its account) in the server's
-// denylist stops both its current certificates and renewal.
+// Certificates are short-lived. After its first one, a service account renews
+// its own through the data plane's certificates.v1.CertificatesService.
 service ServiceAccountsService {
   // IssueCertificate signs a certificate for a service account in the
   // caller's account. Only account admins may call it. Use it to bootstrap a
   // service account's first certificate.
   rpc IssueCertificate(IssueCertificateRequest) returns (IssueCertificateResponse) {}
-
-  // RenewCertificate signs a new certificate for the calling service
-  // account, with the same identity and a new key. Only service accounts may
-  // call it, and only for themselves.
-  rpc RenewCertificate(RenewCertificateRequest) returns (RenewCertificateResponse) {}
 }

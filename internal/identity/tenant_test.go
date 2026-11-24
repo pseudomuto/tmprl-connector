@@ -67,122 +67,73 @@ func TestAuthenticator(t *testing.T) {
 	}
 
 	tests := []struct {
-		name       string
-		authn      *identity.Authenticator // when set, used instead of NewAuthenticator(tokens, assertions)
-		tokens     *identity.IssuerStore
-		assertions *identity.AssertionVerifier
-		ctx        func(*testing.T) context.Context
-		want       identity.Tenant
-		wantErr    string
+		name    string
+		authn   *identity.Authenticator
+		ctx     func(*testing.T) context.Context
+		want    identity.Tenant
+		wantErr string
 	}{
 		{
-			name:   "a client certificate is a service account",
-			tokens: tokens,
-			ctx:    func(t *testing.T) context.Context { return tlsPeer(t.Context(), chains) },
-			want: identity.Tenant{
-				AccountID: "acmeco",
-				Principal: identity.Principal{Kind: identity.PrincipalServiceAccount, Name: "svc"},
-			},
-		},
-		{
-			name:   "a bearer token is a user",
-			tokens: tokens,
-			ctx:    func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+token) },
-			want: identity.Tenant{
-				AccountID: "acmeco",
-				Roles:     identity.RoleMember,
-				Principal: identity.Principal{Kind: identity.PrincipalUser, Name: "u1"},
-			},
-		},
-		{
 			name:    "a client certificate and a bearer token together are rejected",
-			tokens:  tokens,
+			authn:   identity.NewServiceAccountAuthenticator(assertions),
 			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), chains), "Bearer "+token) },
 			wantErr: "both a client certificate and an authorization header",
 		},
 		{
-			name:    "a bearer token without an issuer store is rejected",
+			name:    "a client certificate and an assertion together are rejected",
+			authn:   identity.NewServiceAccountAuthenticator(assertions),
+			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), chains), "Bearer "+assertion) },
+			wantErr: "both a client certificate and an authorization header",
+		},
+		{
+			name:    "a user authenticator without issuers rejects tokens",
+			authn:   identity.NewUserAuthenticator(nil),
 			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+token) },
-			wantErr: "bearer tokens aren't accepted",
+			wantErr: "user bearer tokens aren't accepted",
 		},
 		{
 			name:    "an invalid bearer token is rejected",
-			tokens:  tokens,
+			authn:   identity.NewUserAuthenticator(tokens),
 			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer not-a-jwt") },
 			wantErr: "malformed bearer token",
 		},
 		{
 			name:    "a non-bearer authorization scheme is rejected",
-			tokens:  tokens,
+			authn:   identity.NewUserAuthenticator(tokens),
 			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Basic dTpw") },
 			wantErr: "authorization scheme",
 		},
 		{
 			name:    "no certificate and no token is rejected",
-			tokens:  tokens,
+			authn:   identity.NewUserAuthenticator(tokens),
 			ctx:     func(t *testing.T) context.Context { return tlsPeer(t.Context(), nil) },
 			wantErr: "no client certificate or bearer token",
 		},
 		{
 			name:    "no peer is rejected",
-			tokens:  tokens,
+			authn:   identity.NewUserAuthenticator(tokens),
 			ctx:     func(t *testing.T) context.Context { return withAuth(t.Context(), "Bearer "+token) },
 			wantErr: "no peer information",
 		},
 		{
-			name:   "a connection without TLS is rejected",
-			tokens: tokens,
+			name:  "a connection without TLS is rejected",
+			authn: identity.NewUserAuthenticator(tokens),
 			ctx: func(t *testing.T) context.Context {
 				return withAuth(peer.NewContext(t.Context(), &peer.Peer{}), "Bearer "+token)
 			},
 			wantErr: "not using TLS",
 		},
 		{
-			name:       "an assertion is a service account with no roles",
-			tokens:     tokens,
-			assertions: assertions,
-			ctx:        func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+assertion) },
-			want:       wantSvc,
+			name:    "an IdP token with the assertion typ is verified as an assertion and rejected",
+			authn:   identity.NewServiceAccountAuthenticator(assertions),
+			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+idpTyped) },
+			wantErr: "service account assertion: unsupported header parameter",
 		},
 		{
-			name:       "a user's token is still a user when assertions are accepted",
-			tokens:     tokens,
-			assertions: assertions,
-			ctx:        func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+token) },
-			want:       wantUser,
-		},
-		{
-			name:    "an assertion is rejected when assertions aren't accepted",
-			tokens:  tokens,
-			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+assertion) },
-			wantErr: "service account assertions aren't accepted",
-		},
-		{
-			name:       "a user's token is rejected when only assertions are accepted",
-			assertions: assertions,
-			ctx:        func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+token) },
-			wantErr:    "user bearer tokens aren't accepted",
-		},
-		{
-			name:       "a client certificate and an assertion together are rejected",
-			tokens:     tokens,
-			assertions: assertions,
-			ctx:        func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), chains), "Bearer "+assertion) },
-			wantErr:    "both a client certificate and an authorization header",
-		},
-		{
-			name:       "an IdP token with the assertion typ is verified as an assertion and rejected",
-			tokens:     tokens,
-			assertions: assertions,
-			ctx:        func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+idpTyped) },
-			wantErr:    "service account assertion: unsupported header parameter",
-		},
-		{
-			name:       "an IdP token carrying a service account's x5c is still a user",
-			tokens:     tokens,
-			assertions: assertions,
-			ctx:        func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+idpWithX5C) },
-			want:       wantUser,
+			name:  "an IdP token carrying a service account's x5c is still a user",
+			authn: identity.NewUserAuthenticator(tokens),
+			ctx:   func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+idpWithX5C) },
+			want:  wantUser,
 		},
 		{
 			name:  "a user authenticator accepts a user's token",
@@ -238,11 +189,7 @@ func TestAuthenticator(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			authn := tt.authn
-			if authn == nil {
-				authn = identity.NewAuthenticator(tt.tokens, tt.assertions)
-			}
-			ctx, err := authn.Authenticate(tt.ctx(t))
+			ctx, err := tt.authn.Authenticate(tt.ctx(t))
 			if tt.wantErr != "" {
 				require.Nil(t, ctx)
 				require.Equal(t, codes.Unauthenticated, status.Code(err), "error: %v", err)
@@ -495,7 +442,7 @@ func serviceAccountContext(t *testing.T) context.Context {
 	ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{
 		VerifiedChains: [][]*x509.Certificate{{issuing.IssueServiceAccount(t, "acmeco", "svc").Leaf, issuing.Cert, root.Cert}},
 	}}})
-	ctx, err := identity.NewAuthenticator(nil, nil).Authenticate(ctx)
+	ctx, err := identity.NewServiceAccountAuthenticator(nil).Authenticate(ctx)
 	require.NoError(t, err)
 	return ctx
 }
@@ -525,7 +472,7 @@ func userContext(t *testing.T, tokens *identity.IssuerStore, token string) conte
 
 	ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{}})
 	ctx = metadata.NewIncomingContext(ctx, metadata.Pairs("authorization", "Bearer "+token))
-	ctx, err := identity.NewAuthenticator(tokens, nil).Authenticate(ctx)
+	ctx, err := identity.NewUserAuthenticator(tokens).Authenticate(ctx)
 	require.NoError(t, err)
 	return ctx
 }

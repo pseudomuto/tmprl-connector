@@ -1,4 +1,4 @@
-package controlplane_test
+package dataplane_test
 
 import (
 	"testing"
@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pseudomuto/tmprl-connector/dataplane/sites/v1"
-	"github.com/pseudomuto/tmprl-connector/internal/controlplane"
+	"github.com/pseudomuto/tmprl-connector/internal/dataplane"
 )
 
 // Validation rules are tested next to the proto in dataplane/sites/v1, and
@@ -16,7 +16,7 @@ import (
 func TestSitesServiceRegister(t *testing.T) {
 	t.Parallel()
 
-	svc := &controlplane.SitesService{}
+	svc := &dataplane.SitesService{}
 
 	resp, err := svc.Register(t.Context(), &sites.RegisterRequest{
 		Id:       "gcp-us-east1-001",

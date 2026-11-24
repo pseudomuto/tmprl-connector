@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 
 # One build stage per binary, so BuildKit only compiles what the requested
-# target needs. Targets: operator (the default, so it must stay last), server,
-# and devoidc (local dev only, see hack/devoidc).
+# target needs. Targets: operator (the default, so it must stay last),
+# controlplane, dataplane, and devoidc (local dev only, see hack/devoidc).
 
 FROM golang:1.27 AS base
 
@@ -43,12 +43,17 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags="$LDFLAGS" -o /out/operator ./cmd/operator
 
-FROM base AS build-server
+FROM base AS build-controlplane
 COPY controlplane/ controlplane/
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go build -trimpath -ldflags="$LDFLAGS" -o /out/controlplane ./cmd/controlplane
+
+FROM base AS build-dataplane
 COPY dataplane/ dataplane/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    go build -trimpath -ldflags="$LDFLAGS" -o /out/server ./cmd/server
+    go build -trimpath -ldflags="$LDFLAGS" -o /out/dataplane ./cmd/dataplane
 
 FROM base AS build-devoidc
 COPY hack/ hack/
@@ -61,10 +66,15 @@ COPY --from=build-devoidc /out/devoidc /devoidc
 USER 65532:65532
 ENTRYPOINT ["/devoidc"]
 
-FROM gcr.io/distroless/static:nonroot AS server
-COPY --from=build-server /out/server /server
+FROM gcr.io/distroless/static:nonroot AS controlplane
+COPY --from=build-controlplane /out/controlplane /controlplane
 USER 65532:65532
-ENTRYPOINT ["/server"]
+ENTRYPOINT ["/controlplane"]
+
+FROM gcr.io/distroless/static:nonroot AS dataplane
+COPY --from=build-dataplane /out/dataplane /dataplane
+USER 65532:65532
+ENTRYPOINT ["/dataplane"]
 
 FROM gcr.io/distroless/static:nonroot AS operator
 COPY --from=build-operator /out/operator /operator

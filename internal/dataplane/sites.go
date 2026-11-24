@@ -1,4 +1,4 @@
-package controlplane
+package dataplane
 
 import (
 	"context"
@@ -19,7 +19,7 @@ type SitesService struct {
 	sites.UnimplementedSitesServiceServer
 }
 
-// Register registers a site with the control plane.
+// Register registers a site with the data plane.
 //
 // It's currently a stub that returns an empty response.
 func (s *SitesService) Register(ctx context.Context, r *sites.RegisterRequest) (*sites.RegisterResponse, error) {

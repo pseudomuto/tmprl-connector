@@ -1,191 +1,62 @@
 package controlplane_test
 
 import (
-	"context"
-	"crypto/tls"
-	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
+	"github.com/go-logr/logr/funcr"
 	"github.com/go-logr/logr/testr"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials"
-	healthpb "google.golang.org/grpc/health/grpc_health_v1"
-	reflectionpb "google.golang.org/grpc/reflection/grpc_reflection_v1"
 	"google.golang.org/grpc/status"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/accounts/v1"
-	"github.com/pseudomuto/tmprl-connector/dataplane/sites/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/serviceaccounts/v1"
+	"github.com/pseudomuto/tmprl-connector/internal/apiserver/apiservertest"
 	"github.com/pseudomuto/tmprl-connector/internal/controlplane"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 )
 
-// testEnv is a root CA, a server certificate it issued, and one account
-// issuing CA, with the server's files written to disk. Its account client is
-// the "acme" service account in "acmeco".
-type testEnv struct {
-	Root    *identitytest.CA
-	Issuing *identitytest.CA
+// The trust and authorization rules themselves are tested in identity and
+// apiserver. These tests check that the control plane is wired to serve users
+// only, with the right rule on each service.
 
-	RootFile       string
-	ServerCertFile string
-	ServerKeyFile  string
-}
-
-func TestServerServesRegisterOverMTLS(t *testing.T) {
+func TestServerAuthorizesCallers(t *testing.T) {
 	t.Parallel()
 
-	env := newTestEnv(t)
-	addr := startServer(t, env.Config(t))
-	conn := dial(t, addr, env.ClientTLS(env.AccountClient(t)))
+	env := apiservertest.NewEnv(t)
+	issuers := apiservertest.NewIssuers(t)
+	addr := startServer(t, withIssuance(t, env, config(t, env, issuers)))
 
-	resp, err := sites.NewSitesServiceClient(conn).Register(t.Context(), &sites.RegisterRequest{Id: "gcp-us-east1-001"})
-
-	require.NoError(t, err)
-	require.NotNil(t, resp)
-}
-
-// The admin rules themselves are tested in identity; this checks the Server
-// enforces them on AccountsService.
-func TestServerRequiresGlobalAdminForAccounts(t *testing.T) {
-	t.Parallel()
-
-	env := newTestEnv(t)
-	addr := startServer(t, env.Config(t))
-	conn := dial(t, addr, env.ClientTLS(env.AccountClient(t)))
-
-	_, err := accounts.NewAccountsServiceClient(conn).Create(t.Context(), &accounts.CreateRequest{Name: "Acme Corp"})
-
-	require.Equal(t, codes.PermissionDenied, status.Code(err), "service accounts are never global admins; error: %v", err)
-}
-
-func TestServerRejectsClientWithoutCertificate(t *testing.T) {
-	t.Parallel()
-
-	env := newTestEnv(t)
-	addr := startServer(t, env.Config(t))
-	conn := dial(t, addr, env.ClientTLS(nil))
-
-	_, err := sites.NewSitesServiceClient(conn).Register(t.Context(), &sites.RegisterRequest{Id: "gcp-us-east1-001"})
-
-	require.Error(t, err)
-	require.Equal(t, codes.Unavailable, status.Code(err), "error: %v", err)
-}
-
-func TestServerValidatesRequests(t *testing.T) {
-	t.Parallel()
-
-	env := newTestEnv(t)
-	addr := startServer(t, env.Config(t))
-	conn := dial(t, addr, env.ClientTLS(env.AccountClient(t)))
-
-	resp, err := sites.NewSitesServiceClient(conn).Register(t.Context(), &sites.RegisterRequest{Id: "Not_A_Valid_Name"})
-	require.Nil(t, resp)
-
-	st, ok := status.FromError(err)
-	require.True(t, ok, "expected a gRPC status error, got: %v", err)
-	require.Equal(t, codes.InvalidArgument, st.Code(), "error: %v", err)
-
-	var violations *validate.Violations
-	for _, d := range st.Details() {
-		if v, ok := d.(*validate.Violations); ok {
-			violations = v
-		}
-	}
-	require.NotNil(t, violations, "missing buf.validate.Violations detail; details: %v", st.Details())
-	require.NotEmpty(t, violations.GetViolations())
-	require.Equal(t, "id", violations.GetViolations()[0].GetField().GetElements()[0].GetFieldName())
-}
-
-func TestServerReportsHealthy(t *testing.T) {
-	t.Parallel()
-
-	env := newTestEnv(t)
-	addr := startServer(t, env.Config(t))
-	conn := dial(t, addr, env.ClientTLS(env.AccountClient(t)))
-
-	resp, err := healthpb.NewHealthClient(conn).Check(t.Context(), &healthpb.HealthCheckRequest{})
-
-	require.NoError(t, err)
-	require.Equal(t, healthpb.HealthCheckResponse_SERVING, resp.GetStatus())
-}
-
-func TestServerSupportsReflection(t *testing.T) {
-	t.Parallel()
-
-	env := newTestEnv(t)
-	addr := startServer(t, env.Config(t))
-	conn := dial(t, addr, env.ClientTLS(env.AccountClient(t)))
-
-	stream, err := reflectionpb.NewServerReflectionClient(conn).ServerReflectionInfo(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, stream.Send(&reflectionpb.ServerReflectionRequest{
-		MessageRequest: &reflectionpb.ServerReflectionRequest_ListServices{},
-	}))
-
-	resp, err := stream.Recv()
-	require.NoError(t, err)
-
-	var names []string
-	for _, svc := range resp.GetListServicesResponse().GetService() {
-		names = append(names, svc.GetName())
-	}
-	require.Contains(t, names, "sites.v1.SitesService")
-}
-
-func TestNewServerRejectsBadTLSConfig(t *testing.T) {
-	t.Parallel()
-
-	env := newTestEnv(t)
-
-	notPEM := filepath.Join(t.TempDir(), "not-a-ca.pem")
-	require.NoError(t, os.WriteFile(notPEM, []byte("definitely not PEM"), 0o600))
+	assertion := identitytest.SignAssertion(t, *env.AccountClient(t), "https://localhost:9443", nil, nil)
 
 	tests := []struct {
-		name    string
-		cfg     controlplane.Config
-		wantErr string
+		name         string
+		cert         bool
+		token        string
+		wantAccounts codes.Code // AccountsService.Create is a stub, so getting through means Unimplemented
+		wantIssue    codes.Code
 	}{
+		{name: "an account user", token: issuers.AccountUser(t), wantAccounts: codes.PermissionDenied, wantIssue: codes.PermissionDenied},
+		{name: "an account admin", token: issuers.AccountAdmin(t), wantAccounts: codes.PermissionDenied, wantIssue: codes.OK},
+		{name: "a global admin", token: issuers.GlobalAdmin(t), wantAccounts: codes.Unimplemented, wantIssue: codes.PermissionDenied},
+		{name: "neither a certificate nor a token", wantAccounts: codes.Unauthenticated, wantIssue: codes.Unauthenticated},
 		{
-			name:    "no TLS files",
-			cfg:     controlplane.Config{},
-			wantErr: "ClientCAFile is required",
+			// The server never asks for it, so the certificate isn't even sent.
+			name:         "a service account's client certificate",
+			cert:         true,
+			wantAccounts: codes.Unauthenticated,
+			wantIssue:    codes.Unauthenticated,
 		},
 		{
-			name:    "no server certificate files",
-			cfg:     controlplane.Config{ClientCAFile: env.RootFile},
-			wantErr: "CertFile and KeyFile are required",
-		},
-		{
-			name: "missing client CA",
-			cfg: controlplane.Config{
-				CertFile: env.ServerCertFile,
-				KeyFile:  env.ServerKeyFile,
-			},
-			wantErr: "ClientCAFile is required",
-		},
-		{
-			name: "server cert file doesn't exist",
-			cfg: controlplane.Config{
-				CertFile:     filepath.Join(t.TempDir(), "missing.pem"),
-				KeyFile:      env.ServerKeyFile,
-				ClientCAFile: env.RootFile,
-			},
-			wantErr: "loading server certificate",
-		},
-		{
-			name: "client CA file has no certificates",
-			cfg: controlplane.Config{
-				CertFile:     env.ServerCertFile,
-				KeyFile:      env.ServerKeyFile,
-				ClientCAFile: notPEM,
-			},
-			wantErr: "no PEM certificates found",
+			name:         "a service account assertion",
+			token:        assertion,
+			wantAccounts: codes.Unauthenticated,
+			wantIssue:    codes.Unauthenticated,
 		},
 	}
 
@@ -193,9 +64,154 @@ func TestNewServerRejectsBadTLSConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			tt.cfg.Logger = testr.New(t)
+			clientTLS := env.ClientTLS(nil)
+			if tt.cert {
+				clientTLS = env.ClientTLS(env.AccountClient(t))
+			}
+			conn := apiservertest.Dial(t, addr, clientTLS)
 
-			srv, err := controlplane.NewServer(tt.cfg)
+			ctx := t.Context()
+			if tt.token != "" {
+				ctx = apiservertest.TokenContext(t, tt.token)
+			}
+
+			_, err := accounts.NewAccountsServiceClient(conn).Create(ctx, &accounts.CreateRequest{Name: "Acme Corp"})
+			require.Equal(t, tt.wantAccounts, status.Code(err), "AccountsService error: %v", err)
+
+			csr, _ := identitytest.NewCSR(t)
+			_, err = serviceaccounts.NewServiceAccountsServiceClient(conn).
+				IssueCertificate(ctx, &serviceaccounts.IssueCertificateRequest{Name: "ci", Csr: csr})
+			require.Equal(t, tt.wantIssue, status.Code(err), "IssueCertificate error: %v", err)
+		})
+	}
+}
+
+func TestServerIgnoresAClientCertificateAlongsideAToken(t *testing.T) {
+	t.Parallel()
+
+	env := apiservertest.NewEnv(t)
+	issuers := apiservertest.NewIssuers(t)
+	addr := startServer(t, withIssuance(t, env, config(t, env, issuers)))
+
+	// A data plane client would reject this pair; the control plane never
+	// sees the certificate, so only the token counts.
+	conn := apiservertest.Dial(t, addr, env.ClientTLS(env.AccountClient(t)))
+	csr, _ := identitytest.NewCSR(t)
+	_, err := serviceaccounts.NewServiceAccountsServiceClient(conn).IssueCertificate(
+		apiservertest.TokenContext(t, issuers.AccountAdmin(t)), &serviceaccounts.IssueCertificateRequest{Name: "ci", Csr: csr})
+
+	require.NoError(t, err)
+}
+
+func TestServerLogsTokenCallers(t *testing.T) {
+	t.Parallel()
+
+	env := apiservertest.NewEnv(t)
+	issuers := apiservertest.NewIssuers(t)
+
+	var (
+		mu    sync.Mutex
+		lines []string
+	)
+	cfg := withIssuance(t, env, config(t, env, issuers))
+	cfg.Logger = funcr.New(func(prefix, args string) {
+		mu.Lock()
+		defer mu.Unlock()
+		lines = append(lines, args)
+	}, funcr.Options{})
+	addr := startServer(t, cfg)
+
+	csr, _ := identitytest.NewCSR(t)
+	_, err := serviceaccounts.NewServiceAccountsServiceClient(apiservertest.Dial(t, addr, env.ClientTLS(nil))).IssueCertificate(
+		apiservertest.TokenContext(t, issuers.AccountAdmin(t)), &serviceaccounts.IssueCertificateRequest{Name: "ci", Csr: csr})
+	require.NoError(t, err)
+
+	want := []string{
+		`"account"="acmeco"`,
+		`"principalKind"="user"`,
+		`"principal"="owner"`,
+		`"roles"="member|admin"`,
+	}
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, line := range lines {
+			if !strings.Contains(line, `"msg"="finished call"`) ||
+				!strings.Contains(line, "serviceaccounts.v1.ServiceAccountsService") {
+				continue
+			}
+			for _, w := range want {
+				if !strings.Contains(line, w) {
+					return false
+				}
+			}
+			return true
+		}
+		return false
+	}, 2*time.Second, 10*time.Millisecond, "no RPC log line with %v; lines: %v", want, lines)
+}
+
+func TestNewServerRejectsBadConfig(t *testing.T) {
+	t.Parallel()
+
+	env := apiservertest.NewEnv(t)
+	issuers := apiservertest.NewIssuers(t)
+	notADenylist := filepath.Join(t.TempDir(), "denied.txt")
+	require.NoError(t, os.WriteFile(notADenylist, []byte("not a fingerprint\n"), 0o600))
+
+	tests := []struct {
+		name    string
+		cfg     func(controlplane.Config) controlplane.Config
+		wantErr string
+	}{
+		{
+			name: "no OIDC issuers",
+			cfg: func(c controlplane.Config) controlplane.Config {
+				c.OIDCIssuersFile = ""
+				return c
+			},
+			wantErr: "OIDCIssuersFile is required",
+		},
+		{
+			name: "no TLS files",
+			cfg: func(c controlplane.Config) controlplane.Config {
+				c.CertFile, c.KeyFile = "", ""
+				return c
+			},
+			wantErr: "CertFile and KeyFile are required",
+		},
+		{
+			name: "a missing server certificate",
+			cfg: func(c controlplane.Config) controlplane.Config {
+				c.CertFile = filepath.Join(t.TempDir(), "missing.pem")
+				return c
+			},
+			wantErr: "loading server certificate",
+		},
+		{
+			name: "a malformed denylist",
+			cfg: func(c controlplane.Config) controlplane.Config {
+				c.DenylistFile = notADenylist
+				return c
+			},
+			wantErr: "loading denylist",
+		},
+		{
+			name: "an issuing CA certificate without its key",
+			cfg: func(c controlplane.Config) controlplane.Config {
+				c = withIssuance(t, env, c)
+				c.ServiceAccountCAKeyFile = ""
+				return c
+			},
+			wantErr: "must be set together",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv, err := controlplane.NewServer(tt.cfg(config(t, env, issuers)))
 
 			require.Nil(t, srv)
 			require.ErrorContains(t, err, tt.wantErr)
@@ -203,147 +219,36 @@ func TestNewServerRejectsBadTLSConfig(t *testing.T) {
 	}
 }
 
-// The trust rules themselves are tested in the identity package. These tests
-// only check that the server wires them into the TLS handshake.
+// config returns a control plane config using env's server certificate and
+// issuers' OIDC issuers.
+func config(t *testing.T, env *apiservertest.Env, issuers *apiservertest.Issuers) controlplane.Config {
+	t.Helper()
 
-func TestServerRejectsDeniedServiceAccount(t *testing.T) {
-	t.Parallel()
-
-	env := newTestEnv(t)
-	otherLeaf := env.Issuing.IssueServiceAccount(t, "acmeco", "other")
-
-	cfg := env.Config(t)
-	cfg.DenylistFile = filepath.Join(t.TempDir(), "denied.txt")
-	require.NoError(t, os.WriteFile(cfg.DenylistFile, []byte("service-account acmeco/acme\n"), 0o600))
-	addr := startServer(t, cfg)
-
-	requireRejected(t, dial(t, addr, env.ClientTLS(env.AccountClient(t))))
-	requireAccepted(t, dial(t, addr, env.ClientTLS(&otherLeaf)))
-}
-
-// Reloading the denylist on a live server is covered by
-// TestDeniedAccountLosesEstablishedConnection.
-func TestServerAcceptsClientsUnderRotatedRoot(t *testing.T) {
-	t.Parallel()
-
-	env := newTestEnv(t)
-
-	cfg := env.Config(t)
-	cfg.TrustReloadInterval = 20 * time.Millisecond
-	addr := startServer(t, cfg)
-
-	newRoot := identitytest.NewRoot(t, "new root")
-	newIssuing := newRoot.NewIssuingCA(t, "new issuing")
-	newLeaf := newIssuing.IssueServiceAccount(t, "initech", "initech")
-	// The client must trust whichever root signed the server cert, which is
-	// still the old one.
-	newClient := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: identitytest.Pool(env.Root), Certificates: []tls.Certificate{newLeaf}}
-
-	// A new connection (and so a new handshake) per attempt, since reloads only
-	// affect new connections.
-	succeeds := func() bool {
-		_, err := sites.NewSitesServiceClient(dial(t, addr, newClient)).
-			Register(t.Context(), &sites.RegisterRequest{Id: "gcp-us-east1-001"})
-		return err == nil
-	}
-
-	require.False(t, succeeds(), "client under an unknown root should be rejected before the reload")
-	identitytest.WriteCAs(t, env.RootFile, env.Root, newRoot)
-	require.Eventually(t, succeeds, 2*time.Second, 20*time.Millisecond)
-}
-
-// Config returns a server config using the env's certificates.
-func (e *testEnv) Config(t *testing.T) controlplane.Config {
 	return controlplane.Config{
-		CertFile:        e.ServerCertFile,
-		KeyFile:         e.ServerKeyFile,
-		ClientCAFile:    e.RootFile,
+		CertFile:        env.ServerCertFile,
+		KeyFile:         env.ServerKeyFile,
+		OIDCIssuersFile: issuers.File,
+		OIDCHTTPClient:  issuers.HTTPClient(),
 		Logger:          testr.New(t),
 		ShutdownTimeout: 5 * time.Second,
 	}
 }
 
-// AccountClient issues a client certificate for the "acme" service account
-// in "acmeco" from the env's issuing CA.
-func (e *testEnv) AccountClient(t *testing.T) *tls.Certificate {
-	cert := e.Issuing.IssueServiceAccount(t, "acmeco", "acme")
-	return &cert
-}
+// withIssuance returns cfg with env's issuing CA configured for issuing
+// service account certificates.
+func withIssuance(t *testing.T, env *apiservertest.Env, cfg controlplane.Config) controlplane.Config {
+	t.Helper()
 
-// ClientTLS returns a client TLS config that trusts the env's root and presents
-// cert, or no certificate when nil.
-func (e *testEnv) ClientTLS(cert *tls.Certificate) *tls.Config {
-	cfg := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: identitytest.Pool(e.Root)}
-	if cert != nil {
-		cfg.Certificates = []tls.Certificate{*cert}
-	}
+	cfg.ServiceAccountCACertFile, cfg.ServiceAccountCAKeyFile = env.IssuingCAFiles(t)
 	return cfg
 }
 
-func newTestEnv(t *testing.T) *testEnv {
-	t.Helper()
-
-	dir := t.TempDir()
-	root := identitytest.NewRoot(t, "test root")
-	env := &testEnv{
-		Root:     root,
-		Issuing:  root.NewIssuingCA(t, "issuing"),
-		RootFile: filepath.Join(dir, "roots.pem"),
-	}
-
-	identitytest.WriteCAs(t, env.RootFile, root)
-	env.ServerCertFile, env.ServerKeyFile = identitytest.WriteKeyPair(t, dir, "server", root.IssueServer(t))
-
-	return env
-}
-
-// requireRejected asserts that an RPC on conn fails at the TLS handshake.
-func requireRejected(t *testing.T, conn *grpc.ClientConn) {
-	t.Helper()
-
-	_, err := sites.NewSitesServiceClient(conn).Register(t.Context(), &sites.RegisterRequest{Id: "gcp-us-east1-001"})
-	require.Error(t, err)
-	require.Equal(t, codes.Unavailable, status.Code(err), "error: %v", err)
-}
-
-// requireAccepted asserts that an RPC on conn succeeds.
-func requireAccepted(t *testing.T, conn *grpc.ClientConn) {
-	t.Helper()
-
-	_, err := sites.NewSitesServiceClient(conn).Register(t.Context(), &sites.RegisterRequest{Id: "gcp-us-east1-001"})
-	require.NoError(t, err)
-}
-
-// startServer runs a Server on a random localhost port for the duration of the
-// test and returns its address. Cleanup cancels it and requires a clean
-// shutdown.
+// startServer builds the control plane from cfg and runs it for the duration
+// of the test.
 func startServer(t *testing.T, cfg controlplane.Config) string {
 	t.Helper()
 
 	srv, err := controlplane.NewServer(cfg)
 	require.NoError(t, err)
-
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- srv.Serve(ctx, lis) }()
-
-	t.Cleanup(func() {
-		cancel()
-		require.NoError(t, <-done, "Serve should return nil after a context-triggered shutdown")
-	})
-
-	return lis.Addr().String()
-}
-
-func dial(t *testing.T, addr string, tlsCfg *tls.Config) *grpc.ClientConn {
-	t.Helper()
-
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg)))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
-
-	return conn
+	return apiservertest.Start(t, srv)
 }

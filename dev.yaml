@@ -34,7 +34,7 @@ commands:
         -t tmprl-connector:latest "$@" .
 
   start:
-    desc: Run the API server and the dev OIDC issuers together (Procfile, via goreman)
+    desc: Run the control plane, the data plane, and the dev OIDC issuers together (Procfile, via goreman)
     run: |
       set -eu
       # Generate certs once up front: each Procfile task would otherwise do it
@@ -44,21 +44,34 @@ commands:
       # -rpc-server=false: goreman's control RPC otherwise listens on 0.0.0.0.
       exec goreman -rpc-server=false -exit-on-error start "$@"
 
-  server:
-    desc: Run the API server locally with dev mTLS certs and dev OIDC issuers (generated on first run)
+  controlplane:
+    desc: Run the control plane (users, OIDC tokens) on https://localhost:8443 with the dev certs and OIDC issuers
     run: |
       set -eu
       [ -f hack/.certs/issuing-ca.pem ] || scripts/dev-certs.sh
-      go run ./cmd/server \
+      go run ./cmd/controlplane \
         --tls-cert-file hack/.certs/server.pem \
         --tls-key-file hack/.certs/server-key.pem \
-        --tls-client-ca-file hack/.certs/root.pem \
         --denylist-file hack/.certs/denied.txt \
         --oidc-issuers-file hack/.certs/issuers.yaml \
         --oidc-ca-file hack/.certs/root.pem \
         --sa-issuing-ca-cert-file hack/.certs/issuing-ca.pem \
         --sa-issuing-ca-key-file hack/.certs/issuing-ca-key.pem \
-        --sa-assertion-audience https://localhost:8443 \
+        "$@"
+
+  dataplane:
+    desc: Run the data plane (service accounts, mTLS or assertions) on https://localhost:9443 with the dev certs
+    run: |
+      set -eu
+      [ -f hack/.certs/issuing-ca.pem ] || scripts/dev-certs.sh
+      go run ./cmd/dataplane \
+        --tls-cert-file hack/.certs/server.pem \
+        --tls-key-file hack/.certs/server-key.pem \
+        --tls-client-ca-file hack/.certs/root.pem \
+        --denylist-file hack/.certs/denied.txt \
+        --sa-issuing-ca-cert-file hack/.certs/issuing-ca.pem \
+        --sa-issuing-ca-key-file hack/.certs/issuing-ca-key.pem \
+        --sa-assertion-audience https://localhost:9443 \
         "$@"
 
   certs:
@@ -66,7 +79,7 @@ commands:
     run: scripts/dev-certs.sh
 
   oidc:
-    desc: Run the dev OIDC issuers (platform and devacct) on https://localhost:8444, for token auth against `dev server`
+    desc: Run the dev OIDC issuers (platform and devacct) on https://localhost:8444, for token auth against `dev controlplane`
     run: |
       set -eu
       [ -f hack/.certs/issuing-ca.pem ] || scripts/dev-certs.sh
@@ -77,19 +90,19 @@ commands:
     run: go run ./hack/devoidc mint --dir hack/.certs "$@"
 
   curl:
-    desc: Call a gRPC server with buf curl and the dev client cert (e.g. `dev curl --list-services https://localhost:8443`); --cluster targets `dev cluster:up`
+    desc: Call the data plane with buf curl and the dev client cert (e.g. `dev curl --list-services https://localhost:9443`); --cluster targets `dev cluster:up`
     run: scripts/dev-curl.sh client "$@"
 
   curl-sa:
-    desc: Like `dev curl`, but sends a service account assertion signed by the dev client cert's key instead of using mTLS; --cluster targets `dev cluster:up`
+    desc: Like `dev curl` (the data plane), but sends a service account assertion signed by the dev client cert's key instead of using mTLS; --cluster targets `dev cluster:up`
     run: scripts/dev-curl.sh sa "$@"
 
   issue-sa:
-    desc: Issue a cert for a devacct service account via the API as an account admin (needs `dev start`), e.g. `dev issue-sa ci`
+    desc: Issue a cert for a devacct service account via the control plane as an account admin (needs `dev start`), e.g. `dev issue-sa ci`
     run: scripts/dev-issue-sa.sh "$@"
 
   curl-admin:
-    desc: Like `dev curl`, but as a global admin with a platform token, for APIs such as accounts.v1.AccountsService (needs `dev oidc`, or --cluster)
+    desc: Call the control plane as a global admin with a platform token, for APIs such as accounts.v1.AccountsService (needs `dev start`, or --cluster)
     run: scripts/dev-curl.sh admin "$@"
 
   cluster:up:

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Calls a control plane server with buf curl, backing `dev curl`, `dev curl-sa`, and `dev curl-admin`.
+# Calls an API server with buf curl, backing `dev curl`, `dev curl-sa`, and `dev curl-admin`.
 #
-#   scripts/dev-curl.sh client [--cluster] <buf curl args...>   as devacct/dev-client, with its mTLS client cert
-#   scripts/dev-curl.sh sa     [--cluster] <buf curl args...>   as devacct/dev-client, with a service account assertion
-#                                                              signed by its cert's key and no client cert
-#   scripts/dev-curl.sh admin  [--cluster] <buf curl args...>   as a global admin, with a platform bearer token
+#   scripts/dev-curl.sh client [--cluster] <buf curl args...>   data plane, as devacct/dev-client with its mTLS cert
+#   scripts/dev-curl.sh sa     [--cluster] <buf curl args...>   data plane, as devacct/dev-client with a service account
+#                                                              assertion signed by its cert's key and no client cert
+#   scripts/dev-curl.sh admin  [--cluster] <buf curl args...>   control plane, as a global admin with a platform token
 #
 # Without --cluster it uses the dev certs in $CERTS_DIR (default hack/.certs, made by scripts/dev-certs.sh) and mints
 # tokens locally, for a server from `dev start`. With --cluster it uses the certs `dev cluster:up` exported to
@@ -44,9 +44,9 @@ case "$mode" in
   sa)
     # Must match the server's --sa-assertion-audience: its URL as clients see it.
     if [[ $cluster == true ]]; then
-      aud="https://localhost:18443"
+      aud="https://localhost:19443"
     else
-      aud="https://localhost:8443"
+      aud="https://localhost:9443"
     fi
     token="$(go run ./hack/devassertion --cert "$dir/client.pem" --key "$dir/client-key.pem" --aud "$aud")"
     # --reflect-header sends the token with buf's reflection requests too, which also need auth.

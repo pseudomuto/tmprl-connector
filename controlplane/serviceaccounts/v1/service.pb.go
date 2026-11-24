@@ -24,25 +24,20 @@ var File_serviceaccounts_v1_service_proto protoreflect.FileDescriptor
 
 const file_serviceaccounts_v1_service_proto_rawDesc = "" +
 	"\n" +
-	" serviceaccounts/v1/service.proto\x12\x12serviceaccounts.v1\x1a*serviceaccounts/v1/issue_certificate.proto\x1a*serviceaccounts/v1/renew_certificate.proto2\xfa\x01\n" +
+	" serviceaccounts/v1/service.proto\x12\x12serviceaccounts.v1\x1a*serviceaccounts/v1/issue_certificate.proto2\x89\x01\n" +
 	"\x16ServiceAccountsService\x12o\n" +
-	"\x10IssueCertificate\x12+.serviceaccounts.v1.IssueCertificateRequest\x1a,.serviceaccounts.v1.IssueCertificateResponse\"\x00\x12o\n" +
-	"\x10RenewCertificate\x12+.serviceaccounts.v1.RenewCertificateRequest\x1a,.serviceaccounts.v1.RenewCertificateResponse\"\x00B\xe6\x01\n" +
+	"\x10IssueCertificate\x12+.serviceaccounts.v1.IssueCertificateRequest\x1a,.serviceaccounts.v1.IssueCertificateResponse\"\x00B\xe6\x01\n" +
 	"\x16com.serviceaccounts.v1B\fServiceProtoP\x01ZUgithub.com/pseudomuto/tmprl-connector/controlplane/serviceaccounts/v1;serviceaccounts\xa2\x02\x03SXX\xaa\x02\x12Serviceaccounts.V1\xca\x02\x12Serviceaccounts\\V1\xe2\x02\x1eServiceaccounts\\V1\\GPBMetadata\xea\x02\x13Serviceaccounts::V1b\x06proto3"
 
 var file_serviceaccounts_v1_service_proto_goTypes = []any{
 	(*IssueCertificateRequest)(nil),  // 0: serviceaccounts.v1.IssueCertificateRequest
-	(*RenewCertificateRequest)(nil),  // 1: serviceaccounts.v1.RenewCertificateRequest
-	(*IssueCertificateResponse)(nil), // 2: serviceaccounts.v1.IssueCertificateResponse
-	(*RenewCertificateResponse)(nil), // 3: serviceaccounts.v1.RenewCertificateResponse
+	(*IssueCertificateResponse)(nil), // 1: serviceaccounts.v1.IssueCertificateResponse
 }
 var file_serviceaccounts_v1_service_proto_depIdxs = []int32{
 	0, // 0: serviceaccounts.v1.ServiceAccountsService.IssueCertificate:input_type -> serviceaccounts.v1.IssueCertificateRequest
-	1, // 1: serviceaccounts.v1.ServiceAccountsService.RenewCertificate:input_type -> serviceaccounts.v1.RenewCertificateRequest
-	2, // 2: serviceaccounts.v1.ServiceAccountsService.IssueCertificate:output_type -> serviceaccounts.v1.IssueCertificateResponse
-	3, // 3: serviceaccounts.v1.ServiceAccountsService.RenewCertificate:output_type -> serviceaccounts.v1.RenewCertificateResponse
-	2, // [2:4] is the sub-list for method output_type
-	0, // [0:2] is the sub-list for method input_type
+	1, // 1: serviceaccounts.v1.ServiceAccountsService.IssueCertificate:output_type -> serviceaccounts.v1.IssueCertificateResponse
+	1, // [1:2] is the sub-list for method output_type
+	0, // [0:1] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
 	0, // [0:0] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name
@@ -54,7 +49,6 @@ func file_serviceaccounts_v1_service_proto_init() {
 		return
 	}
 	file_serviceaccounts_v1_issue_certificate_proto_init()
-	file_serviceaccounts_v1_renew_certificate_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

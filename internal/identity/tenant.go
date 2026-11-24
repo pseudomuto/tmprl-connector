@@ -106,13 +106,6 @@ func TenantFromContext(ctx context.Context) (Tenant, bool) {
 	return t, ok
 }
 
-// NewAuthenticator returns an Authenticator that accepts client certificates
-// over mTLS and, when they aren't nil, users' bearer tokens from the issuers
-// in tokens and service account assertions verified by assertions.
-func NewAuthenticator(tokens *IssuerStore, assertions *AssertionVerifier) *Authenticator {
-	return &Authenticator{tokens: tokens, assertions: assertions, certificates: true}
-}
-
 // NewUserAuthenticator returns an Authenticator that accepts only users:
 // bearer tokens from the issuers in tokens. It rejects any verified client
 // certificate chain and any service account assertion, so a server that
@@ -238,7 +231,10 @@ func (a *Authenticator) authenticate(ctx context.Context) (Tenant, error) {
 	}
 	if isAssertionType(typ) {
 		if a.assertions == nil {
-			return Tenant{}, errors.New("service account assertions aren't accepted by this server; use a client certificate")
+			if a.certificates {
+				return Tenant{}, errors.New("service account assertions aren't accepted by this server; use a client certificate")
+			}
+			return Tenant{}, errors.New("service account assertions aren't accepted by this server")
 		}
 		return a.assertions.Verify(token)
 	}

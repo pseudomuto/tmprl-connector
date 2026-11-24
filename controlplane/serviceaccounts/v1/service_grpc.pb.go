@@ -20,7 +20,6 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	ServiceAccountsService_IssueCertificate_FullMethodName = "/serviceaccounts.v1.ServiceAccountsService/IssueCertificate"
-	ServiceAccountsService_RenewCertificate_FullMethodName = "/serviceaccounts.v1.ServiceAccountsService/RenewCertificate"
 )
 
 // ServiceAccountsServiceClient is the client API for ServiceAccountsService service.
@@ -28,21 +27,17 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
 // ServiceAccountsService issues the client certificates service accounts,
-// such as the controller in a customer's cluster, use to authenticate. Both
-// RPCs act on the caller's own account; neither takes an account ID.
+// such as the controller in a customer's cluster, use to authenticate to the
+// data plane. It acts on the caller's own account and never takes an account
+// ID.
 //
-// Certificates are short-lived, so a service account renews its own before
-// it expires. Revoking a service account (or its account) in the server's
-// denylist stops both its current certificates and renewal.
+// Certificates are short-lived. After its first one, a service account renews
+// its own through the data plane's certificates.v1.CertificatesService.
 type ServiceAccountsServiceClient interface {
 	// IssueCertificate signs a certificate for a service account in the
 	// caller's account. Only account admins may call it. Use it to bootstrap a
 	// service account's first certificate.
 	IssueCertificate(ctx context.Context, in *IssueCertificateRequest, opts ...grpc.CallOption) (*IssueCertificateResponse, error)
-	// RenewCertificate signs a new certificate for the calling service
-	// account, with the same identity and a new key. Only service accounts may
-	// call it, and only for themselves.
-	RenewCertificate(ctx context.Context, in *RenewCertificateRequest, opts ...grpc.CallOption) (*RenewCertificateResponse, error)
 }
 
 type serviceAccountsServiceClient struct {
@@ -63,36 +58,22 @@ func (c *serviceAccountsServiceClient) IssueCertificate(ctx context.Context, in 
 	return out, nil
 }
 
-func (c *serviceAccountsServiceClient) RenewCertificate(ctx context.Context, in *RenewCertificateRequest, opts ...grpc.CallOption) (*RenewCertificateResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(RenewCertificateResponse)
-	err := c.cc.Invoke(ctx, ServiceAccountsService_RenewCertificate_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // ServiceAccountsServiceServer is the server API for ServiceAccountsService service.
 // All implementations must embed UnimplementedServiceAccountsServiceServer
 // for forward compatibility.
 //
 // ServiceAccountsService issues the client certificates service accounts,
-// such as the controller in a customer's cluster, use to authenticate. Both
-// RPCs act on the caller's own account; neither takes an account ID.
+// such as the controller in a customer's cluster, use to authenticate to the
+// data plane. It acts on the caller's own account and never takes an account
+// ID.
 //
-// Certificates are short-lived, so a service account renews its own before
-// it expires. Revoking a service account (or its account) in the server's
-// denylist stops both its current certificates and renewal.
+// Certificates are short-lived. After its first one, a service account renews
+// its own through the data plane's certificates.v1.CertificatesService.
 type ServiceAccountsServiceServer interface {
 	// IssueCertificate signs a certificate for a service account in the
 	// caller's account. Only account admins may call it. Use it to bootstrap a
 	// service account's first certificate.
 	IssueCertificate(context.Context, *IssueCertificateRequest) (*IssueCertificateResponse, error)
-	// RenewCertificate signs a new certificate for the calling service
-	// account, with the same identity and a new key. Only service accounts may
-	// call it, and only for themselves.
-	RenewCertificate(context.Context, *RenewCertificateRequest) (*RenewCertificateResponse, error)
 	mustEmbedUnimplementedServiceAccountsServiceServer()
 }
 
@@ -105,9 +86,6 @@ type UnimplementedServiceAccountsServiceServer struct{}
 
 func (UnimplementedServiceAccountsServiceServer) IssueCertificate(context.Context, *IssueCertificateRequest) (*IssueCertificateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method IssueCertificate not implemented")
-}
-func (UnimplementedServiceAccountsServiceServer) RenewCertificate(context.Context, *RenewCertificateRequest) (*RenewCertificateResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method RenewCertificate not implemented")
 }
 func (UnimplementedServiceAccountsServiceServer) mustEmbedUnimplementedServiceAccountsServiceServer() {
 }
@@ -149,24 +127,6 @@ func _ServiceAccountsService_IssueCertificate_Handler(srv interface{}, ctx conte
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ServiceAccountsService_RenewCertificate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(RenewCertificateRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(ServiceAccountsServiceServer).RenewCertificate(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: ServiceAccountsService_RenewCertificate_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ServiceAccountsServiceServer).RenewCertificate(ctx, req.(*RenewCertificateRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 // ServiceAccountsService_ServiceDesc is the grpc.ServiceDesc for ServiceAccountsService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -177,10 +137,6 @@ var ServiceAccountsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "IssueCertificate",
 			Handler:    _ServiceAccountsService_IssueCertificate_Handler,
-		},
-		{
-			MethodName: "RenewCertificate",
-			Handler:    _ServiceAccountsService_RenewCertificate_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

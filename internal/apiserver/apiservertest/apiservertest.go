@@ -1,6 +1,3 @@
-// Package apiservertest has helpers for testing API servers built on
-// apiserver: a throwaway PKI with its files on disk, and running a server
-// and dialing it for the duration of a test.
 package apiservertest
 
 import (

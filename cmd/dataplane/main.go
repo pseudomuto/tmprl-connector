@@ -1,41 +1,36 @@
+// Command dataplane runs the data plane API server: the one service accounts,
+// such as the operator, call with their client certificates (over mTLS or as
+// signed assertions) to register sites and renew their certificates. It never
+// accepts users' bearer tokens.
 package main
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"flag"
 	"fmt"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	crlog "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	"github.com/pseudomuto/tmprl-connector/internal/apiserver"
 	"github.com/pseudomuto/tmprl-connector/internal/build"
-	"github.com/pseudomuto/tmprl-connector/internal/controlplane"
+	"github.com/pseudomuto/tmprl-connector/internal/dataplane"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
-
-// oidcHTTPTimeout bounds each OIDC discovery and key fetch, matching the
-// IssuerStore's default client.
-const oidcHTTPTimeout = 10 * time.Second
 
 func main() {
 	var (
 		bindAddr     string
 		healthAddr   string
-		cfg          controlplane.Config
-		oidcCAFile   string
+		cfg          dataplane.Config
 		printVersion bool
 	)
 
-	flag.StringVar(&bindAddr, "bind-address", ":8443", "Address the gRPC server listens on.")
-	flag.StringVar(&healthAddr, "health-bind-address", ":8081",
+	flag.StringVar(&bindAddr, "bind-address", ":9443", "Address the gRPC server listens on.")
+	flag.StringVar(&healthAddr, "health-bind-address", ":9081",
 		"Address for unauthenticated plain HTTP health checks (/healthz, /readyz), for load balancers and kubelet "+
 			"probes. Empty disables it.")
 	flag.StringVar(&cfg.CertFile, "tls-cert-file", "", "Server TLS certificate (PEM). Reloaded when it changes. Required.")
@@ -44,29 +39,23 @@ func main() {
 		"Root CA bundle (PEM) for client certificates. Clients must present leaf -> issuing CA -> root, with the leaf's "+
 			"identity in tmprl://accounts/<account-id> and tmprl://service-accounts/<name> URI SANs. Reloaded periodically. "+
 			"Required.")
-	flag.StringVar(&cfg.OIDCIssuersFile, "oidc-issuers-file", "",
-		"Optional YAML file of OpenID Connect issuers whose bearer tokens are accepted alongside client certificates: "+
-			"a platform issuer for global admins and one issuer per account. When set, client certificates become "+
-			"optional. Reloaded periodically.")
 	flag.StringVar(&cfg.ServiceAccountAssertionAudience, "sa-assertion-audience", "",
 		"Optional audience (aud) for service account assertions: JWTs a service account signs with its certificate's "+
 			"key and sends as a bearer token instead of using mTLS, e.g. behind a TLS-terminating proxy. Use a value "+
-			"unique to this control plane, such as its public URL. When set, client certificates become optional.")
-	flag.StringVar(&oidcCAFile, "oidc-ca-file", "",
-		"Optional PEM bundle of extra root CAs, on top of the system roots, to trust when fetching OIDC issuers' discovery "+
-			"documents and keys. For identity providers behind a private CA.")
+			"unique to this data plane, such as its public URL. When set, client certificates become optional at the "+
+			"handshake.")
 	flag.StringVar(&cfg.DenylistFile, "denylist-file", "",
 		"Optional file of client certificates and identities to reject, one per line: SHA-256 fingerprints (a leaf or "+
 			"an issuing CA), `account <account-id>`, or `service-account <account-id>/<name>`. Reloaded periodically.")
 	flag.StringVar(&cfg.ServiceAccountCACertFile, "sa-issuing-ca-cert-file", "",
-		"Optional issuing CA certificate (PEM) for signing service account certificates. Set with "+
-			"--sa-issuing-ca-key-file to serve serviceaccounts.v1.ServiceAccountsService. Reloaded when it changes.")
+		"Optional issuing CA certificate (PEM) for signing renewed service account certificates. Set with "+
+			"--sa-issuing-ca-key-file to serve certificates.v1.CertificatesService. Reloaded when it changes.")
 	flag.StringVar(&cfg.ServiceAccountCAKeyFile, "sa-issuing-ca-key-file", "",
 		"Private key (PEM) for --sa-issuing-ca-cert-file.")
 	flag.DurationVar(&cfg.ServiceAccountCertLifetime, "sa-cert-lifetime", apiserver.DefaultServiceAccountCertLifetime,
-		"How long issued service account certificates are valid, capped at the issuing CA's expiry.")
+		"How long renewed service account certificates are valid, capped at the issuing CA's expiry.")
 	flag.DurationVar(&cfg.TrustReloadInterval, "trust-reload-interval", identity.DefaultTrustReloadInterval,
-		"How often to re-read --tls-client-ca-file, --denylist-file, and --oidc-issuers-file.")
+		"How often to re-read --tls-client-ca-file and --denylist-file.")
 	flag.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", apiserver.DefaultShutdownTimeout,
 		"How long to wait for in-flight RPCs on shutdown before stopping forcefully.")
 	flag.BoolVar(&printVersion, "version", false, "Print build information and exit.")
@@ -76,7 +65,7 @@ func main() {
 	flag.Parse()
 
 	if printVersion {
-		fmt.Printf("tmprl-connector server %s (commit %s, built %s)\n", build.Version, build.Commit, build.BuildTime)
+		fmt.Printf("tmprl-connector dataplane %s (commit %s, built %s)\n", build.Version, build.Commit, build.BuildTime)
 		return
 	}
 
@@ -87,16 +76,7 @@ func main() {
 	crlog.SetLogger(log)
 	cfg.Logger = log.WithName("grpc")
 
-	if oidcCAFile != "" {
-		client, err := oidcHTTPClient(oidcCAFile)
-		if err != nil {
-			log.Error(err, "unable to load OIDC CA file", "path", oidcCAFile)
-			os.Exit(1)
-		}
-		cfg.OIDCHTTPClient = client
-	}
-
-	srv, err := controlplane.NewServer(cfg)
+	srv, err := dataplane.NewServer(cfg)
 	if err != nil {
 		log.Error(err, "unable to create server")
 		os.Exit(1)
@@ -115,25 +95,4 @@ func main() {
 		os.Exit(1)
 	}
 	log.Info("server stopped")
-}
-
-// oidcHTTPClient returns an HTTP client for OIDC discovery and key fetches
-// that trusts the system roots plus the CAs in caFile.
-func oidcHTTPClient(caFile string) (*http.Client, error) {
-	pem, err := os.ReadFile(caFile)
-	if err != nil {
-		return nil, fmt.Errorf("reading OIDC CA file: %w", err)
-	}
-
-	pool, err := x509.SystemCertPool()
-	if err != nil {
-		return nil, fmt.Errorf("loading system root CAs: %w", err)
-	}
-	if !pool.AppendCertsFromPEM(pem) {
-		return nil, fmt.Errorf("no PEM certificates found in OIDC CA file %s", caFile)
-	}
-
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}
-	return &http.Client{Transport: transport, Timeout: oidcHTTPTimeout}, nil
 }

@@ -1,4 +1,4 @@
-// Package identity establishes who's calling the control plane: the account
+// Package identity establishes who's calling an API server: the account
 // (tenant) they act for, their roles, and the principal behind the call.
 //
 // # Principals
@@ -14,11 +14,13 @@
 //   - Any other bearer token, from a registered OpenID Connect issuer, makes
 //     the caller a user (PrincipalUser).
 //
-// A bearer token's typ header alone decides which it is: a typ of
-// ServiceAccountAssertionType goes to the AssertionVerifier and anything else
-// to the IssuerStore, and the token must then pass that verifier in full.
-// A request that presents a client certificate and a bearer token is
-// rejected, as is one with neither.
+// Each server accepts only one kind: the control plane serves users and the
+// data plane serves service accounts (NewUserAuthenticator and
+// NewServiceAccountAuthenticator). A bearer token's typ header alone decides
+// which kind it claims to be: a typ of ServiceAccountAssertionType is an
+// assertion and anything else a user's token, and the token must then pass
+// that kind's verifier in full. A request that presents a client certificate
+// and a bearer token is rejected, as is one with neither.
 //
 // # Service accounts
 //
@@ -67,30 +69,24 @@
 //
 // # Wiring
 //
-// TrustStore runs during the TLS handshake. It supplies the current root CAs
-// (ConfigForClient), rejects certificate chains that have the wrong shape or
-// identity URIs or that the denylist blocks (VerifyConnection), and
-// reloads the root bundle and denylist from disk (Run). IssuerStore reloads
-// the issuers file the same way. In both, a reload that fails keeps the last
-// good version.
+// Each server accepts exactly one kind of principal, so it wires up only the
+// pieces that kind needs. internal/apiserver does the gRPC plumbing; a server
+// supplies these through its apiserver.Plane.
 //
-// Authenticator.Authenticate runs per RPC as a gRPC auth interceptor. It
-// derives the Tenant from the connection's verified chains, a service account
-// assertion, or a user's bearer token and stores it in the context, where
-// handlers read it with TenantFromContext.
-//
-// A typical server wires them together:
+// A server for service accounts (the data plane) uses a TrustStore during
+// the TLS handshake. It supplies the current root CAs (ConfigForClient),
+// rejects certificate chains that have the wrong shape or identity URIs or
+// that the denylist blocks (VerifyConnection), and reloads the root bundle
+// and denylist from disk (Run). Its Authenticator, from
+// NewServiceAccountAuthenticator, rejects users' tokens:
 //
 //	ts, err := identity.NewTrustStore(rootsFile, denyFile, logger)
-//	// ...
-//	issuers, err := identity.NewIssuerStore(issuersFile, nil, logger) // optional
 //	// ...
 //	assertions, err := identity.NewAssertionVerifier(ts, audience) // optional
 //	// ...
 //	base := &tls.Config{
-//		// RequireAndVerifyClientCert if neither users' tokens nor assertions
-//		// are accepted.
-//		ClientAuth:       tls.VerifyClientCertIfGiven,
+//		// VerifyClientCertIfGiven when assertions are accepted.
+//		ClientAuth:       tls.RequireAndVerifyClientCert,
 //		VerifyConnection: ts.VerifyConnection,
 //		// ...
 //	}
@@ -98,14 +94,25 @@
 //	tlsConfig := base.Clone()
 //	tlsConfig.GetConfigForClient = ts.ConfigForClient(base)
 //	go ts.Run(ctx, identity.DefaultTrustReloadInterval)
-//	go issuers.Run(ctx, identity.DefaultTrustReloadInterval)
+//	authn := identity.NewServiceAccountAuthenticator(assertions)
 //
-//	// nil for both: mTLS client certificates only
-//	authn := identity.NewAuthenticator(issuers, assertions)
-//	grpc.NewServer(
-//		grpc.ChainUnaryInterceptor(auth.UnaryServerInterceptor(authn.Authenticate)),
-//		grpc.ChainStreamInterceptor(auth.StreamServerInterceptor(authn.Authenticate)),
-//	)
+// A server for users (the control plane) never asks for client certificates,
+// and its Authenticator, from NewUserAuthenticator, rejects any it's given
+// anyway, along with assertions. It still loads the Denylist, so issuance can
+// refuse revoked identities:
+//
+//	issuers, err := identity.NewIssuerStore(issuersFile, nil, logger)
+//	// ...
+//	denylist, err := identity.NewDenylist(denyFile, logger)
+//	// ...
+//	tlsConfig := &tls.Config{ClientAuth: tls.NoClientCert /* ... */}
+//	go issuers.Run(ctx, identity.DefaultTrustReloadInterval)
+//	go denylist.Run(ctx, identity.DefaultTrustReloadInterval)
+//	authn := identity.NewUserAuthenticator(issuers)
+//
+// In every case a reload that fails keeps the last good version, and
+// Authenticator.Authenticate runs per RPC as a gRPC auth interceptor, putting
+// the Tenant in the context, where handlers read it with TenantFromContext.
 //
 // Bearer tokens, assertions included, are checked when an RPC starts. A
 // long-lived stream can outlive its token's expiry, bounded by how long the

@@ -13,7 +13,6 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/accounts/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/serviceaccounts/v1"
-	"github.com/pseudomuto/tmprl-connector/dataplane/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/apiserver"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
@@ -28,76 +27,53 @@ var policy = apiserver.Policy{
 	MethodRules: map[string]map[string]func(context.Context) error{
 		serviceaccounts.ServiceAccountsService_ServiceDesc.ServiceName: {
 			serviceaccounts.ServiceAccountsService_IssueCertificate_FullMethodName: identity.RequireAccountAdmin,
-			serviceaccounts.ServiceAccountsService_RenewCertificate_FullMethodName: identity.RequireServiceAccount,
 		},
 	},
 }
 
-// Config configures the server.
+// Config configures the control plane server.
 type Config struct {
 	// CertFile and KeyFile are the server's TLS certificate and private key
-	// (PEM). They're reloaded when the files change, so rotated
-	// certificates are picked up without a restart.
+	// (PEM). They're reloaded when the files change, so rotated certificates
+	// are picked up without a restart.
 	CertFile string
 	KeyFile  string
 
-	// ClientCAFile is the PEM bundle of root CAs for client certificates.
-	// Clients must present a chain of exactly leaf -> issuing CA -> root,
-	// where the leaf carries its identity as tmprl://accounts/<account-id>
-	// and tmprl://service-accounts/<name> URI SANs. Several roots can be
-	// listed side by side (e.g. during root rotation). Reloaded every
-	// TrustReloadInterval.
-	ClientCAFile string
-
-	// OIDCIssuersFile optionally enables bearer tokens alongside client
-	// certificates. It registers the OpenID Connect issuers whose tokens
-	// are accepted: an optional platform issuer for global admins, and one
-	// issuer per account (see identity.IssuerStore for the format). When
-	// it's set, client certificates become optional at the TLS handshake
-	// and every RPC needs one or the other. Reloaded every
-	// TrustReloadInterval.
+	// OIDCIssuersFile registers the OpenID Connect issuers whose tokens are
+	// accepted: an optional platform issuer for global admins, and one issuer
+	// per account (see identity.IssuerStore for the format). Reloaded every
+	// TrustReloadInterval. Required: users are the only callers.
 	OIDCIssuersFile string
 
-	// OIDCHTTPClient fetches issuers' discovery documents and keys, e.g.
-	// to go through a proxy or trust a private CA. Defaults to a client
-	// with a 10 second timeout when nil.
+	// OIDCHTTPClient fetches issuers' discovery documents and keys, e.g. to go
+	// through a proxy or trust a private CA. Defaults to a client with a 10
+	// second timeout when nil.
 	OIDCHTTPClient *http.Client
 
-	// ServiceAccountAssertionAudience optionally lets service accounts
-	// authenticate with a bearer token instead of mTLS, e.g. behind a
-	// TLS-terminating proxy: a JWT they sign with their certificate's key
-	// (see identity.AssertionVerifier). It's the aud the assertions must
-	// carry, so use a value unique to this control plane, such as its
-	// public URL. When it's set, client certificates become optional at
-	// the TLS handshake and every RPC needs a certificate or a token.
-	ServiceAccountAssertionAudience string
+	// DenylistFile optionally lists identities issuance must refuse, one per
+	// line: "account <account-id>" or "service-account <account-id>/<name>"
+	// (fingerprint entries are accepted but only matter to the data plane).
+	// Reloaded every TrustReloadInterval.
+	DenylistFile string
 
-	// ServiceAccountCACertFile and ServiceAccountCAKeyFile are the issuing
-	// CA (PEM) that signs service account certificates. Set both to serve
+	// ServiceAccountCACertFile and ServiceAccountCAKeyFile are the issuing CA
+	// (PEM) that signs service account certificates. Set both to serve
 	// serviceaccounts.v1.ServiceAccountsService; with neither, it isn't
-	// served and the key needn't be online. The CA should chain to a root
-	// in ClientCAFile. Rotated files are picked up without a restart.
+	// served and the key needn't be online. Rotated files are picked up
+	// without a restart.
 	ServiceAccountCACertFile string
 	ServiceAccountCAKeyFile  string
 
-	// ServiceAccountCertLifetime is how long issued certificates are
-	// valid, capped at the issuing CA's expiry. Defaults to
+	// ServiceAccountCertLifetime is how long issued certificates are valid,
+	// capped at the issuing CA's expiry. Defaults to
 	// apiserver.DefaultServiceAccountCertLifetime when zero.
 	ServiceAccountCertLifetime time.Duration
 
-	// DenylistFile optionally lists client certificates and identities to
-	// reject, one per line: SHA-256 fingerprints (a leaf or an issuing
-	// CA), "account <account-id>", or
-	// "service-account <account-id>/<name>". Reloaded every
-	// TrustReloadInterval.
-	DenylistFile string
-
-	// TrustReloadInterval is how often ClientCAFile,
-	// DenylistFile, and OIDCIssuersFile are re-read. Defaults to
-	// identity.DefaultTrustReloadInterval when zero.
+	// TrustReloadInterval is how often OIDCIssuersFile and DenylistFile are
+	// re-read. Defaults to identity.DefaultTrustReloadInterval when zero.
 	TrustReloadInterval time.Duration
 
-	// Logger receives RPC logs and recovered panics.
+	// Logger receives RPC logs, failed handshakes, and recovered panics.
 	Logger logr.Logger
 
 	// ShutdownTimeout bounds graceful shutdown. Defaults to
@@ -105,16 +81,25 @@ type Config struct {
 	ShutdownTimeout time.Duration
 }
 
-// NewServer builds the server from cfg. It fails if the TLS or trust files
-// are missing or invalid.
+// NewServer builds the control plane server from cfg. It fails if the TLS,
+// OIDC, or denylist files are missing or invalid.
+//
+// The server never asks for client certificates (tls.NoClientCert) and its
+// authenticator rejects them anyway, so it works behind any TLS-terminating
+// proxy and only ever identifies users.
 func NewServer(cfg Config) (*apiserver.Server, error) {
-	if cfg.ClientCAFile == "" {
-		return nil, errors.New("ClientCAFile is required")
+	if cfg.OIDCIssuersFile == "" {
+		return nil, errors.New("OIDCIssuersFile is required: the control plane only serves users with OIDC tokens")
 	}
 
-	trust, err := identity.NewTrustStore(cfg.ClientCAFile, cfg.DenylistFile, cfg.Logger.WithName("trust"))
+	issuers, err := identity.NewIssuerStore(cfg.OIDCIssuersFile, cfg.OIDCHTTPClient, cfg.Logger.WithName("oidc"))
 	if err != nil {
-		return nil, fmt.Errorf("loading client trust configuration: %w", err)
+		return nil, fmt.Errorf("loading OIDC issuers: %w", err)
+	}
+
+	denylist, err := identity.NewDenylist(cfg.DenylistFile, cfg.Logger.WithName("denylist"))
+	if err != nil {
+		return nil, fmt.Errorf("loading denylist: %w", err)
 	}
 
 	reload := cfg.TrustReloadInterval
@@ -123,35 +108,13 @@ func NewServer(cfg Config) (*apiserver.Server, error) {
 	}
 	background := []func(context.Context) error{
 		func(ctx context.Context) error {
-			trust.Run(ctx, reload)
-			return nil
-		},
-	}
-
-	// Without issuers or assertions, only client certificates over mTLS are
-	// accepted, so the handshake can insist on one. With either, a caller may
-	// instead send a bearer token, so a certificate is optional at the
-	// handshake and the auth interceptor requires one or the other per RPC.
-	clientAuth := tls.RequireAndVerifyClientCert
-	var issuers *identity.IssuerStore
-	if cfg.OIDCIssuersFile != "" {
-		issuers, err = identity.NewIssuerStore(cfg.OIDCIssuersFile, cfg.OIDCHTTPClient, cfg.Logger.WithName("oidc"))
-		if err != nil {
-			return nil, fmt.Errorf("loading OIDC issuers: %w", err)
-		}
-		clientAuth = tls.VerifyClientCertIfGiven
-		background = append(background, func(ctx context.Context) error {
 			issuers.Run(ctx, reload)
 			return nil
-		})
-	}
-	var assertions *identity.AssertionVerifier
-	if cfg.ServiceAccountAssertionAudience != "" {
-		assertions, err = identity.NewAssertionVerifier(trust, cfg.ServiceAccountAssertionAudience)
-		if err != nil {
-			return nil, fmt.Errorf("configuring service account assertions: %w", err)
-		}
-		clientAuth = tls.VerifyClientCertIfGiven
+		},
+		func(ctx context.Context) error {
+			denylist.Run(ctx, reload)
+			return nil
+		},
 	}
 
 	issuer, err := apiserver.NewCertificateIssuer(
@@ -176,16 +139,14 @@ func NewServer(cfg Config) (*apiserver.Server, error) {
 			ShutdownTimeout: cfg.ShutdownTimeout,
 		},
 		apiserver.Plane{
-			ClientAuth:    clientAuth,
-			Trust:         trust,
-			Authenticator: identity.NewAuthenticator(issuers, assertions),
+			ClientAuth:    tls.NoClientCert,
+			Authenticator: identity.NewUserAuthenticator(issuers),
 			Policy:        policy,
 			Register: func(srv grpc.ServiceRegistrar) {
-				sites.RegisterSitesServiceServer(srv, &SitesService{})
 				accounts.RegisterAccountsServiceServer(srv, &AccountsService{})
 				if issuer != nil {
 					serviceaccounts.RegisterServiceAccountsServiceServer(srv, &ServiceAccountsService{
-						signer: apiserver.NewCertificateSigner(issuer, trust, cfg.Logger.WithName("serviceaccounts")),
+						signer: apiserver.NewCertificateSigner(issuer, denylist, cfg.Logger.WithName("serviceaccounts")),
 					})
 				}
 			},

@@ -1,6 +1,11 @@
-// Package controlplane implements the gRPC control plane: the server (see
-// Server) and the services it hosts.
+// Package controlplane implements the control plane: the API server users
+// call to manage accounts and issue service accounts' first certificates.
+//
+// It serves only users, authenticated by bearer tokens from registered OpenID
+// Connect issuers. It never asks for client certificates and rejects service
+// account assertions, so it works behind any TLS-terminating proxy. Service
+// accounts, such as the operator, use the data plane instead.
 //
 // The service definitions live in controlplane/ as protobuf; this package
-// provides the server implementations.
+// wires the server (see NewServer) and implements the services.
 package controlplane

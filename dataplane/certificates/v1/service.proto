@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package certificates.v1;
+
+import "certificates/v1/renew.proto";
+
+option go_package = "github.com/pseudomuto/tmprl-connector/dataplane/certificates/v1;certificates";
+
+// CertificatesService renews the client certificates service accounts use to
+// authenticate to the data plane. A service account's first certificate is
+// issued by an account admin through the control plane's
+// serviceaccounts.v1.ServiceAccountsService.
+//
+// Certificates are short-lived, so a service account renews its own before
+// it expires. Revoking a service account (or its account) in the server's
+// denylist stops both its current certificates and renewal.
+service CertificatesService {
+  // Renew signs a new certificate for the calling service account, with the
+  // same identity and a new key. Only service accounts may call it, and only
+  // for themselves.
+  rpc Renew(RenewRequest) returns (RenewResponse) {}
+}

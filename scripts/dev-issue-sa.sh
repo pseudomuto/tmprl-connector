@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Issues a certificate for a "devacct" service account through the control plane's
 # serviceaccounts.v1.ServiceAccountsService/IssueCertificate API, the way an account admin would. Needs `dev start`
-# running (the server and the dev OIDC issuers).
+# running (the control plane and the dev OIDC issuers). The certificate authenticates to the data plane.
 #
 #   scripts/dev-issue-sa.sh <name> [addr]
 #

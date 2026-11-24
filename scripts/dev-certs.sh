@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Generates a throwaway PKI for running the control plane server locally, mirroring the production layout:
+# Generates a throwaway PKI for running the API servers locally, mirroring the production layout:
 #
-#   root.pem / root-key.pem        root CA; the server trusts it for client certs (--tls-client-ca-file)
-#   server.pem / server-key.pem    server cert for localhost and 127.0.0.1, issued by the root
+#   root.pem / root-key.pem        root CA; the data plane trusts it for client certs (--tls-client-ca-file)
+#   server.pem / server-key.pem    server cert for localhost and 127.0.0.1, issued by the root (both planes use it)
 #   issuing-ca.pem / issuing-ca-key.pem
 #                                  issuing CA for client certs, issued by the root. It carries no identity.
 #   client.pem / client-key.pem    client leaf for the "dev-client" service account in "devacct"
