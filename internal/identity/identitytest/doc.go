@@ -7,5 +7,7 @@
 // certificate issued directly by the root.
 //
 // For bearer tokens it runs OpenID Connect issuers (discovery plus a JWKS)
-// over TLS and mints tokens signed by them.
+// over TLS and mints tokens signed by them, and signs service account
+// assertions (SignAssertion) with a client certificate's key, including
+// deliberately malformed ones (SignJWS).
 package identitytest

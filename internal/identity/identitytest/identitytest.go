@@ -1,6 +1,7 @@
 package identitytest
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -192,6 +193,15 @@ func (ca *CA) IssueServiceAccount(t testing.TB, accountID, name string) tls.Cert
 	return ca.IssueClient(t, name, AccountURI(accountID), ServiceAccountURI(name))
 }
 
+// IssueServiceAccountWithKey is IssueServiceAccount for a leaf with the given
+// key, e.g. an Ed25519 or RSA key where IssueServiceAccount always uses ECDSA
+// P-256.
+func (ca *CA) IssueServiceAccountWithKey(t testing.TB, accountID, name string, key crypto.Signer) tls.Certificate {
+	t.Helper()
+
+	return ca.issueLeafWithKey(t, serviceAccountTemplate(t, accountID, name), key)
+}
+
 // IssueExpiredServiceAccount is IssueServiceAccount for a certificate that
 // expired a minute ago, as a client whose renewal lapsed would present.
 func (ca *CA) IssueExpiredServiceAccount(t testing.TB, accountID, name string) tls.Certificate {
@@ -206,6 +216,12 @@ func (ca *CA) IssueExpiredServiceAccount(t testing.TB, accountID, name string) t
 func (ca *CA) issueLeaf(t testing.TB, tmpl *x509.Certificate) tls.Certificate {
 	t.Helper()
 
+	return ca.issueLeafWithKey(t, tmpl, newKey(t))
+}
+
+func (ca *CA) issueLeafWithKey(t testing.TB, tmpl *x509.Certificate, key crypto.Signer) tls.Certificate {
+	t.Helper()
+
 	tmpl.SerialNumber = newSerial(t)
 	if tmpl.NotBefore.IsZero() {
 		tmpl.NotBefore = time.Now().Add(-time.Hour)
@@ -215,8 +231,7 @@ func (ca *CA) issueLeaf(t testing.TB, tmpl *x509.Certificate) tls.Certificate {
 	}
 	tmpl.KeyUsage = x509.KeyUsageDigitalSignature
 
-	key := newKey(t)
-	leaf := sign(t, tmpl, ca.Cert, &key.PublicKey, ca.Key)
+	leaf := sign(t, tmpl, ca.Cert, key.Public(), ca.Key)
 
 	chain := [][]byte{leaf.Raw}
 	for issuer := ca; issuer.parent != nil; issuer = issuer.parent {
@@ -226,7 +241,7 @@ func (ca *CA) issueLeaf(t testing.TB, tmpl *x509.Certificate) tls.Certificate {
 	return tls.Certificate{Certificate: chain, PrivateKey: key, Leaf: leaf}
 }
 
-func sign(t testing.TB, tmpl, parent *x509.Certificate, pub *ecdsa.PublicKey, signer *ecdsa.PrivateKey) *x509.Certificate {
+func sign(t testing.TB, tmpl, parent *x509.Certificate, pub crypto.PublicKey, signer crypto.Signer) *x509.Certificate {
 	t.Helper()
 
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, pub, signer)

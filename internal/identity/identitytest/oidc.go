@@ -80,3 +80,24 @@ func (iss *Issuer) Mint(t testing.TB, claims map[string]any) string {
 	require.NoError(t, err)
 	return oidctest.SignIDToken(iss.key, iss.keyID, "ES256", string(payload))
 }
+
+// MintWithHeader is Mint with extra protected header parameters (alg ES256
+// and kid are always set), e.g. a typ or x5c to check that the server doesn't
+// mistake an IdP's token for a service account assertion.
+func (iss *Issuer) MintWithHeader(t testing.TB, header, claims map[string]any) string {
+	t.Helper()
+
+	now := time.Now()
+	all := map[string]any{
+		"iss": iss.URL,
+		"iat": now.Unix(),
+		"exp": now.Add(time.Hour).Unix(),
+	}
+	maps.Copy(all, claims)
+
+	h := map[string]any{}
+	maps.Copy(h, header)
+	h["alg"] = "ES256"
+	h["kid"] = iss.keyID
+	return SignJWS(t, iss.key, "ES256", marshal(t, h), marshal(t, all))
+}

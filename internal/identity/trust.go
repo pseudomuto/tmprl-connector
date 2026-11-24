@@ -171,16 +171,37 @@ func (ts *TrustStore) verifyConnection(cs tls.ConnectionState) error {
 	if err != nil {
 		return err
 	}
+	return ts.denied.Load().checkChains(tenant, cs.VerifiedChains)
+}
 
-	denied := ts.denied.Load()
-	for _, chain := range cs.VerifiedChains {
-		for _, cert := range chain {
-			if fp := fingerprint(cert); contains(denied.fingerprints, fp) {
-				return fmt.Errorf("client certificate chain includes denied certificate %s (%q)", fp, cert.Subject.CommonName)
-			}
-		}
+// verifyClientChain gives a client chain presented outside a TLS handshake
+// (a service account assertion's x5c) the checks a TLS client chain gets:
+// verification against the current roots for client auth, the chain shape and
+// identity rules, and the denylist. issuing is the only intermediate
+// considered. It reads the current roots and denylist on every call, so a
+// reload applies to the next request.
+func (ts *TrustStore) verifyClientChain(leaf, issuing *x509.Certificate, now time.Time) (Tenant, error) {
+	intermediates := x509.NewCertPool()
+	intermediates.AddCert(issuing)
+
+	chains, err := leaf.Verify(x509.VerifyOptions{
+		Roots:         ts.roots.Load().pool,
+		Intermediates: intermediates,
+		CurrentTime:   now,
+		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	})
+	if err != nil {
+		return Tenant{}, fmt.Errorf("verifying client certificate chain: %w", err)
 	}
-	return denied.checkIdentity(tenant.AccountID, tenant.Principal.Name)
+
+	tenant, err := tenantFromChains(chains)
+	if err != nil {
+		return Tenant{}, err
+	}
+	if err := ts.denied.Load().checkChains(tenant, chains); err != nil {
+		return Tenant{}, err
+	}
+	return tenant, nil
 }
 
 // IsDenied reports whether the denylist blocks the named service account,
@@ -253,6 +274,19 @@ func (ts *TrustStore) logReload(what, prevErr string, reload func() (bool, error
 		ts.logger.Info(what + " is valid again")
 	}
 	return ""
+}
+
+// checkChains returns an error if any certificate in chains is denied by
+// fingerprint, or if t's service account or account is denied.
+func (d *denySnapshot) checkChains(t Tenant, chains [][]*x509.Certificate) error {
+	for _, chain := range chains {
+		for _, cert := range chain {
+			if fp := fingerprint(cert); contains(d.fingerprints, fp) {
+				return fmt.Errorf("client certificate chain includes denied certificate %s (%q)", fp, cert.Subject.CommonName)
+			}
+		}
+	}
+	return d.checkIdentity(t.AccountID, t.Principal.Name)
 }
 
 // checkIdentity returns an error if the service account, or its whole

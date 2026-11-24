@@ -64,18 +64,23 @@ spec:
             - --oidc-ca-file=/etc/tmprl/root/root.pem
             - --sa-issuing-ca-cert-file=/etc/tmprl/issuing-ca/tls.crt
             - --sa-issuing-ca-key-file=/etc/tmprl/issuing-ca/tls.key
+            - --health-bind-address=:8081
           ports:
             - name: grpc
               containerPort: 8443
-          # The gRPC health service sits behind mTLS, which kubelet probes
-          # can't do, so only check that the port accepts connections.
+            - name: health
+              containerPort: 8081
+          # The gRPC health service requires authentication, which kubelet
+          # probes can't do, so they use the plain HTTP health port.
           readinessProbe:
-            tcpSocket:
-              port: grpc
+            httpGet:
+              path: /readyz
+              port: health
             periodSeconds: 5
           livenessProbe:
-            tcpSocket:
-              port: grpc
+            httpGet:
+              path: /healthz
+              port: health
             initialDelaySeconds: 10
             periodSeconds: 20
           securityContext:

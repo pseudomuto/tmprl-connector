@@ -137,16 +137,25 @@ dev curl -d '{"id": "gcp-us-east1-001"}' https://localhost:8443/sites.v1.SitesSe
 
 #### Authentication and tenants
 
-The server is multi-tenant. Every RPC is authenticated one of two ways, and the method fixes who the caller is:
+The server is multi-tenant. Every RPC is authenticated with one of two kinds of credential, and the kind fixes who the
+caller is:
 
 - **Client certificate: a service account**, such as the controller running in a customer's cluster. The chain must be
   **leaf -> issuing CA -> root**, and we hold every CA key. The leaf carries the identity: a
   `tmprl://accounts/<account-id>` URI SAN and a `tmprl://service-accounts/<name>` URI SAN. Intermediates carry none,
-  and leaves issued directly by the root are rejected.
-- **Bearer token: a user.** Tokens come from OpenID Connect issuers registered in `--oidc-issuers-file`. Each account
-  registers its own issuer, and a token's account is the one its issuer is registered to, never a claim in the token.
+  and leaves issued directly by the root are rejected. It's presented over mTLS or, where mTLS can't reach the server
+  (e.g. behind a TLS-terminating proxy), in a **service account assertion**: a bearer JWT with `typ` `tmprl-sa+jwt`,
+  signed by the leaf's key, with the leaf and issuing CA in `x5c`. Assertions are enabled by `--sa-assertion-audience`
+  and checked on every RPC.
+- **Any other bearer token: a user.** Tokens come from OpenID Connect issuers registered in `--oidc-issuers-file`.
+  Each account registers its own issuer, and a token's account is the one its issuer is registered to, never a claim in
+  the token.
 
-A request with both, or neither, is rejected. Handlers get the caller from `identity.TenantFromContext`.
+A bearer token's `typ` header alone decides whether it's an assertion or a user's token. A request with a client
+certificate and a bearer token, or neither, is rejected. Handlers get the caller from `identity.TenantFromContext`.
+
+The gRPC health service requires authentication too, so load balancers and kubelet probes use a separate plain HTTP port
+(`--health-bind-address`, default `:8081`) that serves only `/healthz` and `/readyz` and carries no data.
 
 There are two kinds of admin, and certificates grant neither:
 

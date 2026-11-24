@@ -88,6 +88,15 @@ type (
 		// with a 10 second timeout when nil.
 		OIDCHTTPClient *http.Client
 
+		// ServiceAccountAssertionAudience optionally lets service accounts
+		// authenticate with a bearer token instead of mTLS, e.g. behind a
+		// TLS-terminating proxy: a JWT they sign with their certificate's key
+		// (see identity.AssertionVerifier). It's the aud the assertions must
+		// carry, so use a value unique to this control plane, such as its
+		// public URL. When it's set, client certificates become optional at
+		// the TLS handshake and every RPC needs a certificate or a token.
+		ServiceAccountAssertionAudience string
+
 		// ServiceAccountCACertFile and ServiceAccountCAKeyFile are the issuing
 		// CA (PEM) that signs service account certificates. Set both to serve
 		// serviceaccounts.v1.ServiceAccountsService; with neither, it isn't
@@ -122,7 +131,7 @@ type (
 	}
 
 	// Server is the control plane gRPC server. It serves the control plane APIs
-	// plus the standard gRPC health and reflection services, over mTLS.
+	// plus the standard gRPC health and reflection services, over TLS.
 	Server struct {
 		grpc            *grpc.Server
 		health          *health.Server
@@ -240,6 +249,8 @@ func defaultTransport() transport {
 			// after it's denied: roughly the trust reload
 			// interval + MaxConnectionAge + MaxConnectionAgeGrace. gRPC
 			// adds +/-10% jitter so clients don't reconnect in lockstep.
+			// Bearer tokens and assertions are checked on every RPC instead,
+			// but a stream outlives its token by up to this long.
 			MaxConnectionAge:      15 * time.Minute,
 			MaxConnectionAgeGrace: 30 * time.Second, // lets in-flight RPCs finish before an aged-out connection closes
 			MaxConnectionIdle:     15 * time.Minute,
@@ -263,7 +274,7 @@ func defaultTransport() transport {
 
 func newServer(cfg Config, tr transport) (*Server, error) {
 	if cfg.CertFile == "" || cfg.KeyFile == "" || cfg.ClientCAFile == "" {
-		return nil, errors.New("CertFile, KeyFile, and ClientCAFile are all required (the server only supports mTLS)")
+		return nil, errors.New("CertFile, KeyFile, and ClientCAFile are all required (the server only serves TLS)")
 	}
 
 	certs, err := certwatcher.New(cfg.CertFile, cfg.KeyFile)
@@ -276,10 +287,10 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 		return nil, fmt.Errorf("loading client trust configuration: %w", err)
 	}
 
-	// Without issuers, only client certificates are accepted, so the
-	// handshake can insist on one. With them, a caller may instead send a
-	// bearer token, so a certificate is optional at the handshake and the
-	// auth interceptor requires one or the other per RPC.
+	// Without issuers or assertions, only client certificates over mTLS are
+	// accepted, so the handshake can insist on one. With either, a caller may
+	// instead send a bearer token, so a certificate is optional at the
+	// handshake and the auth interceptor requires one or the other per RPC.
 	clientAuth := tls.RequireAndVerifyClientCert
 	var issuers *identity.IssuerStore
 	if cfg.OIDCIssuersFile != "" {
@@ -289,7 +300,15 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 		}
 		clientAuth = tls.VerifyClientCertIfGiven
 	}
-	authn := identity.NewAuthenticator(issuers)
+	var assertions *identity.AssertionVerifier
+	if cfg.ServiceAccountAssertionAudience != "" {
+		assertions, err = identity.NewAssertionVerifier(trust, cfg.ServiceAccountAssertionAudience)
+		if err != nil {
+			return nil, fmt.Errorf("configuring service account assertions: %w", err)
+		}
+		clientAuth = tls.VerifyClientCertIfGiven
+	}
+	authn := identity.NewAuthenticator(issuers, assertions)
 
 	saIssuer, err := newServiceAccountIssuer(cfg)
 	if err != nil {

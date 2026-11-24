@@ -6,8 +6,8 @@ command, the project layout, and which files are generated. This file only adds 
 ## What this is
 
 A Kubernetes operator (`cmd/operator`, `internal/reconciler`, `api/v1alpha1`) plus a multi-tenant gRPC control plane
-(`cmd/server`, `internal/controlplane`) that sites register with. Clients are identified by mTLS client certificates
-(service accounts) or OIDC bearer tokens (users) (`internal/identity`).
+(`cmd/server`, `internal/controlplane`) that sites register with. Clients are identified by client certificates
+(service accounts, over mTLS or as signed assertions) or OIDC bearer tokens (users) (`internal/identity`).
 
 ## Verifying a change
 
@@ -43,16 +43,24 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 The control plane is multi-tenant, so treat these as hard rules. Changing any of them needs an explicit decision from a
 maintainer, not a drive-by fix.
 
-- The auth method fixes the principal kind: an mTLS client certificate is always a service account, and a bearer token
-  is always a user. A request with both, or neither, is rejected.
-- A client chain must be exactly leaf -> issuing CA -> root. Leaves issued by the root are rejected. We hold every CA
-  key.
+- The auth method fixes the principal kind. A service account authenticates with its client certificate, either over
+  mTLS or as a service account assertion: a bearer JWT with `typ` `tmprl-sa+jwt`, signed by the leaf's key, carrying
+  `[leaf, issuing CA]` in `x5c`. Every other bearer token is a user. Only the `typ` header decides which kind a bearer
+  token is, and the token must then pass that kind's verifier in full. A request with a client certificate and any
+  bearer token, or with neither, is rejected.
+- An assertion's chain gets exactly the checks a TLS client chain gets: verification against the current roots for
+  client auth, the chain shape and identity rules below, and the denylist. The signature is checked with the leaf's key
+  only after the chain verifies, with `alg` bound to the leaf's key type. Its `aud` must be the server's configured
+  audience, it lives at most 5 minutes, and its claims never carry identity.
+- A client chain (mTLS or an assertion's `x5c`) must be exactly leaf -> issuing CA -> root. Leaves issued by the root
+  are rejected. We hold every CA key.
 - For service accounts, the identity comes only from the leaf: exactly one `tmprl://accounts/<account-id>` URI SAN and
   exactly one `tmprl://service-accounts/<name>` URI SAN (which must pass `identity.ValidateServiceAccountName`). Any
   other `tmprl://` URI on a leaf is rejected.
 - Intermediates carry no identity. One with any `tmprl://` URI SAN is rejected, and certificates never grant roles.
 - The denylist revokes by certificate fingerprint (leaf or issuing CA), `account <account-id>`, or
-  `service-account <account-id>/<name>`. Identity entries are what stop a revoked service account from renewing.
+  `service-account <account-id>/<name>`. Identity entries are what stop a revoked service account from renewing. It's
+  checked at every TLS handshake and on every RPC authenticated by an assertion.
 - Only `serviceaccounts.v1.ServiceAccountsService` mints service account identities, through
   `identity.CertificateIssuer`, which sets every identity field itself (a CSR only contributes its public key).
   `IssueCertificate` requires an account admin; `RenewCertificate` requires the service account itself and keeps its
@@ -71,6 +79,9 @@ maintainer, not a drive-by fix.
 - Every verified chain must agree on the account.
 - A reload failure keeps the last good roots, denylist, or issuers. Never fall back to "trust nothing" or "deny
   nothing".
+- The health port (`controlplane.Server.HealthHandler`, `--health-bind-address`) is unauthenticated plain HTTP for load
+  balancers and kubelet probes. It only reports liveness and readiness; never add routes that reveal tenant, trust, or
+  request data, and never serve it on the gRPC port.
 - Handlers get the caller's account from `identity.TenantFromContext`. Don't derive it from request fields.
 - Tenant-scoped RPCs require an account (`identity.RequireAccount`), so a global admin can't reach a handler with an
   empty account ID. Services are tenant-scoped unless listed otherwise in `authorize` in

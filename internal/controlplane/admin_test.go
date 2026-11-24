@@ -67,7 +67,7 @@ func TestAuthorizeStream(t *testing.T) {
 			ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{
 				VerifiedChains: [][]*x509.Certificate{{issuing.IssueServiceAccount(t, "acmeco", "svc").Leaf, issuing.Cert, root.Cert}},
 			}}})
-			ctx, err := identity.NewAuthenticator(nil).Authenticate(ctx)
+			ctx, err := identity.NewAuthenticator(nil, nil).Authenticate(ctx)
 			require.NoError(t, err)
 
 			handled := false

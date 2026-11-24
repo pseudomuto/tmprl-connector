@@ -639,6 +639,44 @@ func TestRun(t *testing.T) {
 		})
 	})
 
+	t.Run("a reloaded denylist applies to the next assertion", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			h := startRun(t)
+			v, err := identity.NewAssertionVerifier(h.ts, "aud")
+			require.NoError(t, err)
+			token := identitytest.SignAssertion(t, h.issuing.IssueServiceAccount(t, "acmeco", "svc"), "aud", nil, nil)
+			_, err = v.Verify(token)
+			require.NoError(t, err)
+
+			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", "account acmeco\n")
+			h.tick(1)
+
+			_, err = v.Verify(token)
+			require.ErrorContains(t, err, `account "acmeco" is denied`)
+		})
+	})
+
+	t.Run("a rotated root applies to the next assertion", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			h := startRun(t)
+			v, err := identity.NewAssertionVerifier(h.ts, "aud")
+			require.NoError(t, err)
+			token := identitytest.SignAssertion(t, h.issuing.IssueServiceAccount(t, "acmeco", "svc"), "aud", nil, nil)
+			_, err = v.Verify(token)
+			require.NoError(t, err)
+
+			identitytest.WriteCAs(t, h.rootsFile, identitytest.NewRoot(t, "new root"))
+			h.tick(1)
+
+			_, err = v.Verify(token)
+			require.ErrorContains(t, err, "verifying client certificate chain")
+		})
+	})
+
 	t.Run("stops when the context is canceled", func(t *testing.T) {
 		t.Parallel()
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -21,19 +22,29 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
-// oidcHTTPTimeout bounds each OIDC discovery and key fetch, matching the
-// IssuerStore's default client.
-const oidcHTTPTimeout = 10 * time.Second
+const (
+	// oidcHTTPTimeout bounds each OIDC discovery and key fetch, matching the
+	// IssuerStore's default client.
+	oidcHTTPTimeout = 10 * time.Second
+
+	// healthReadHeaderTimeout bounds how long the health listener waits for a
+	// request's headers, so a slow client can't hold a connection open.
+	healthReadHeaderTimeout = 5 * time.Second
+)
 
 func main() {
 	var (
 		bindAddr     string
+		healthAddr   string
 		cfg          controlplane.Config
 		oidcCAFile   string
 		printVersion bool
 	)
 
 	flag.StringVar(&bindAddr, "bind-address", ":8443", "Address the gRPC server listens on.")
+	flag.StringVar(&healthAddr, "health-bind-address", ":8081",
+		"Address for unauthenticated plain HTTP health checks (/healthz, /readyz), for load balancers and kubelet "+
+			"probes. Empty disables it.")
 	flag.StringVar(&cfg.CertFile, "tls-cert-file", "", "Server TLS certificate (PEM). Reloaded when it changes. Required.")
 	flag.StringVar(&cfg.KeyFile, "tls-key-file", "", "Server TLS private key (PEM). Reloaded when it changes. Required.")
 	flag.StringVar(&cfg.ClientCAFile, "tls-client-ca-file", "",
@@ -44,6 +55,10 @@ func main() {
 		"Optional YAML file of OpenID Connect issuers whose bearer tokens are accepted alongside client certificates: "+
 			"a platform issuer for global admins and one issuer per account. When set, client certificates become "+
 			"optional. Reloaded periodically.")
+	flag.StringVar(&cfg.ServiceAccountAssertionAudience, "sa-assertion-audience", "",
+		"Optional audience (aud) for service account assertions: JWTs a service account signs with its certificate's "+
+			"key and sends as a bearer token instead of using mTLS, e.g. behind a TLS-terminating proxy. Use a value "+
+			"unique to this control plane, such as its public URL. When set, client certificates become optional.")
 	flag.StringVar(&oidcCAFile, "oidc-ca-file", "",
 		"Optional PEM bundle of extra root CAs, on top of the system roots, to trust when fetching OIDC issuers' discovery "+
 			"documents and keys. For identity providers behind a private CA.")
@@ -103,13 +118,35 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	var health *http.Server
+	if healthAddr != "" {
+		healthLis, err := net.Listen("tcp", healthAddr)
+		if err != nil {
+			log.Error(err, "unable to listen for health checks", "address", healthAddr)
+			os.Exit(1)
+		}
+		health = &http.Server{Handler: srv.HealthHandler(), ReadHeaderTimeout: healthReadHeaderTimeout}
+		go func() {
+			if err := health.Serve(healthLis); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error(err, "health check server exited")
+			}
+		}()
+		log.Info("serving health checks", "address", healthLis.Addr().String())
+	}
+
 	log.Info("starting gRPC server",
 		"address", lis.Addr().String(),
 		"version", build.Version,
 		"commit", build.Commit,
 		"buildTime", build.BuildTime,
 	)
-	if err := srv.Serve(ctx, lis); err != nil {
+	// Serve returns only after a graceful stop, so /readyz reports 503 for the
+	// whole drain before the health server goes away.
+	err = srv.Serve(ctx, lis)
+	if health != nil {
+		_ = health.Close()
+	}
+	if err != nil {
 		log.Error(err, "server exited with error")
 		os.Exit(1)
 	}

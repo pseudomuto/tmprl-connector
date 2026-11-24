@@ -3,16 +3,22 @@
 //
 // # Principals
 //
-// There are two ways to authenticate, and the method fixes the principal's
+// There are two kinds of credential, and the kind fixes the principal's
 // kind:
 //
-//   - An mTLS client certificate makes the caller a service account
+//   - A client certificate makes the caller a service account
 //     (PrincipalServiceAccount), such as the controller running in a
-//     customer's cluster.
-//   - A bearer token from a registered OpenID Connect issuer makes the caller
-//     a user (PrincipalUser).
+//     customer's cluster. It's presented over mTLS, or, where mTLS can't
+//     reach the server (e.g. behind a TLS-terminating proxy), in a service
+//     account assertion sent as a bearer token.
+//   - Any other bearer token, from a registered OpenID Connect issuer, makes
+//     the caller a user (PrincipalUser).
 //
-// A request that presents both is rejected, as is one with neither.
+// A bearer token's typ header alone decides which it is: a typ of
+// ServiceAccountAssertionType goes to the AssertionVerifier and anything else
+// to the IssuerStore, and the token must then pass that verifier in full.
+// A request that presents a client certificate and a bearer token is
+// rejected, as is one with neither.
 //
 // # Service accounts
 //
@@ -23,6 +29,15 @@
 // one with any tmprl URI SAN (such as an old per-account intermediate or a
 // role) is rejected outright, so it fails loudly instead of silently changing
 // meaning.
+//
+// A service account assertion is a compact JWT the service account signs with
+// its leaf's key. Its header carries the leaf and issuing CA in x5c, and
+// AssertionVerifier gives that chain the same checks as a TLS client chain
+// (the current roots, the shape and identity rules, and the denylist) before
+// it checks the signature, with alg bound to the leaf's key type. Its aud must
+// be the server's configured audience, it lives at most
+// MaxAssertionLifetime, and its claims never carry identity. Assertions are
+// checked on every RPC, so a denylist change applies to the next request.
 //
 // CertificateIssuer signs these leaves from a CSR. It sets every identity
 // field itself, so a CSR can only contribute its public key; callers decide
@@ -60,9 +75,9 @@
 // good version.
 //
 // Authenticator.Authenticate runs per RPC as a gRPC auth interceptor. It
-// derives the Tenant from the connection's verified chains or the bearer
-// token and stores it in the context, where handlers read it with
-// TenantFromContext.
+// derives the Tenant from the connection's verified chains, a service account
+// assertion, or a user's bearer token and stores it in the context, where
+// handlers read it with TenantFromContext.
 //
 // A typical server wires them together:
 //
@@ -70,8 +85,11 @@
 //	// ...
 //	issuers, err := identity.NewIssuerStore(issuersFile, nil, logger) // optional
 //	// ...
+//	assertions, err := identity.NewAssertionVerifier(ts, audience) // optional
+//	// ...
 //	base := &tls.Config{
-//		// RequireAndVerifyClientCert if bearer tokens aren't accepted.
+//		// RequireAndVerifyClientCert if neither users' tokens nor assertions
+//		// are accepted.
 //		ClientAuth:       tls.VerifyClientCertIfGiven,
 //		VerifyConnection: ts.VerifyConnection,
 //		// ...
@@ -82,13 +100,14 @@
 //	go ts.Run(ctx, identity.DefaultTrustReloadInterval)
 //	go issuers.Run(ctx, identity.DefaultTrustReloadInterval)
 //
-//	authn := identity.NewAuthenticator(issuers) // nil issuers: certificates only
+//	// nil for both: mTLS client certificates only
+//	authn := identity.NewAuthenticator(issuers, assertions)
 //	grpc.NewServer(
 //		grpc.ChainUnaryInterceptor(auth.UnaryServerInterceptor(authn.Authenticate)),
 //		grpc.ChainStreamInterceptor(auth.StreamServerInterceptor(authn.Authenticate)),
 //	)
 //
-// Bearer tokens are checked when an RPC starts. A long-lived stream can
-// outlive its token's expiry, bounded by how long the server keeps
-// connections open.
+// Bearer tokens, assertions included, are checked when an RPC starts. A
+// long-lived stream can outlive its token's expiry, bounded by how long the
+// server keeps connections open.
 package identity

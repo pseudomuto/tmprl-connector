@@ -13,11 +13,13 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// Principal kinds. The auth method fixes the kind: an mTLS client is always a
-// service account and a bearer token always identifies a user.
+// Principal kinds. The auth method fixes the kind: a client certificate, over
+// mTLS or in a service account assertion, is always a service account, and
+// any other bearer token always identifies a user.
 const (
 	// PrincipalServiceAccount is a workload, such as the controller in a
-	// customer's cluster, authenticated by an mTLS client certificate.
+	// customer's cluster, authenticated by its client certificate: over mTLS,
+	// or as a service account assertion (see AssertionVerifier).
 	PrincipalServiceAccount PrincipalKind = "service-account"
 
 	// PrincipalUser is a person, authenticated by a bearer token from an
@@ -26,7 +28,7 @@ const (
 )
 
 // Roles a tenant can hold. Each is a single bit, so a Role value can also be
-// a set of them (see Tenant.Roles). Only bearer tokens grant roles; service
+// a set of them (see Tenant.Roles). Only users' tokens grant roles; service
 // accounts never hold any.
 const (
 	// RoleMember is held by every user of an account.
@@ -50,7 +52,7 @@ type (
 	Tenant struct {
 		// AccountID identifies the account. For a service account it comes
 		// from the tmprl://accounts/<account-id> URI SAN on the client's
-		// account intermediate; for a user, from the account their token's
+		// leaf certificate; for a user, from the account their token's
 		// issuer is registered to. It's empty for global admins, who don't
 		// belong to a customer account.
 		AccountID string
@@ -88,7 +90,8 @@ type (
 	// Authenticator identifies the caller of each RPC from its client
 	// certificate or bearer token.
 	Authenticator struct {
-		tokens *IssuerStore // nil when bearer tokens aren't accepted
+		tokens     *IssuerStore       // nil when user tokens aren't accepted
+		assertions *AssertionVerifier // nil when assertions aren't accepted
 	}
 
 	tenantKey struct{}
@@ -103,9 +106,10 @@ func TenantFromContext(ctx context.Context) (Tenant, bool) {
 }
 
 // NewAuthenticator returns an Authenticator that accepts client certificates
-// and, when tokens isn't nil, bearer tokens from its registered issuers.
-func NewAuthenticator(tokens *IssuerStore) *Authenticator {
-	return &Authenticator{tokens: tokens}
+// over mTLS and, when they aren't nil, users' bearer tokens from the issuers
+// in tokens and service account assertions verified by assertions.
+func NewAuthenticator(tokens *IssuerStore, assertions *AssertionVerifier) *Authenticator {
+	return &Authenticator{tokens: tokens, assertions: assertions}
 }
 
 // TenantFromPeer derives the tenant from the RPC's TLS connection. The TLS
@@ -164,12 +168,17 @@ func (r Role) String() string {
 //
 //   - A verified client certificate chain makes the caller a service account
 //     (see TenantFromPeer).
-//   - Otherwise an "authorization: Bearer <token>" header makes the caller a
-//     user, verified by the IssuerStore.
+//   - Otherwise an "authorization: Bearer <token>" header is required. Its
+//     typ header alone decides how it's verified: a token whose typ is
+//     ServiceAccountAssertionType is a service account assertion, verified by
+//     the AssertionVerifier, and any other token is a user's, verified by the
+//     IssuerStore. Either way the token must then pass that verifier in full,
+//     so an IdP can't mint a service account and a certificate can't become a
+//     user.
 //
-// A request with both is rejected, so it's never ambiguous which identity
-// applies, as is one with neither. Every failure is a codes.Unauthenticated
-// status error.
+// A request with a client certificate and a bearer token is rejected, so it's
+// never ambiguous which identity applies, as is one with neither. Every
+// failure is a codes.Unauthenticated status error.
 func (a *Authenticator) Authenticate(ctx context.Context) (context.Context, error) {
 	t, err := a.authenticate(ctx)
 	if err != nil {
@@ -202,11 +211,22 @@ func (a *Authenticator) authenticate(ctx context.Context) (Tenant, error) {
 		return tenantFromChains(info.State.VerifiedChains)
 	case !hasAuth:
 		return Tenant{}, errors.New("no client certificate or bearer token")
-	case a.tokens == nil:
-		return Tenant{}, errors.New("bearer tokens aren't accepted by this server; use a client certificate")
-	default:
-		return a.tokens.Verify(ctx, token)
 	}
+
+	typ, err := peekType(token)
+	if err != nil {
+		return Tenant{}, fmt.Errorf("malformed bearer token: %w", err)
+	}
+	if isAssertionType(typ) {
+		if a.assertions == nil {
+			return Tenant{}, errors.New("service account assertions aren't accepted by this server; use a client certificate")
+		}
+		return a.assertions.Verify(token)
+	}
+	if a.tokens == nil {
+		return Tenant{}, errors.New("user bearer tokens aren't accepted by this server")
+	}
+	return a.tokens.Verify(ctx, token)
 }
 
 // RequireGlobalAdmin returns nil if the RPC's tenant is a global admin.
@@ -261,7 +281,7 @@ func RequireAccountAdmin(ctx context.Context) error {
 }
 
 // RequireServiceAccount returns nil if the RPC's caller is a service account
-// (authenticated by a client certificate). Users are denied with
+// (authenticated by its client certificate, over mTLS or as an assertion). Users are denied with
 // codes.PermissionDenied. It fails closed the same way as RequireGlobalAdmin.
 func RequireServiceAccount(ctx context.Context) error {
 	t, ok := TenantFromContext(ctx)
