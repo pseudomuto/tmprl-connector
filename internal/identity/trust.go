@@ -19,24 +19,32 @@ import (
 )
 
 const (
-	// DefaultTrustReloadInterval is how often the root CA bundle and
-	// intermediate denylist are re-read.
+	// DefaultTrustReloadInterval is how often the root CA bundle and denylist
+	// are re-read.
 	DefaultTrustReloadInterval = 10 * time.Second
 
 	tmprlURIScheme        = "tmprl"
 	accountURIHost        = "accounts"
-	roleURIHost           = "roles"
 	serviceAccountURIHost = "service-accounts"
+
+	// Denylist identity entry keywords.
+	denyAccountKeyword        = "account"
+	denyServiceAccountKeyword = "service-account"
 )
 
 type (
-	// TrustStore holds the client trust configuration (root CAs and denied
-	// intermediates) and reloads it from disk.
+	// TrustStore holds the client trust configuration (root CAs and the
+	// denylist) and reloads it from disk.
 	//
-	// Client certificates must chain leaf -> account intermediate -> root. The
-	// intermediate is issued by us and carries the account's identity as a
-	// tmprl://accounts/<account-id> URI SAN, so the account can't be spoofed by
-	// whoever holds a leaf.
+	// Client certificates must chain leaf -> issuing CA -> root. We hold every
+	// key, so the leaf carries the identity: its account in a
+	// tmprl://accounts/<account-id> URI SAN and its service account in a
+	// tmprl://service-accounts/<name> URI SAN. Intermediates carry none.
+	//
+	// The denylist revokes by certificate fingerprint (a leaf or an issuing
+	// CA), by account, or by service account. Identity entries matter because
+	// service accounts renew their own certificates: denying only a stolen
+	// leaf's fingerprint wouldn't stop the certificates it renews into.
 	//
 	// The root bundle and denylist reload independently, each keeping its own
 	// last good version, so a broken root bundle can't block a revocation and a
@@ -61,8 +69,10 @@ type (
 	}
 
 	denySnapshot struct {
-		fingerprints map[string]struct{} // lowercase hex SHA-256 fingerprints of intermediates
-		raw          []byte              // file contents, to detect changes
+		fingerprints    map[string]struct{} // lowercase hex SHA-256 fingerprints of any cert in a chain
+		accounts        map[string]struct{} // account IDs
+		serviceAccounts map[string]struct{} // "<account-id>/<name>"
+		raw             []byte              // file contents, to detect changes
 	}
 )
 
@@ -92,7 +102,7 @@ func (ts *TrustStore) Run(ctx context.Context, interval time.Duration) {
 			return
 		case <-ticker.C:
 			ts.rootsErr = ts.logReload("root CAs", ts.rootsErr, ts.reloadRoots)
-			ts.denyErr = ts.logReload("intermediate denylist", ts.denyErr, ts.reloadDenylist)
+			ts.denyErr = ts.logReload("denylist", ts.denyErr, ts.reloadDenylist)
 		}
 	}
 }
@@ -120,17 +130,27 @@ func (ts *TrustStore) VerifyConnection(cs tls.ConnectionState) error {
 		return nil
 	}
 
-	if _, err := tenantFromChains(cs.VerifiedChains); err != nil {
+	tenant, err := tenantFromChains(cs.VerifiedChains)
+	if err != nil {
 		return err
 	}
 
-	denied := ts.denied.Load().fingerprints
+	denied := ts.denied.Load()
 	for _, chain := range cs.VerifiedChains {
-		if fp := fingerprint(chain[1]); isDenied(denied, fp) {
-			return fmt.Errorf("client certificate issued by denied intermediate %s", fp)
+		for _, cert := range chain {
+			if fp := fingerprint(cert); contains(denied.fingerprints, fp) {
+				return fmt.Errorf("client certificate chain includes denied certificate %s (%q)", fp, cert.Subject.CommonName)
+			}
 		}
 	}
-	return nil
+	return denied.checkIdentity(tenant.AccountID, tenant.Principal.Name)
+}
+
+// IsDenied reports whether the denylist blocks the named service account,
+// either directly or through its account. Issuance uses it to refuse
+// certificates for revoked identities.
+func (ts *TrustStore) IsDenied(accountID, name string) bool {
+	return ts.denied.Load().checkIdentity(accountID, name) != nil
 }
 
 // reloadRoots re-reads the root CA bundle and swaps it in if it parses. It
@@ -153,27 +173,27 @@ func (ts *TrustStore) reloadRoots() (bool, error) {
 	return true, nil
 }
 
-// reloadDenylist re-reads the intermediate denylist and swaps it in if it
-// parses. It reports whether it changed. On error the previous denylist stays
+// reloadDenylist re-reads the denylist and swaps it in if it parses. It reports whether it changed. On error the previous denylist stays
 // in place. With no denylist file configured, nothing is denied.
 func (ts *TrustStore) reloadDenylist() (bool, error) {
 	var raw []byte
 	if ts.denyFile != "" {
 		var err error
 		if raw, err = os.ReadFile(ts.denyFile); err != nil {
-			return false, fmt.Errorf("reading intermediate denylist: %w", err)
+			return false, fmt.Errorf("reading denylist: %w", err)
 		}
 	}
 	if prev := ts.denied.Load(); prev != nil && bytes.Equal(prev.raw, raw) {
 		return false, nil
 	}
 
-	fingerprints, err := parseDenylist(raw)
+	snap, err := parseDenylist(raw)
 	if err != nil {
-		return false, fmt.Errorf("parsing intermediate denylist %s: %w", ts.denyFile, err)
+		return false, fmt.Errorf("parsing denylist %s: %w", ts.denyFile, err)
 	}
 
-	ts.denied.Store(&denySnapshot{fingerprints: fingerprints, raw: raw})
+	snap.raw = raw
+	ts.denied.Store(snap)
 	return true, nil
 }
 
@@ -198,41 +218,39 @@ func (ts *TrustStore) logReload(what, prevErr string, reload func() (bool, error
 	return ""
 }
 
-func isDenied(denied map[string]struct{}, fp string) bool {
-	_, ok := denied[fp]
-	return ok
+// checkIdentity returns an error if the service account, or its whole
+// account, is denied.
+func (d *denySnapshot) checkIdentity(accountID, name string) error {
+	if contains(d.accounts, accountID) {
+		return fmt.Errorf("account %q is denied", accountID)
+	}
+	if id := accountID + "/" + name; contains(d.serviceAccounts, id) {
+		return fmt.Errorf("service account %q is denied", id)
+	}
+	return nil
 }
 
 // tenantFromChains derives the client's tenant from its verified chains. Every
-// chain must be exactly leaf -> account intermediate -> root, and all of them
-// must agree on the account. The principal is always a service account, named
-// by the leaf.
+// chain must be exactly leaf -> issuing CA -> root, and no intermediate may
+// carry identity. The identity comes from the leaf, which every verified chain
+// shares, and the principal is always a service account.
 func tenantFromChains(chains [][]*x509.Certificate) (Tenant, error) {
 	if len(chains) == 0 {
 		return Tenant{}, errors.New("no verified client certificate chain")
 	}
 
-	var accountID string
 	for _, chain := range chains {
 		if len(chain) != 3 {
 			return Tenant{}, fmt.Errorf(
-				"client certificate must be issued by an account intermediate (leaf -> intermediate -> root), got a chain of %d",
+				"client certificate must be issued by an issuing CA (leaf -> issuing CA -> root), got a chain of %d",
 				len(chain))
 		}
-
-		id, err := accountFromIntermediate(chain[1])
-		if err != nil {
+		if err := checkNoIdentity(chain[1]); err != nil {
 			return Tenant{}, err
 		}
-		if accountID != "" && id != accountID {
-			return Tenant{}, fmt.Errorf("client certificate chains to multiple accounts (%q and %q)", accountID, id)
-		}
-		accountID = id
 	}
 
-	// Every verified chain starts at the peer's leaf, so it only needs
-	// parsing once.
-	name, err := serviceAccountFromLeaf(chains[0][0])
+	accountID, name, err := identityFromLeaf(chains[0][0])
 	if err != nil {
 		return Tenant{}, err
 	}
@@ -243,72 +261,67 @@ func tenantFromChains(chains [][]*x509.Certificate) (Tenant, error) {
 	}, nil
 }
 
-// accountFromIntermediate returns the account ID from an intermediate's
-// tmprl://accounts/<account-id> URI SAN. Exactly one account URI is required.
-//
-// Role URIs are rejected rather than ignored: service accounts are never
-// admins, so an intermediate that claims a role was issued under the old
-// model and should fail loudly instead of silently losing its access.
-func accountFromIntermediate(cert *x509.Certificate) (string, error) {
-	var ids []string
+// checkNoIdentity rejects an intermediate with any tmprl URI SAN. Only leaves
+// carry identity, so an intermediate that claims an account or role was
+// issued under an older model and fails loudly instead of being silently
+// ignored.
+func checkNoIdentity(cert *x509.Certificate) error {
 	for _, u := range cert.URIs {
-		if u.Scheme != tmprlURIScheme {
-			continue
-		}
-		if u.Hostname() == roleURIHost {
-			return "", fmt.Errorf(
-				"intermediate %q has role URI %q, but certificates can't grant roles",
+		if u.Scheme == tmprlURIScheme {
+			return fmt.Errorf("intermediate %q has identity URI %q, but only leaves carry identity",
 				cert.Subject.CommonName, u)
 		}
-		id, err := parseAccountURI(u)
-		if err != nil {
-			return "", fmt.Errorf("intermediate %q: %w", cert.Subject.CommonName, err)
-		}
-		ids = append(ids, id)
 	}
-
-	switch len(ids) {
-	case 0:
-		return "", fmt.Errorf("intermediate %q has no %s://%s/<account-id> URI SAN",
-			cert.Subject.CommonName, tmprlURIScheme, accountURIHost)
-	case 1:
-		return ids[0], nil
-	default:
-		return "", fmt.Errorf("intermediate %q has %d account URI SANs, want exactly 1",
-			cert.Subject.CommonName, len(ids))
-	}
+	return nil
 }
 
-// serviceAccountFromLeaf returns the service account name from a leaf's
-// tmprl://service-accounts/<name> URI SAN. Exactly one is required, and any
-// other tmprl URI on the leaf is rejected so a leaf can't appear to claim an
-// account or role. Other schemes (e.g. SPIFFE IDs) are ignored.
-func serviceAccountFromLeaf(cert *x509.Certificate) (string, error) {
-	var names []string
+// identityFromLeaf returns the account ID and service account name from a
+// leaf's tmprl://accounts/<account-id> and tmprl://service-accounts/<name> URI
+// SANs. Exactly one of each is required, and any other tmprl URI is rejected.
+// Other schemes (e.g. SPIFFE IDs) are ignored.
+func identityFromLeaf(cert *x509.Certificate) (string, string, error) {
+	var accounts, names []string
 	for _, u := range cert.URIs {
 		if u.Scheme != tmprlURIScheme {
 			continue
 		}
-		if u.Hostname() != serviceAccountURIHost {
-			return "", fmt.Errorf("client certificate %q has unexpected URI SAN %q", cert.Subject.CommonName, u)
+
+		switch u.Hostname() {
+		case accountURIHost:
+			id, err := parseAccountURI(u)
+			if err != nil {
+				return "", "", fmt.Errorf("client certificate %q: %w", cert.Subject.CommonName, err)
+			}
+			accounts = append(accounts, id)
+		case serviceAccountURIHost:
+			name, err := parseServiceAccountURI(u)
+			if err != nil {
+				return "", "", fmt.Errorf("client certificate %q: %w", cert.Subject.CommonName, err)
+			}
+			names = append(names, name)
+		default:
+			return "", "", fmt.Errorf("client certificate %q has unexpected URI SAN %q", cert.Subject.CommonName, u)
 		}
-		name, err := parseServiceAccountURI(u)
-		if err != nil {
-			return "", fmt.Errorf("client certificate %q: %w", cert.Subject.CommonName, err)
-		}
-		names = append(names, name)
 	}
 
-	switch len(names) {
-	case 0:
-		return "", fmt.Errorf("client certificate %q has no %s://%s/<name> URI SAN",
-			cert.Subject.CommonName, tmprlURIScheme, serviceAccountURIHost)
-	case 1:
-		return names[0], nil
-	default:
-		return "", fmt.Errorf("client certificate %q has %d service account URI SANs, want exactly 1",
+	if len(accounts) != 1 {
+		if len(accounts) == 0 {
+			return "", "", fmt.Errorf("client certificate %q has no %s://%s/<account-id> URI SAN",
+				cert.Subject.CommonName, tmprlURIScheme, accountURIHost)
+		}
+		return "", "", fmt.Errorf("client certificate %q has %d account URI SANs, want exactly 1",
+			cert.Subject.CommonName, len(accounts))
+	}
+	if len(names) != 1 {
+		if len(names) == 0 {
+			return "", "", fmt.Errorf("client certificate %q has no %s://%s/<name> URI SAN",
+				cert.Subject.CommonName, tmprlURIScheme, serviceAccountURIHost)
+		}
+		return "", "", fmt.Errorf("client certificate %q has %d service account URI SANs, want exactly 1",
 			cert.Subject.CommonName, len(names))
 	}
+
+	return accounts[0], names[0], nil
 }
 
 func parseAccountURI(u *url.URL) (string, error) {
@@ -346,29 +359,85 @@ func singleSegmentPath(u *url.URL, host string) (string, bool) {
 	return seg, true
 }
 
-// parseDenylist parses one SHA-256 fingerprint per line. Colons, case, and a
-// leading "<label>=" are ignored, so `openssl x509 -noout -fingerprint -sha256`
-// output can be pasted as-is. Blank lines and anything after '#' are skipped.
-func parseDenylist(data []byte) (map[string]struct{}, error) {
-	denied := make(map[string]struct{})
+// parseDenylist parses one entry per line. Blank lines and anything after '#'
+// are skipped. An entry is one of:
+//
+//   - account <account-id>
+//   - service-account <account-id>/<name>
+//   - a SHA-256 certificate fingerprint. Colons, case, and a leading
+//     "<label>=" are ignored, so `openssl x509 -noout -fingerprint -sha256`
+//     output can be pasted as-is.
+func parseDenylist(data []byte) (*denySnapshot, error) {
+	d := &denySnapshot{
+		fingerprints:    make(map[string]struct{}),
+		accounts:        make(map[string]struct{}),
+		serviceAccounts: make(map[string]struct{}),
+	}
 
 	for i, line := range strings.Split(string(data), "\n") {
 		line, _, _ = strings.Cut(line, "#")
-		if _, after, found := strings.Cut(line, "="); found {
-			line = after
-		}
-		line = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(line), ":", ""))
-		if line == "" {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
 			continue
 		}
 
-		if b, err := hex.DecodeString(line); err != nil || len(b) != sha256.Size {
-			return nil, fmt.Errorf("line %d: %q is not a SHA-256 fingerprint", i+1, line)
+		switch fields[0] {
+		case denyAccountKeyword:
+			if len(fields) != 2 {
+				return nil, fmt.Errorf("line %d: want `account <account-id>`", i+1)
+			}
+			if err := ValidateAccountID(fields[1]); err != nil {
+				return nil, fmt.Errorf("line %d: %w", i+1, err)
+			}
+			d.accounts[fields[1]] = struct{}{}
+		case denyServiceAccountKeyword:
+			accountID, name, ok := strings.Cut(fieldAt(fields, 1), "/")
+			if len(fields) != 2 || !ok {
+				return nil, fmt.Errorf("line %d: want `service-account <account-id>/<name>`", i+1)
+			}
+			if err := ValidateAccountID(accountID); err != nil {
+				return nil, fmt.Errorf("line %d: %w", i+1, err)
+			}
+			if err := ValidateServiceAccountName(name); err != nil {
+				return nil, fmt.Errorf("line %d: %w", i+1, err)
+			}
+			d.serviceAccounts[accountID+"/"+name] = struct{}{}
+		default:
+			fp, err := parseFingerprint(line)
+			if err != nil {
+				return nil, fmt.Errorf("line %d: %w", i+1, err)
+			}
+			d.fingerprints[fp] = struct{}{}
 		}
-		denied[line] = struct{}{}
 	}
 
-	return denied, nil
+	return d, nil
+}
+
+// parseFingerprint normalizes a SHA-256 fingerprint to lowercase hex,
+// dropping colons and a leading "<label>=".
+func parseFingerprint(s string) (string, error) {
+	if _, after, found := strings.Cut(s, "="); found {
+		s = after
+	}
+	s = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(s), ":", ""))
+
+	if b, err := hex.DecodeString(s); err != nil || len(b) != sha256.Size {
+		return "", fmt.Errorf("%q is not a SHA-256 fingerprint", s)
+	}
+	return s, nil
+}
+
+func fieldAt(fields []string, i int) string {
+	if i < len(fields) {
+		return fields[i]
+	}
+	return ""
+}
+
+func contains(set map[string]struct{}, key string) bool {
+	_, ok := set[key]
+	return ok
 }
 
 func fingerprint(cert *x509.Certificate) string {

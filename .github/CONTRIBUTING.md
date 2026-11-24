@@ -25,7 +25,7 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev run` | Run the operator against your current kubeconfig context |
 | `dev start` | Run `dev server` and `dev oidc` together (`Procfile`, via goreman); Ctrl-C stops both |
 | `dev server` | Run the control plane gRPC server locally on `:8443` with dev mTLS certs and the dev OIDC issuers |
-| `dev certs` | Regenerate the dev certs and OIDC config in `.certs/` (root, server, `devacct` intermediate, client, OIDC key) |
+| `dev certs` | Regenerate the dev certs and OIDC config in `.certs/` (root, server, issuing CA, `devacct` client, OIDC key) |
 | `dev oidc` | Run the dev OIDC issuers (platform and `devacct`) on `https://localhost:8444` |
 | `dev token` | Print a dev bearer token, e.g. `dev token --issuer devacct --groups tmprl-owners` |
 | `dev curl` | Call a gRPC server with `buf curl` using the dev client cert (a service account) |
@@ -44,7 +44,7 @@ api/v1alpha1/          API types for the tmprl.pseudomuto.com group (Site, ...)
 internal/reconciler/   Reconcilers, one subpackage per kind (sites/, ...), with their envtest tests
 controlplane/          Protobuf definitions for the gRPC control plane, plus generated Go code
 internal/controlplane/ gRPC server (mTLS, interceptors, health, reflection) and service implementations
-internal/identity/     Client trust (root CAs, intermediate denylist, OIDC issuers) and tenant identity
+internal/identity/     Client trust (root CAs, denylist, OIDC issuers) and tenant identity
 cmd/operator/          Operator entrypoint (manager wiring)
 cmd/server/            Control plane gRPC server entrypoint
 config/                Kustomize manifests (CRDs, RBAC, Deployment)
@@ -136,16 +136,15 @@ dev curl -d '{"id": "gcp-us-east1-001"}' https://localhost:8443/sites.v1.SitesSe
 The server is multi-tenant. Every RPC is authenticated one of two ways, and the method fixes who the caller is:
 
 - **Client certificate: a service account**, such as the controller running in a customer's cluster. The chain must be
-  **leaf -> account intermediate -> root**. The account comes from the intermediate's `tmprl://accounts/<account-id>`
-  URI SAN, and we issue the intermediates, so a leaf can't claim another account. The leaf names its service account
-  with a `tmprl://service-accounts/<name>` URI SAN. Leaves issued directly by the root are rejected.
+  **leaf -> issuing CA -> root**, and we hold every CA key. The leaf carries the identity: a
+  `tmprl://accounts/<account-id>` URI SAN and a `tmprl://service-accounts/<name>` URI SAN. Intermediates carry none,
+  and leaves issued directly by the root are rejected.
 - **Bearer token: a user.** Tokens come from OpenID Connect issuers registered in `--oidc-issuers-file`. Each account
   registers its own issuer, and a token's account is the one its issuer is registered to, never a claim in the token.
 
 A request with both, or neither, is rejected. Handlers get the caller from `identity.TenantFromContext`.
 
-There are two kinds of admin, and certificates grant neither (an intermediate with a `tmprl://roles/...` URI SAN is
-rejected):
+There are two kinds of admin, and certificates grant neither:
 
 - **Account admins** own one account. An account's registration can name a claim (e.g. `groups` contains
   `tmprl-owners`) that makes a user an account admin.
@@ -167,14 +166,15 @@ buf curl --protocol grpc --cacert .certs/root.pem --reflect-header '*' \
   -d '{"id": "gcp-us-east1-001"}' https://localhost:8443/sites.v1.SitesService/Register
 ```
 
-To cut off an account without rotating the root, add its intermediate's fingerprint to the denylist
-(`--denied-intermediates-file`). The root bundle and denylist are re-read every 10 seconds, independently, so a bad
-edit to one can't block changes to the other. New connections from a denied account are refused right away; existing
-ones are closed within about 15 minutes, since the server makes every client reconnect (and re-check its certificate) at
-least that often. Locally:
+To revoke without rotating the root, add a line to the denylist (`--denylist-file`): `account <account-id>` cuts off
+a whole account, `service-account <account-id>/<name>` one service account, and a SHA-256 fingerprint one certificate
+(a leaf or an issuing CA). The root bundle and denylist are re-read every 10 seconds, independently, so a bad edit to
+one can't block changes to the other. New connections from a denied client are refused right away; existing ones are
+closed within about 15 minutes, since the server makes every client reconnect (and re-check its certificate) at least
+that often. Locally:
 
 ```sh
-openssl x509 -in .certs/account.pem -noout -fingerprint -sha256 >> .certs/denied.txt
+echo "service-account devacct/dev-client" >> .certs/denied.txt
 ```
 
 To try the operator against a real cluster (e.g. kind), build the image and make it available to the cluster first.

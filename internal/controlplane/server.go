@@ -50,13 +50,11 @@ type (
 		KeyFile  string
 
 		// ClientCAFile is the PEM bundle of root CAs for client certificates.
-		// Clients must present a chain of exactly leaf -> account
-		// intermediate -> root, where the intermediate carries the account's
-		// identity as a tmprl://accounts/<account-id> URI SAN and the leaf
-		// names its service account as a tmprl://service-accounts/<name> URI
-		// SAN. Several roots
-		// can be listed side by side (e.g. during root rotation). Reloaded
-		// every TrustReloadInterval.
+		// Clients must present a chain of exactly leaf -> issuing CA -> root,
+		// where the leaf carries its identity as tmprl://accounts/<account-id>
+		// and tmprl://service-accounts/<name> URI SANs. Several roots can be
+		// listed side by side (e.g. during root rotation). Reloaded every
+		// TrustReloadInterval.
 		ClientCAFile string
 
 		// OIDCIssuersFile optionally enables bearer tokens alongside client
@@ -73,13 +71,15 @@ type (
 		// with a 10 second timeout when nil.
 		OIDCHTTPClient *http.Client
 
-		// DeniedIntermediatesFile optionally lists SHA-256 fingerprints of
-		// account intermediates to reject, one per line, to cut off an account
-		// without rotating the root. Reloaded every TrustReloadInterval.
-		DeniedIntermediatesFile string
+		// DenylistFile optionally lists client certificates and identities to
+		// reject, one per line: SHA-256 fingerprints (a leaf or an issuing
+		// CA), "account <account-id>", or
+		// "service-account <account-id>/<name>". Reloaded every
+		// TrustReloadInterval.
+		DenylistFile string
 
 		// TrustReloadInterval is how often ClientCAFile,
-		// DeniedIntermediatesFile, and OIDCIssuersFile are re-read. Defaults to
+		// DenylistFile, and OIDCIssuersFile are re-read. Defaults to
 		// identity.DefaultTrustReloadInterval when zero.
 		TrustReloadInterval time.Duration
 
@@ -198,8 +198,8 @@ func defaultTransport() transport {
 	return transport{
 		keepalive: keepalive.ServerParameters{
 			// Forces clients to reconnect, and so re-run the TLS checks, at
-			// least this often. This bounds how long an account stays connected
-			// after its intermediate is denied: roughly the trust reload
+			// least this often. This bounds how long a client stays connected
+			// after it's denied: roughly the trust reload
 			// interval + MaxConnectionAge + MaxConnectionAgeGrace. gRPC
 			// adds +/-10% jitter so clients don't reconnect in lockstep.
 			MaxConnectionAge:      15 * time.Minute,
@@ -233,7 +233,7 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 		return nil, fmt.Errorf("loading server certificate: %w", err)
 	}
 
-	trust, err := identity.NewTrustStore(cfg.ClientCAFile, cfg.DeniedIntermediatesFile, cfg.Logger.WithName("trust"))
+	trust, err := identity.NewTrustStore(cfg.ClientCAFile, cfg.DenylistFile, cfg.Logger.WithName("trust"))
 	if err != nil {
 		return nil, fmt.Errorf("loading client trust configuration: %w", err)
 	}

@@ -33,8 +33,7 @@ type CA struct {
 	parent *CA // nil for roots
 }
 
-// AccountURI returns the URI SAN that identifies an account on its intermediate
-// certificate.
+// AccountURI returns the URI SAN that names a client leaf's account.
 func AccountURI(accountID string) string {
 	return "tmprl://accounts/" + accountID
 }
@@ -113,10 +112,17 @@ func WriteKeyPair(t testing.TB, dir, name string, cert tls.Certificate) (certFil
 	return certFile, keyFile
 }
 
-// NewIntermediate issues an intermediate CA shaped like an account intermediate
-// (pathlen 0, client auth only) with the given URI SANs. Use AccountURI for a
-// well-formed one; pass none, several, or malformed URIs to test rejection
-// paths.
+// NewIssuingCA issues an intermediate CA shaped like the production issuing
+// CA: pathlen 0, client auth only, and no identity URIs.
+func (ca *CA) NewIssuingCA(t testing.TB, commonName string) *CA {
+	t.Helper()
+
+	return ca.NewIntermediate(t, commonName)
+}
+
+// NewIntermediate issues an intermediate CA shaped like the issuing CA
+// (pathlen 0, client auth only) with the given URI SANs. The server rejects
+// intermediates with identity URIs, so pass URIs only to test that.
 func (ca *CA) NewIntermediate(t testing.TB, commonName string, uris ...string) *CA {
 	t.Helper()
 
@@ -182,12 +188,12 @@ func (ca *CA) IssueClient(t testing.TB, commonName string, uris ...string) tls.C
 }
 
 // IssueServiceAccount issues a client certificate for the named service
-// account (a ServiceAccountURI SAN on the leaf), which is the shape the server
-// accepts.
-func (ca *CA) IssueServiceAccount(t testing.TB, name string) tls.Certificate {
+// account in accountID (an AccountURI and a ServiceAccountURI SAN on the
+// leaf), which is the shape the server accepts.
+func (ca *CA) IssueServiceAccount(t testing.TB, accountID, name string) tls.Certificate {
 	t.Helper()
 
-	return ca.IssueClient(t, name, ServiceAccountURI(name))
+	return ca.IssueClient(t, name, AccountURI(accountID), ServiceAccountURI(name))
 }
 
 func (ca *CA) issueLeaf(t testing.TB, tmpl *x509.Certificate) tls.Certificate {

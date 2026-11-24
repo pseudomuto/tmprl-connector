@@ -16,17 +16,19 @@
 //
 // # Service accounts
 //
-// Client certificates must chain leaf -> account intermediate -> root. We
-// issue the intermediates, and each one carries the account's identity as a
-// single tmprl://accounts/<account-id> URI SAN. Since the account comes from
-// the intermediate rather than the leaf, whoever holds a leaf can't claim to
-// be a different account. The leaf names its service account with a single
-// tmprl://service-accounts/<name> URI SAN; whoever signs leaves chooses that
-// name, so it's for attribution only.
+// Client certificates must chain leaf -> issuing CA -> root. We hold every
+// key, so the leaf carries the identity: exactly one
+// tmprl://accounts/<account-id> URI SAN and exactly one
+// tmprl://service-accounts/<name> URI SAN. Intermediates carry no identity;
+// one with any tmprl URI SAN (such as an old per-account intermediate or a
+// role) is rejected outright, so it fails loudly instead of silently changing
+// meaning.
 //
-// Service accounts are never admins. An intermediate with a tmprl://roles/...
-// URI SAN is rejected outright, so one issued under the old model fails
-// loudly instead of silently losing access.
+// Service accounts are never admins. The denylist revokes a certificate by
+// fingerprint (a leaf or an issuing CA), a whole account, or one service
+// account. Revoking by identity matters because service accounts renew their
+// own certificates, so denying only one certificate's fingerprint wouldn't
+// stop its renewals.
 //
 // # Users
 //
@@ -47,7 +49,7 @@
 //
 // TrustStore runs during the TLS handshake. It supplies the current root CAs
 // (ConfigForClient), rejects certificate chains that have the wrong shape or
-// identity URIs or pass through a denied intermediate (VerifyConnection), and
+// identity URIs or that the denylist blocks (VerifyConnection), and
 // reloads the root bundle and denylist from disk (Run). IssuerStore reloads
 // the issuers file the same way. In both, a reload that fails keeps the last
 // good version.

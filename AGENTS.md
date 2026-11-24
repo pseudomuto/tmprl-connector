@@ -28,7 +28,7 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 
 ## Package boundaries
 
-- `internal/identity` owns client trust and tenancy: the root CA bundle, the intermediate denylist, the OIDC issuer
+- `internal/identity` owns client trust and tenancy: the root CA bundle, the denylist, the OIDC issuer
   registrations, reloading all three, and deriving the `Tenant` from a verified chain or bearer token. Its `doc.go`
   describes the model and how a server wires it up.
 - `internal/controlplane` owns the gRPC server and services. It consumes `identity` through its exported API and
@@ -45,12 +45,14 @@ maintainer, not a drive-by fix.
 
 - The auth method fixes the principal kind: an mTLS client certificate is always a service account, and a bearer token
   is always a user. A request with both, or neither, is rejected.
-- A client chain must be exactly leaf -> account intermediate -> root. Leaves issued by the root are rejected.
-- For service accounts, the account comes only from the intermediate's single `tmprl://accounts/<account-id>` URI SAN,
-  never from the leaf. The service account name comes from the leaf's single `tmprl://service-accounts/<name>` URI SAN
-  and must pass `identity.ValidateServiceAccountName`. It's for attribution only, never authorization.
-- Certificates never grant roles. An intermediate with any `tmprl://roles/...` URI SAN is rejected, and any other
-  `tmprl://` URI on a leaf is rejected.
+- A client chain must be exactly leaf -> issuing CA -> root. Leaves issued by the root are rejected. We hold every CA
+  key.
+- For service accounts, the identity comes only from the leaf: exactly one `tmprl://accounts/<account-id>` URI SAN and
+  exactly one `tmprl://service-accounts/<name>` URI SAN (which must pass `identity.ValidateServiceAccountName`). Any
+  other `tmprl://` URI on a leaf is rejected.
+- Intermediates carry no identity. One with any `tmprl://` URI SAN is rejected, and certificates never grant roles.
+- The denylist revokes by certificate fingerprint (leaf or issuing CA), `account <account-id>`, or
+  `service-account <account-id>/<name>`. Identity entries are what stop a revoked service account from renewing.
 - For users, the account comes only from the issuer registration that matches the token's `iss`, never from a claim.
   Issuers are unique across all registrations.
 - Account admin comes only from the claim the account's registration names. Global admin comes only from the platform

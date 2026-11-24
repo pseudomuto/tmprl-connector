@@ -33,7 +33,7 @@ func TestAuthorizeStream(t *testing.T) {
 	t.Parallel()
 
 	root := identitytest.NewRoot(t, "root")
-	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
+	issuing := root.NewIssuingCA(t, "issuing")
 
 	tests := []struct {
 		name        string
@@ -59,7 +59,7 @@ func TestAuthorizeStream(t *testing.T) {
 			t.Parallel()
 
 			ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{
-				VerifiedChains: [][]*x509.Certificate{{acme.IssueServiceAccount(t, "svc").Leaf, acme.Cert, root.Cert}},
+				VerifiedChains: [][]*x509.Certificate{{issuing.IssueServiceAccount(t, "acmeco", "svc").Leaf, issuing.Cert, root.Cert}},
 			}}})
 			ctx, err := identity.NewAuthenticator(nil).Authenticate(ctx)
 			require.NoError(t, err)

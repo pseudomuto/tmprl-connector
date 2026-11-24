@@ -40,7 +40,7 @@ type (
 		ts        *identity.TrustStore
 		logs      logRecorder
 		root      *identitytest.CA
-		acme      *identitytest.CA
+		issuing   *identitytest.CA
 		acmeConn  tls.ConnectionState
 		rootsFile string
 		denyFile  string
@@ -51,24 +51,26 @@ func TestTenantFromPeer(t *testing.T) {
 	t.Parallel()
 
 	root := identitytest.NewRoot(t, "root")
-	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acme123"))
-	globex := root.NewIntermediate(t, "globex", identitytest.AccountURI("globex"))
-	acmeLeaf := acme.IssueServiceAccount(t, "svc").Leaf
-	rootLeaf := root.IssueServiceAccount(t, "svc").Leaf
+	issuing := root.NewIssuingCA(t, "issuing")
+	other := root.NewIssuingCA(t, "other issuing")
+	acmeLeaf := issuing.IssueServiceAccount(t, "acme123", "svc").Leaf
+	rootLeaf := root.IssueServiceAccount(t, "acme123", "svc").Leaf
 
 	intermediate := func(uris ...string) *x509.Certificate {
 		return root.NewIntermediate(t, "test", uris...).Cert
 	}
 	leaf := func(uris ...string) *x509.Certificate {
-		return acme.IssueClient(t, "test", uris...).Leaf
+		return issuing.IssueClient(t, "test", uris...).Leaf
+	}
+	// withSA and withAccount complete a leaf's identity so a case can focus
+	// on one URI.
+	withSA := func(uris ...string) *x509.Certificate {
+		return leaf(append(uris, identitytest.ServiceAccountURI("svc"))...)
+	}
+	withAccount := func(uris ...string) *x509.Certificate {
+		return leaf(append(uris, identitytest.AccountURI("acmeco"))...)
 	}
 	chain := func(certs ...*x509.Certificate) []*x509.Certificate { return certs }
-	serviceAccount := func(account, name string) identity.Tenant {
-		return identity.Tenant{
-			AccountID: account,
-			Principal: identity.Principal{Kind: identity.PrincipalServiceAccount, Name: name},
-		}
-	}
 
 	tests := []struct {
 		name    string
@@ -77,74 +79,114 @@ func TestTenantFromPeer(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name:   "account intermediate and service account leaf",
-			chains: [][]*x509.Certificate{chain(acmeLeaf, acme.Cert, root.Cert)},
-			want:   serviceAccount("acme123", "svc"),
+			name:   "the leaf carries the account and service account",
+			chains: [][]*x509.Certificate{chain(acmeLeaf, issuing.Cert, root.Cert)},
+			want: identity.Tenant{
+				AccountID: "acme123",
+				Principal: identity.Principal{Kind: identity.PrincipalServiceAccount, Name: "svc"},
+			},
 		},
 		{
-			name:   "extra non-tmprl URI SANs are ignored",
-			chains: [][]*x509.Certificate{chain(leaf("spiffe://cluster/ns/sa/ctl", identitytest.ServiceAccountURI("ctl")), intermediate("https://example.com", identitytest.AccountURI("acmeco")), root.Cert)},
-			want:   serviceAccount("acmeco", "ctl"),
+			name: "every chain through an issuing CA is accepted",
+			chains: [][]*x509.Certificate{
+				chain(acmeLeaf, issuing.Cert, root.Cert),
+				chain(acmeLeaf, other.Cert, root.Cert),
+			},
+			want: identity.Tenant{
+				AccountID: "acme123",
+				Principal: identity.Principal{Kind: identity.PrincipalServiceAccount, Name: "svc"},
+			},
 		},
 		{
-			name:    "admin role on the intermediate",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("opsadm"), "tmprl://roles/admin"), root.Cert)},
-			wantErr: `has role URI "tmprl://roles/admin"`,
+			name: "non-tmprl URI SANs are ignored",
+			chains: [][]*x509.Certificate{chain(
+				withSA("spiffe://cluster/ns/sa/ctl", identitytest.AccountURI("acmeco")),
+				intermediate("https://example.com"), root.Cert,
+			)},
+			want: identity.Tenant{
+				AccountID: "acmeco",
+				Principal: identity.Principal{Kind: identity.PrincipalServiceAccount, Name: "svc"},
+			},
 		},
 		{
-			name:    "any role on the intermediate",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), "tmprl://roles/owner"), root.Cert)},
-			wantErr: `has role URI "tmprl://roles/owner"`,
+			name:    "an account URI on the intermediate",
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco")), root.Cert)},
+			wantErr: `intermediate "test" has identity URI "tmprl://accounts/acmeco"`,
 		},
 		{
-			name:    "admin role on the leaf",
-			chains:  [][]*x509.Certificate{chain(leaf(identitytest.ServiceAccountURI("svc"), "tmprl://roles/admin"), acme.Cert, root.Cert)},
+			name:    "a role URI on the intermediate",
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate("tmprl://roles/admin"), root.Cert)},
+			wantErr: `intermediate "test" has identity URI "tmprl://roles/admin"`,
+		},
+		{
+			name:    "a role URI on the leaf",
+			chains:  [][]*x509.Certificate{chain(withAccount(identitytest.ServiceAccountURI("svc"), "tmprl://roles/admin"), issuing.Cert, root.Cert)},
 			wantErr: `unexpected URI SAN "tmprl://roles/admin"`,
 		},
 		{
-			name:    "leaf without a service account URI",
-			chains:  [][]*x509.Certificate{chain(leaf(), acme.Cert, root.Cert)},
+			name:    "a leaf without an account URI",
+			chains:  [][]*x509.Certificate{chain(withSA(), issuing.Cert, root.Cert)},
+			wantErr: "has no tmprl://accounts/<account-id> URI SAN",
+		},
+		{
+			name:    "a leaf with two account URIs",
+			chains:  [][]*x509.Certificate{chain(withSA(identitytest.AccountURI("acmeco"), identitytest.AccountURI("globex")), issuing.Cert, root.Cert)},
+			wantErr: "has 2 account URI SANs",
+		},
+		{
+			name:    "a leaf without a service account URI",
+			chains:  [][]*x509.Certificate{chain(withAccount(), issuing.Cert, root.Cert)},
 			wantErr: "has no tmprl://service-accounts/<name> URI SAN",
 		},
 		{
-			name:    "leaf with two service account URIs",
-			chains:  [][]*x509.Certificate{chain(leaf(identitytest.ServiceAccountURI("a"), identitytest.ServiceAccountURI("b")), acme.Cert, root.Cert)},
+			name:    "a leaf with two service account URIs",
+			chains:  [][]*x509.Certificate{chain(withAccount(identitytest.ServiceAccountURI("a"), identitytest.ServiceAccountURI("b")), issuing.Cert, root.Cert)},
 			wantErr: "has 2 service account URI SANs",
 		},
 		{
-			name:    "service account URI with an invalid name",
-			chains:  [][]*x509.Certificate{chain(leaf(identitytest.ServiceAccountURI("Ctl_1")), acme.Cert, root.Cert)},
+			name:    "an account URI with an invalid account ID",
+			chains:  [][]*x509.Certificate{chain(withSA("tmprl://accounts/Acme-Co"), issuing.Cert, root.Cert)},
+			wantErr: "invalid account ID",
+		},
+		{
+			name:    "an account URI with a nested path",
+			chains:  [][]*x509.Certificate{chain(withSA("tmprl://accounts/acme/extra"), issuing.Cert, root.Cert)},
+			wantErr: "malformed account URI",
+		},
+		{
+			name:    "an account URI with empty account ID",
+			chains:  [][]*x509.Certificate{chain(withSA("tmprl://accounts/"), issuing.Cert, root.Cert)},
+			wantErr: "malformed account URI",
+		},
+		{
+			name:    "an account URI with a port",
+			chains:  [][]*x509.Certificate{chain(withSA("tmprl://accounts:8443/acmeco"), issuing.Cert, root.Cert)},
+			wantErr: "malformed account URI",
+		},
+		{
+			name:    "a service account URI with an invalid name",
+			chains:  [][]*x509.Certificate{chain(withAccount(identitytest.ServiceAccountURI("Ctl_1")), issuing.Cert, root.Cert)},
 			wantErr: "invalid service account name",
 		},
 		{
-			name:    "service account URI with nested path",
-			chains:  [][]*x509.Certificate{chain(leaf("tmprl://service-accounts/ns/ctl"), acme.Cert, root.Cert)},
+			name:    "a service account URI with a nested path",
+			chains:  [][]*x509.Certificate{chain(withAccount("tmprl://service-accounts/ns/ctl"), issuing.Cert, root.Cert)},
 			wantErr: "malformed service account URI",
 		},
 		{
-			name:    "service account URI with a query",
-			chains:  [][]*x509.Certificate{chain(leaf("tmprl://service-accounts/ctl?x=1"), acme.Cert, root.Cert)},
+			name:    "a service account URI with a query",
+			chains:  [][]*x509.Certificate{chain(withAccount("tmprl://service-accounts/ctl?x=1"), issuing.Cert, root.Cert)},
 			wantErr: "malformed service account URI",
 		},
 		{
-			name:    "service account URI with user info",
-			chains:  [][]*x509.Certificate{chain(leaf("tmprl://u@service-accounts/ctl"), acme.Cert, root.Cert)},
+			name:    "a service account URI with user info",
+			chains:  [][]*x509.Certificate{chain(withAccount("tmprl://u@service-accounts/ctl"), issuing.Cert, root.Cert)},
 			wantErr: "malformed service account URI",
 		},
 		{
-			name:    "service account URI with a port",
-			chains:  [][]*x509.Certificate{chain(leaf("tmprl://service-accounts:8443/ctl"), acme.Cert, root.Cert)},
-			wantErr: "malformed service account URI",
-		},
-		{
-			name:    "service account URI with empty name",
-			chains:  [][]*x509.Certificate{chain(leaf("tmprl://service-accounts/"), acme.Cert, root.Cert)},
-			wantErr: "malformed service account URI",
-		},
-		{
-			name:    "account URI on the leaf",
-			chains:  [][]*x509.Certificate{chain(leaf(identitytest.ServiceAccountURI("svc"), identitytest.AccountURI("globex")), acme.Cert, root.Cert)},
-			wantErr: `unexpected URI SAN "tmprl://accounts/globex"`,
+			name:    "an unknown tmprl URI on the leaf",
+			chains:  [][]*x509.Certificate{chain(withAccount(identitytest.ServiceAccountURI("svc"), "tmprl://users/ada"), issuing.Cert, root.Cert)},
+			wantErr: `unexpected URI SAN "tmprl://users/ada"`,
 		},
 		{
 			name:    "no chains",
@@ -152,47 +194,9 @@ func TestTenantFromPeer(t *testing.T) {
 			wantErr: "no verified client certificate chain",
 		},
 		{
-			name:    "leaf issued by root",
+			name:    "a leaf issued by the root",
 			chains:  [][]*x509.Certificate{chain(rootLeaf, root.Cert)},
 			wantErr: "got a chain of 2",
-		},
-		{
-			name:    "intermediate without account URI",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(), root.Cert)},
-			wantErr: "has no tmprl://accounts/<account-id> URI SAN",
-		},
-		{
-			name:    "intermediate with two account URIs",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), identitytest.AccountURI("globex")), root.Cert)},
-			wantErr: "has 2 account URI SANs",
-		},
-		{
-			name:    "account URI with nested path",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate("tmprl://accounts/acme/extra"), root.Cert)},
-			wantErr: "malformed account URI",
-		},
-		{
-			name:    "account URI with wrong host",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate("tmprl://users/acme"), root.Cert)},
-			wantErr: "malformed account URI",
-		},
-		{
-			name:    "account URI with empty account ID",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate("tmprl://accounts/"), root.Cert)},
-			wantErr: "malformed account URI",
-		},
-		{
-			name:    "account URI with an invalid account ID",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate("tmprl://accounts/Acme-Co"), root.Cert)},
-			wantErr: "invalid account ID",
-		},
-		{
-			name: "chains disagree on account",
-			chains: [][]*x509.Certificate{
-				chain(acmeLeaf, acme.Cert, root.Cert),
-				chain(acmeLeaf, globex.Cert, root.Cert),
-			},
-			wantErr: "multiple accounts",
 		},
 	}
 
@@ -216,18 +220,25 @@ func TestVerifyConnection(t *testing.T) {
 	t.Parallel()
 
 	root := identitytest.NewRoot(t, "root")
-	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
-	acmeOld := root.NewIntermediate(t, "acme old", identitytest.AccountURI("acmeco"))
-	globex := root.NewIntermediate(t, "globex", identitytest.AccountURI("globex"))
-	acmeLeaf := acme.IssueServiceAccount(t, "svc").Leaf
-	acmeOldLeaf := acmeOld.IssueServiceAccount(t, "svc").Leaf
-	globexLeaf := globex.IssueServiceAccount(t, "svc").Leaf
-	rootLeaf := root.IssueServiceAccount(t, "svc").Leaf
+	issuing := root.NewIssuingCA(t, "issuing")
+	issuingOld := root.NewIssuingCA(t, "issuing old")
+	acmeLeaf := issuing.IssueServiceAccount(t, "acmeco", "svc").Leaf
+	stolenLeaf := issuing.IssueServiceAccount(t, "acmeco", "ci").Leaf
+	oldLeaf := issuingOld.IssueServiceAccount(t, "acmeco", "svc").Leaf
+	globexLeaf := issuing.IssueServiceAccount(t, "globex", "svc").Leaf
+	revokedLeaf := issuing.IssueServiceAccount(t, "acmeco", "revoked").Leaf
+	initechRevokedLeaf := issuing.IssueServiceAccount(t, "initech", "revoked").Leaf
+	rootLeaf := root.IssueServiceAccount(t, "acmeco", "svc").Leaf
 
 	dir := t.TempDir()
 	rootsFile := filepath.Join(dir, "roots.pem")
 	identitytest.WriteCAs(t, rootsFile, root)
-	denyFile := writeTestFile(t, dir, "denied.txt", identitytest.Fingerprint(acmeOld.Cert)+"\n")
+	denyFile := writeTestFile(t, dir, "denied.txt", strings.Join([]string{
+		identitytest.Fingerprint(issuingOld.Cert),
+		identitytest.Fingerprint(stolenLeaf),
+		"account globex",
+		"service-account acmeco/revoked",
+	}, "\n")+"\n")
 	ts, err := identity.NewTrustStore(rootsFile, denyFile, testr.New(t))
 	require.NoError(t, err)
 
@@ -246,38 +257,53 @@ func TestVerifyConnection(t *testing.T) {
 		},
 		{
 			name:    "a client certificate that wasn't verified",
-			peer:    []*x509.Certificate{globexLeaf},
+			peer:    []*x509.Certificate{acmeLeaf},
 			wantErr: "no verified client certificate chain",
 		},
 		{
-			name:    "verified chains without peer certificates are still checked",
-			chains:  [][]*x509.Certificate{chain(acmeOldLeaf, acmeOld.Cert, root.Cert)},
-			peer:    []*x509.Certificate{},
-			wantErr: "issued by denied intermediate",
+			name:   "an allowed service account",
+			chains: [][]*x509.Certificate{chain(acmeLeaf, issuing.Cert, root.Cert)},
 		},
 		{
-			name:   "allowed intermediate",
-			chains: [][]*x509.Certificate{chain(globexLeaf, globex.Cert, root.Cert)},
+			name:    "a denied issuing CA",
+			chains:  [][]*x509.Certificate{chain(oldLeaf, issuingOld.Cert, root.Cert)},
+			wantErr: "denied certificate " + identitytest.Fingerprint(issuingOld.Cert),
 		},
 		{
-			name:   "allowed intermediate for same account as a denied one",
-			chains: [][]*x509.Certificate{chain(acmeLeaf, acme.Cert, root.Cert)},
-		},
-		{
-			name:    "denied intermediate",
-			chains:  [][]*x509.Certificate{chain(acmeOldLeaf, acmeOld.Cert, root.Cert)},
-			wantErr: "issued by denied intermediate " + identitytest.Fingerprint(acmeOld.Cert),
-		},
-		{
-			name: "any chain through a denied intermediate",
+			name: "any chain through a denied issuing CA",
 			chains: [][]*x509.Certificate{
-				chain(acmeLeaf, acme.Cert, root.Cert),
-				chain(acmeLeaf, acmeOld.Cert, root.Cert),
+				chain(oldLeaf, issuing.Cert, root.Cert),
+				chain(oldLeaf, issuingOld.Cert, root.Cert),
 			},
-			wantErr: "issued by denied intermediate",
+			wantErr: "denied certificate",
 		},
 		{
-			name:    "leaf issued by root",
+			name:    "a denied leaf",
+			chains:  [][]*x509.Certificate{chain(stolenLeaf, issuing.Cert, root.Cert)},
+			wantErr: "denied certificate " + identitytest.Fingerprint(stolenLeaf),
+		},
+		{
+			name:    "a denied account",
+			chains:  [][]*x509.Certificate{chain(globexLeaf, issuing.Cert, root.Cert)},
+			wantErr: `account "globex" is denied`,
+		},
+		{
+			name:    "a denied service account",
+			chains:  [][]*x509.Certificate{chain(revokedLeaf, issuing.Cert, root.Cert)},
+			wantErr: `service account "acmeco/revoked" is denied`,
+		},
+		{
+			name:   "the same service account name in another account",
+			chains: [][]*x509.Certificate{chain(initechRevokedLeaf, issuing.Cert, root.Cert)},
+		},
+		{
+			name:    "verified chains without peer certificates are still checked",
+			chains:  [][]*x509.Certificate{chain(revokedLeaf, issuing.Cert, root.Cert)},
+			peer:    []*x509.Certificate{},
+			wantErr: "is denied",
+		},
+		{
+			name:    "a leaf issued by the root",
 			chains:  [][]*x509.Certificate{chain(rootLeaf, root.Cert)},
 			wantErr: "got a chain of 2",
 		},
@@ -302,18 +328,50 @@ func TestVerifyConnection(t *testing.T) {
 	}
 }
 
+func TestIsDenied(t *testing.T) {
+	t.Parallel()
+
+	root := identitytest.NewRoot(t, "root")
+	dir := t.TempDir()
+	rootsFile := filepath.Join(dir, "roots.pem")
+	identitytest.WriteCAs(t, rootsFile, root)
+	denyFile := writeTestFile(t, dir, "denied.txt", "account globex\nservice-account acmeco/revoked\n")
+	ts, err := identity.NewTrustStore(rootsFile, denyFile, testr.New(t))
+	require.NoError(t, err)
+
+	tests := []struct {
+		name    string
+		account string
+		sa      string
+		want    bool
+	}{
+		{name: "an allowed service account", account: "acmeco", sa: "svc"},
+		{name: "a denied service account", account: "acmeco", sa: "revoked", want: true},
+		{name: "any service account in a denied account", account: "globex", sa: "svc", want: true},
+		{name: "a denied name in another account", account: "initech", sa: "revoked"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			require.Equal(t, tt.want, ts.IsDenied(tt.account, tt.sa))
+		})
+	}
+}
+
 func TestNewTrustStore(t *testing.T) {
 	t.Parallel()
 
 	root := identitytest.NewRoot(t, "root")
-	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
-	acmeChain := []*x509.Certificate{acme.IssueServiceAccount(t, "svc").Leaf, acme.Cert, root.Cert}
+	issuing := root.NewIssuingCA(t, "issuing")
+	acmeChain := []*x509.Certificate{issuing.IssueServiceAccount(t, "acmeco", "svc").Leaf, issuing.Cert, root.Cert}
 
 	dir := t.TempDir()
 	rootsFile := filepath.Join(dir, "roots.pem")
 	identitytest.WriteCAs(t, rootsFile, root)
 	notPEM := writeTestFile(t, dir, "not-pem", "definitely not PEM")
-	denyFile := writeTestFile(t, dir, "denied.txt", identitytest.Fingerprint(acme.Cert)+"\n")
+	denyFile := writeTestFile(t, dir, "denied.txt", identitytest.Fingerprint(issuing.Cert)+"\n")
 	badDeny := writeTestFile(t, dir, "bad-denied.txt", "not a fingerprint\n")
 	missing := filepath.Join(dir, "missing")
 
@@ -328,8 +386,8 @@ func TestNewTrustStore(t *testing.T) {
 		{name: "roots and denylist", rootsFile: rootsFile, denyFile: denyFile, wantDenied: true},
 		{name: "missing roots file", rootsFile: missing, wantErr: "reading root CAs"},
 		{name: "roots file has no certificates", rootsFile: notPEM, wantErr: "no PEM certificates found"},
-		{name: "missing denylist", rootsFile: rootsFile, denyFile: missing, wantErr: "reading intermediate denylist"},
-		{name: "malformed denylist", rootsFile: rootsFile, denyFile: badDeny, wantErr: "parsing intermediate denylist"},
+		{name: "missing denylist", rootsFile: rootsFile, denyFile: missing, wantErr: "reading denylist"},
+		{name: "malformed denylist", rootsFile: rootsFile, denyFile: badDeny, wantErr: "parsing denylist"},
 	}
 
 	for _, tt := range tests {
@@ -348,7 +406,7 @@ func TestNewTrustStore(t *testing.T) {
 
 			err = ts.VerifyConnection(tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{acmeChain}})
 			if tt.wantDenied {
-				require.ErrorContains(t, err, "denied intermediate")
+				require.ErrorContains(t, err, "denied certificate")
 				return
 			}
 			require.NoError(t, err)
@@ -360,10 +418,10 @@ func TestDenylistFormats(t *testing.T) {
 	t.Parallel()
 
 	root := identitytest.NewRoot(t, "root")
-	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
-	acmeChain := []*x509.Certificate{acme.IssueServiceAccount(t, "svc").Leaf, acme.Cert, root.Cert}
+	issuing := root.NewIssuingCA(t, "issuing")
+	acmeChain := []*x509.Certificate{issuing.IssueServiceAccount(t, "acmeco", "svc").Leaf, issuing.Cert, root.Cert}
 
-	fp := identitytest.Fingerprint(acme.Cert)
+	fp := identitytest.Fingerprint(issuing.Cert)
 	// The format `openssl x509 -noout -fingerprint -sha256` prints.
 	var pairs []string
 	for i := 0; i < len(fp); i += 2 {
@@ -378,19 +436,26 @@ func TestDenylistFormats(t *testing.T) {
 	tests := []struct {
 		name       string
 		data       string
-		wantDenied bool
+		wantDenied string
 		wantErr    string
 	}{
 		{name: "empty file", data: ""},
-		{name: "plain hex", data: fp + "\n", wantDenied: true},
-		{name: "openssl -fingerprint output", data: opensslFP + "\n", wantDenied: true},
+		{name: "plain hex", data: fp + "\n", wantDenied: "denied certificate"},
+		{name: "openssl -fingerprint output", data: opensslFP + "\n", wantDenied: "denied certificate"},
 		{
 			name:       "comments and blank lines",
-			data:       "# revoked 2026-11-23: acme offboarded\n\n  " + fp + "  # acme\n",
-			wantDenied: true,
+			data:       "# revoked 2026-11-23: issuing CA rotated\n\n  " + fp + "  # issuing\n",
+			wantDenied: "denied certificate",
 		},
+		{name: "an account", data: "account acmeco\n", wantDenied: `account "acmeco" is denied`},
+		{name: "a service account", data: "service-account acmeco/svc # leaked\n", wantDenied: `service account "acmeco/svc" is denied`},
+		{name: "another account's service account", data: "service-account globex/svc\n"},
 		{name: "not hex", data: "not-a-fingerprint\n", wantErr: "line 1"},
 		{name: "SHA-1 length", data: "\n" + fp[:40] + "\n", wantErr: "line 2"},
+		{name: "an invalid account ID", data: "account Acme-Co\n", wantErr: "invalid account ID"},
+		{name: "an account entry with extra fields", data: "account acmeco extra\n", wantErr: "want `account <account-id>`"},
+		{name: "a service account without a name", data: "service-account acmeco\n", wantErr: "want `service-account <account-id>/<name>`"},
+		{name: "a service account with an invalid name", data: "service-account acmeco/Bad_Name\n", wantErr: "invalid service account name"},
 	}
 
 	for _, tt := range tests {
@@ -407,8 +472,8 @@ func TestDenylistFormats(t *testing.T) {
 			require.NoError(t, err)
 
 			err = ts.VerifyConnection(tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{acmeChain}})
-			if tt.wantDenied {
-				require.ErrorContains(t, err, "denied intermediate")
+			if tt.wantDenied != "" {
+				require.ErrorContains(t, err, tt.wantDenied)
 				return
 			}
 			require.NoError(t, err)
@@ -528,11 +593,11 @@ func TestRun(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := startRun(t)
 			writeTestFile(t, filepath.Dir(h.rootsFile), "roots.pem", "corrupted")
-			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", identitytest.Fingerprint(h.acme.Cert)+"\n")
+			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", identitytest.Fingerprint(h.issuing.Cert)+"\n")
 			h.tick(1)
 
-			require.ErrorContains(t, h.ts.VerifyConnection(h.acmeConn), "denied intermediate")
-			require.Equal(t, 1, h.logs.count("reloaded intermediate denylist"))
+			require.ErrorContains(t, h.ts.VerifyConnection(h.acmeConn), "denied certificate")
+			require.Equal(t, 1, h.logs.count("reloaded denylist"))
 		})
 	})
 
@@ -541,13 +606,13 @@ func TestRun(t *testing.T) {
 
 		synctest.Test(t, func(t *testing.T) {
 			h := startRun(t)
-			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", identitytest.Fingerprint(h.acme.Cert)+"\n")
+			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", identitytest.Fingerprint(h.issuing.Cert)+"\n")
 			h.tick(1)
 			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", "not a fingerprint\n")
 			h.tick(1)
 
-			require.Equal(t, 1, h.logs.count("parsing intermediate denylist"))
-			require.ErrorContains(t, h.ts.VerifyConnection(h.acmeConn), "denied intermediate")
+			require.Equal(t, 1, h.logs.count("parsing denylist"))
+			require.ErrorContains(t, h.ts.VerifyConnection(h.acmeConn), "denied certificate")
 		})
 	})
 
@@ -558,12 +623,12 @@ func TestRun(t *testing.T) {
 			h := startRun(t)
 			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", "not a fingerprint\n")
 			h.tick(1)
-			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", identitytest.Fingerprint(h.acme.Cert)+"\n")
+			writeTestFile(t, filepath.Dir(h.denyFile), "denied.txt", identitytest.Fingerprint(h.issuing.Cert)+"\n")
 			h.tick(1)
 
-			require.ErrorContains(t, h.ts.VerifyConnection(h.acmeConn), "denied intermediate")
-			require.Equal(t, 1, h.logs.count("reloaded intermediate denylist"))
-			require.Zero(t, h.logs.count("intermediate denylist is valid again"))
+			require.ErrorContains(t, h.ts.VerifyConnection(h.acmeConn), "denied certificate")
+			require.Equal(t, 1, h.logs.count("reloaded denylist"))
+			require.Zero(t, h.logs.count("denylist is valid again"))
 		})
 	})
 
@@ -655,9 +720,9 @@ func newRunHarness(t *testing.T) *runHarness {
 	t.Helper()
 
 	h := &runHarness{root: identitytest.NewRoot(t, "root")}
-	h.acme = h.root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
+	h.issuing = h.root.NewIssuingCA(t, "issuing")
 	h.acmeConn = tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{
-		{h.acme.IssueServiceAccount(t, "svc").Leaf, h.acme.Cert, h.root.Cert},
+		{h.issuing.IssueServiceAccount(t, "acmeco", "svc").Leaf, h.issuing.Cert, h.root.Cert},
 	}}
 
 	dir := t.TempDir()

@@ -26,10 +26,11 @@ import (
 )
 
 // testEnv is a root CA, a server certificate it issued, and one account
-// ("acmeco") intermediate, with the server's files written to disk.
+// issuing CA, with the server's files written to disk. Its account client is
+// the "acme" service account in "acmeco".
 type testEnv struct {
 	Root    *identitytest.CA
-	Account *identitytest.CA
+	Issuing *identitytest.CA
 
 	RootFile       string
 	ServerCertFile string
@@ -200,20 +201,19 @@ func TestNewServerRejectsBadTLSConfig(t *testing.T) {
 // The trust rules themselves are tested in the identity package. These tests
 // only check that the server wires them into the TLS handshake.
 
-func TestServerRejectsDeniedIntermediate(t *testing.T) {
+func TestServerRejectsDeniedServiceAccount(t *testing.T) {
 	t.Parallel()
 
 	env := newTestEnv(t)
-	globex := env.Root.NewIntermediate(t, "globex intermediate", identitytest.AccountURI("globex"))
-	globexLeaf := globex.IssueServiceAccount(t, "globex")
+	otherLeaf := env.Issuing.IssueServiceAccount(t, "acmeco", "other")
 
 	cfg := env.Config(t)
-	cfg.DeniedIntermediatesFile = filepath.Join(t.TempDir(), "denied.txt")
-	require.NoError(t, os.WriteFile(cfg.DeniedIntermediatesFile, []byte(identitytest.Fingerprint(env.Account.Cert)+"\n"), 0o600))
+	cfg.DenylistFile = filepath.Join(t.TempDir(), "denied.txt")
+	require.NoError(t, os.WriteFile(cfg.DenylistFile, []byte("service-account acmeco/acme\n"), 0o600))
 	addr := startServer(t, cfg)
 
 	requireRejected(t, dial(t, addr, env.ClientTLS(env.AccountClient(t))))
-	requireAccepted(t, dial(t, addr, env.ClientTLS(&globexLeaf)))
+	requireAccepted(t, dial(t, addr, env.ClientTLS(&otherLeaf)))
 }
 
 // Reloading the denylist on a live server is covered by
@@ -228,8 +228,8 @@ func TestServerAcceptsClientsUnderRotatedRoot(t *testing.T) {
 	addr := startServer(t, cfg)
 
 	newRoot := identitytest.NewRoot(t, "new root")
-	newAccount := newRoot.NewIntermediate(t, "initech intermediate", identitytest.AccountURI("initech"))
-	newLeaf := newAccount.IssueServiceAccount(t, "initech")
+	newIssuing := newRoot.NewIssuingCA(t, "new issuing")
+	newLeaf := newIssuing.IssueServiceAccount(t, "initech", "initech")
 	// The client must trust whichever root signed the server cert, which is
 	// still the old one.
 	newClient := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: identitytest.Pool(env.Root), Certificates: []tls.Certificate{newLeaf}}
@@ -258,10 +258,10 @@ func (e *testEnv) Config(t *testing.T) controlplane.Config {
 	}
 }
 
-// AccountClient issues a client certificate from the env's account
-// intermediate.
+// AccountClient issues a client certificate for the "acme" service account
+// in "acmeco" from the env's issuing CA.
 func (e *testEnv) AccountClient(t *testing.T) *tls.Certificate {
-	cert := e.Account.IssueServiceAccount(t, "acme")
+	cert := e.Issuing.IssueServiceAccount(t, "acmeco", "acme")
 	return &cert
 }
 
@@ -282,7 +282,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	root := identitytest.NewRoot(t, "test root")
 	env := &testEnv{
 		Root:     root,
-		Account:  root.NewIntermediate(t, "acme intermediate", identitytest.AccountURI("acmeco")),
+		Issuing:  root.NewIssuingCA(t, "issuing"),
 		RootFile: filepath.Join(dir, "roots.pem"),
 	}
 

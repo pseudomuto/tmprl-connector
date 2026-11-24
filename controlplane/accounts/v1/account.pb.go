@@ -23,12 +23,13 @@ const (
 )
 
 // An Account is a tenant of the control plane. Every site and client belongs to
-// exactly one account, and a client proves which one through the
-// tmprl://accounts/<account-id> URI SAN on its intermediate certificate.
+// exactly one account. A service account proves which one through the
+// tmprl://accounts/<account-id> URI SAN on its certificate; a user, through
+// the identity provider registered for the account.
 type Account struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The account's ID, assigned by the server when the account is created. It's
-	// the same ID that appears in the intermediate's URI SAN, so it never
+	// the same ID that appears in service account certificates, so it never
 	// changes.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// A human-readable name for display. Not unique, and can be changed.

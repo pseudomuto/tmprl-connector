@@ -21,9 +21,9 @@ func TestAuthenticator(t *testing.T) {
 	t.Parallel()
 
 	root := identitytest.NewRoot(t, "root")
-	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
-	leaf := acme.IssueServiceAccount(t, "svc").Leaf
-	chains := [][]*x509.Certificate{{leaf, acme.Cert, root.Cert}}
+	issuing := root.NewIssuingCA(t, "issuing")
+	leaf := issuing.IssueServiceAccount(t, "acmeco", "svc").Leaf
+	chains := [][]*x509.Certificate{{leaf, issuing.Cert, root.Cert}}
 
 	env := newIssuerEnv(t)
 	tokens := env.store(t, env.config())
@@ -218,9 +218,9 @@ func serviceAccountContext(t *testing.T) context.Context {
 	t.Helper()
 
 	root := identitytest.NewRoot(t, "root")
-	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
+	issuing := root.NewIssuingCA(t, "issuing")
 	ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{
-		VerifiedChains: [][]*x509.Certificate{{acme.IssueServiceAccount(t, "svc").Leaf, acme.Cert, root.Cert}},
+		VerifiedChains: [][]*x509.Certificate{{issuing.IssueServiceAccount(t, "acmeco", "svc").Leaf, issuing.Cert, root.Cert}},
 	}}})
 	ctx, err := identity.NewAuthenticator(nil).Authenticate(ctx)
 	require.NoError(t, err)

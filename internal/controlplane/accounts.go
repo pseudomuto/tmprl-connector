@@ -43,8 +43,8 @@ func (s *AccountsService) Update(_ context.Context, _ *accounts.UpdateRequest) (
 }
 
 // Delete marks an account as deleted by setting its deleted_at, and returns
-// the deleted account. It doesn't revoke the account's intermediate
-// certificate; use the denylist to cut off its clients.
+// the deleted account. It doesn't revoke the account's certificates; add an
+// "account <account-id>" denylist entry to cut off its clients.
 //
 // It's currently a stub that returns codes.Unimplemented.
 func (s *AccountsService) Delete(_ context.Context, _ *accounts.DeleteRequest) (*accounts.DeleteResponse, error) {

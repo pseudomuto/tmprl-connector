@@ -36,9 +36,9 @@ func main() {
 	flag.StringVar(&cfg.CertFile, "tls-cert-file", "", "Server TLS certificate (PEM). Reloaded when it changes. Required.")
 	flag.StringVar(&cfg.KeyFile, "tls-key-file", "", "Server TLS private key (PEM). Reloaded when it changes. Required.")
 	flag.StringVar(&cfg.ClientCAFile, "tls-client-ca-file", "",
-		"Root CA bundle (PEM) for client certificates. Clients must present leaf -> account intermediate -> root, with the "+
-			"account in the intermediate's tmprl://accounts/<account-id> URI SAN and the service account in the leaf's "+
-			"tmprl://service-accounts/<name> URI SAN. Reloaded periodically. Required.")
+		"Root CA bundle (PEM) for client certificates. Clients must present leaf -> issuing CA -> root, with the leaf's "+
+			"identity in tmprl://accounts/<account-id> and tmprl://service-accounts/<name> URI SANs. Reloaded periodically. "+
+			"Required.")
 	flag.StringVar(&cfg.OIDCIssuersFile, "oidc-issuers-file", "",
 		"Optional YAML file of OpenID Connect issuers whose bearer tokens are accepted alongside client certificates: "+
 			"a platform issuer for global admins and one issuer per account. When set, client certificates become "+
@@ -46,10 +46,11 @@ func main() {
 	flag.StringVar(&oidcCAFile, "oidc-ca-file", "",
 		"Optional PEM bundle of extra root CAs, on top of the system roots, to trust when fetching OIDC issuers' discovery "+
 			"documents and keys. For identity providers behind a private CA.")
-	flag.StringVar(&cfg.DeniedIntermediatesFile, "denied-intermediates-file", "",
-		"Optional file of SHA-256 fingerprints of account intermediates to reject, one per line. Reloaded periodically.")
+	flag.StringVar(&cfg.DenylistFile, "denylist-file", "",
+		"Optional file of client certificates and identities to reject, one per line: SHA-256 fingerprints (a leaf or "+
+			"an issuing CA), `account <account-id>`, or `service-account <account-id>/<name>`. Reloaded periodically.")
 	flag.DurationVar(&cfg.TrustReloadInterval, "trust-reload-interval", identity.DefaultTrustReloadInterval,
-		"How often to re-read --tls-client-ca-file, --denied-intermediates-file, and --oidc-issuers-file.")
+		"How often to re-read --tls-client-ca-file, --denylist-file, and --oidc-issuers-file.")
 	flag.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", controlplane.DefaultShutdownTimeout,
 		"How long to wait for in-flight RPCs on shutdown before stopping forcefully.")
 	flag.BoolVar(&printVersion, "version", false, "Print build information and exit.")
