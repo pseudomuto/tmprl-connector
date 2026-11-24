@@ -23,10 +23,13 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev build` | Build the operator binary into `dist/` (embeds git info when available) |
 | `dev image` | Build the `tmprl-connector:latest` Docker image with version, commit, and build time from git |
 | `dev run` | Run the operator against your current kubeconfig context |
-| `dev server` | Run the control plane gRPC server locally on `:8443` with dev mTLS certs |
-| `dev certs` | Regenerate the dev mTLS certificates in `.certs/` (root, server, `devacct` and `devadmin` intermediates, clients) |
-| `dev curl` | Call a gRPC server with `buf curl` using the dev client cert |
-| `dev curl-admin` | Like `dev curl`, but with the dev admin client cert, for admin-only APIs such as `accounts.v1.AccountsService` |
+| `dev start` | Run `dev server` and `dev oidc` together (`Procfile`, via goreman); Ctrl-C stops both |
+| `dev server` | Run the control plane gRPC server locally on `:8443` with dev mTLS certs and the dev OIDC issuers |
+| `dev certs` | Regenerate the dev certs and OIDC config in `.certs/` (root, server, `devacct` intermediate, client, OIDC key) |
+| `dev oidc` | Run the dev OIDC issuers (platform and `devacct`) on `https://localhost:8444` |
+| `dev token` | Print a dev bearer token, e.g. `dev token --issuer devacct --groups tmprl-owners` |
+| `dev curl` | Call a gRPC server with `buf curl` using the dev client cert (a service account) |
+| `dev curl-admin` | Like `dev curl`, but as a global admin with a platform token, for APIs such as `accounts.v1.AccountsService` |
 | `dev test` | Run the tests, including envtest-based controller tests. Pass `./paths` to limit which packages run |
 | `dev generate` | Regenerate protobuf code, deepcopy code, CRDs, and RBAC, and sync them into the Helm chart |
 | `dev fmt` | Format Go code |
@@ -41,11 +44,12 @@ api/v1alpha1/          API types for the tmprl.pseudomuto.com group (Site, ...)
 internal/reconciler/   Reconcilers, one subpackage per kind (sites/, ...), with their envtest tests
 controlplane/          Protobuf definitions for the gRPC control plane, plus generated Go code
 internal/controlplane/ gRPC server (mTLS, interceptors, health, reflection) and service implementations
-internal/identity/     Client trust (root CAs, intermediate denylist) and tenant identity from mTLS certs
+internal/identity/     Client trust (root CAs, intermediate denylist, OIDC issuers) and tenant identity
 cmd/operator/          Operator entrypoint (manager wiring)
 cmd/server/            Control plane gRPC server entrypoint
 config/                Kustomize manifests (CRDs, RBAC, Deployment)
 charts/tmprl-connector Helm chart
+hack/devoidc/          Throwaway OIDC issuer for local dev (`dev oidc`, `dev token`)
 ```
 
 ## Generated files
@@ -117,29 +121,51 @@ dev test ./internal/controlplane/
 dev test -run TestSiteRejectsEmptyAccountID ./internal/reconciler/sites/
 ```
 
-To try the control plane server locally, run `dev server` in one terminal and call it from another. `dev curl` wraps
-`buf curl` (gRPC protocol, dev certs filled in), so other `buf curl` flags work as usual:
+To try the control plane server locally, run `dev start` in one terminal and call it from another. It runs the server
+and the dev OIDC issuers together. `dev curl` wraps `buf curl` (gRPC protocol, dev certs filled in), so other `buf curl`
+flags work as usual:
 
 ```sh
-dev server
+dev start
 dev curl --list-services https://localhost:8443
 dev curl -d '{"id": "gcp-us-east1-001"}' https://localhost:8443/sites.v1.SitesService/Register
 ```
 
-#### Client certificates and tenants
+#### Authentication and tenants
 
-The server is multi-tenant. A client certificate must chain **leaf -> account intermediate -> root**, and the account
-comes from the intermediate's `tmprl://accounts/<account-id>` URI SAN. We issue the intermediates, so a leaf can't claim
-another account. Leaves issued directly by the root are rejected. Handlers get the caller's account from
-`identity.TenantFromContext`.
+The server is multi-tenant. Every RPC is authenticated one of two ways, and the method fixes who the caller is:
 
-An intermediate that also carries a `tmprl://roles/admin` URI SAN makes its account an admin. Only admins can call
-`accounts.v1.AccountsService`; everyone else gets `PermissionDenied`. Like the account, admin status comes only from the
-intermediate, so a leaf can't grant it, and denylisting the intermediate revokes it.
+- **Client certificate: a service account**, such as the controller running in a customer's cluster. The chain must be
+  **leaf -> account intermediate -> root**. The account comes from the intermediate's `tmprl://accounts/<account-id>`
+  URI SAN, and we issue the intermediates, so a leaf can't claim another account. The leaf names its service account
+  with a `tmprl://service-accounts/<name>` URI SAN. Leaves issued directly by the root are rejected.
+- **Bearer token: a user.** Tokens come from OpenID Connect issuers registered in `--oidc-issuers-file`. Each account
+  registers its own issuer, and a token's account is the one its issuer is registered to, never a claim in the token.
 
-The first `dev server` run creates a matching throwaway PKI in `.certs/` (gitignored) with an account called `devacct`
-and an admin account called `devadmin`; `dev certs` regenerates it. `dev curl` uses the `devacct` client and
-`dev curl-admin` the `devadmin` one. See `scripts/dev-certs.sh` for what each file is.
+A request with both, or neither, is rejected. Handlers get the caller from `identity.TenantFromContext`.
+
+There are two kinds of admin, and certificates grant neither (an intermediate with a `tmprl://roles/...` URI SAN is
+rejected):
+
+- **Account admins** own one account. An account's registration can name a claim (e.g. `groups` contains
+  `tmprl-owners`) that makes a user an account admin.
+- **Global admins** manage the control plane itself, e.g. `accounts.v1.AccountsService`. They come only from the
+  separate `platform` issuer registration, which isn't tied to an account, so no customer's identity provider can grant
+  it. Global admins can't call tenant-scoped APIs, since they don't belong to an account.
+
+The first `dev start` (or `dev server`) run creates a throwaway PKI and OIDC config in `.certs/` (gitignored) for an
+account called `devacct`; `dev certs` regenerates it. `dev curl` uses the `devacct` client cert. For tokens, the dev
+OIDC issuers that `dev start` runs serve a `platform` issuer and a `devacct` issuer. `dev curl-admin` calls as a global
+admin, and `dev token` mints other tokens to use with plain `buf curl` (not `dev curl`, which already sends a client
+cert; a request with both is rejected). Pass `--reflect-header '*'` so buf's reflection requests carry the token too.
+See `scripts/dev-certs.sh` and `hack/devoidc` for details.
+
+```sh
+dev curl-admin -d '{"name": "Acme"}' https://localhost:8443/accounts.v1.AccountsService/Create
+buf curl --protocol grpc --cacert .certs/root.pem --reflect-header '*' \
+  -H "Authorization: Bearer $(dev token --issuer devacct --groups tmprl-owners)" \
+  -d '{"id": "gcp-us-east1-001"}' https://localhost:8443/sites.v1.SitesService/Register
+```
 
 To cut off an account without rotating the root, add its intermediate's fingerprint to the denylist
 (`--denied-intermediates-file`). The root bundle and denylist are re-read every 10 seconds, independently, so a bad

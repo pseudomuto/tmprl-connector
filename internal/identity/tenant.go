@@ -3,49 +3,93 @@ package identity
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 )
 
+// Principal kinds. The auth method fixes the kind: an mTLS client is always a
+// service account and a bearer token always identifies a user.
+const (
+	// PrincipalServiceAccount is a workload, such as the controller in a
+	// customer's cluster, authenticated by an mTLS client certificate.
+	PrincipalServiceAccount PrincipalKind = "service-account"
+
+	// PrincipalUser is a person, authenticated by a bearer token from an
+	// identity provider.
+	PrincipalUser PrincipalKind = "user"
+)
+
 type (
-	// Tenant is the account a client belongs to, established by its mTLS
-	// certificate chain.
+	// Tenant is who's making an RPC: the account they act for, their roles,
+	// and the principal (service account or user) behind the call.
 	Tenant struct {
-		// AccountID identifies the account. It comes from the
-		// tmprl://accounts/<account-id> URI SAN on the client's account
-		// intermediate.
+		// AccountID identifies the account. For a service account it comes
+		// from the tmprl://accounts/<account-id> URI SAN on the client's
+		// account intermediate; for a user, from the account their token's
+		// issuer is registered to. It's empty for global admins, who don't
+		// belong to a customer account.
 		AccountID string
 
-		// Admin reports whether the client may call admin-only APIs. It comes
-		// only from a tmprl://roles/admin URI SAN on the client's account
-		// intermediate, never from the leaf.
-		Admin bool
+		// AccountAdmin reports whether the principal is an admin (owner) of
+		// AccountID. Only users can be account admins.
+		AccountAdmin bool
+
+		// GlobalAdmin reports whether the principal may manage the control
+		// plane itself, such as calling AccountsService. Only users from the
+		// platform issuer can be global admins.
+		GlobalAdmin bool
+
+		// Principal identifies who made the call, for attribution. It's
+		// never used for authorization.
+		Principal Principal
+	}
+
+	// Principal is the identity behind an RPC. Its Name is only unique
+	// within an account, so record it alongside Tenant.AccountID.
+	Principal struct {
+		// Kind is what sort of principal this is.
+		Kind PrincipalKind
+
+		// Name identifies the principal. For a service account it's the name
+		// from the leaf's tmprl://service-accounts/<name> URI SAN; for a user
+		// it's the token's subject.
+		Name string
+
+		// Email is the user's email address, when their token has one. It's
+		// always empty for service accounts.
+		Email string
+	}
+
+	// PrincipalKind distinguishes service accounts from users.
+	PrincipalKind string
+
+	// Authenticator identifies the caller of each RPC from its client
+	// certificate or bearer token.
+	Authenticator struct {
+		tokens *IssuerStore // nil when bearer tokens aren't accepted
 	}
 
 	tenantKey struct{}
 )
 
 // TenantFromContext returns the tenant of the client making the current RPC.
-// It's set by Authenticate, so handlers on a server that installs Authenticate
-// as its auth interceptor can rely on it being present.
+// It's set by Authenticator.Authenticate, so handlers on a server that
+// installs it as the auth interceptor can rely on it being present.
 func TenantFromContext(ctx context.Context) (Tenant, bool) {
 	t, ok := ctx.Value(tenantKey{}).(Tenant)
 	return t, ok
 }
 
-// Authenticate is the auth interceptor's AuthFunc: it derives the tenant from
-// the connection's verified client certificate chain and stores it in the
-// context.
-func Authenticate(ctx context.Context) (context.Context, error) {
-	t, err := TenantFromPeer(ctx)
-	if err != nil {
-		return nil, status.Error(codes.Unauthenticated, err.Error())
-	}
-
-	return withTenant(ctx, t), nil
+// NewAuthenticator returns an Authenticator that accepts client certificates
+// and, when tokens isn't nil, bearer tokens from its registered issuers.
+func NewAuthenticator(tokens *IssuerStore) *Authenticator {
+	return &Authenticator{tokens: tokens}
 }
 
 // TenantFromPeer derives the tenant from the RPC's TLS connection. The TLS
@@ -66,21 +110,106 @@ func TenantFromPeer(ctx context.Context) (Tenant, error) {
 	return tenantFromChains(info.State.VerifiedChains)
 }
 
-// RequireAdmin returns nil if the RPC's tenant is an admin. Otherwise it
-// returns a codes.PermissionDenied status error, or codes.Unauthenticated if
-// the context has no tenant at all (Authenticate didn't run), so it fails
-// closed if it's wired up without Authenticate.
-func RequireAdmin(ctx context.Context) error {
+// Authenticate is the auth interceptor's AuthFunc. It identifies the caller
+// and stores the Tenant in the context:
+//
+//   - A verified client certificate chain makes the caller a service account
+//     (see TenantFromPeer).
+//   - Otherwise an "authorization: Bearer <token>" header makes the caller a
+//     user, verified by the IssuerStore.
+//
+// A request with both is rejected, so it's never ambiguous which identity
+// applies, as is one with neither. Every failure is a codes.Unauthenticated
+// status error.
+func (a *Authenticator) Authenticate(ctx context.Context) (context.Context, error) {
+	t, err := a.authenticate(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Unauthenticated, err.Error())
+	}
+
+	return withTenant(ctx, t), nil
+}
+
+func (a *Authenticator) authenticate(ctx context.Context) (Tenant, error) {
+	p, ok := peer.FromContext(ctx)
+	if !ok {
+		return Tenant{}, errors.New("no peer information on the connection")
+	}
+	info, ok := p.AuthInfo.(credentials.TLSInfo)
+	if !ok {
+		return Tenant{}, errors.New("connection is not using TLS")
+	}
+
+	token, hasAuth, err := bearerToken(ctx)
+	if err != nil {
+		return Tenant{}, err
+	}
+
+	switch {
+	case len(info.State.VerifiedChains) > 0 && hasAuth:
+		return Tenant{}, errors.New("request has both a client certificate and an authorization header; use one")
+	case len(info.State.VerifiedChains) > 0:
+		return tenantFromChains(info.State.VerifiedChains)
+	case !hasAuth:
+		return Tenant{}, errors.New("no client certificate or bearer token")
+	case a.tokens == nil:
+		return Tenant{}, errors.New("bearer tokens aren't accepted by this server; use a client certificate")
+	default:
+		return a.tokens.Verify(ctx, token)
+	}
+}
+
+// RequireGlobalAdmin returns nil if the RPC's tenant is a global admin.
+// Otherwise it returns a codes.PermissionDenied status error, or
+// codes.Unauthenticated if the context has no tenant at all (Authenticate
+// didn't run), so it fails closed if it's wired up without Authenticate.
+func RequireGlobalAdmin(ctx context.Context) error {
 	t, ok := TenantFromContext(ctx)
 	if !ok {
 		return status.Error(codes.Unauthenticated, "no authenticated tenant")
 	}
-	if !t.Admin {
-		return status.Errorf(codes.PermissionDenied, "account %q is not an admin", t.AccountID)
+	if !t.GlobalAdmin {
+		return status.Errorf(codes.PermissionDenied, "%s %q is not a global admin", t.Principal.Kind, t.Principal.Name)
+	}
+	return nil
+}
+
+// RequireAccount returns nil if the RPC's tenant belongs to an account, which
+// every tenant-scoped RPC needs. Global admins don't belong to one, so this
+// keeps them out of tenant-scoped handlers that would otherwise run with an
+// empty account ID. It fails closed the same way as RequireGlobalAdmin.
+func RequireAccount(ctx context.Context) error {
+	t, ok := TenantFromContext(ctx)
+	if !ok {
+		return status.Error(codes.Unauthenticated, "no authenticated tenant")
+	}
+	if t.AccountID == "" {
+		return status.Errorf(codes.PermissionDenied, "%s %q doesn't belong to an account", t.Principal.Kind, t.Principal.Name)
 	}
 	return nil
 }
 
 func withTenant(ctx context.Context, t Tenant) context.Context {
 	return context.WithValue(ctx, tenantKey{}, t)
+}
+
+// bearerToken returns the token from the request's authorization header, and
+// whether the request has one at all. A header that isn't a single
+// "Bearer <token>" is an error rather than being ignored.
+func bearerToken(ctx context.Context) (string, bool, error) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	values := md.Get("authorization")
+	switch len(values) {
+	case 0:
+		return "", false, nil
+	case 1:
+	default:
+		return "", true, fmt.Errorf("request has %d authorization headers, want 1", len(values))
+	}
+
+	scheme, token, ok := strings.Cut(values[0], " ")
+	if !ok || !strings.EqualFold(scheme, "bearer") || token == "" {
+		return "", true, errors.New(`unsupported authorization scheme; want "Bearer <token>"`)
+	}
+	return token, true, nil
 }

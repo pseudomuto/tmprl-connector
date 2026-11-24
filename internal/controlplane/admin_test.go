@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
+	"github.com/pseudomuto/tmprl-connector/controlplane/accounts/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/controlplane"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
@@ -26,24 +27,31 @@ type fakeStream struct {
 
 func (s fakeStream) Context() context.Context { return s.ctx }
 
-// Unary admin enforcement is covered end to end in
-// TestServerRequiresAdminForAccounts. No admin-only service streams yet, so the
-// streaming check is tested directly.
-func TestRequireAdminStream(t *testing.T) {
+// Unary authorization is covered end to end by the server tests. No control
+// plane service streams yet, so the streaming check is tested directly.
+func TestAuthorizeStream(t *testing.T) {
 	t.Parallel()
 
 	root := identitytest.NewRoot(t, "root")
-	admin := root.NewIntermediate(t, "ops", identitytest.AccountURI("opsadm"), identitytest.AdminRoleURI())
 	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
 
 	tests := []struct {
 		name        string
-		ca          *identitytest.CA
+		method      string
 		wantCode    codes.Code
 		wantHandled bool
 	}{
-		{name: "admin stream reaches the handler", ca: admin, wantCode: codes.OK, wantHandled: true},
-		{name: "non-admin stream is denied", ca: acme, wantCode: codes.PermissionDenied},
+		{
+			name:        "a service account reaches a tenant-scoped stream",
+			method:      "/sites.v1.SitesService/Watch",
+			wantCode:    codes.OK,
+			wantHandled: true,
+		},
+		{
+			name:     "a service account is denied a global-admin-only stream",
+			method:   "/" + accounts.AccountsService_ServiceDesc.ServiceName + "/Watch",
+			wantCode: codes.PermissionDenied,
+		},
 	}
 
 	for _, tt := range tests {
@@ -51,13 +59,13 @@ func TestRequireAdminStream(t *testing.T) {
 			t.Parallel()
 
 			ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{
-				VerifiedChains: [][]*x509.Certificate{{tt.ca.IssueClient(t, "svc").Leaf, tt.ca.Cert, root.Cert}},
+				VerifiedChains: [][]*x509.Certificate{{acme.IssueServiceAccount(t, "svc").Leaf, acme.Cert, root.Cert}},
 			}}})
-			ctx, err := identity.Authenticate(ctx)
+			ctx, err := identity.NewAuthenticator(nil).Authenticate(ctx)
 			require.NoError(t, err)
 
 			handled := false
-			err = controlplane.RequireAdminStream(nil, fakeStream{ctx: ctx}, &grpc.StreamServerInfo{},
+			err = controlplane.AuthorizeStream(nil, fakeStream{ctx: ctx}, &grpc.StreamServerInfo{FullMethod: tt.method},
 				func(any, grpc.ServerStream) error {
 					handled = true
 					return nil

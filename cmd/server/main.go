@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"flag"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
@@ -16,10 +20,15 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
+// oidcHTTPTimeout bounds each OIDC discovery and key fetch, matching the
+// IssuerStore's default client.
+const oidcHTTPTimeout = 10 * time.Second
+
 func main() {
 	var (
 		bindAddr     string
 		cfg          controlplane.Config
+		oidcCAFile   string
 		printVersion bool
 	)
 
@@ -28,12 +37,19 @@ func main() {
 	flag.StringVar(&cfg.KeyFile, "tls-key-file", "", "Server TLS private key (PEM). Reloaded when it changes. Required.")
 	flag.StringVar(&cfg.ClientCAFile, "tls-client-ca-file", "",
 		"Root CA bundle (PEM) for client certificates. Clients must present leaf -> account intermediate -> root, with the "+
-			"account in the intermediate's tmprl://accounts/<account-id> URI SAN. An intermediate that also has a "+
-			"tmprl://roles/admin URI SAN makes its account an admin. Reloaded periodically. Required.")
+			"account in the intermediate's tmprl://accounts/<account-id> URI SAN and the service account in the leaf's "+
+			"tmprl://service-accounts/<name> URI SAN. Reloaded periodically. Required.")
+	flag.StringVar(&cfg.OIDCIssuersFile, "oidc-issuers-file", "",
+		"Optional YAML file of OpenID Connect issuers whose bearer tokens are accepted alongside client certificates: "+
+			"a platform issuer for global admins and one issuer per account. When set, client certificates become "+
+			"optional. Reloaded periodically.")
+	flag.StringVar(&oidcCAFile, "oidc-ca-file", "",
+		"Optional PEM bundle of extra root CAs, on top of the system roots, to trust when fetching OIDC issuers' discovery "+
+			"documents and keys. For identity providers behind a private CA.")
 	flag.StringVar(&cfg.DeniedIntermediatesFile, "denied-intermediates-file", "",
 		"Optional file of SHA-256 fingerprints of account intermediates to reject, one per line. Reloaded periodically.")
 	flag.DurationVar(&cfg.TrustReloadInterval, "trust-reload-interval", identity.DefaultTrustReloadInterval,
-		"How often to re-read --tls-client-ca-file and --denied-intermediates-file.")
+		"How often to re-read --tls-client-ca-file, --denied-intermediates-file, and --oidc-issuers-file.")
 	flag.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", controlplane.DefaultShutdownTimeout,
 		"How long to wait for in-flight RPCs on shutdown before stopping forcefully.")
 	flag.BoolVar(&printVersion, "version", false, "Print build information and exit.")
@@ -49,6 +65,15 @@ func main() {
 
 	log := zap.New(zap.UseFlagOptions(&zapOpts))
 	cfg.Logger = log.WithName("grpc")
+
+	if oidcCAFile != "" {
+		client, err := oidcHTTPClient(oidcCAFile)
+		if err != nil {
+			log.Error(err, "unable to load OIDC CA file", "path", oidcCAFile)
+			os.Exit(1)
+		}
+		cfg.OIDCHTTPClient = client
+	}
 
 	srv, err := controlplane.NewServer(cfg)
 	if err != nil {
@@ -76,4 +101,25 @@ func main() {
 		os.Exit(1)
 	}
 	log.Info("server stopped")
+}
+
+// oidcHTTPClient returns an HTTP client for OIDC discovery and key fetches
+// that trusts the system roots plus the CAs in caFile.
+func oidcHTTPClient(caFile string) (*http.Client, error) {
+	pem, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("reading OIDC CA file: %w", err)
+	}
+
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		return nil, fmt.Errorf("loading system root CAs: %w", err)
+	}
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("no PEM certificates found in OIDC CA file %s", caFile)
+	}
+
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}
+	return &http.Client{Transport: transport, Timeout: oidcHTTPTimeout}, nil
 }

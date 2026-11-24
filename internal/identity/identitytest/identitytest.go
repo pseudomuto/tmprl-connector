@@ -1,10 +1,3 @@
-// Package identitytest builds throwaway X.509 hierarchies for tests of the
-// control plane's mTLS: a root CA, account intermediates, and the server and
-// client certificates they issue.
-//
-// It mirrors the production layout: root -> account intermediate (pathlen 0,
-// client auth only, account ID in a URI SAN) -> client leaf, plus a server
-// certificate issued directly by the root.
 package identitytest
 
 import (
@@ -46,10 +39,10 @@ func AccountURI(accountID string) string {
 	return "tmprl://accounts/" + accountID
 }
 
-// AdminRoleURI returns the URI SAN that marks an intermediate certificate's
-// account as an admin.
-func AdminRoleURI() string {
-	return "tmprl://roles/admin"
+// ServiceAccountURI returns the URI SAN that names a client leaf's service
+// account.
+func ServiceAccountURI(name string) string {
+	return "tmprl://service-accounts/" + name
 }
 
 // NewRoot creates a self-signed root CA.
@@ -168,8 +161,9 @@ func (ca *CA) IssueServer(t testing.TB) tls.Certificate {
 // includes every intermediate between the leaf and the root, so a TLS client
 // sends what the server needs to verify it.
 //
-// Optional URI SANs go on the leaf. The server ignores leaf URIs, so they're
-// only useful to prove that, e.g. an AdminRoleURI on a leaf grants nothing.
+// The leaf gets exactly the given URI SANs, so it has no service account
+// unless one is passed. Use IssueServiceAccount for a leaf the server accepts;
+// use this to test rejection paths.
 func (ca *CA) IssueClient(t testing.TB, commonName string, uris ...string) tls.Certificate {
 	t.Helper()
 
@@ -185,6 +179,15 @@ func (ca *CA) IssueClient(t testing.TB, commonName string, uris ...string) tls.C
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		URIs:        parsed,
 	})
+}
+
+// IssueServiceAccount issues a client certificate for the named service
+// account (a ServiceAccountURI SAN on the leaf), which is the shape the server
+// accepts.
+func (ca *CA) IssueServiceAccount(t testing.TB, name string) tls.Certificate {
+	t.Helper()
+
+	return ca.IssueClient(t, name, ServiceAccountURI(name))
 }
 
 func (ca *CA) issueLeaf(t testing.TB, tmpl *x509.Certificate) tls.Certificate {

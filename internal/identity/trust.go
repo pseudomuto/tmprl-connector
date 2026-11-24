@@ -23,10 +23,10 @@ const (
 	// intermediate denylist are re-read.
 	DefaultTrustReloadInterval = 10 * time.Second
 
-	accountURIScheme = "tmprl"
-	accountURIHost   = "accounts"
-	roleURIHost      = "roles"
-	adminRole        = "admin"
+	tmprlURIScheme        = "tmprl"
+	accountURIHost        = "accounts"
+	roleURIHost           = "roles"
+	serviceAccountURIHost = "service-accounts"
 )
 
 type (
@@ -107,9 +107,19 @@ func (ts *TrustStore) ConfigForClient(base *tls.Config) func(*tls.ClientHelloInf
 	}
 }
 
-// VerifyConnection enforces the chain shape, account identity, and denylist
-// after the standard chain verification.
+// VerifyConnection enforces the chain shape, identity, and denylist after the
+// standard chain verification.
+//
+// A connection with no client certificate passes: whether one is required is
+// the tls.Config's ClientAuth decision (RequireAndVerifyClientCert when only
+// mTLS is accepted, VerifyClientCertIfGiven when bearer tokens are too), and
+// such a caller still has to authenticate per RPC. If there's any sign of a
+// certificate (peer certificates or verified chains), every check here runs.
 func (ts *TrustStore) VerifyConnection(cs tls.ConnectionState) error {
+	if len(cs.PeerCertificates) == 0 && len(cs.VerifiedChains) == 0 {
+		return nil
+	}
+
 	if _, err := tenantFromChains(cs.VerifiedChains); err != nil {
 		return err
 	}
@@ -195,90 +205,116 @@ func isDenied(denied map[string]struct{}, fp string) bool {
 
 // tenantFromChains derives the client's tenant from its verified chains. Every
 // chain must be exactly leaf -> account intermediate -> root, and all of them
-// must agree on the account and on whether it's an admin.
+// must agree on the account. The principal is always a service account, named
+// by the leaf.
 func tenantFromChains(chains [][]*x509.Certificate) (Tenant, error) {
 	if len(chains) == 0 {
 		return Tenant{}, errors.New("no verified client certificate chain")
 	}
 
-	var (
-		accountID string
-		admin     bool
-	)
-	for i, chain := range chains {
+	var accountID string
+	for _, chain := range chains {
 		if len(chain) != 3 {
 			return Tenant{}, fmt.Errorf(
 				"client certificate must be issued by an account intermediate (leaf -> intermediate -> root), got a chain of %d",
 				len(chain))
 		}
 
-		id, isAdmin, err := identityFromIntermediate(chain[1])
+		id, err := accountFromIntermediate(chain[1])
 		if err != nil {
 			return Tenant{}, err
 		}
-		if i > 0 && isAdmin != admin {
-			return Tenant{}, errors.New("client certificate chains disagree on admin")
-		}
-		admin = isAdmin
 		if accountID != "" && id != accountID {
 			return Tenant{}, fmt.Errorf("client certificate chains to multiple accounts (%q and %q)", accountID, id)
 		}
 		accountID = id
 	}
 
-	return Tenant{AccountID: accountID, Admin: admin}, nil
+	// Every verified chain starts at the peer's leaf, so it only needs
+	// parsing once.
+	name, err := serviceAccountFromLeaf(chains[0][0])
+	if err != nil {
+		return Tenant{}, err
+	}
+
+	return Tenant{
+		AccountID: accountID,
+		Principal: Principal{Kind: PrincipalServiceAccount, Name: name},
+	}, nil
 }
 
-// identityFromIntermediate returns the account ID from an intermediate's
-// tmprl://accounts/<account-id> URI SAN, and whether it carries the
-// tmprl://roles/admin URI SAN. Exactly one account URI is required.
-func identityFromIntermediate(cert *x509.Certificate) (string, bool, error) {
-	var (
-		ids   []string
-		roles int
-	)
+// accountFromIntermediate returns the account ID from an intermediate's
+// tmprl://accounts/<account-id> URI SAN. Exactly one account URI is required.
+//
+// Role URIs are rejected rather than ignored: service accounts are never
+// admins, so an intermediate that claims a role was issued under the old
+// model and should fail loudly instead of silently losing its access.
+func accountFromIntermediate(cert *x509.Certificate) (string, error) {
+	var ids []string
 	for _, u := range cert.URIs {
-		if u.Scheme != accountURIScheme {
+		if u.Scheme != tmprlURIScheme {
 			continue
 		}
 		if u.Hostname() == roleURIHost {
-			role, err := parseRoleURI(u)
-			if err != nil {
-				return "", false, fmt.Errorf("intermediate %q: %w", cert.Subject.CommonName, err)
-			}
-			if role != adminRole {
-				return "", false, fmt.Errorf("intermediate %q has unknown role %q in URI %q", cert.Subject.CommonName, role, u)
-			}
-			roles++
-			continue
+			return "", fmt.Errorf(
+				"intermediate %q has role URI %q, but certificates can't grant roles",
+				cert.Subject.CommonName, u)
 		}
 		id, err := parseAccountURI(u)
 		if err != nil {
-			return "", false, fmt.Errorf("intermediate %q: %w", cert.Subject.CommonName, err)
+			return "", fmt.Errorf("intermediate %q: %w", cert.Subject.CommonName, err)
 		}
 		ids = append(ids, id)
 	}
 
-	if roles > 1 {
-		return "", false, fmt.Errorf("intermediate %q has %d role URI SANs, want at most 1", cert.Subject.CommonName, roles)
-	}
-	admin := roles == 1
-
 	switch len(ids) {
 	case 0:
-		return "", false, fmt.Errorf("intermediate %q has no %s://%s/<account-id> URI SAN", cert.Subject.CommonName, accountURIScheme, accountURIHost)
+		return "", fmt.Errorf("intermediate %q has no %s://%s/<account-id> URI SAN",
+			cert.Subject.CommonName, tmprlURIScheme, accountURIHost)
 	case 1:
-		return ids[0], admin, nil
+		return ids[0], nil
 	default:
-		return "", false, fmt.Errorf("intermediate %q has %d account URI SANs, want exactly 1", cert.Subject.CommonName, len(ids))
+		return "", fmt.Errorf("intermediate %q has %d account URI SANs, want exactly 1",
+			cert.Subject.CommonName, len(ids))
+	}
+}
+
+// serviceAccountFromLeaf returns the service account name from a leaf's
+// tmprl://service-accounts/<name> URI SAN. Exactly one is required, and any
+// other tmprl URI on the leaf is rejected so a leaf can't appear to claim an
+// account or role. Other schemes (e.g. SPIFFE IDs) are ignored.
+func serviceAccountFromLeaf(cert *x509.Certificate) (string, error) {
+	var names []string
+	for _, u := range cert.URIs {
+		if u.Scheme != tmprlURIScheme {
+			continue
+		}
+		if u.Hostname() != serviceAccountURIHost {
+			return "", fmt.Errorf("client certificate %q has unexpected URI SAN %q", cert.Subject.CommonName, u)
+		}
+		name, err := parseServiceAccountURI(u)
+		if err != nil {
+			return "", fmt.Errorf("client certificate %q: %w", cert.Subject.CommonName, err)
+		}
+		names = append(names, name)
+	}
+
+	switch len(names) {
+	case 0:
+		return "", fmt.Errorf("client certificate %q has no %s://%s/<name> URI SAN",
+			cert.Subject.CommonName, tmprlURIScheme, serviceAccountURIHost)
+	case 1:
+		return names[0], nil
+	default:
+		return "", fmt.Errorf("client certificate %q has %d service account URI SANs, want exactly 1",
+			cert.Subject.CommonName, len(names))
 	}
 }
 
 func parseAccountURI(u *url.URL) (string, error) {
-	id := strings.TrimPrefix(u.Path, "/")
-	if u.Host != accountURIHost || u.User != nil || u.Port() != "" || u.RawQuery != "" || u.Fragment != "" ||
-		id == "" || strings.Contains(id, "/") {
-		return "", fmt.Errorf("malformed account URI %q, want %s://%s/<account-id>", u, accountURIScheme, accountURIHost)
+	id, ok := singleSegmentPath(u, accountURIHost)
+	if !ok {
+		return "", fmt.Errorf("malformed account URI %q, want %s://%s/<account-id>", u, tmprlURIScheme, accountURIHost)
 	}
 	if err := ValidateAccountID(id); err != nil {
 		return "", fmt.Errorf("account URI %q: %w", u, err)
@@ -286,13 +322,28 @@ func parseAccountURI(u *url.URL) (string, error) {
 	return id, nil
 }
 
-func parseRoleURI(u *url.URL) (string, error) {
-	role := strings.TrimPrefix(u.Path, "/")
-	if u.Host != roleURIHost || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-		role == "" || strings.Contains(role, "/") {
-		return "", fmt.Errorf("malformed role URI %q, want %s://%s/<role>", u, accountURIScheme, roleURIHost)
+func parseServiceAccountURI(u *url.URL) (string, error) {
+	name, ok := singleSegmentPath(u, serviceAccountURIHost)
+	if !ok {
+		return "", fmt.Errorf("malformed service account URI %q, want %s://%s/<name>",
+			u, tmprlURIScheme, serviceAccountURIHost)
 	}
-	return role, nil
+	if err := ValidateServiceAccountName(name); err != nil {
+		return "", fmt.Errorf("service account URI %q: %w", u, err)
+	}
+	return name, nil
+}
+
+// singleSegmentPath returns the one path segment of a tmprl://<host>/<segment>
+// URI, and whether u has exactly that shape: the given host, no user info,
+// port, query, or fragment, and a single non-empty segment.
+func singleSegmentPath(u *url.URL, host string) (string, bool) {
+	seg := strings.TrimPrefix(u.Path, "/")
+	if u.Host != host || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		seg == "" || strings.Contains(seg, "/") {
+		return "", false
+	}
+	return seg, true
 }
 
 // parseDenylist parses one SHA-256 fingerprint per line. Colons, case, and a

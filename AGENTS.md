@@ -6,7 +6,8 @@ command, the project layout, and which files are generated. This file only adds 
 ## What this is
 
 A Kubernetes operator (`cmd/operator`, `internal/reconciler`, `api/v1alpha1`) plus a multi-tenant gRPC control plane
-(`cmd/server`, `internal/controlplane`) that sites register with. Clients are identified by mTLS (`internal/identity`).
+(`cmd/server`, `internal/controlplane`) that sites register with. Clients are identified by mTLS client certificates
+(service accounts) or OIDC bearer tokens (users) (`internal/identity`).
 
 ## Verifying a change
 
@@ -27,11 +28,13 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 
 ## Package boundaries
 
-- `internal/identity` owns client trust and tenancy: the root CA bundle, the intermediate denylist, reloading both, and
-  deriving the `Tenant` from a verified chain. Its `doc.go` describes the model and how a server wires it up.
+- `internal/identity` owns client trust and tenancy: the root CA bundle, the intermediate denylist, the OIDC issuer
+  registrations, reloading all three, and deriving the `Tenant` from a verified chain or bearer token. Its `doc.go`
+  describes the model and how a server wires it up.
 - `internal/controlplane` owns the gRPC server and services. It consumes `identity` through its exported API and
   shouldn't reimplement any trust logic.
-- `internal/identity/identitytest` builds throwaway X.509 hierarchies for tests. Use it instead of hand-rolling certs.
+- `internal/identity/identitytest` builds throwaway X.509 hierarchies and OIDC issuers for tests. Use it instead of
+  hand-rolling certs or tokens.
 - `internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls
   `reconcilertest.Run` to get envtest and a manager, and registers its reconcilers in the setup callback.
 
@@ -40,17 +43,30 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 The control plane is multi-tenant, so treat these as hard rules. Changing any of them needs an explicit decision from a
 maintainer, not a drive-by fix.
 
+- The auth method fixes the principal kind: an mTLS client certificate is always a service account, and a bearer token
+  is always a user. A request with both, or neither, is rejected.
 - A client chain must be exactly leaf -> account intermediate -> root. Leaves issued by the root are rejected.
-- The account comes only from the intermediate's single `tmprl://accounts/<account-id>` URI SAN, never from the leaf.
-- Every account ID, whether from a certificate or a request, must pass `identity.ValidateAccountID`. Account ID fields
-  in protos must use the `(accounts.v1.account_id)` rule, which is kept in sync with it.
-- Admin status comes only from the intermediate's `tmprl://roles/admin` URI SAN, never from the leaf. Unknown or
-  malformed role URIs are rejected.
-- Every verified chain must agree on the account and on admin status.
-- A reload failure keeps the last good roots or denylist. Never fall back to "trust nothing" or "deny nothing".
+- For service accounts, the account comes only from the intermediate's single `tmprl://accounts/<account-id>` URI SAN,
+  never from the leaf. The service account name comes from the leaf's single `tmprl://service-accounts/<name>` URI SAN
+  and must pass `identity.ValidateServiceAccountName`. It's for attribution only, never authorization.
+- Certificates never grant roles. An intermediate with any `tmprl://roles/...` URI SAN is rejected, and any other
+  `tmprl://` URI on a leaf is rejected.
+- For users, the account comes only from the issuer registration that matches the token's `iss`, never from a claim.
+  Issuers are unique across all registrations.
+- Account admin comes only from the claim the account's registration names. Global admin comes only from the platform
+  issuer registration, which has no account; no customer issuer or claim can grant it.
+- Every account ID, whether from a certificate, an issuer registration, or a request, must pass
+  `identity.ValidateAccountID`. Account ID fields in protos must use the `(accounts.v1.account_id)` rule, which is kept
+  in sync with it.
+- Every verified chain must agree on the account.
+- A reload failure keeps the last good roots, denylist, or issuers. Never fall back to "trust nothing" or "deny
+  nothing".
 - Handlers get the caller's account from `identity.TenantFromContext`. Don't derive it from request fields.
+- Tenant-scoped RPCs require an account (`identity.RequireAccount`), so a global admin can't reach a handler with an
+  empty account ID. Services are tenant-scoped unless listed otherwise in `authorize` in
+  `internal/controlplane/server.go`.
 - The one exception is `accounts.v1.AccountsService`: its RPCs act on the account ID in the request, so the server
-  requires an admin tenant for every RPC on it. Admin-only services are matched in `isAdminOnly` in
+  requires a global admin for every RPC on it. Global-admin-only services are matched in `isGlobalAdminOnly` in
   `internal/controlplane/server.go`.
 
 ## Code conventions

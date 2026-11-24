@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
@@ -16,37 +17,92 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 )
 
-func TestAuthenticateSetsTenant(t *testing.T) {
+func TestAuthenticator(t *testing.T) {
 	t.Parallel()
 
 	root := identitytest.NewRoot(t, "root")
 	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
-	leaf := acme.IssueClient(t, "svc").Leaf
+	leaf := acme.IssueServiceAccount(t, "svc").Leaf
+	chains := [][]*x509.Certificate{{leaf, acme.Cert, root.Cert}}
 
-	ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{
-		VerifiedChains: [][]*x509.Certificate{{leaf, acme.Cert, root.Cert}},
-	}}})
+	env := newIssuerEnv(t)
+	tokens := env.store(t, env.config())
+	token := env.acme.Mint(t, map[string]any{"aud": testAudience, "sub": "u1"})
 
-	ctx, err := identity.Authenticate(ctx)
-	require.NoError(t, err)
-
-	tenant, ok := identity.TenantFromContext(ctx)
-	require.True(t, ok, "tenant missing from context")
-	require.Equal(t, identity.Tenant{AccountID: "acmeco"}, tenant)
-}
-
-func TestAuthenticateRejectsMissingIdentity(t *testing.T) {
-	t.Parallel()
+	tlsPeer := func(ctx context.Context, chains [][]*x509.Certificate) context.Context {
+		return peer.NewContext(ctx, &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{VerifiedChains: chains}}})
+	}
+	withAuth := func(ctx context.Context, value string) context.Context {
+		return metadata.NewIncomingContext(ctx, metadata.Pairs("authorization", value))
+	}
 
 	tests := []struct {
-		name string
-		ctx  context.Context
+		name    string
+		tokens  *identity.IssuerStore
+		ctx     func(*testing.T) context.Context
+		want    identity.Tenant
+		wantErr string
 	}{
-		{name: "no peer", ctx: t.Context()},
-		{name: "not TLS", ctx: peer.NewContext(t.Context(), &peer.Peer{})},
 		{
-			name: "TLS without verified chains",
-			ctx:  peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{}}),
+			name:   "a client certificate is a service account",
+			tokens: tokens,
+			ctx:    func(t *testing.T) context.Context { return tlsPeer(t.Context(), chains) },
+			want: identity.Tenant{
+				AccountID: "acmeco",
+				Principal: identity.Principal{Kind: identity.PrincipalServiceAccount, Name: "svc"},
+			},
+		},
+		{
+			name:   "a bearer token is a user",
+			tokens: tokens,
+			ctx:    func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+token) },
+			want: identity.Tenant{
+				AccountID: "acmeco",
+				Principal: identity.Principal{Kind: identity.PrincipalUser, Name: "u1"},
+			},
+		},
+		{
+			name:    "a client certificate and a bearer token together are rejected",
+			tokens:  tokens,
+			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), chains), "Bearer "+token) },
+			wantErr: "both a client certificate and an authorization header",
+		},
+		{
+			name:    "a bearer token without an issuer store is rejected",
+			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+token) },
+			wantErr: "bearer tokens aren't accepted",
+		},
+		{
+			name:    "an invalid bearer token is rejected",
+			tokens:  tokens,
+			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer not-a-jwt") },
+			wantErr: "malformed token",
+		},
+		{
+			name:    "a non-bearer authorization scheme is rejected",
+			tokens:  tokens,
+			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Basic dTpw") },
+			wantErr: "authorization scheme",
+		},
+		{
+			name:    "no certificate and no token is rejected",
+			tokens:  tokens,
+			ctx:     func(t *testing.T) context.Context { return tlsPeer(t.Context(), nil) },
+			wantErr: "no client certificate or bearer token",
+		},
+		{
+			name:    "no peer is rejected",
+			tokens:  tokens,
+			ctx:     func(t *testing.T) context.Context { return withAuth(t.Context(), "Bearer "+token) },
+			wantErr: "no peer information",
+		},
+		{
+			name:   "a connection without TLS is rejected",
+			tokens: tokens,
+			ctx: func(t *testing.T) context.Context {
+				return withAuth(peer.NewContext(t.Context(), &peer.Peer{}), "Bearer "+token)
+			},
+			wantErr: "not using TLS",
 		},
 	}
 
@@ -54,31 +110,27 @@ func TestAuthenticateRejectsMissingIdentity(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			ctx, err := identity.Authenticate(tt.ctx)
+			ctx, err := identity.NewAuthenticator(tt.tokens).Authenticate(tt.ctx(t))
+			if tt.wantErr != "" {
+				require.Nil(t, ctx)
+				require.Equal(t, codes.Unauthenticated, status.Code(err), "error: %v", err)
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
 
-			require.Nil(t, ctx)
-			require.Equal(t, codes.Unauthenticated, status.Code(err), "error: %v", err)
+			tenant, ok := identity.TenantFromContext(ctx)
+			require.True(t, ok, "tenant missing from context")
+			require.Equal(t, tt.want, tenant)
 		})
 	}
 }
 
-func TestRequireAdmin(t *testing.T) {
+func TestRequireGlobalAdmin(t *testing.T) {
 	t.Parallel()
 
-	root := identitytest.NewRoot(t, "root")
-	admin := root.NewIntermediate(t, "ops", identitytest.AccountURI("opsadm"), identitytest.AdminRoleURI())
-	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
-
-	authenticated := func(t *testing.T, ca *identitytest.CA) context.Context {
-		t.Helper()
-
-		ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{
-			VerifiedChains: [][]*x509.Certificate{{ca.IssueClient(t, "svc").Leaf, ca.Cert, root.Cert}},
-		}}})
-		ctx, err := identity.Authenticate(ctx)
-		require.NoError(t, err)
-		return ctx
-	}
+	env := newIssuerEnv(t)
+	tokens := env.store(t, env.config())
 
 	tests := []struct {
 		name     string
@@ -86,13 +138,18 @@ func TestRequireAdmin(t *testing.T) {
 		wantCode codes.Code
 	}{
 		{
-			name:     "admin tenant is allowed",
-			ctx:      func(t *testing.T) context.Context { return authenticated(t, admin) },
+			name:     "a platform user is allowed",
+			ctx:      func(t *testing.T) context.Context { return platformUserContext(t, env, tokens) },
 			wantCode: codes.OK,
 		},
 		{
-			name:     "non-admin tenant is denied",
-			ctx:      func(t *testing.T) context.Context { return authenticated(t, acme) },
+			name:     "an account admin is denied",
+			ctx:      func(t *testing.T) context.Context { return accountAdminContext(t, env, tokens) },
+			wantCode: codes.PermissionDenied,
+		},
+		{
+			name:     "a service account is denied",
+			ctx:      serviceAccountContext,
 			wantCode: codes.PermissionDenied,
 		},
 		{
@@ -106,8 +163,96 @@ func TestRequireAdmin(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := identity.RequireAdmin(tt.ctx(t))
+			err := identity.RequireGlobalAdmin(tt.ctx(t))
 			require.Equal(t, tt.wantCode, status.Code(err), "error: %v", err)
 		})
 	}
+}
+
+func TestRequireAccount(t *testing.T) {
+	t.Parallel()
+
+	env := newIssuerEnv(t)
+	tokens := env.store(t, env.config())
+
+	tests := []struct {
+		name     string
+		ctx      func(*testing.T) context.Context
+		wantCode codes.Code
+	}{
+		{
+			name:     "an account user is allowed",
+			ctx:      func(t *testing.T) context.Context { return accountAdminContext(t, env, tokens) },
+			wantCode: codes.OK,
+		},
+		{
+			name:     "a platform user without an account is denied",
+			ctx:      func(t *testing.T) context.Context { return platformUserContext(t, env, tokens) },
+			wantCode: codes.PermissionDenied,
+		},
+		{
+			name:     "a service account is allowed",
+			ctx:      serviceAccountContext,
+			wantCode: codes.OK,
+		},
+		{
+			name:     "missing tenant is unauthenticated",
+			ctx:      func(t *testing.T) context.Context { return t.Context() },
+			wantCode: codes.Unauthenticated,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := identity.RequireAccount(tt.ctx(t))
+			require.Equal(t, tt.wantCode, status.Code(err), "error: %v", err)
+		})
+	}
+}
+
+// serviceAccountContext returns a context authenticated as an mTLS service
+// account.
+func serviceAccountContext(t *testing.T) context.Context {
+	t.Helper()
+
+	root := identitytest.NewRoot(t, "root")
+	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
+	ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{
+		VerifiedChains: [][]*x509.Certificate{{acme.IssueServiceAccount(t, "svc").Leaf, acme.Cert, root.Cert}},
+	}}})
+	ctx, err := identity.NewAuthenticator(nil).Authenticate(ctx)
+	require.NoError(t, err)
+	return ctx
+}
+
+// platformUserContext returns a context authenticated as a global admin from
+// env's platform issuer.
+func platformUserContext(t *testing.T, env *issuerEnv, tokens *identity.IssuerStore) context.Context {
+	t.Helper()
+
+	return userContext(t, tokens, env.platform.Mint(t, map[string]any{
+		"aud": testAudience, "sub": "op1", "groups": []string{"tmprl-platform-admins"},
+	}))
+}
+
+// accountAdminContext returns a context authenticated as an account admin of
+// acmeco.
+func accountAdminContext(t *testing.T, env *issuerEnv, tokens *identity.IssuerStore) context.Context {
+	t.Helper()
+
+	return userContext(t, tokens, env.acme.Mint(t, map[string]any{
+		"aud": testAudience, "sub": "u1", "groups": []string{"tmprl-owners"},
+	}))
+}
+
+func userContext(t *testing.T, tokens *identity.IssuerStore, token string) context.Context {
+	t.Helper()
+
+	ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{}})
+	ctx = metadata.NewIncomingContext(ctx, metadata.Pairs("authorization", "Bearer "+token))
+	ctx, err := identity.NewAuthenticator(tokens).Authenticate(ctx)
+	require.NoError(t, err)
+	return ctx
 }

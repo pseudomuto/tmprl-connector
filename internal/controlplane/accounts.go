@@ -11,9 +11,10 @@ import (
 
 // AccountsService implements the accounts.v1.AccountsService gRPC API.
 //
-// Only admin tenants (see identity.Tenant.Admin) may call it, so unlike
+// Only global admins (see identity.Tenant.GlobalAdmin) may call it, so unlike
 // tenant-scoped services its RPCs act on the account named in the request
-// rather than the caller's own account. The Server enforces this for every RPC
+// rather than the caller's own account. Global admins don't belong to an
+// account at all. The Server enforces this for every RPC
 // on the service before the handler runs; handlers don't need to re-check.
 //
 // It embeds UnimplementedAccountsServiceServer (by value, as gRPC requires) so

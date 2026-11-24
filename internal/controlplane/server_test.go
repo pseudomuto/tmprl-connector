@@ -50,35 +50,17 @@ func TestServerServesRegisterOverMTLS(t *testing.T) {
 }
 
 // The admin rules themselves are tested in identity; this checks the Server
-// enforces them on AccountsService. A client that gets past the check sees
-// the stub's Unimplemented.
-func TestServerRequiresAdminForAccounts(t *testing.T) {
+// enforces them on AccountsService.
+func TestServerRequiresGlobalAdminForAccounts(t *testing.T) {
 	t.Parallel()
 
 	env := newTestEnv(t)
 	addr := startServer(t, env.Config(t))
-	admin := env.Root.NewIntermediate(t, "ops intermediate", identitytest.AccountURI("opsadm"), identitytest.AdminRoleURI())
-	adminCert := admin.IssueClient(t, "ops service")
+	conn := dial(t, addr, env.ClientTLS(env.AccountClient(t)))
 
-	tests := []struct {
-		name     string
-		cert     *tls.Certificate
-		wantCode codes.Code
-	}{
-		{name: "admin client gets through", cert: &adminCert, wantCode: codes.Unimplemented},
-		{name: "non-admin client is denied", cert: env.AccountClient(t), wantCode: codes.PermissionDenied},
-	}
+	_, err := accounts.NewAccountsServiceClient(conn).Create(t.Context(), &accounts.CreateRequest{Name: "Acme Corp"})
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			conn := dial(t, addr, env.ClientTLS(tt.cert))
-			_, err := accounts.NewAccountsServiceClient(conn).Create(t.Context(), &accounts.CreateRequest{Name: "Acme Corp"})
-
-			require.Equal(t, tt.wantCode, status.Code(err), "error: %v", err)
-		})
-	}
+	require.Equal(t, codes.PermissionDenied, status.Code(err), "service accounts are never global admins; error: %v", err)
 }
 
 func TestServerRejectsClientWithoutCertificate(t *testing.T) {
@@ -223,7 +205,7 @@ func TestServerRejectsDeniedIntermediate(t *testing.T) {
 
 	env := newTestEnv(t)
 	globex := env.Root.NewIntermediate(t, "globex intermediate", identitytest.AccountURI("globex"))
-	globexLeaf := globex.IssueClient(t, "globex service")
+	globexLeaf := globex.IssueServiceAccount(t, "globex")
 
 	cfg := env.Config(t)
 	cfg.DeniedIntermediatesFile = filepath.Join(t.TempDir(), "denied.txt")
@@ -247,7 +229,7 @@ func TestServerAcceptsClientsUnderRotatedRoot(t *testing.T) {
 
 	newRoot := identitytest.NewRoot(t, "new root")
 	newAccount := newRoot.NewIntermediate(t, "initech intermediate", identitytest.AccountURI("initech"))
-	newLeaf := newAccount.IssueClient(t, "initech service")
+	newLeaf := newAccount.IssueServiceAccount(t, "initech")
 	// The client must trust whichever root signed the server cert, which is
 	// still the old one.
 	newClient := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: identitytest.Pool(env.Root), Certificates: []tls.Certificate{newLeaf}}
@@ -279,7 +261,7 @@ func (e *testEnv) Config(t *testing.T) controlplane.Config {
 // AccountClient issues a client certificate from the env's account
 // intermediate.
 func (e *testEnv) AccountClient(t *testing.T) *tls.Certificate {
-	cert := e.Account.IssueClient(t, "acme service")
+	cert := e.Account.IssueServiceAccount(t, "acme")
 	return &cert
 }
 

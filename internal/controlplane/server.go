@@ -6,17 +6,19 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"runtime/debug"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"buf.build/go/protovalidate"
 	"github.com/go-logr/logr"
-	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors"
+	grpcmiddleware "github.com/grpc-ecosystem/go-grpc-middleware/v2"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/auth"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
 	grpcprotovalidate "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/protovalidate"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
-	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/selector"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -24,6 +26,8 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/reflection"
+	reflectionv1 "google.golang.org/grpc/reflection/grpc_reflection_v1"
+	reflectionv1alpha "google.golang.org/grpc/reflection/grpc_reflection_v1alpha"
 	"google.golang.org/grpc/status"
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 
@@ -48,18 +52,34 @@ type (
 		// ClientCAFile is the PEM bundle of root CAs for client certificates.
 		// Clients must present a chain of exactly leaf -> account
 		// intermediate -> root, where the intermediate carries the account's
-		// identity as a tmprl://accounts/<account-id> URI SAN. Several roots
+		// identity as a tmprl://accounts/<account-id> URI SAN and the leaf
+		// names its service account as a tmprl://service-accounts/<name> URI
+		// SAN. Several roots
 		// can be listed side by side (e.g. during root rotation). Reloaded
 		// every TrustReloadInterval.
 		ClientCAFile string
+
+		// OIDCIssuersFile optionally enables bearer tokens alongside client
+		// certificates. It registers the OpenID Connect issuers whose tokens
+		// are accepted: an optional platform issuer for global admins, and one
+		// issuer per account (see identity.IssuerStore for the format). When
+		// it's set, client certificates become optional at the TLS handshake
+		// and every RPC needs one or the other. Reloaded every
+		// TrustReloadInterval.
+		OIDCIssuersFile string
+
+		// OIDCHTTPClient fetches issuers' discovery documents and keys, e.g.
+		// to go through a proxy or trust a private CA. Defaults to a client
+		// with a 10 second timeout when nil.
+		OIDCHTTPClient *http.Client
 
 		// DeniedIntermediatesFile optionally lists SHA-256 fingerprints of
 		// account intermediates to reject, one per line, to cut off an account
 		// without rotating the root. Reloaded every TrustReloadInterval.
 		DeniedIntermediatesFile string
 
-		// TrustReloadInterval is how often ClientCAFile and
-		// DeniedIntermediatesFile are re-read. Defaults to
+		// TrustReloadInterval is how often ClientCAFile,
+		// DeniedIntermediatesFile, and OIDCIssuersFile are re-read. Defaults to
 		// identity.DefaultTrustReloadInterval when zero.
 		TrustReloadInterval time.Duration
 
@@ -78,9 +98,18 @@ type (
 		health          *health.Server
 		certs           *certwatcher.CertWatcher
 		trust           *identity.TrustStore
+		issuers         *identity.IssuerStore // nil when bearer tokens are off
 		trustReload     time.Duration
 		shutdownTimeout time.Duration
 	}
+
+	// tenantSlot carries the authenticated tenant out to the logging
+	// interceptor, which wraps auth and so never sees the context auth
+	// returns. It's an atomic pointer because it's written and read on
+	// different interceptor layers of the same call.
+	tenantSlot = atomic.Pointer[identity.Tenant]
+
+	tenantSlotKey struct{}
 
 	// transport holds the gRPC connection limits. They aren't configurable yet;
 	// NewServer always uses defaultTransport, and tests use shorter values via
@@ -111,6 +140,9 @@ func (s *Server) Serve(ctx context.Context, lis net.Listener) error {
 	defer cancel()
 
 	go s.trust.Run(ctx, s.trustReload)
+	if s.issuers != nil {
+		go s.issuers.Run(ctx, s.trustReload)
+	}
 
 	errs := make(chan error, 2)
 	go func() {
@@ -206,6 +238,21 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 		return nil, fmt.Errorf("loading client trust configuration: %w", err)
 	}
 
+	// Without issuers, only client certificates are accepted, so the
+	// handshake can insist on one. With them, a caller may instead send a
+	// bearer token, so a certificate is optional at the handshake and the
+	// auth interceptor requires one or the other per RPC.
+	clientAuth := tls.RequireAndVerifyClientCert
+	var issuers *identity.IssuerStore
+	if cfg.OIDCIssuersFile != "" {
+		issuers, err = identity.NewIssuerStore(cfg.OIDCIssuersFile, cfg.OIDCHTTPClient, cfg.Logger.WithName("oidc"))
+		if err != nil {
+			return nil, fmt.Errorf("loading OIDC issuers: %w", err)
+		}
+		clientAuth = tls.VerifyClientCertIfGiven
+	}
+	authn := identity.NewAuthenticator(issuers)
+
 	validator, err := protovalidate.New()
 	if err != nil {
 		return nil, fmt.Errorf("creating validator: %w", err)
@@ -214,7 +261,7 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 	baseTLS := &tls.Config{
 		MinVersion:       tls.VersionTLS13,
 		GetCertificate:   certs.GetCertificate,
-		ClientAuth:       tls.RequireAndVerifyClientCert,
+		ClientAuth:       clientAuth,
 		VerifyConnection: trust.VerifyConnection,
 	}
 	// Per-handshake config so reloaded root CAs apply to new connections.
@@ -226,24 +273,29 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 		logging.WithFieldsFromContext(tenantLogFields),
 	}
 
-	// Order matters: logging is outermost so it records the final status,
-	// including Internal errors produced by recovery. Recovery wraps everything
-	// below it. Auth runs before validation so unauthenticated callers learn
-	// nothing about the request schema.
+	// Order matters: the tenant slot is outermost so the logging interceptor
+	// can see the tenant that auth (further in) records in it. Logging is next
+	// so it records the final status, including Internal errors produced by
+	// recovery. Recovery wraps everything below it. Auth runs before
+	// validation so unauthenticated callers learn nothing about the request
+	// schema.
+	authFunc := recordTenant(authn.Authenticate)
 	opts := append(tr.serverOptions(),
 		grpc.Creds(credentials.NewTLS(tlsConfig)),
 		grpc.ChainUnaryInterceptor(
+			tenantSlotUnary,
 			logging.UnaryServerInterceptor(interceptorLogger(cfg.Logger), logOpts...),
 			recovery.UnaryServerInterceptor(recovery.WithRecoveryHandlerContext(recoveryHandler(cfg.Logger))),
-			auth.UnaryServerInterceptor(identity.Authenticate),
-			selector.UnaryServerInterceptor(requireAdminUnary, selector.MatchFunc(isAdminOnly)),
+			auth.UnaryServerInterceptor(authFunc),
+			authorizeUnary,
 			grpcprotovalidate.UnaryServerInterceptor(validator),
 		),
 		grpc.ChainStreamInterceptor(
+			tenantSlotStream,
 			logging.StreamServerInterceptor(interceptorLogger(cfg.Logger), logOpts...),
 			recovery.StreamServerInterceptor(recovery.WithRecoveryHandlerContext(recoveryHandler(cfg.Logger))),
-			auth.StreamServerInterceptor(identity.Authenticate),
-			selector.StreamServerInterceptor(requireAdminStream, selector.MatchFunc(isAdminOnly)),
+			auth.StreamServerInterceptor(authFunc),
+			authorizeStream,
 			grpcprotovalidate.StreamServerInterceptor(validator),
 		),
 	)
@@ -270,21 +322,34 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 		health:          healthSrv,
 		certs:           certs,
 		trust:           trust,
+		issuers:         issuers,
 		trustReload:     trustReload,
 		shutdownTimeout: shutdownTimeout,
 	}, nil
 }
 
-// tenantLogFields adds the caller's account, and whether it's an admin, to RPC
-// logs so admin calls can be audited. It reads the connection directly because
-// the logging interceptor runs before auth puts the tenant in the context.
+// tenantLogFields adds the caller's account, principal, and roles to RPC logs
+// so changes can be attributed and admin calls audited. The logging
+// interceptor runs outside auth, so it can't see the tenant auth puts in the
+// context; instead it reads the tenantSlot auth fills in. It's evaluated
+// again when the call finishes, by which point auth has run.
 func tenantLogFields(ctx context.Context) logging.Fields {
-	t, err := identity.TenantFromPeer(ctx)
-	if err != nil {
+	slot, ok := ctx.Value(tenantSlotKey{}).(*tenantSlot)
+	if !ok {
+		return nil
+	}
+	t := slot.Load()
+	if t == nil {
 		return nil
 	}
 
-	return logging.Fields{"account", t.AccountID, "admin", t.Admin}
+	return logging.Fields{
+		"account", t.AccountID,
+		"principalKind", string(t.Principal.Kind),
+		"principal", t.Principal.Name,
+		"accountAdmin", t.AccountAdmin,
+		"globalAdmin", t.GlobalAdmin,
+	}
 }
 
 // interceptorLogger adapts a logr.Logger to the go-grpc-middleware logging
@@ -312,28 +377,91 @@ func recoveryHandler(l logr.Logger) recovery.RecoveryHandlerFuncContext {
 	}
 }
 
-// isAdminOnly reports whether an RPC belongs to a service that only admin
-// tenants may call. It matches whole services, so RPCs added to one later are
-// covered without changes here.
-func isAdminOnly(_ context.Context, c interceptors.CallMeta) bool {
-	return c.Service == accounts.AccountsService_ServiceDesc.ServiceName
+// authorize applies the per-service access rule to an authenticated RPC:
+//
+//   - Global-admin-only services (see isGlobalAdminOnly) need a global admin.
+//   - Health and reflection only need authentication, so every tenant,
+//     including a global admin with no account, can use them.
+//   - Everything else is tenant-scoped and needs an account. That's the
+//     default, so a new service is tenant-scoped unless listed above.
+//
+// It must run after the auth interceptor, which puts the tenant in the
+// context. The identity checks fail closed if it doesn't.
+func authorize(ctx context.Context, fullMethod string) error {
+	service, _, _ := strings.Cut(strings.TrimPrefix(fullMethod, "/"), "/")
+	switch {
+	case isGlobalAdminOnly(service):
+		return identity.RequireGlobalAdmin(ctx)
+	case isInfrastructure(service):
+		return nil
+	default:
+		return identity.RequireAccount(ctx)
+	}
 }
 
-// requireAdminUnary rejects unary RPCs from non-admin tenants. It must run
-// after the auth interceptor, which puts the tenant in the context.
-func requireAdminUnary(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-	if err := identity.RequireAdmin(ctx); err != nil {
+// isGlobalAdminOnly reports whether service only allows global admins. It
+// matches whole services, so RPCs added to one later are covered without
+// changes here.
+func isGlobalAdminOnly(service string) bool {
+	return service == accounts.AccountsService_ServiceDesc.ServiceName
+}
+
+// isInfrastructure reports whether service is one of the standard gRPC
+// services the server hosts alongside the control plane APIs.
+func isInfrastructure(service string) bool {
+	switch service {
+	case healthpb.Health_ServiceDesc.ServiceName,
+		reflectionv1.ServerReflection_ServiceDesc.ServiceName,
+		reflectionv1alpha.ServerReflection_ServiceDesc.ServiceName:
+		return true
+	default:
+		return false
+	}
+}
+
+// authorizeUnary runs authorize for unary RPCs.
+func authorizeUnary(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	if err := authorize(ctx, info.FullMethod); err != nil {
 		return nil, err
 	}
 
 	return handler(ctx, req)
 }
 
-// requireAdminStream is requireAdminUnary for streaming RPCs.
-func requireAdminStream(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-	if err := identity.RequireAdmin(ss.Context()); err != nil {
+// authorizeStream runs authorize for streaming RPCs.
+func authorizeStream(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+	if err := authorize(ss.Context(), info.FullMethod); err != nil {
 		return err
 	}
 
 	return handler(srv, ss)
+}
+
+// recordTenant wraps an AuthFunc so the tenant it authenticates is also
+// recorded in the request's tenantSlot, for tenantLogFields.
+func recordTenant(authenticate auth.AuthFunc) auth.AuthFunc {
+	return func(ctx context.Context) (context.Context, error) {
+		ctx, err := authenticate(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		if slot, ok := ctx.Value(tenantSlotKey{}).(*tenantSlot); ok {
+			if t, ok := identity.TenantFromContext(ctx); ok {
+				slot.Store(&t)
+			}
+		}
+		return ctx, nil
+	}
+}
+
+// tenantSlotUnary gives each unary RPC an empty tenantSlot.
+func tenantSlotUnary(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	return handler(context.WithValue(ctx, tenantSlotKey{}, new(tenantSlot)), req)
+}
+
+// tenantSlotStream gives each streaming RPC an empty tenantSlot.
+func tenantSlotStream(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+	ctx := context.WithValue(ss.Context(), tenantSlotKey{}, new(tenantSlot))
+	return handler(srv, &grpcmiddleware.WrappedServerStream{ServerStream: ss, WrappedContext: ctx})
 }

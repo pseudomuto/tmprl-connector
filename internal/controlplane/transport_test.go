@@ -90,7 +90,7 @@ func startDenyableServer(
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, lis) }()
 
-	leaf := account.IssueClient(t, "acme service")
+	leaf := account.IssueServiceAccount(t, "acme")
 	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		RootCAs:      identitytest.Pool(root),

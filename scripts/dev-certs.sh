@@ -5,13 +5,12 @@
 #   server.pem / server-key.pem    server cert for localhost and 127.0.0.1, issued by the root
 #   account.pem / account-key.pem  account intermediate for "devacct" (tmprl://accounts/devacct), issued by the
 #                                  root
-#   client.pem / client-key.pem    client leaf issued by the account intermediate, used by `dev curl`. client.pem holds
-#                                  the leaf followed by account.pem, so clients send the chain the server needs.
-#   admin.pem / admin-key.pem      admin intermediate for "devadmin" (tmprl://accounts/devadmin plus
-#                                  tmprl://roles/admin), issued by the root
-#   admin-client.pem / admin-client-key.pem
-#                                  client leaf issued by the admin intermediate, used by `dev curl-admin`. Like
-#                                  client.pem, it holds the leaf followed by admin.pem.
+#   client.pem / client-key.pem    client leaf for the "dev-client" service account (tmprl://service-accounts/dev-client),
+#                                  issued by the account intermediate, used by `dev curl`. client.pem holds the leaf
+#                                  followed by account.pem, so clients send the chain the server needs.
+#   oidc-key.pem                   ES256 signing key for the dev OIDC issuers (`dev oidc`, hack/devoidc)
+#   issuers.yaml                   OIDC issuers file (--oidc-issuers-file) registering the dev issuers: a platform
+#                                  issuer for global admins and one for "devacct"
 #   denied.txt                     empty intermediate denylist (--denied-intermediates-file); add
 #                                  `openssl x509 -in account.pem -noout -fingerprint -sha256` output to try revocation
 #
@@ -20,7 +19,7 @@ set -euo pipefail
 
 dir="${1:-.certs}"
 account_id="devacct"
-admin_account_id="devadmin"
+service_account="dev-client"
 days=365
 
 rm -rf "$dir"
@@ -56,20 +55,28 @@ newcert account "/CN=$account_id intermediate" \
   "basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign\nextendedKeyUsage=clientAuth\nsubjectAltName=URI:tmprl://accounts/$account_id" root
 
 newcert client "/CN=$account_id dev client" \
-  'keyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth' account
-
-newcert admin "/CN=$admin_account_id intermediate" \
-  "basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign\nextendedKeyUsage=clientAuth\nsubjectAltName=URI:tmprl://accounts/$admin_account_id,URI:tmprl://roles/admin" root
-
-newcert admin-client "/CN=$admin_account_id dev client" \
-  'keyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth' admin
+  "keyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\nsubjectAltName=URI:tmprl://service-accounts/$service_account" account
 
 # Clients must send the intermediate along with their leaf.
 cat account.pem >>client.pem
-cat admin.pem >>admin-client.pem
+
+openssl ecparam -name prime256v1 -genkey -noout -out oidc-key.pem
+
+# The issuer URLs and audience must match hack/devoidc.
+cat >issuers.yaml <<EOF
+platform:
+  issuer: https://localhost:8444/platform
+  audience: tmprl-connector
+  requiredClaim: {name: groups, value: tmprl-platform-admins}
+accounts:
+  - issuer: https://localhost:8444/$account_id
+    account: $account_id
+    audience: tmprl-connector
+    accountAdminClaim: {name: groups, value: tmprl-owners}
+EOF
 
 : >denied.txt
 rm -f ./*.srl
 chmod 600 ./*-key.pem
 
-echo "dev certificates for account \"$account_id\" and admin account \"$admin_account_id\" written to $dir/"
+echo "dev certificates and OIDC issuers for account \"$account_id\" written to $dir/"

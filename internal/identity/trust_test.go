@@ -53,96 +53,98 @@ func TestTenantFromPeer(t *testing.T) {
 	root := identitytest.NewRoot(t, "root")
 	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acme123"))
 	globex := root.NewIntermediate(t, "globex", identitytest.AccountURI("globex"))
-	acmeLeaf := acme.IssueClient(t, "svc").Leaf
-	rootLeaf := root.IssueClient(t, "svc").Leaf
+	acmeLeaf := acme.IssueServiceAccount(t, "svc").Leaf
+	rootLeaf := root.IssueServiceAccount(t, "svc").Leaf
 
 	intermediate := func(uris ...string) *x509.Certificate {
 		return root.NewIntermediate(t, "test", uris...).Cert
 	}
+	leaf := func(uris ...string) *x509.Certificate {
+		return acme.IssueClient(t, "test", uris...).Leaf
+	}
 	chain := func(certs ...*x509.Certificate) []*x509.Certificate { return certs }
+	serviceAccount := func(account, name string) identity.Tenant {
+		return identity.Tenant{
+			AccountID: account,
+			Principal: identity.Principal{Kind: identity.PrincipalServiceAccount, Name: name},
+		}
+	}
 
 	tests := []struct {
-		name        string
-		chains      [][]*x509.Certificate
-		wantAccount string
-		wantAdmin   bool
-		wantErr     string
+		name    string
+		chains  [][]*x509.Certificate
+		want    identity.Tenant
+		wantErr string
 	}{
 		{
-			name:        "account intermediate",
-			chains:      [][]*x509.Certificate{chain(acmeLeaf, acme.Cert, root.Cert)},
-			wantAccount: "acme123",
+			name:   "account intermediate and service account leaf",
+			chains: [][]*x509.Certificate{chain(acmeLeaf, acme.Cert, root.Cert)},
+			want:   serviceAccount("acme123", "svc"),
 		},
 		{
-			name:        "extra non-account URI SANs are ignored",
-			chains:      [][]*x509.Certificate{chain(acmeLeaf, intermediate("https://example.com", identitytest.AccountURI("acmeco")), root.Cert)},
-			wantAccount: "acmeco",
+			name:   "extra non-tmprl URI SANs are ignored",
+			chains: [][]*x509.Certificate{chain(leaf("spiffe://cluster/ns/sa/ctl", identitytest.ServiceAccountURI("ctl")), intermediate("https://example.com", identitytest.AccountURI("acmeco")), root.Cert)},
+			want:   serviceAccount("acmeco", "ctl"),
 		},
 		{
-			name:        "admin intermediate",
-			chains:      [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("opsadm"), identitytest.AdminRoleURI()), root.Cert)},
-			wantAccount: "opsadm",
-			wantAdmin:   true,
+			name:    "admin role on the intermediate",
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("opsadm"), "tmprl://roles/admin"), root.Cert)},
+			wantErr: `has role URI "tmprl://roles/admin"`,
 		},
 		{
-			name: "admin role on the leaf is ignored",
-			chains: [][]*x509.Certificate{chain(
-				acme.IssueClient(t, "svc", identitytest.AdminRoleURI()).Leaf, acme.Cert, root.Cert,
-			)},
-			wantAccount: "acme123",
+			name:    "any role on the intermediate",
+			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), "tmprl://roles/owner"), root.Cert)},
+			wantErr: `has role URI "tmprl://roles/owner"`,
 		},
 		{
-			name:    "unknown role",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), "tmprl://roles/root"), root.Cert)},
-			wantErr: "unknown role",
+			name:    "admin role on the leaf",
+			chains:  [][]*x509.Certificate{chain(leaf(identitytest.ServiceAccountURI("svc"), "tmprl://roles/admin"), acme.Cert, root.Cert)},
+			wantErr: `unexpected URI SAN "tmprl://roles/admin"`,
 		},
 		{
-			name:    "role URI with a query",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), "tmprl://roles/admin?x=1"), root.Cert)},
-			wantErr: "malformed role URI",
+			name:    "leaf without a service account URI",
+			chains:  [][]*x509.Certificate{chain(leaf(), acme.Cert, root.Cert)},
+			wantErr: "has no tmprl://service-accounts/<name> URI SAN",
 		},
 		{
-			name:    "role URI with user info",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), "tmprl://u@roles/admin"), root.Cert)},
-			wantErr: "malformed role URI",
+			name:    "leaf with two service account URIs",
+			chains:  [][]*x509.Certificate{chain(leaf(identitytest.ServiceAccountURI("a"), identitytest.ServiceAccountURI("b")), acme.Cert, root.Cert)},
+			wantErr: "has 2 service account URI SANs",
 		},
 		{
-			name:    "role URI with a fragment",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), "tmprl://roles/admin#x"), root.Cert)},
-			wantErr: "malformed role URI",
+			name:    "service account URI with an invalid name",
+			chains:  [][]*x509.Certificate{chain(leaf(identitytest.ServiceAccountURI("Ctl_1")), acme.Cert, root.Cert)},
+			wantErr: "invalid service account name",
 		},
 		{
-			name:    "role URI with a port",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), "tmprl://roles:8443/admin"), root.Cert)},
-			wantErr: "malformed role URI",
+			name:    "service account URI with nested path",
+			chains:  [][]*x509.Certificate{chain(leaf("tmprl://service-accounts/ns/ctl"), acme.Cert, root.Cert)},
+			wantErr: "malformed service account URI",
 		},
 		{
-			name:    "role URI with nested path",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), "tmprl://roles/admin/extra"), root.Cert)},
-			wantErr: "malformed role URI",
+			name:    "service account URI with a query",
+			chains:  [][]*x509.Certificate{chain(leaf("tmprl://service-accounts/ctl?x=1"), acme.Cert, root.Cert)},
+			wantErr: "malformed service account URI",
 		},
 		{
-			name:    "role URI with empty role",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), "tmprl://roles/"), root.Cert)},
-			wantErr: "malformed role URI",
+			name:    "service account URI with user info",
+			chains:  [][]*x509.Certificate{chain(leaf("tmprl://u@service-accounts/ctl"), acme.Cert, root.Cert)},
+			wantErr: "malformed service account URI",
 		},
 		{
-			name:    "duplicate admin role",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AccountURI("acmeco"), identitytest.AdminRoleURI(), identitytest.AdminRoleURI()), root.Cert)},
-			wantErr: "has 2 role URI SANs",
+			name:    "service account URI with a port",
+			chains:  [][]*x509.Certificate{chain(leaf("tmprl://service-accounts:8443/ctl"), acme.Cert, root.Cert)},
+			wantErr: "malformed service account URI",
 		},
 		{
-			name:    "admin role without an account URI",
-			chains:  [][]*x509.Certificate{chain(acmeLeaf, intermediate(identitytest.AdminRoleURI()), root.Cert)},
-			wantErr: "has no tmprl://accounts/<account-id> URI SAN",
+			name:    "service account URI with empty name",
+			chains:  [][]*x509.Certificate{chain(leaf("tmprl://service-accounts/"), acme.Cert, root.Cert)},
+			wantErr: "malformed service account URI",
 		},
 		{
-			name: "chains disagree on admin",
-			chains: [][]*x509.Certificate{
-				chain(acmeLeaf, acme.Cert, root.Cert),
-				chain(acmeLeaf, intermediate(identitytest.AccountURI("acme123"), identitytest.AdminRoleURI()), root.Cert),
-			},
-			wantErr: "disagree on admin",
+			name:    "account URI on the leaf",
+			chains:  [][]*x509.Certificate{chain(leaf(identitytest.ServiceAccountURI("svc"), identitytest.AccountURI("globex")), acme.Cert, root.Cert)},
+			wantErr: `unexpected URI SAN "tmprl://accounts/globex"`,
 		},
 		{
 			name:    "no chains",
@@ -205,7 +207,7 @@ func TestTenantFromPeer(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, identity.Tenant{AccountID: tt.wantAccount, Admin: tt.wantAdmin}, tenant)
+			require.Equal(t, tt.want, tenant)
 		})
 	}
 }
@@ -217,10 +219,10 @@ func TestVerifyConnection(t *testing.T) {
 	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
 	acmeOld := root.NewIntermediate(t, "acme old", identitytest.AccountURI("acmeco"))
 	globex := root.NewIntermediate(t, "globex", identitytest.AccountURI("globex"))
-	acmeLeaf := acme.IssueClient(t, "svc").Leaf
-	acmeOldLeaf := acmeOld.IssueClient(t, "svc").Leaf
-	globexLeaf := globex.IssueClient(t, "svc").Leaf
-	rootLeaf := root.IssueClient(t, "svc").Leaf
+	acmeLeaf := acme.IssueServiceAccount(t, "svc").Leaf
+	acmeOldLeaf := acmeOld.IssueServiceAccount(t, "svc").Leaf
+	globexLeaf := globex.IssueServiceAccount(t, "svc").Leaf
+	rootLeaf := root.IssueServiceAccount(t, "svc").Leaf
 
 	dir := t.TempDir()
 	rootsFile := filepath.Join(dir, "roots.pem")
@@ -234,8 +236,25 @@ func TestVerifyConnection(t *testing.T) {
 	tests := []struct {
 		name    string
 		chains  [][]*x509.Certificate
+		peer    []*x509.Certificate // defaults to the first chain's leaf
 		wantErr string
 	}{
+		{
+			// Whether a certificate is required is the tls.Config's
+			// ClientAuth decision, not the trust store's.
+			name: "no client certificate",
+		},
+		{
+			name:    "a client certificate that wasn't verified",
+			peer:    []*x509.Certificate{globexLeaf},
+			wantErr: "no verified client certificate chain",
+		},
+		{
+			name:    "verified chains without peer certificates are still checked",
+			chains:  [][]*x509.Certificate{chain(acmeOldLeaf, acmeOld.Cert, root.Cert)},
+			peer:    []*x509.Certificate{},
+			wantErr: "issued by denied intermediate",
+		},
 		{
 			name:   "allowed intermediate",
 			chains: [][]*x509.Certificate{chain(globexLeaf, globex.Cert, root.Cert)},
@@ -268,7 +287,12 @@ func TestVerifyConnection(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := ts.VerifyConnection(tls.ConnectionState{VerifiedChains: tt.chains})
+			peerCerts := tt.peer
+			if peerCerts == nil && len(tt.chains) > 0 {
+				peerCerts = tt.chains[0][:1]
+			}
+
+			err := ts.VerifyConnection(tls.ConnectionState{PeerCertificates: peerCerts, VerifiedChains: tt.chains})
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				return
@@ -283,7 +307,7 @@ func TestNewTrustStore(t *testing.T) {
 
 	root := identitytest.NewRoot(t, "root")
 	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
-	acmeChain := []*x509.Certificate{acme.IssueClient(t, "svc").Leaf, acme.Cert, root.Cert}
+	acmeChain := []*x509.Certificate{acme.IssueServiceAccount(t, "svc").Leaf, acme.Cert, root.Cert}
 
 	dir := t.TempDir()
 	rootsFile := filepath.Join(dir, "roots.pem")
@@ -337,7 +361,7 @@ func TestDenylistFormats(t *testing.T) {
 
 	root := identitytest.NewRoot(t, "root")
 	acme := root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
-	acmeChain := []*x509.Certificate{acme.IssueClient(t, "svc").Leaf, acme.Cert, root.Cert}
+	acmeChain := []*x509.Certificate{acme.IssueServiceAccount(t, "svc").Leaf, acme.Cert, root.Cert}
 
 	fp := identitytest.Fingerprint(acme.Cert)
 	// The format `openssl x509 -noout -fingerprint -sha256` prints.
@@ -633,7 +657,7 @@ func newRunHarness(t *testing.T) *runHarness {
 	h := &runHarness{root: identitytest.NewRoot(t, "root")}
 	h.acme = h.root.NewIntermediate(t, "acme", identitytest.AccountURI("acmeco"))
 	h.acmeConn = tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{
-		{h.acme.IssueClient(t, "svc").Leaf, h.acme.Cert, h.root.Cert},
+		{h.acme.IssueServiceAccount(t, "svc").Leaf, h.acme.Cert, h.root.Cert},
 	}}
 
 	dir := t.TempDir()

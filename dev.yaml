@@ -4,6 +4,7 @@ deps:
   buf: "1.72"
   go: "1.27"
   golangci-lint: "2.15"
+  aqua:mattn/goreman: "0.3.19"
   actionlint: "1.7"
   helm: "4.2"
   shellcheck: "0.11"
@@ -30,21 +31,45 @@ commands:
         --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         -t tmprl-connector:latest "$@" .
 
-  server:
-    desc: Run the API server locally with dev mTLS certs (generated on first run)
+  start:
+    desc: Run the API server and the dev OIDC issuers together (Procfile, via goreman)
     run: |
       set -eu
-      [ -f .certs/root.pem ] || scripts/dev-certs.sh
+      # Generate certs once up front: each Procfile task would otherwise do it
+      # on a fresh checkout, and two concurrent runs of dev-certs.sh (which
+      # starts with rm -rf) would race.
+      [ -f .certs/issuers.yaml ] || scripts/dev-certs.sh
+      # -rpc-server=false: goreman's control RPC otherwise listens on 0.0.0.0.
+      exec goreman -rpc-server=false -exit-on-error start "$@"
+
+  server:
+    desc: Run the API server locally with dev mTLS certs and dev OIDC issuers (generated on first run)
+    run: |
+      set -eu
+      [ -f .certs/issuers.yaml ] || scripts/dev-certs.sh
       go run ./cmd/server \
         --tls-cert-file .certs/server.pem \
         --tls-key-file .certs/server-key.pem \
         --tls-client-ca-file .certs/root.pem \
         --denied-intermediates-file .certs/denied.txt \
+        --oidc-issuers-file .certs/issuers.yaml \
+        --oidc-ca-file .certs/root.pem \
         "$@"
 
   certs:
-    desc: Regenerate the dev mTLS certificates in .certs/ (root, server, devacct intermediate, and client)
+    desc: Regenerate the dev certs and OIDC issuer config in .certs/ (root, server, devacct intermediate, client, OIDC key)
     run: scripts/dev-certs.sh
+
+  oidc:
+    desc: Run the dev OIDC issuers (platform and devacct) on https://localhost:8444, for token auth against `dev server`
+    run: |
+      set -eu
+      [ -f .certs/oidc-key.pem ] || scripts/dev-certs.sh
+      go run ./hack/devoidc serve --dir .certs "$@"
+
+  token:
+    desc: Print a dev bearer token (e.g. `dev token --issuer devacct --groups tmprl-owners`); see hack/devoidc
+    run: go run ./hack/devoidc mint --dir .certs "$@"
 
   curl:
     desc: Call a gRPC server with buf curl and the dev client cert (e.g. `dev curl --list-services https://localhost:8443`)
@@ -54,11 +79,13 @@ commands:
       buf curl --protocol grpc --cacert .certs/root.pem --cert .certs/client.pem --key .certs/client-key.pem "$@"
 
   curl-admin:
-    desc: Like `dev curl`, but with the dev admin client cert, for admin-only APIs such as accounts.v1.AccountsService
+    desc: Like `dev curl`, but as a global admin with a platform token, for APIs such as accounts.v1.AccountsService (needs `dev oidc`)
     run: |
       set -eu
-      [ -f .certs/admin-client.pem ] || scripts/dev-certs.sh
-      buf curl --protocol grpc --cacert .certs/root.pem --cert .certs/admin-client.pem --key .certs/admin-client-key.pem "$@"
+      [ -f .certs/oidc-key.pem ] || scripts/dev-certs.sh
+      token="$(go run ./hack/devoidc mint --dir .certs --issuer platform)"
+      # --reflect-header sends the token with buf's reflection requests too, which also need auth.
+      buf curl --protocol grpc --cacert .certs/root.pem -H "Authorization: Bearer $token" --reflect-header '*' "$@"
 
   run:
     desc: Run the operator against the current kubeconfig context
