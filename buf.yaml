@@ -4,8 +4,8 @@ deps:
   - buf.build/bufbuild/protovalidate:v1.2.2
 
 modules:
-  - path: controlplane
-  - path: dataplane
+  - path: controlplane/api
+  - path: dataplane/api
 
 lint:
   disallow_comment_ignores: true

@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package certificates.v1;
+
+import "buf/validate/validate.proto";
+import "certificates/v1/certificate.proto";
+
+option go_package = "github.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1;certificates";
+
+// RenewRequest is the input to CertificatesService.Renew. The identity is
+// always the caller's own, taken from its current certificate.
+message RenewRequest {
+  // A PEM-encoded PKCS #10 certificate signing request for the new key. Only
+  // its public key is used.
+  bytes csr = 1 [(buf.validate.field).bytes = {
+    min_len: 1
+    max_len: 16384
+  }];
+}
+
+// RenewResponse is the result of CertificatesService.Renew.
+message RenewResponse {
+  Certificate certificate = 1;
+}

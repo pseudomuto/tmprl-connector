@@ -5,7 +5,7 @@ metadata:
   name: {{ $fullname }}-manager
   labels:
     {{- include "tmprl-connector.labels" . | nindent 4 }}
-# Rules come from files/role.yaml, which `dev generate` copies from config/rbac/role.yaml.
+# Rules come from files/role.yaml, which `dev generate` copies from operator/config/rbac/role.yaml.
 rules:
   {{- (.Files.Get "files/role.yaml" | fromYaml).rules | toYaml | nindent 2 }}
 ---

@@ -2,7 +2,7 @@
 //
 // The values are set at link time via -ldflags, for example:
 //
-//	go build -ldflags "-X github.com/pseudomuto/tmprl-connector/internal/build.Version=v1.2.3" ./cmd/operator
+//	go build -ldflags "-X github.com/pseudomuto/tmprl-connector/internal/build.Version=v1.2.3" ./operator/cmd/operator
 //
 // `dev build` sets them from git when it can and keeps the defaults otherwise.
 // `dev image` (and the Dockerfile) always sets real values, since images are

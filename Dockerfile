@@ -34,26 +34,26 @@ ENV CGO_ENABLED=0 \
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
-COPY cmd/ cmd/
+# Shared packages only; each binary's own dirs are copied in its stage.
 COPY internal/ internal/
 
 FROM base AS build-operator
-COPY api/ api/
+COPY operator/ operator/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    go build -trimpath -ldflags="$LDFLAGS" -o /out/operator ./cmd/operator
+    go build -trimpath -ldflags="$LDFLAGS" -o /out/operator ./operator/cmd/operator
 
 FROM base AS build-controlplane
 COPY controlplane/ controlplane/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    go build -trimpath -ldflags="$LDFLAGS" -o /out/controlplane ./cmd/controlplane
+    go build -trimpath -ldflags="$LDFLAGS" -o /out/controlplane ./controlplane/cmd/server
 
 FROM base AS build-dataplane
 COPY dataplane/ dataplane/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    go build -trimpath -ldflags="$LDFLAGS" -o /out/dataplane ./cmd/dataplane
+    go build -trimpath -ldflags="$LDFLAGS" -o /out/dataplane ./dataplane/cmd/server
 
 FROM base AS build-devoidc
 COPY hack/ hack/

@@ -58,7 +58,7 @@ commands:
     run: |
       set -eu
       [ -f hack/.certs/issuing-ca.pem ] || scripts/dev-certs.sh
-      go run ./cmd/controlplane \
+      go run ./controlplane/cmd/server \
         --tls-cert-file hack/.certs/server.pem \
         --tls-key-file hack/.certs/server-key.pem \
         --denylist-file hack/.certs/denied.txt \
@@ -73,7 +73,7 @@ commands:
     run: |
       set -eu
       [ -f hack/.certs/issuing-ca.pem ] || scripts/dev-certs.sh
-      go run ./cmd/dataplane \
+      go run ./dataplane/cmd/server \
         --tls-cert-file hack/.certs/server.pem \
         --tls-key-file hack/.certs/server-key.pem \
         --tls-client-ca-file hack/.certs/root.pem \
@@ -120,7 +120,7 @@ commands:
 
   run:
     desc: Run the operator against the current kubeconfig context
-    run: go run ./cmd/operator "$@"
+    run: go run ./operator/cmd/operator "$@"
 
   generate:
     desc: Generate protos, deepcopy code, CRDs, and RBAC, and sync them into the Helm chart
@@ -132,25 +132,25 @@ commands:
       # buf generate never deletes, so a moved or removed proto would leave its
       # old *.pb.go behind, still compiling and invisible to the stale-files
       # check. Start from a clean slate.
-      find controlplane dataplane -name '*.pb.go' -delete
+      find controlplane/api dataplane/api -name '*.pb.go' -delete
       buf generate
       # Generated protos can import modules go.mod doesn't have yet.
       go mod tidy
 
       # Only the packages with API types and RBAC markers, so unrelated packages can't break CRD generation.
-      go tool controller-gen object paths=./api/...
+      go tool controller-gen object paths=./operator/api/...
       go tool controller-gen crd rbac:roleName=tmprl-connector-manager-role \
-        paths="./api/...;./internal/reconciler/..." \
-        output:crd:dir=config/crd/bases output:rbac:dir=config/rbac
+        paths="./operator/api/...;./operator/internal/reconciler/..." \
+        output:crd:dir=operator/config/crd/bases output:rbac:dir=operator/config/rbac
       rm -f charts/tmprl-connector/crds/*.yaml
-      cp config/crd/bases/*.yaml charts/tmprl-connector/crds/
-      cp config/rbac/role.yaml charts/tmprl-connector/files/role.yaml
+      cp operator/config/crd/bases/*.yaml charts/tmprl-connector/crds/
+      cp operator/config/rbac/role.yaml charts/tmprl-connector/files/role.yaml
 
   test:
     desc: Run the tests (all packages, or only the ./paths given; installs envtest binaries if needed)
     run: |
       set -eu
-      # Keep the version in sync with envtestVersion in internal/reconciler/reconcilertest/reconcilertest.go.
+      # Keep the version in sync with envtestVersion in operator/internal/reconciler/reconcilertest/reconcilertest.go.
       KUBEBUILDER_ASSETS="$(go tool setup-envtest use -p path 1.37.x)"
       export KUBEBUILDER_ASSETS
 

@@ -70,8 +70,8 @@
 // # Wiring
 //
 // Each server accepts exactly one kind of principal, so it wires up only the
-// pieces that kind needs. internal/apiserver does the gRPC plumbing; a server
-// supplies these through its apiserver.Plane.
+// pieces that kind needs. internal/server does the gRPC plumbing; a server
+// supplies these through its server.Plane.
 //
 // A server for service accounts (the data plane) uses a TrustStore during
 // the TLS handshake. It supplies the current root CAs (ConfigForClient),

@@ -17,9 +17,10 @@ build_args = {
     "BUILD_TIME": str(local("date -u +%Y-%m-%dT%H:%M:%SZ", quiet=True)).strip(),
 }
 
-# Rebuild only when something an image is built from changes. Each target
-# compiles only what it imports, so the shared dirs rebuild everything.
-go_deps = ["go.mod", "go.sum", "cmd", "internal", "Dockerfile"]
+# Rebuild only when something an image is built from changes: the shared
+# packages (which every image's base stage copies) plus each binary's own
+# dirs. A plane's dir holds its protos, cmd/server, and internal/api.
+go_deps = ["go.mod", "go.sum", "internal", "Dockerfile"]
 
 def image(ref, target, extra_deps):
     docker_build(
@@ -33,7 +34,7 @@ def image(ref, target, extra_deps):
 image("tmprl-controlplane", "controlplane", ["controlplane"])
 image("tmprl-dataplane", "dataplane", ["dataplane"])
 image("tmprl-devoidc", "devoidc", ["hack/devoidc"])
-image("tmprl-connector", "operator", ["api"])
+image("tmprl-connector", "operator", ["operator"])
 
 k8s_yaml(kustomize("hack/cluster/app"))
 k8s_yaml(helm(
@@ -42,7 +43,7 @@ k8s_yaml(helm(
     namespace = "tmprl-system",
     set = ["image.pullPolicy=IfNotPresent"],
 ))
-k8s_yaml("config/samples/site.yaml")
+k8s_yaml("operator/config/samples/site.yaml")
 
 k8s_resource("devoidc", labels = ["identity"])
 k8s_resource("tmprl-controlplane", labels = ["api"], resource_deps = ["devoidc"])

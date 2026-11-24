@@ -5,13 +5,12 @@ command, the project layout, and which files are generated. This file only adds 
 
 ## What this is
 
-A Kubernetes operator (`cmd/operator`, `internal/reconciler`, `api/v1alpha1`) plus two multi-tenant gRPC API servers
-built on `internal/apiserver`:
+A Kubernetes operator (`operator/`) plus two multi-tenant gRPC API servers built on `internal/server`:
 
-- the control plane (`cmd/controlplane`, `internal/controlplane`), which users call with OIDC bearer tokens to manage
-  accounts and issue service accounts' first certificates;
-- the data plane (`cmd/dataplane`, `internal/dataplane`), which service accounts such as the operator call with their
-  client certificates (over mTLS or as signed assertions) to register sites and renew their certificates.
+- the control plane (`controlplane/`), which users call with OIDC bearer tokens to manage accounts and issue service
+  accounts' first certificates;
+- the data plane (`dataplane/`), which service accounts such as the operator call with their client certificates (over
+  mTLS or as signed assertions) to register sites and renew their certificates.
 
 Identity and trust live in `internal/identity`.
 
@@ -26,26 +25,28 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 | Test           | `dev test` or `dev test ./internal/identity/` | runs with `-race`; sets up envtest                                    |
 | Generated code | `dev generate`                                | needed after changing protos, `api/` types, or `+kubebuilder` markers |
 
-- Plain `go test` works for every package. The `internal/reconciler` packages find the envtest binaries themselves but
-  never download them, so a `finding envtest ... binaries` failure means they aren't installed yet: run `dev test` once.
+- Plain `go test` works for every package. The `operator/internal/reconciler` packages find the envtest binaries
+  themselves but never download them, so a `finding envtest ... binaries` failure means they aren't installed yet: run
+  `dev test` once.
 - CI fails if `dev generate` produces a diff. Commit regenerated files with the change that caused them.
-- Never hand-edit generated files (`*.pb.go`, `zz_generated.deepcopy.go`, CRDs, `config/rbac/role.yaml`, chart copies).
-  The full list is in `CONTRIBUTING.md`.
+- Never hand-edit generated files (`*.pb.go`, `zz_generated.deepcopy.go`, CRDs, `operator/config/rbac/role.yaml`, chart
+  copies). The full list is in `CONTRIBUTING.md`.
 
 ## Package boundaries
 
 - `internal/identity` owns client trust and tenancy: the root CA bundle, the denylist (`Denylist`, which `TrustStore`
   composes), the OIDC issuer registrations, reloading all three, and deriving the `Tenant` from a verified chain or
   bearer token. Its `doc.go` describes the model and how each plane wires it up.
-- `internal/apiserver` owns the gRPC server plumbing every API server shares: TLS, connection limits, the interceptor
+- `internal/server` owns the gRPC server plumbing every API server shares: TLS, connection limits, the interceptor
   chain, `Policy` authorization, health and reflection, and the service account `CertificateSigner`. It hosts no
-  services and makes no trust decisions; a `Plane` supplies those. `apiservertest` has its test helpers.
-- `internal/controlplane` and `internal/dataplane` each own their server's `Config`, `NewServer` (which builds its
-  `apiserver.Plane`), `policy`, and service implementations. They consume `identity` and `apiserver` through their
-  exported APIs and shouldn't reimplement any trust logic.
+  services and makes no trust decisions; a `Plane` supplies those. `servertest` has its test helpers.
+- Each plane's directory is self-contained: `api/` holds its protos and generated code, `cmd/server` its binary, and
+  `internal/api` its server. `controlplane/internal/api` and `dataplane/internal/api` each own their server's `Config`,
+  `NewServer` (which builds its `server.Plane`), `policy`, and service implementations. They consume `identity` and
+  `server` through their exported APIs and shouldn't reimplement any trust logic.
 - `internal/identity/identitytest` builds throwaway X.509 hierarchies and OIDC issuers for tests. Use it instead of
   hand-rolling certs or tokens.
-- `internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls
+- `operator/internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls
   `reconcilertest.Run` to get envtest and a manager, and registers its reconcilers in the setup callback.
 
 ## Security invariants
@@ -58,7 +59,7 @@ maintainer, not a drive-by fix.
   verifies, or derives identity from a client certificate, and it works behind any L7 proxy. The data plane serves only
   service accounts: it authenticates with `identity.NewServiceAccountAuthenticator`, never loads an `IssuerStore`, and
   its TLS config is `RequireAndVerifyClientCert`, or `VerifyClientCertIfGiven` when `--sa-assertion-audience` enables
-  assertions. `apiserver.New` rejects any other `ClientAuth` and requires a `TrustStore` exactly when client
+  assertions. `server.New` rejects any other `ClientAuth` and requires a `TrustStore` exactly when client
   certificates are verified.
 - The auth method fixes the principal kind. A service account authenticates with its client certificate, either over
   mTLS or as a service account assertion: a bearer JWT with `typ` `tmprl-sa+jwt`, signed by the leaf's key, carrying
@@ -81,11 +82,11 @@ maintainer, not a drive-by fix.
   a certificate. The control plane loads it on its own (`identity.Denylist`), with no root bundle.
 - Only `serviceaccounts.v1.ServiceAccountsService.IssueCertificate` (control plane, account admins) and
   `certificates.v1.CertificatesService.Renew` (data plane, the calling service account, keeping its identity) mint
-  service account certificates. Both go through `apiserver.CertificateSigner` and `identity.CertificateIssuer`, which
+  service account certificates. Both go through `server.CertificateSigner` and `identity.CertificateIssuer`, which
   sets every identity field itself (a CSR only contributes its public key). Neither takes an account ID from the
   request, and both refuse identities the denylist blocks. Both planes hold the issuing CA key.
-- Each plane's access rules are its `policy` (an `apiserver.Policy`) in `internal/controlplane/server.go` and
-  `internal/dataplane/server.go`. `Tenant` applies to every tenant-scoped service (`identity.RequireAccount` on the
+- Each plane's access rules are its `policy` (an `server.Policy`) in `controlplane/internal/api/server.go` and
+  `dataplane/internal/api/server.go`. `Tenant` applies to every tenant-scoped service (`identity.RequireAccount` on the
   control plane, `identity.RequireServiceAccount` on the data plane), and `MethodRules` add per-method rules on top. A
   service listed in `MethodRules` denies any method without a rule.
 - A service is served by exactly one plane, and its protos live under that plane's directory (`controlplane/`,
@@ -103,12 +104,12 @@ maintainer, not a drive-by fix.
 - Every verified chain must agree on the account.
 - A reload failure keeps the last good roots, denylist, or issuers. Never fall back to "trust nothing" or "deny
   nothing".
-- The health port (`apiserver.Server.HealthHandler`, `--health-bind-address`) is unauthenticated plain HTTP for load
+- The health port (`server.Server.HealthHandler`, `--health-bind-address`) is unauthenticated plain HTTP for load
   balancers and kubelet probes. It only reports liveness and readiness; never add routes that reveal tenant, trust, or
   request data, and never serve it on the gRPC port.
 - Handlers get the caller's account from `identity.TenantFromContext`. Don't derive it from request fields.
 - Tenant-scoped RPCs require an account (the `policy.Tenant` rule), so a global admin can't reach a handler with an
-  empty account ID. Services are tenant-scoped unless listed otherwise in their plane's `policy`; `apiserver.Policy`
+  empty account ID. Services are tenant-scoped unless listed otherwise in their plane's `policy`; `server.Policy`
   documents how it's applied.
 - The one exception is `accounts.v1.AccountsService`: its RPCs act on the account ID in the request, so the control
   plane requires a global admin for every RPC on it (`policy.GlobalAdminOnly`). Global-admin-only services exist only
@@ -134,9 +135,9 @@ maintainer, not a drive-by fix.
 - Table-driven tests with `t.Run` for input variations. Name subtests as behavior ("a corrupt denylist keeps the
   previous denylist").
 - Test behavior where it lives: unit test a package directly, and keep cross-package tests to checking the wiring (for
-  example, `dataplane` tests prove the trust hooks are installed, `apiserver` tests cover the shared plumbing, and
+  example, `dataplane` tests prove the trust hooks are installed, `server` tests cover the shared plumbing, and
   `identity` tests cover the trust rules).
-- Proto validation rules are tested next to the proto (e.g. `dataplane/sites/v1/register_test.go`).
+- Proto validation rules are tested next to the proto (e.g. `dataplane/api/sites/v1/register_test.go`).
 - Prefer `require.Eventually`/`require.Never` with short intervals over sleeps for anything asynchronous, and run
   concurrency-sensitive tests with `-race` (`dev test` does).
 - Tests should test the public API and be in their own `_test` package.
@@ -146,7 +147,7 @@ maintainer, not a drive-by fix.
 ## Commits
 
 - Conventional Commits: `type(scope): subject`, scope is usually the package (`controlplane`, `dataplane`,
-  `apiserver`, `api`, `identity`). Leave
+  `server`, `api`, `identity`). Leave
   out the scope when a change spans several areas.
 - Subject at most 72 characters, imperative mood. Body wrapped at 72 that explains the problem and why this fix, for a
   reader who knows the codebase but not the context.

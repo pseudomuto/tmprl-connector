@@ -2,8 +2,7 @@
 *
 !go.mod
 !go.sum
-!api/
-!cmd/
+!operator/
 !controlplane/
 !dataplane/
 !hack/devoidc/
