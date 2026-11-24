@@ -63,6 +63,8 @@ maintainer, not a drive-by fix.
   Issuers are unique across all registrations.
 - Account admin comes only from the claim the account's registration names. Global admin comes only from the platform
   issuer registration, which has no account; no customer issuer or claim can grant it.
+- Roles live in `Tenant.Roles` and are checked with `Tenant.Is`. Global admin is its own role (`RoleGlobalAdmin`), never
+  `RoleAdmin` plus an empty account ID, so a tenant missing its account fails closed instead of becoming a global admin.
 - Every account ID, whether from a certificate, an issuer registration, or a request, must pass
   `identity.ValidateAccountID`. Account ID fields in protos must use the `(accounts.v1.account_id)` rule, which is kept
   in sync with it.

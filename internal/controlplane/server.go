@@ -401,8 +401,7 @@ func tenantLogFields(ctx context.Context) logging.Fields {
 		"account", t.AccountID,
 		"principalKind", string(t.Principal.Kind),
 		"principal", t.Principal.Name,
-		"accountAdmin", t.AccountAdmin,
-		"globalAdmin", t.GlobalAdmin,
+		"roles", t.Roles.String(),
 	}
 }
 
@@ -470,6 +469,7 @@ func authorizeMethod(ctx context.Context, service, fullMethod string) error {
 	if !ok {
 		return status.Errorf(codes.PermissionDenied, "%s has no access rule", fullMethod)
 	}
+
 	return rule(ctx)
 }
 
@@ -525,6 +525,7 @@ func recordTenant(authenticate auth.AuthFunc) auth.AuthFunc {
 				slot.Store(&t)
 			}
 		}
+
 		return ctx, nil
 	}
 }
@@ -559,5 +560,6 @@ func newServiceAccountIssuer(cfg Config) (*identity.CertificateIssuer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("loading service account issuing CA: %w", err)
 	}
+
 	return issuer, nil
 }

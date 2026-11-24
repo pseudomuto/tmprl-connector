@@ -38,12 +38,13 @@
 //
 // An IssuerStore registers the issuers whose tokens are accepted. Each
 // account registers its own issuer, and the token's account is the one its
-// issuer is registered to, never a claim in the token. A registration may
-// name a claim (e.g. groups contains tmprl-owners) that makes a user an
-// account admin (Tenant.AccountAdmin); that only reaches their own account,
-// so the account's identity provider decides it.
+// issuer is registered to, never a claim in the token. Every account user
+// holds RoleMember. A registration may name a claim (e.g. groups contains
+// tmprl-owners) that also grants RoleAdmin, making the user an account admin;
+// that only reaches their own account, so the account's identity provider
+// decides it. Tenant.Is checks which roles a user holds.
 //
-// Global admins (Tenant.GlobalAdmin) manage the control plane itself. They
+// Global admins (RoleGlobalAdmin) manage the control plane itself. They
 // come only from the separate platform issuer registration, which isn't tied
 // to any account, so no customer's identity provider can grant global admin.
 // Global admins have no AccountID: RequireGlobalAdmin guards admin-only

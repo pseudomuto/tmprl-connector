@@ -58,6 +58,7 @@ func TestAuthenticator(t *testing.T) {
 			ctx:    func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+token) },
 			want: identity.Tenant{
 				AccountID: "acmeco",
+				Roles:     identity.RoleMember,
 				Principal: identity.Principal{Kind: identity.PrincipalUser, Name: "u1"},
 			},
 		},
@@ -122,6 +123,56 @@ func TestAuthenticator(t *testing.T) {
 			tenant, ok := identity.TenantFromContext(ctx)
 			require.True(t, ok, "tenant missing from context")
 			require.Equal(t, tt.want, tenant)
+		})
+	}
+}
+
+func TestTenantIs(t *testing.T) {
+	t.Parallel()
+
+	admin := identity.Tenant{Roles: identity.RoleMember | identity.RoleAdmin}
+
+	tests := []struct {
+		name   string
+		tenant identity.Tenant
+		role   identity.Role
+		want   bool
+	}{
+		{name: "a held role matches", tenant: admin, role: identity.RoleAdmin, want: true},
+		{name: "a role that isn't held doesn't match", tenant: admin, role: identity.RoleGlobalAdmin, want: false},
+		{name: "several roles match only if all are held", tenant: admin, role: identity.RoleAdmin | identity.RoleGlobalAdmin, want: false},
+		{name: "no role never matches", tenant: admin, role: 0, want: false},
+		{name: "a tenant without roles matches nothing", tenant: identity.Tenant{}, role: identity.RoleMember, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			require.Equal(t, tt.want, tt.tenant.Is(tt.role))
+		})
+	}
+}
+
+func TestRoleString(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		role identity.Role
+		want string
+	}{
+		{name: "no roles", role: 0, want: ""},
+		{name: "one role", role: identity.RoleGlobalAdmin, want: "globalAdmin"},
+		{name: "several roles", role: identity.RoleMember | identity.RoleAdmin, want: "member|admin"},
+		{name: "unknown bits are shown", role: identity.RoleMember | 1<<7, want: "member|0x80"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			require.Equal(t, tt.want, tt.role.String())
 		})
 	}
 }

@@ -202,9 +202,11 @@ func (s *IssuerStore) Verify(ctx context.Context, rawToken string) (Tenant, erro
 		// the required claim identifies nobody.
 		return Tenant{}, fmt.Errorf("platform token is missing required claim %q", reg.adminClaim.Name)
 	case reg.platform:
-		tenant.GlobalAdmin = true
+		tenant.Roles = RoleGlobalAdmin
 	case hasAdminClaim:
-		tenant.AccountAdmin = true
+		tenant.Roles = RoleMember | RoleAdmin
+	default:
+		tenant.Roles = RoleMember
 	}
 
 	return tenant, nil

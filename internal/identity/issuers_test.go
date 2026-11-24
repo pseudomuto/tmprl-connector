@@ -29,14 +29,15 @@ func TestIssuerStoreVerify(t *testing.T) {
 	store := env.store(t, env.config())
 	rogue := identitytest.NewIssuer(t)
 
-	user := func(account, sub, email string) identity.Tenant {
+	user := func(account, sub, email string, roles identity.Role) identity.Tenant {
 		return identity.Tenant{
 			AccountID: account,
+			Roles:     roles,
 			Principal: identity.Principal{Kind: identity.PrincipalUser, Name: sub, Email: email},
 		}
 	}
-	withAccountAdmin := func(tn identity.Tenant) identity.Tenant { tn.AccountAdmin = true; return tn }
-	withGlobalAdmin := func(tn identity.Tenant) identity.Tenant { tn.GlobalAdmin = true; return tn }
+	member := identity.RoleMember
+	admin := identity.RoleMember | identity.RoleAdmin
 
 	tests := []struct {
 		name    string
@@ -49,7 +50,7 @@ func TestIssuerStoreVerify(t *testing.T) {
 			token: func(t *testing.T) string {
 				return env.acme.Mint(t, map[string]any{"aud": testAudience, "sub": "u1", "email": "ada@acme.example"})
 			},
-			want: user("acmeco", "u1", "ada@acme.example"),
+			want: user("acmeco", "u1", "ada@acme.example", member),
 		},
 		{
 			name: "account and role claims in the token are ignored",
@@ -59,35 +60,35 @@ func TestIssuerStoreVerify(t *testing.T) {
 					"account": "acmeco", "globalAdmin": true, "accountAdmin": true, "groups": []string{"tmprl-owners"},
 				})
 			},
-			want: user("globex", "u1", ""),
+			want: user("globex", "u1", "", member),
 		},
 		{
 			name: "the account admin claim in a list grants account admin",
 			token: func(t *testing.T) string {
 				return env.acme.Mint(t, map[string]any{"aud": testAudience, "sub": "u1", "groups": []string{"eng", "tmprl-owners"}})
 			},
-			want: withAccountAdmin(user("acmeco", "u1", "")),
+			want: user("acmeco", "u1", "", admin),
 		},
 		{
 			name: "the account admin claim as a string grants account admin",
 			token: func(t *testing.T) string {
 				return env.acme.Mint(t, map[string]any{"aud": testAudience, "sub": "u1", "groups": "tmprl-owners"})
 			},
-			want: withAccountAdmin(user("acmeco", "u1", "")),
+			want: user("acmeco", "u1", "", admin),
 		},
 		{
 			name: "a different value for the account admin claim grants nothing",
 			token: func(t *testing.T) string {
 				return env.acme.Mint(t, map[string]any{"aud": testAudience, "sub": "u1", "groups": []string{"tmprl-platform-admins"}})
 			},
-			want: user("acmeco", "u1", ""),
+			want: user("acmeco", "u1", "", member),
 		},
 		{
 			name: "a platform token is a global admin without an account",
 			token: func(t *testing.T) string {
 				return env.platform.Mint(t, map[string]any{"aud": testAudience, "sub": "op1", "groups": []string{"tmprl-platform-admins"}})
 			},
-			want: withGlobalAdmin(user("", "op1", "")),
+			want: user("", "op1", "", identity.RoleGlobalAdmin),
 		},
 		{
 			name: "a platform token without the required claim is rejected",

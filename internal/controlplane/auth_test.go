@@ -112,8 +112,7 @@ func TestServerLogsTokenCallers(t *testing.T) {
 		`"account"="acmeco"`,
 		`"principalKind"="user"`,
 		`"principal"="u1"`,
-		`"accountAdmin"=true`,
-		`"globalAdmin"=false`,
+		`"roles"="member|admin"`,
 	}
 	require.Eventually(t, func() bool {
 		mu.Lock()

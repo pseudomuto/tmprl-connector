@@ -25,6 +25,25 @@ const (
 	PrincipalUser PrincipalKind = "user"
 )
 
+// Roles a tenant can hold. Each is a single bit, so a Role value can also be
+// a set of them (see Tenant.Roles). Only bearer tokens grant roles; service
+// accounts never hold any.
+const (
+	// RoleMember is held by every user of an account.
+	RoleMember Role = 1 << iota
+
+	// RoleAdmin makes a user an admin (owner) of Tenant.AccountID. It comes
+	// only from the claim the account's issuer registration names.
+	RoleAdmin
+
+	// RoleGlobalAdmin lets a user manage the control plane itself, such as
+	// calling AccountsService. It comes only from the platform issuer
+	// registration, so a global admin never has an account. It's separate
+	// from RoleAdmin so that admin of an account can never be mistaken for
+	// admin of the platform.
+	RoleGlobalAdmin
+)
+
 type (
 	// Tenant is who's making an RPC: the account they act for, their roles,
 	// and the principal (service account or user) behind the call.
@@ -36,14 +55,8 @@ type (
 		// belong to a customer account.
 		AccountID string
 
-		// AccountAdmin reports whether the principal is an admin (owner) of
-		// AccountID. Only users can be account admins.
-		AccountAdmin bool
-
-		// GlobalAdmin reports whether the principal may manage the control
-		// plane itself, such as calling AccountsService. Only users from the
-		// platform issuer can be global admins.
-		GlobalAdmin bool
+		// Roles is the set of roles the principal holds. Check it with Is.
+		Roles Role
 
 		// Principal identifies who made the call, for attribution. It's
 		// never used for authorization.
@@ -68,6 +81,9 @@ type (
 
 	// PrincipalKind distinguishes service accounts from users.
 	PrincipalKind string
+
+	// Role is a role, or a set of roles combined with |.
+	Role uint8
 
 	// Authenticator identifies the caller of each RPC from its client
 	// certificate or bearer token.
@@ -110,6 +126,39 @@ func TenantFromPeer(ctx context.Context) (Tenant, error) {
 	return tenantFromChains(info.State.VerifiedChains)
 }
 
+// Is reports whether the tenant holds every role in r. It's false when r is
+// empty, so a missing role check fails closed.
+func (t Tenant) Is(r Role) bool {
+	return r != 0 && t.Roles&r == r
+}
+
+// String returns the role names joined with "|", e.g. "member|admin". Bits
+// that aren't a known role are shown in hex rather than dropped.
+func (r Role) String() string {
+	names := []struct {
+		role Role
+		name string
+	}{
+		{RoleMember, "member"},
+		{RoleAdmin, "admin"},
+		{RoleGlobalAdmin, "globalAdmin"},
+	}
+
+	var parts []string
+	for _, n := range names {
+		if r&n.role != 0 {
+			parts = append(parts, n.name)
+			r &^= n.role
+		}
+	}
+
+	if r != 0 {
+		parts = append(parts, fmt.Sprintf("%#x", uint8(r)))
+	}
+
+	return strings.Join(parts, "|")
+}
+
 // Authenticate is the auth interceptor's AuthFunc. It identifies the caller
 // and stores the Tenant in the context:
 //
@@ -135,6 +184,7 @@ func (a *Authenticator) authenticate(ctx context.Context) (Tenant, error) {
 	if !ok {
 		return Tenant{}, errors.New("no peer information on the connection")
 	}
+
 	info, ok := p.AuthInfo.(credentials.TLSInfo)
 	if !ok {
 		return Tenant{}, errors.New("connection is not using TLS")
@@ -168,9 +218,11 @@ func RequireGlobalAdmin(ctx context.Context) error {
 	if !ok {
 		return status.Error(codes.Unauthenticated, "no authenticated tenant")
 	}
-	if !t.GlobalAdmin {
+
+	if !t.Is(RoleGlobalAdmin) {
 		return status.Errorf(codes.PermissionDenied, "%s %q is not a global admin", t.Principal.Kind, t.Principal.Name)
 	}
+
 	return nil
 }
 
@@ -183,9 +235,11 @@ func RequireAccount(ctx context.Context) error {
 	if !ok {
 		return status.Error(codes.Unauthenticated, "no authenticated tenant")
 	}
+
 	if t.AccountID == "" {
 		return status.Errorf(codes.PermissionDenied, "%s %q doesn't belong to an account", t.Principal.Kind, t.Principal.Name)
 	}
+
 	return nil
 }
 
@@ -198,9 +252,11 @@ func RequireAccountAdmin(ctx context.Context) error {
 	if !ok {
 		return status.Error(codes.Unauthenticated, "no authenticated tenant")
 	}
-	if !t.AccountAdmin || t.AccountID == "" {
+
+	if !t.Is(RoleAdmin) || t.AccountID == "" {
 		return status.Errorf(codes.PermissionDenied, "%s %q is not an admin of an account", t.Principal.Kind, t.Principal.Name)
 	}
+
 	return nil
 }
 
@@ -212,9 +268,11 @@ func RequireServiceAccount(ctx context.Context) error {
 	if !ok {
 		return status.Error(codes.Unauthenticated, "no authenticated tenant")
 	}
+
 	if t.Principal.Kind != PrincipalServiceAccount || t.AccountID == "" {
 		return status.Errorf(codes.PermissionDenied, "%s %q is not a service account", t.Principal.Kind, t.Principal.Name)
 	}
+
 	return nil
 }
 
@@ -240,5 +298,6 @@ func bearerToken(ctx context.Context) (string, bool, error) {
 	if !ok || !strings.EqualFold(scheme, "bearer") || token == "" {
 		return "", true, errors.New(`unsupported authorization scheme; want "Bearer <token>"`)
 	}
+
 	return token, true, nil
 }
