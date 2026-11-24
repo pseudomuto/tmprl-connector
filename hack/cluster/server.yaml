@@ -65,6 +65,9 @@ spec:
             - --sa-issuing-ca-cert-file=/etc/tmprl/issuing-ca/tls.crt
             - --sa-issuing-ca-key-file=/etc/tmprl/issuing-ca/tls.key
             - --health-bind-address=:8081
+            # Clients reach the server at this URL through the kind port
+            # mapping; `dev curl-sa --cluster` mints assertions for it.
+            - --sa-assertion-audience=https://localhost:18443
           ports:
             - name: grpc
               containerPort: 8443

@@ -58,6 +58,7 @@ commands:
         --oidc-ca-file hack/.certs/root.pem \
         --sa-issuing-ca-cert-file hack/.certs/issuing-ca.pem \
         --sa-issuing-ca-key-file hack/.certs/issuing-ca-key.pem \
+        --sa-assertion-audience https://localhost:8443 \
         "$@"
 
   certs:
@@ -78,6 +79,10 @@ commands:
   curl:
     desc: Call a gRPC server with buf curl and the dev client cert (e.g. `dev curl --list-services https://localhost:8443`); --cluster targets `dev cluster:up`
     run: scripts/dev-curl.sh client "$@"
+
+  curl-sa:
+    desc: Like `dev curl`, but sends a service account assertion signed by the dev client cert's key instead of using mTLS; --cluster targets `dev cluster:up`
+    run: scripts/dev-curl.sh sa "$@"
 
   issue-sa:
     desc: Issue a cert for a devacct service account via the API as an account admin (needs `dev start`), e.g. `dev issue-sa ci`

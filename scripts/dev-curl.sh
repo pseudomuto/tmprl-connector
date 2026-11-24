@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Calls a control plane server with buf curl, backing `dev curl` and `dev curl-admin`.
+# Calls a control plane server with buf curl, backing `dev curl`, `dev curl-sa`, and `dev curl-admin`.
 #
 #   scripts/dev-curl.sh client [--cluster] <buf curl args...>   as devacct/dev-client, with its mTLS client cert
+#   scripts/dev-curl.sh sa     [--cluster] <buf curl args...>   as devacct/dev-client, with a service account assertion
+#                                                              signed by its cert's key and no client cert
 #   scripts/dev-curl.sh admin  [--cluster] <buf curl args...>   as a global admin, with a platform bearer token
 #
 # Without --cluster it uses the dev certs in $CERTS_DIR (default hack/.certs, made by scripts/dev-certs.sh) and mints
@@ -10,7 +12,7 @@
 # may appear anywhere in the args and is not passed on to buf curl. The server URL is always yours to pass.
 set -euo pipefail
 
-mode="${1:?usage: scripts/dev-curl.sh client|admin [--cluster] <buf curl args...>}"
+mode="${1:?usage: scripts/dev-curl.sh client|sa|admin [--cluster] <buf curl args...>}"
 shift
 
 dir="${CERTS_DIR:-hack/.certs}"
@@ -39,6 +41,18 @@ case "$mode" in
     exec buf curl --protocol grpc --cacert "$dir/root.pem" --cert "$dir/client.pem" --key "$dir/client-key.pem" \
       ${args[@]+"${args[@]}"}
     ;;
+  sa)
+    # Must match the server's --sa-assertion-audience: its URL as clients see it.
+    if [[ $cluster == true ]]; then
+      aud="https://localhost:18443"
+    else
+      aud="https://localhost:8443"
+    fi
+    token="$(go run ./hack/devassertion --cert "$dir/client.pem" --key "$dir/client-key.pem" --aud "$aud")"
+    # --reflect-header sends the token with buf's reflection requests too, which also need auth.
+    exec buf curl --protocol grpc --cacert "$dir/root.pem" -H "Authorization: Bearer $token" --reflect-header '*' \
+      ${args[@]+"${args[@]}"}
+    ;;
   admin)
     if [[ $cluster == true ]]; then
       token="$(kubectl --context kind-tmprl-connector -n tmprl-system exec deploy/devoidc -- \
@@ -51,7 +65,7 @@ case "$mode" in
       ${args[@]+"${args[@]}"}
     ;;
   *)
-    echo "error: mode must be client or admin, got \"$mode\"" >&2
+    echo "error: mode must be client, sa, or admin, got \"$mode\"" >&2
     exit 2
     ;;
 esac

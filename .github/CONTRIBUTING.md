@@ -29,6 +29,7 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev oidc` | Run the dev OIDC issuers (platform and `devacct`) on `https://localhost:8444` |
 | `dev token` | Print a dev bearer token, e.g. `dev token --issuer devacct --groups tmprl-owners` |
 | `dev curl` | Call a gRPC server with `buf curl` using the dev client cert (a service account). `--cluster` targets the local cluster |
+| `dev curl-sa` | Like `dev curl`, but sends a service account assertion signed by the client cert's key instead of using mTLS |
 | `dev issue-sa` | Issue a cert for a `devacct` service account through the API as an account admin (needs `dev start`) |
 | `dev curl-admin` | Like `dev curl`, but as a global admin with a platform token, for APIs such as `accounts.v1.AccountsService` |
 | `dev cluster:up` | Create or update the local kind cluster with the whole stack; rerun after changes (see [Local cluster](#local-cluster)) |
@@ -191,6 +192,15 @@ buf curl --protocol grpc --cacert hack/.certs/root.pem --cert hack/.certs/ci.pem
   -d '{"id": "gcp-us-east1-001"}' https://localhost:8443/sites.v1.SitesService/Register
 ```
 
+To call as a service account without mTLS, as a client behind a TLS-terminating proxy would, `dev curl-sa` sends a
+service account assertion signed by the dev client cert's key. `hack/devassertion` mints one from any cert and key, and
+`dev server` and the cluster both set `--sa-assertion-audience` to the URL you call them at.
+
+```sh
+dev curl-sa -d '{"id": "gcp-us-east1-001"}' https://localhost:8443/sites.v1.SitesService/Register
+go run ./hack/devassertion --cert hack/.certs/ci.pem --key hack/.certs/ci-key.pem --aud https://localhost:8443
+```
+
 To revoke without rotating the root, add a line to the denylist (`--denylist-file`): `account <account-id>` cuts off
 a whole account, `service-account <account-id>/<name>` one service account, and a SHA-256 fingerprint one certificate
 (a leaf or an issuing CA). The root bundle and denylist are re-read every 10 seconds, independently, so a bad edit to
@@ -213,6 +223,7 @@ the Helm chart, with the sample Site applied). The manifests are in `hack/cluste
 dev cluster:up
 dev curl --cluster --list-services https://localhost:18443
 dev curl --cluster -d '{"id": "gcp-us-east1-001"}' https://localhost:18443/sites.v1.SitesService/Register
+dev curl-sa --cluster -d '{"id": "gcp-us-east1-001"}' https://localhost:18443/sites.v1.SitesService/Register
 dev curl-admin --cluster --list-services https://localhost:18443
 kubectl --context kind-tmprl-connector get sites
 dev cluster:down
