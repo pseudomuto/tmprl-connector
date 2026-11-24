@@ -3,10 +3,8 @@ package identity
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -26,10 +24,6 @@ const (
 	tmprlURIScheme        = "tmprl"
 	accountURIHost        = "accounts"
 	serviceAccountURIHost = "service-accounts"
-
-	// Denylist identity entry keywords.
-	denyAccountKeyword        = "account"
-	denyServiceAccountKeyword = "service-account"
 )
 
 type (
@@ -51,16 +45,14 @@ type (
 	// broken denylist can't block a root rotation.
 	TrustStore struct {
 		rootsFile string
-		denyFile  string // optional
 		logger    logr.Logger
 
 		roots  atomic.Pointer[rootsSnapshot]
-		denied atomic.Pointer[denySnapshot]
+		denied *Denylist
 
-		// Last reload error per file, so a persistent failure is logged once
+		// Last root reload error, so a persistent failure is logged once
 		// rather than every interval. Only touched by Run.
 		rootsErr string
-		denyErr  string
 	}
 
 	// CertificateRejectedError is the error VerifyConnection returns when it
@@ -80,26 +72,21 @@ type (
 		pool *x509.CertPool
 		raw  []byte // file contents, to detect changes
 	}
-
-	denySnapshot struct {
-		fingerprints    map[string]struct{} // lowercase hex SHA-256 fingerprints of any cert in a chain
-		accounts        map[string]struct{} // account IDs
-		serviceAccounts map[string]struct{} // "<account-id>/<name>"
-		raw             []byte              // file contents, to detect changes
-	}
 )
 
 // NewTrustStore loads both trust files. Unlike later reloads, any error here is
 // fatal: there's no previous version to fall back to.
 func NewTrustStore(rootsFile, denyFile string, logger logr.Logger) (*TrustStore, error) {
-	ts := &TrustStore{rootsFile: rootsFile, denyFile: denyFile, logger: logger}
+	ts := &TrustStore{rootsFile: rootsFile, logger: logger}
 	if _, err := ts.reloadRoots(); err != nil {
 		return nil, err
 	}
 
-	if _, err := ts.reloadDenylist(); err != nil {
+	denied, err := NewDenylist(denyFile, logger)
+	if err != nil {
 		return nil, err
 	}
+	ts.denied = denied
 
 	return ts, nil
 }
@@ -124,8 +111,8 @@ func (ts *TrustStore) Run(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			ts.rootsErr = ts.logReload("root CAs", ts.rootsErr, ts.reloadRoots)
-			ts.denyErr = ts.logReload("denylist", ts.denyErr, ts.reloadDenylist)
+			ts.rootsErr = logReload(ts.logger, "root CAs", ts.rootsErr, ts.reloadRoots)
+			ts.denied.tick()
 		}
 	}
 }
@@ -171,7 +158,7 @@ func (ts *TrustStore) verifyConnection(cs tls.ConnectionState) error {
 	if err != nil {
 		return err
 	}
-	return ts.denied.Load().checkChains(tenant, cs.VerifiedChains)
+	return ts.denied.current().checkChains(tenant, cs.VerifiedChains)
 }
 
 // verifyClientChain gives a client chain presented outside a TLS handshake
@@ -198,7 +185,7 @@ func (ts *TrustStore) verifyClientChain(leaf, issuing *x509.Certificate, now tim
 	if err != nil {
 		return Tenant{}, err
 	}
-	if err := ts.denied.Load().checkChains(tenant, chains); err != nil {
+	if err := ts.denied.current().checkChains(tenant, chains); err != nil {
 		return Tenant{}, err
 	}
 	return tenant, nil
@@ -208,7 +195,7 @@ func (ts *TrustStore) verifyClientChain(leaf, issuing *x509.Certificate, now tim
 // either directly or through its account. Issuance uses it to refuse
 // certificates for revoked identities.
 func (ts *TrustStore) IsDenied(accountID, name string) bool {
-	return ts.denied.Load().checkIdentity(accountID, name) != nil
+	return ts.denied.IsDenied(accountID, name)
 }
 
 // reloadRoots re-reads the root CA bundle and swaps it in if it parses. It
@@ -229,76 +216,6 @@ func (ts *TrustStore) reloadRoots() (bool, error) {
 
 	ts.roots.Store(&rootsSnapshot{pool: pool, raw: raw})
 	return true, nil
-}
-
-// reloadDenylist re-reads the denylist and swaps it in if it parses. It reports whether it changed. On error the previous denylist stays
-// in place. With no denylist file configured, nothing is denied.
-func (ts *TrustStore) reloadDenylist() (bool, error) {
-	var raw []byte
-	if ts.denyFile != "" {
-		var err error
-		if raw, err = os.ReadFile(ts.denyFile); err != nil {
-			return false, fmt.Errorf("reading denylist: %w", err)
-		}
-	}
-	if prev := ts.denied.Load(); prev != nil && bytes.Equal(prev.raw, raw) {
-		return false, nil
-	}
-
-	snap, err := parseDenylist(raw)
-	if err != nil {
-		return false, fmt.Errorf("parsing denylist %s: %w", ts.denyFile, err)
-	}
-
-	snap.raw = raw
-	ts.denied.Store(snap)
-	return true, nil
-}
-
-// logReload runs reload and logs the outcome: changes, a new error (once, not
-// every interval while it persists), and recovery from an earlier error. It
-// returns the current error message, or "" if the reload succeeded.
-func (ts *TrustStore) logReload(what, prevErr string, reload func() (bool, error)) string {
-	changed, err := reload()
-	if err != nil {
-		if err.Error() != prevErr {
-			ts.logger.Error(err, "reloading "+what+" failed; still using the previous version")
-		}
-		return err.Error()
-	}
-
-	switch {
-	case changed:
-		ts.logger.Info("reloaded " + what)
-	case prevErr != "":
-		ts.logger.Info(what + " is valid again")
-	}
-	return ""
-}
-
-// checkChains returns an error if any certificate in chains is denied by
-// fingerprint, or if t's service account or account is denied.
-func (d *denySnapshot) checkChains(t Tenant, chains [][]*x509.Certificate) error {
-	for _, chain := range chains {
-		for _, cert := range chain {
-			if fp := fingerprint(cert); contains(d.fingerprints, fp) {
-				return fmt.Errorf("client certificate chain includes denied certificate %s (%q)", fp, cert.Subject.CommonName)
-			}
-		}
-	}
-	return d.checkIdentity(t.AccountID, t.Principal.Name)
-}
-
-// checkIdentity returns an error if the service account, or its whole
-// account, is denied.
-func (d *denySnapshot) checkIdentity(accountID, name string) error {
-	if contains(d.accounts, accountID) {
-		return fmt.Errorf("account %q is denied", accountID)
-	}
-	if id := accountID + "/" + name; contains(d.serviceAccounts, id) {
-		return fmt.Errorf("service account %q is denied", id)
-	}
-	return nil
 }
 
 // tenantFromChains derives the client's tenant from its verified chains. Every
@@ -430,88 +347,23 @@ func singleSegmentPath(u *url.URL, host string) (string, bool) {
 	return seg, true
 }
 
-// parseDenylist parses one entry per line. Blank lines and anything after '#'
-// are skipped. An entry is one of:
-//
-//   - account <account-id>
-//   - service-account <account-id>/<name>
-//   - a SHA-256 certificate fingerprint. Colons, case, and a leading
-//     "<label>=" are ignored, so `openssl x509 -noout -fingerprint -sha256`
-//     output can be pasted as-is.
-func parseDenylist(data []byte) (*denySnapshot, error) {
-	d := &denySnapshot{
-		fingerprints:    make(map[string]struct{}),
-		accounts:        make(map[string]struct{}),
-		serviceAccounts: make(map[string]struct{}),
-	}
-
-	for i, line := range strings.Split(string(data), "\n") {
-		line, _, _ = strings.Cut(line, "#")
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
+// logReload runs reload and logs the outcome: changes, a new error (once, not
+// every interval while it persists), and recovery from an earlier error. It
+// returns the current error message, or "" if the reload succeeded.
+func logReload(logger logr.Logger, what, prevErr string, reload func() (bool, error)) string {
+	changed, err := reload()
+	if err != nil {
+		if err.Error() != prevErr {
+			logger.Error(err, "reloading "+what+" failed; still using the previous version")
 		}
-
-		switch fields[0] {
-		case denyAccountKeyword:
-			if len(fields) != 2 {
-				return nil, fmt.Errorf("line %d: want `account <account-id>`", i+1)
-			}
-			if err := ValidateAccountID(fields[1]); err != nil {
-				return nil, fmt.Errorf("line %d: %w", i+1, err)
-			}
-			d.accounts[fields[1]] = struct{}{}
-		case denyServiceAccountKeyword:
-			accountID, name, ok := strings.Cut(fieldAt(fields, 1), "/")
-			if len(fields) != 2 || !ok {
-				return nil, fmt.Errorf("line %d: want `service-account <account-id>/<name>`", i+1)
-			}
-			if err := ValidateAccountID(accountID); err != nil {
-				return nil, fmt.Errorf("line %d: %w", i+1, err)
-			}
-			if err := ValidateServiceAccountName(name); err != nil {
-				return nil, fmt.Errorf("line %d: %w", i+1, err)
-			}
-			d.serviceAccounts[accountID+"/"+name] = struct{}{}
-		default:
-			fp, err := parseFingerprint(line)
-			if err != nil {
-				return nil, fmt.Errorf("line %d: %w", i+1, err)
-			}
-			d.fingerprints[fp] = struct{}{}
-		}
+		return err.Error()
 	}
 
-	return d, nil
-}
-
-// parseFingerprint normalizes a SHA-256 fingerprint to lowercase hex,
-// dropping colons and a leading "<label>=".
-func parseFingerprint(s string) (string, error) {
-	if _, after, found := strings.Cut(s, "="); found {
-		s = after
-	}
-	s = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(s), ":", ""))
-
-	if b, err := hex.DecodeString(s); err != nil || len(b) != sha256.Size {
-		return "", fmt.Errorf("%q is not a SHA-256 fingerprint", s)
-	}
-	return s, nil
-}
-
-func fieldAt(fields []string, i int) string {
-	if i < len(fields) {
-		return fields[i]
+	switch {
+	case changed:
+		logger.Info("reloaded " + what)
+	case prevErr != "":
+		logger.Info(what + " is valid again")
 	}
 	return ""
-}
-
-func contains(set map[string]struct{}, key string) bool {
-	_, ok := set[key]
-	return ok
-}
-
-func fingerprint(cert *x509.Certificate) string {
-	sum := sha256.Sum256(cert.Raw)
-	return hex.EncodeToString(sum[:])
 }

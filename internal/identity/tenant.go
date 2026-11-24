@@ -90,8 +90,9 @@ type (
 	// Authenticator identifies the caller of each RPC from its client
 	// certificate or bearer token.
 	Authenticator struct {
-		tokens     *IssuerStore       // nil when user tokens aren't accepted
-		assertions *AssertionVerifier // nil when assertions aren't accepted
+		tokens       *IssuerStore       // nil when user tokens aren't accepted
+		assertions   *AssertionVerifier // nil when assertions aren't accepted
+		certificates bool               // whether verified client chains are accepted
 	}
 
 	tenantKey struct{}
@@ -109,7 +110,23 @@ func TenantFromContext(ctx context.Context) (Tenant, bool) {
 // over mTLS and, when they aren't nil, users' bearer tokens from the issuers
 // in tokens and service account assertions verified by assertions.
 func NewAuthenticator(tokens *IssuerStore, assertions *AssertionVerifier) *Authenticator {
-	return &Authenticator{tokens: tokens, assertions: assertions}
+	return &Authenticator{tokens: tokens, assertions: assertions, certificates: true}
+}
+
+// NewUserAuthenticator returns an Authenticator that accepts only users:
+// bearer tokens from the issuers in tokens. It rejects any verified client
+// certificate chain and any service account assertion, so a server that
+// serves only users stays that way even if its TLS config were changed to
+// request client certificates.
+func NewUserAuthenticator(tokens *IssuerStore) *Authenticator {
+	return &Authenticator{tokens: tokens}
+}
+
+// NewServiceAccountAuthenticator returns an Authenticator that accepts only
+// service accounts: client certificates over mTLS and, when assertions isn't
+// nil, service account assertions. It rejects users' bearer tokens.
+func NewServiceAccountAuthenticator(assertions *AssertionVerifier) *Authenticator {
+	return &Authenticator{assertions: assertions, certificates: true}
 }
 
 // TenantFromPeer derives the tenant from the RPC's TLS connection. The TLS
@@ -205,6 +222,8 @@ func (a *Authenticator) authenticate(ctx context.Context) (Tenant, error) {
 	}
 
 	switch {
+	case len(info.State.VerifiedChains) > 0 && !a.certificates:
+		return Tenant{}, errors.New("client certificates aren't accepted by this server")
 	case len(info.State.VerifiedChains) > 0 && hasAuth:
 		return Tenant{}, errors.New("request has both a client certificate and an authorization header; use one")
 	case len(info.State.VerifiedChains) > 0:
