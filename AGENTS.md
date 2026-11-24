@@ -5,9 +5,15 @@ command, the project layout, and which files are generated. This file only adds 
 
 ## What this is
 
-A Kubernetes operator (`cmd/operator`, `internal/reconciler`, `api/v1alpha1`) plus a multi-tenant gRPC control plane
-(`cmd/server`, `internal/controlplane`) that sites register with. Clients are identified by client certificates (service
-accounts, over mTLS or as signed assertions) or OIDC bearer tokens (users) (`internal/identity`).
+A Kubernetes operator (`cmd/operator`, `internal/reconciler`, `api/v1alpha1`) plus two multi-tenant gRPC API servers
+built on `internal/apiserver`:
+
+- the control plane (`cmd/controlplane`, `internal/controlplane`), which users call with OIDC bearer tokens to manage
+  accounts and issue service accounts' first certificates;
+- the data plane (`cmd/dataplane`, `internal/dataplane`), which service accounts such as the operator call with their
+  client certificates (over mTLS or as signed assertions) to register sites and renew their certificates.
+
+Identity and trust live in `internal/identity`.
 
 ## Verifying a change
 
@@ -28,14 +34,15 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 
 ## Package boundaries
 
-- `internal/identity` owns client trust and tenancy: the root CA bundle, the denylist, the OIDC issuer registrations,
-  reloading all three, and deriving the `Tenant` from a verified chain or bearer token. Its `doc.go` describes the model
-  and how a server wires it up.
+- `internal/identity` owns client trust and tenancy: the root CA bundle, the denylist (`Denylist`, which `TrustStore`
+  composes), the OIDC issuer registrations, reloading all three, and deriving the `Tenant` from a verified chain or
+  bearer token. Its `doc.go` describes the model and how each plane wires it up.
 - `internal/apiserver` owns the gRPC server plumbing every API server shares: TLS, connection limits, the interceptor
   chain, `Policy` authorization, health and reflection, and the service account `CertificateSigner`. It hosts no
   services and makes no trust decisions; a `Plane` supplies those. `apiservertest` has its test helpers.
-- `internal/controlplane` owns its server's `Plane` (auth, `policy`, services) and the service implementations. It
-  consumes `identity` and `apiserver` through their exported APIs and shouldn't reimplement any trust logic.
+- `internal/controlplane` and `internal/dataplane` each own their server's `Config`, `NewServer` (which builds its
+  `apiserver.Plane`), `policy`, and service implementations. They consume `identity` and `apiserver` through their
+  exported APIs and shouldn't reimplement any trust logic.
 - `internal/identity/identitytest` builds throwaway X.509 hierarchies and OIDC issuers for tests. Use it instead of
   hand-rolling certs or tokens.
 - `internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls
@@ -43,14 +50,21 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 
 ## Security invariants
 
-The control plane is multi-tenant, so treat these as hard rules. Changing any of them needs an explicit decision from a
+Both API servers are multi-tenant, so treat these as hard rules. Changing any of them needs an explicit decision from a
 maintainer, not a drive-by fix.
 
+- Each plane accepts exactly one principal kind. The control plane serves only users: it authenticates with
+  `identity.NewUserAuthenticator` and its TLS config is `tls.NoClientCert` with no trust hooks, so it never requests,
+  verifies, or derives identity from a client certificate, and it works behind any L7 proxy. The data plane serves only
+  service accounts: it authenticates with `identity.NewServiceAccountAuthenticator`, never loads an `IssuerStore`, and
+  its TLS config is `RequireAndVerifyClientCert`, or `VerifyClientCertIfGiven` when `--sa-assertion-audience` enables
+  assertions. `apiserver.New` rejects any other `ClientAuth` and requires a `TrustStore` exactly when client
+  certificates are verified.
 - The auth method fixes the principal kind. A service account authenticates with its client certificate, either over
   mTLS or as a service account assertion: a bearer JWT with `typ` `tmprl-sa+jwt`, signed by the leaf's key, carrying
   `[leaf, issuing CA]` in `x5c`. Every other bearer token is a user. Only the `typ` header decides which kind a bearer
-  token is, and the token must then pass that kind's verifier in full. A request with a client certificate and any
-  bearer token, or with neither, is rejected.
+  token is, and the token must then pass that kind's verifier in full. On the data plane, a request with a client
+  certificate and any bearer token, or with neither, is rejected.
 - An assertion's chain gets exactly the checks a TLS client chain gets: verification against the current roots for
   client auth, the chain shape and identity rules below, and the denylist. The signature is checked with the leaf's key
   only after the chain verifies, with `alg` bound to the leaf's key type. Its `aud` must be the server's configured
@@ -63,13 +77,20 @@ maintainer, not a drive-by fix.
 - Intermediates carry no identity. One with any `tmprl://` URI SAN is rejected, and certificates never grant roles.
 - The denylist revokes by certificate fingerprint (leaf or issuing CA), `account <account-id>`, or
   `service-account <account-id>/<name>`. Identity entries are what stop a revoked service account from renewing. It's
-  checked at every TLS handshake and on every RPC authenticated by an assertion.
-- Only `serviceaccounts.v1.ServiceAccountsService` mints service account identities, through
-  `identity.CertificateIssuer`, which sets every identity field itself (a CSR only contributes its public key).
-  `IssueCertificate` requires an account admin; `RenewCertificate` requires the service account itself and keeps its
-  identity. Neither takes an account ID from the request, and both refuse identities the denylist blocks.
-- Per-method access rules for tenant-scoped services live in `policy.MethodRules` (an `apiserver.Policy`) in
-  `internal/controlplane/server.go`. A service listed there denies any method without a rule.
+  checked at every data plane TLS handshake, on every RPC authenticated by an assertion, and before either plane signs
+  a certificate. The control plane loads it on its own (`identity.Denylist`), with no root bundle.
+- Only `serviceaccounts.v1.ServiceAccountsService.IssueCertificate` (control plane, account admins) and
+  `certificates.v1.CertificatesService.Renew` (data plane, the calling service account, keeping its identity) mint
+  service account certificates. Both go through `apiserver.CertificateSigner` and `identity.CertificateIssuer`, which
+  sets every identity field itself (a CSR only contributes its public key). Neither takes an account ID from the
+  request, and both refuse identities the denylist blocks. Both planes hold the issuing CA key.
+- Each plane's access rules are its `policy` (an `apiserver.Policy`) in `internal/controlplane/server.go` and
+  `internal/dataplane/server.go`. `Tenant` applies to every tenant-scoped service (`identity.RequireAccount` on the
+  control plane, `identity.RequireServiceAccount` on the data plane), and `MethodRules` add per-method rules on top. A
+  service listed in `MethodRules` denies any method without a rule.
+- A service is served by exactly one plane, and its protos live under that plane's directory (`controlplane/`,
+  `dataplane/`). Don't serve user-facing APIs on the data plane or service-account-facing ones on the control plane,
+  and don't import the other plane's messages.
 - For users, the account comes only from the issuer registration that matches the token's `iss`, never from a claim.
   Issuers are unique across all registrations.
 - Account admin comes only from the claim the account's registration names. Global admin comes only from the platform
@@ -86,12 +107,12 @@ maintainer, not a drive-by fix.
   balancers and kubelet probes. It only reports liveness and readiness; never add routes that reveal tenant, trust, or
   request data, and never serve it on the gRPC port.
 - Handlers get the caller's account from `identity.TenantFromContext`. Don't derive it from request fields.
-- Tenant-scoped RPCs require an account (`identity.RequireAccount`), so a global admin can't reach a handler with an
-  empty account ID. Services are tenant-scoped (`policy.Tenant`) unless listed otherwise in `policy` in
-  `internal/controlplane/server.go`; `apiserver.Policy` documents how it's applied.
-- The one exception is `accounts.v1.AccountsService`: its RPCs act on the account ID in the request, so the server
-  requires a global admin for every RPC on it. Global-admin-only services are listed in `policy.GlobalAdminOnly` in
-  `internal/controlplane/server.go`.
+- Tenant-scoped RPCs require an account (the `policy.Tenant` rule), so a global admin can't reach a handler with an
+  empty account ID. Services are tenant-scoped unless listed otherwise in their plane's `policy`; `apiserver.Policy`
+  documents how it's applied.
+- The one exception is `accounts.v1.AccountsService`: its RPCs act on the account ID in the request, so the control
+  plane requires a global admin for every RPC on it (`policy.GlobalAdminOnly`). Global-admin-only services exist only
+  on the control plane.
 
 ## Code conventions
 
@@ -113,7 +134,8 @@ maintainer, not a drive-by fix.
 - Table-driven tests with `t.Run` for input variations. Name subtests as behavior ("a corrupt denylist keeps the
   previous denylist").
 - Test behavior where it lives: unit test a package directly, and keep cross-package tests to checking the wiring (for
-  example, `controlplane` tests prove the trust hooks are installed; `identity` tests cover the trust rules).
+  example, `dataplane` tests prove the trust hooks are installed, `apiserver` tests cover the shared plumbing, and
+  `identity` tests cover the trust rules).
 - Proto validation rules are tested next to the proto (e.g. `dataplane/sites/v1/register_test.go`).
 - Prefer `require.Eventually`/`require.Never` with short intervals over sleeps for anything asynchronous, and run
   concurrency-sensitive tests with `-race` (`dev test` does).
@@ -123,7 +145,8 @@ maintainer, not a drive-by fix.
 
 ## Commits
 
-- Conventional Commits: `type(scope): subject`, scope is usually the package (`controlplane`, `api`, `identity`). Leave
+- Conventional Commits: `type(scope): subject`, scope is usually the package (`controlplane`, `dataplane`,
+  `apiserver`, `api`, `identity`). Leave
   out the scope when a change spans several areas.
 - Subject at most 72 characters, imperative mood. Body wrapped at 72 that explains the problem and why this fix, for a
   reader who knows the codebase but not the context.
