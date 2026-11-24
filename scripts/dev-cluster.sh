@@ -10,7 +10,7 @@
 #   scripts/dev-cluster.sh down   delete the cluster, the registry, and the exported certs
 #
 # `up` finishes by exporting the root CA and the dev-client cert into $CLUSTER_CERTS_DIR (default hack/cluster/.certs)
-# for `dev curl --cluster`.
+# for the `dev curl` helpers.
 #
 # Every kubectl and helm call is pinned to the kind context, so this never touches whatever cluster is current.
 # Never use any of this outside local dev.
@@ -143,8 +143,8 @@ up() {
   cat <<EOF
 
 cluster "$cluster" is up. Run \`dev tilt\` to deploy and live-update our services:
-  control plane   https://localhost:18443   (users: dev curl-admin --cluster ...)
-  data plane      https://localhost:19443   (service accounts: dev curl --cluster ..., dev curl-sa --cluster ...)
+  control plane   https://localhost:18443   (users: dev curl-admin ...)
+  data plane      https://localhost:19443   (service accounts: dev curl ..., dev curl-sa ...)
   temporal        localhost:7233, UI at http://localhost:8233
 EOF
 }

@@ -1,32 +1,32 @@
-// Command devoidc is a throwaway OpenID Connect issuer for running the control
-// plane locally with bearer tokens. Never use it outside local dev.
+// Command devoidc is a throwaway OpenID Connect issuer for the control plane
+// in the local kind cluster (hack/cluster/app/devoidc.yaml). Never use it
+// outside local dev.
 //
 // It serves two issuers from one HTTPS server, since every issuer the control
 // plane trusts must have its own URL:
 //
-//   - https://localhost:8444/platform, the platform issuer, whose users are
-//     global admins.
-//   - https://localhost:8444/devacct, the issuer for the "devacct" dev
-//     account.
+//   - https://devoidc.tmprl-system.svc:8444/platform, the platform issuer,
+//     whose users are global admins.
+//   - https://devoidc.tmprl-system.svc:8444/devacct, the issuer for the
+//     "devacct" dev account.
 //
-// Both sign with the same ES256 key from the dev certificate directory
-// (oidc-key.pem, made by scripts/dev-certs.sh), and serve TLS with the dev
-// server certificate. scripts/dev-certs.sh also writes the issuers.yaml that
-// registers them with the server.
+// Both sign with the same ES256 key (oidc-key.pem, from the
+// devoidc-signing-key Secret `dev up` creates) and serve TLS with devoidc's
+// cert-manager certificate (server.pem, server-key.pem). The control plane's
+// oidc-issuers ConfigMap registers them.
 //
-// Usage:
+// Usage, inside the pod (the defaults match it):
 //
-//	devoidc serve [--dir hack/.certs] [--addr localhost:8444] [--base-url URL]
-//	devoidc mint --issuer platform|devacct [--sub dev-user] [--groups a,b] [--dir hack/.certs]
+//	devoidc serve [--dir /etc/devoidc] [--addr :8444] [--base-url URL]
+//	devoidc mint --issuer platform|devacct [--sub dev-user] [--groups a,b]
 //
-// mint prints a token valid for an hour. Platform tokens get the
-// tmprl-platform-admins group by default, which the dev issuers.yaml
+// `dev token` runs mint in the pod, so the signing key never leaves the
+// cluster. mint prints a token valid for an hour. Platform tokens get the
+// tmprl-platform-admins group by default, which the issuers registration
 // requires; pass --groups tmprl-owners for a devacct account admin.
 //
-// --base-url sets the URL the issuers are reachable at, such as the in-cluster
-// service URL in the kind environment (hack/cluster/app/devoidc.yaml). serve
-// and mint must agree on it, and it must match the issuers.yaml the server
-// loads.
+// --base-url sets the URL the issuers are reachable at. serve and mint must
+// agree on it, and it must match the issuers the control plane registers.
 package main
 
 import (
@@ -50,10 +50,13 @@ import (
 )
 
 const (
-	// defaultBaseURL must match the issuer URLs scripts/dev-certs.sh writes to
-	// issuers.yaml.
-	defaultBaseURL = "https://localhost:8444"
-	defaultAddr    = "localhost:8444"
+	// defaultBaseURL must match the issuer URLs in the control plane's
+	// oidc-issuers ConfigMap (hack/cluster/app/controlplane.yaml).
+	defaultBaseURL = "https://devoidc.tmprl-system.svc:8444"
+	defaultAddr    = ":8444"
+
+	// defaultDir is where the pod mounts the signing key and TLS certificate.
+	defaultDir = "/etc/devoidc"
 
 	// audience must match the audience in issuers.yaml.
 	audience = "tmprl-connector"
@@ -92,7 +95,7 @@ func usage() {
 // serve runs both issuers until the process is stopped.
 func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	dir := fs.String("dir", "hack/.certs", "Dev certificate directory (scripts/dev-certs.sh output).")
+	dir := fs.String("dir", defaultDir, "Directory with oidc-key.pem, server.pem, and server-key.pem.")
 	addr := fs.String("addr", defaultAddr, "Address to listen on.")
 	baseURL := fs.String("base-url", defaultBaseURL, "URL the issuers are reachable at. Issuer URLs are <base-url>/<name>.")
 	_ = fs.Parse(args)
@@ -122,7 +125,7 @@ func serve(args []string) error {
 // mint prints a signed token from one of the dev issuers.
 func mint(args []string) error {
 	fs := flag.NewFlagSet("mint", flag.ExitOnError)
-	dir := fs.String("dir", "hack/.certs", "Dev certificate directory (scripts/dev-certs.sh output).")
+	dir := fs.String("dir", defaultDir, "Directory with oidc-key.pem.")
 	issuer := fs.String("issuer", "", "Issuer to mint from: platform or devacct. Required.")
 	sub := fs.String("sub", "dev-user", "Token subject (the user's ID).")
 	email := fs.String("email", "", "Optional email claim.")
@@ -165,13 +168,12 @@ func mint(args []string) error {
 	return nil
 }
 
-// loadKey reads the EC private key scripts/dev-certs.sh writes as
-// oidc-key.pem.
+// loadKey reads the EC signing key, oidc-key.pem.
 func loadKey(dir string) (*ecdsa.PrivateKey, error) {
 	path := filepath.Join(dir, "oidc-key.pem")
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("reading dev OIDC key (run `dev certs` to create it): %w", err)
+		return nil, fmt.Errorf("reading dev OIDC key (`dev up` creates it in the cluster): %w", err)
 	}
 
 	block, _ := pem.Decode(data)

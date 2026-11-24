@@ -1,7 +1,6 @@
 dist/
 
-# Dev certificates: scripts/dev-certs.sh (hack/.certs) and `dev up`'s kind cluster (hack/cluster/.certs)
-/hack/.certs/
+# Dev certificates `dev up` exports from the kind cluster
 /hack/cluster/.certs/
 
 # If you prefer the allow list template instead of the deny list, see community template:

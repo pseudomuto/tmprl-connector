@@ -1,5 +1,5 @@
-# Throwaway PKI issued by cert-manager, mirroring scripts/dev-certs.sh and the
-# chain shape the server requires (leaf -> issuing CA -> root):
+# Throwaway PKI issued by cert-manager, in the chain shape the data plane
+# requires (leaf -> issuing CA -> root):
 #
 #   dev-root      self-signed root; signs the servers' and devoidc's certs and
 #                 the issuing CA. The data plane trusts it for client certs,
@@ -8,7 +8,7 @@
 #                 control plane's ServiceAccountsService and the data plane's
 #                 CertificatesService. Carries no identity.
 #   dev-client    leaf for the "dev-client" service account in "devacct", used
-#                 by `dev curl --cluster`.
+#                 by `dev curl`.
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:

@@ -4,7 +4,6 @@ deps:
   buf: "1.72"
   go: "1.27"
   golangci-lint: "2.15"
-  aqua:mattn/goreman: "0.3.19"
   jq: "1.8"
   actionlint: "1.7"
   helm: "4.2"
@@ -42,76 +41,24 @@ commands:
         --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         -t tmprl-connector:latest "$@" .
 
-  start:
-    desc: Run the control plane, the data plane, and the dev OIDC issuers together (Procfile, via goreman)
-    run: |
-      set -eu
-      # Generate certs once up front: each Procfile task would otherwise do it
-      # on a fresh checkout, and two concurrent runs of dev-certs.sh (which
-      # starts with rm -rf) would race.
-      [ -f hack/.certs/issuing-ca.pem ] || scripts/dev-certs.sh
-      # -rpc-server=false: goreman's control RPC otherwise listens on 0.0.0.0.
-      exec goreman -rpc-server=false -exit-on-error start "$@"
-
-  controlplane:
-    desc: Run the control plane (users, OIDC tokens) on https://localhost:8443 with the dev certs and OIDC issuers
-    run: |
-      set -eu
-      [ -f hack/.certs/issuing-ca.pem ] || scripts/dev-certs.sh
-      go run ./controlplane/cmd/server \
-        --tls-cert-file hack/.certs/server.pem \
-        --tls-key-file hack/.certs/server-key.pem \
-        --denylist-file hack/.certs/denied.txt \
-        --oidc-issuers-file hack/.certs/issuers.yaml \
-        --oidc-ca-file hack/.certs/root.pem \
-        --sa-issuing-ca-cert-file hack/.certs/issuing-ca.pem \
-        --sa-issuing-ca-key-file hack/.certs/issuing-ca-key.pem \
-        "$@"
-
-  dataplane:
-    desc: Run the data plane (service accounts, mTLS or assertions) on https://localhost:9443 with the dev certs
-    run: |
-      set -eu
-      [ -f hack/.certs/issuing-ca.pem ] || scripts/dev-certs.sh
-      go run ./dataplane/cmd/server \
-        --tls-cert-file hack/.certs/server.pem \
-        --tls-key-file hack/.certs/server-key.pem \
-        --tls-client-ca-file hack/.certs/root.pem \
-        --denylist-file hack/.certs/denied.txt \
-        --sa-issuing-ca-cert-file hack/.certs/issuing-ca.pem \
-        --sa-issuing-ca-key-file hack/.certs/issuing-ca-key.pem \
-        --sa-assertion-audience https://localhost:9443 \
-        "$@"
-
-  certs:
-    desc: Regenerate the dev certs and OIDC issuer config in hack/.certs/ (root, server, issuing CA, devacct client, OIDC key)
-    run: scripts/dev-certs.sh
-
-  oidc:
-    desc: Run the dev OIDC issuers (platform and devacct) on https://localhost:8444, for token auth against `dev controlplane`
-    run: |
-      set -eu
-      [ -f hack/.certs/issuing-ca.pem ] || scripts/dev-certs.sh
-      go run ./hack/devoidc serve --dir hack/.certs "$@"
-
   token:
-    desc: Print a dev bearer token (e.g. `dev token --issuer devacct --groups tmprl-owners`); see hack/devoidc
-    run: go run ./hack/devoidc mint --dir hack/.certs "$@"
+    desc: Print a bearer token from the cluster's dev OIDC issuers (e.g. `dev token --issuer devacct --groups tmprl-owners`)
+    run: scripts/dev-token.sh "$@"
 
   curl:
-    desc: Call the data plane with buf curl and the dev client cert (e.g. `dev curl --list-services https://localhost:9443`); --cluster targets the kind cluster (`dev up`, `dev tilt`)
+    desc: Call the cluster's data plane with buf curl and the dev client cert (e.g. `dev curl --list-services https://localhost:19443`)
     run: scripts/dev-curl.sh client "$@"
 
   curl-sa:
-    desc: Like `dev curl` (the data plane), but sends a service account assertion signed by the dev client cert's key instead of using mTLS; --cluster targets the kind cluster (`dev up`, `dev tilt`)
+    desc: Like `dev curl` (the data plane), but sends a service account assertion signed by the dev client cert's key instead of using mTLS
     run: scripts/dev-curl.sh sa "$@"
 
   issue-sa:
-    desc: Issue a cert for a devacct service account via the control plane as an account admin (needs `dev start`), e.g. `dev issue-sa ci`
+    desc: Issue a cert for a devacct service account via the cluster's control plane as an account admin, e.g. `dev issue-sa ci`
     run: scripts/dev-issue-sa.sh "$@"
 
   curl-admin:
-    desc: Call the control plane as a global admin with a platform token, for APIs such as accounts.v1.AccountsService (needs `dev start`, or --cluster)
+    desc: Call the cluster's control plane as a global admin with a platform token (e.g. https://localhost:18443/accounts.v1.AccountsService/Create)
     run: scripts/dev-curl.sh admin "$@"
 
   tilt:

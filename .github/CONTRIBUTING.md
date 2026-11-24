@@ -23,17 +23,13 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev build` | Build the operator binary into `dist/` (embeds git info when available) |
 | `dev image` | Build the `tmprl-connector:latest` operator image with version, commit, and build time from git |
 | `dev run` | Run the operator against your current kubeconfig context |
-| `dev start` | Run `dev controlplane`, `dev dataplane`, and `dev oidc` together (`Procfile`, via goreman); Ctrl-C stops them |
-| `dev controlplane` | Run the control plane (users, OIDC tokens) on `:8443` with the dev certs and OIDC issuers |
-| `dev dataplane` | Run the data plane (service accounts, mTLS or assertions) on `:9443` with the dev certs |
-| `dev certs` | Regenerate the dev certs and OIDC config in `hack/.certs/` (root, server, issuing CA, `devacct` client, OIDC key) |
-| `dev oidc` | Run the dev OIDC issuers (platform and `devacct`) on `https://localhost:8444` |
-| `dev token` | Print a dev bearer token, e.g. `dev token --issuer devacct --groups tmprl-owners` |
-| `dev curl` | Call the data plane with `buf curl` using the dev client cert (a service account). `--cluster` targets the local cluster |
+| `dev up` / `dev down` | Install the tools, and create (or delete) the local kind cluster's infrastructure (see [Local cluster](#local-cluster)) |
+| `dev tilt` | Deploy our services into the kind cluster from `dev up` and redeploy them as the code changes |
+| `dev curl` | Call the cluster's data plane with `buf curl` using the dev client cert (a service account) |
 | `dev curl-sa` | Like `dev curl`, but sends a service account assertion signed by the client cert's key instead of using mTLS |
-| `dev issue-sa` | Issue a cert for a `devacct` service account through the control plane as an account admin (needs `dev start`) |
-| `dev curl-admin` | Call the control plane as a global admin with a platform token, for APIs such as `accounts.v1.AccountsService` |
-| `dev tilt` | Deploy our services into the kind cluster from `dev up` and redeploy them as the code changes (see [Local cluster](#local-cluster)) |
+| `dev curl-admin` | Call the cluster's control plane as a global admin, for APIs such as `accounts.v1.AccountsService` |
+| `dev token` | Print a bearer token from the cluster's dev OIDC issuers, e.g. `dev token --issuer devacct --groups tmprl-owners` |
+| `dev issue-sa` | Issue a cert for a `devacct` service account through the cluster's control plane as an account admin |
 | `dev test` | Run the tests, including envtest-based controller tests. Pass `./paths` to limit which packages run |
 | `dev generate` | Regenerate protobuf code, deepcopy code, CRDs, and RBAC, and sync them into the Helm chart |
 | `dev fmt` | Format Go code |
@@ -135,14 +131,16 @@ dev test ./dataplane/...
 dev test -run TestSiteRejectsEmptyAccountID ./operator/internal/reconciler/sites/
 ```
 
-To try the API servers locally, run `dev start` in one terminal and call them from another. It runs the control plane
-(`https://localhost:8443`), the data plane (`https://localhost:9443`), and the dev OIDC issuers together. `dev curl`
-wraps `buf curl` (gRPC protocol, dev certs filled in), so other `buf curl` flags work as usual:
+To try the API servers, run them in the local kind cluster (see [Local cluster](#local-cluster)): `dev up` once, then
+`dev tilt`, and call them from another terminal. The control plane is on `https://localhost:18443` and the data plane on
+`https://localhost:19443`. `dev curl` wraps `buf curl` (gRPC protocol, dev certs filled in), so other `buf curl` flags
+work as usual:
 
 ```sh
-dev start
-dev curl --list-services https://localhost:9443
-dev curl -d '{"id": "gcp-us-east1-001"}' https://localhost:9443/sites.v1.SitesService/Register
+dev up
+dev tilt
+dev curl --list-services https://localhost:19443
+dev curl -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
 ```
 
 #### Authentication and tenants
@@ -177,18 +175,18 @@ There are two kinds of admin, and certificates grant neither:
   `platform` issuer registration, which isn't tied to an account, so no customer's identity provider can grant it.
   Global admins can't call tenant-scoped APIs, since they don't belong to an account.
 
-The first `dev start` (or `dev controlplane`/`dev dataplane`) run creates a throwaway PKI and OIDC config in
-`hack/.certs/` (gitignored) for an account called `devacct`; `dev certs` regenerates it. Both servers use the same
-localhost serving cert. `dev curl` uses the `devacct` client cert against the data plane. For tokens, the dev OIDC
-issuers that `dev start` runs serve a `platform` issuer and a `devacct` issuer. `dev curl-admin` calls the control plane
-as a global admin, and `dev token` mints other tokens to use with plain `buf curl`. Pass `--reflect-header '*'` so
-buf's reflection requests carry the token too. See `scripts/dev-certs.sh` and `hack/devoidc` for details.
+The cluster has a throwaway PKI and OIDC setup for an account called `devacct`, and `dev up` exports its root and the
+`devacct/dev-client` client cert to `hack/cluster/.certs/` (gitignored). `dev curl` uses that client cert against the
+data plane. For tokens, the dev OIDC issuers (`hack/devoidc`) serve a `platform` issuer and a `devacct` issuer.
+`dev curl-admin` calls the control plane as a global admin, and `dev token` mints other tokens to use with plain
+`buf curl`; both mint inside the devoidc pod, so the signing key never leaves the cluster. Pass `--reflect-header '*'`
+so buf's reflection requests carry the token too.
 
 ```sh
-dev curl-admin -d '{"name": "Acme"}' https://localhost:8443/accounts.v1.AccountsService/Create
-buf curl --protocol grpc --cacert hack/.certs/root.pem --reflect-header '*' \
+dev curl-admin -d '{"name": "Acme"}' https://localhost:18443/accounts.v1.AccountsService/Create
+buf curl --protocol grpc --cacert hack/cluster/.certs/root.pem --reflect-header '*' \
   -H "Authorization: Bearer $(dev token --issuer devacct --groups tmprl-owners)" \
-  -d '{"name": "ci", "csr": "..."}' https://localhost:8443/serviceaccounts.v1.ServiceAccountsService/IssueCertificate
+  -d '{"name": "ci", "csr": "..."}' https://localhost:18443/serviceaccounts.v1.ServiceAccountsService/IssueCertificate
 ```
 
 Service account certificates are signed by the issuing CA (`--sa-issuing-ca-cert-file` / `--sa-issuing-ca-key-file`),
@@ -196,21 +194,23 @@ which both servers hold. They're short-lived (24 hours by default, `--sa-cert-li
 service account's first certificate with the control plane's
 `serviceaccounts.v1.ServiceAccountsService/IssueCertificate`, and the service account renews its own with the data
 plane's `certificates.v1.CertificatesService/Renew` before it expires. Both send a CSR, so the private key never leaves
-the client. Locally:
+the client. In the cluster:
 
 ```sh
-dev issue-sa ci   # writes hack/.certs/ci.pem and hack/.certs/ci-key.pem
-buf curl --protocol grpc --cacert hack/.certs/root.pem --cert hack/.certs/ci.pem --key hack/.certs/ci-key.pem \
-  -d '{"id": "gcp-us-east1-001"}' https://localhost:9443/sites.v1.SitesService/Register
+dev issue-sa ci   # writes hack/cluster/.certs/ci.pem and hack/cluster/.certs/ci-key.pem
+buf curl --protocol grpc --cacert hack/cluster/.certs/root.pem \
+  --cert hack/cluster/.certs/ci.pem --key hack/cluster/.certs/ci-key.pem \
+  -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
 ```
 
 To call the data plane without mTLS, as a client behind a TLS-terminating proxy would, `dev curl-sa` sends a service
-account assertion signed by the dev client cert's key. `hack/devassertion` mints one from any cert and key, and
-`dev dataplane` and the cluster both set `--sa-assertion-audience` to the URL you call them at.
+account assertion signed by the dev client cert's key. `hack/devassertion` mints one from any cert and key; the
+cluster's data plane sets `--sa-assertion-audience` to `https://localhost:19443`, the URL you call it at.
 
 ```sh
-dev curl-sa -d '{"id": "gcp-us-east1-001"}' https://localhost:9443/sites.v1.SitesService/Register
-go run ./hack/devassertion --cert hack/.certs/ci.pem --key hack/.certs/ci-key.pem --aud https://localhost:9443
+dev curl-sa -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
+go run ./hack/devassertion --cert hack/cluster/.certs/ci.pem --key hack/cluster/.certs/ci-key.pem \
+  --aud https://localhost:19443
 ```
 
 To revoke without rotating the root, add a line to the denylist (`--denylist-file`, which both servers load):
@@ -220,16 +220,18 @@ The data plane re-reads the root bundle and denylist every 10 seconds, independe
 changes to the other. New connections from a denied client are refused right away, and assertions are re-checked on
 every RPC; existing mTLS connections are closed within about 15 minutes, since the data plane makes every client
 reconnect (and re-check its certificate) at least that often. Each rejected certificate (revoked, expired, or from an
-unknown CA) is logged as `rejected client certificate` with the peer address, reason, and certificate details. Locally:
+unknown CA) is logged as `rejected client certificate` with the peer address, reason, and certificate details. In the
+cluster, edit the `denylist` ConfigMap:
 
 ```sh
-echo "service-account devacct/dev-client" >> hack/.certs/denied.txt
+kubectl --context kind-tmprl-connector -n tmprl-system patch configmap denylist --type merge \
+  -p '{"data":{"denied.txt":"service-account devacct/dev-client\n"}}'
 ```
 
 ### Local cluster
 
-The whole stack also runs in a local [kind](https://kind.sigs.k8s.io/) cluster named `tmprl-connector`, split by how
-often each part changes:
+The whole stack runs in a local [kind](https://kind.sigs.k8s.io/) cluster named `tmprl-connector`, split by how often
+each part changes:
 
 - **`dev up` creates the cluster and its static infrastructure**: a local image registry (`kind-registry` on
   `localhost:5001`, which Tilt pushes to instead of loading whole images into the node), cert-manager, the throwaway
@@ -245,21 +247,20 @@ often each part changes:
 ```sh
 dev up
 dev tilt
-dev curl --cluster --list-services https://localhost:19443
-dev curl --cluster -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
-dev curl-sa --cluster -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
-dev curl-admin --cluster --list-services https://localhost:18443
+dev curl --list-services https://localhost:19443
+dev curl -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
+dev curl-sa -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
+dev curl-admin --list-services https://localhost:18443
 kubectl --context kind-tmprl-connector get sites
 dev down
 ```
 
-- **Ports:** the control plane is on `localhost:18443` and the data plane on `localhost:19443` (so they don't clash
-  with `dev start`), Temporal on `localhost:7233`, and the Temporal UI on `http://localhost:8233`. kind only applies
-  port mappings when it creates the cluster, so after they change, recreate it with `dev down && dev up`; `dev up`
-  tells you when.
-- **PKI:** cert-manager issues the same chain shape as `dev certs` (root, issuing CA, `devacct/dev-client` leaf).
-  `dev up` exports the root and the client cert to `hack/cluster/.certs/` for `--cluster`. Admin tokens are minted
-  inside the devoidc pod, so the signing key never leaves the cluster.
+- **Ports:** the control plane is on `localhost:18443` and the data plane on `localhost:19443`, Temporal on
+  `localhost:7233`, and the Temporal UI on `http://localhost:8233`. kind only applies port mappings when it creates the
+  cluster, so after they change, recreate it with `dev down && dev up`; `dev up` tells you when.
+- **PKI:** cert-manager issues the chain shape the data plane requires (root, issuing CA, `devacct/dev-client` leaf).
+  `dev up` exports the root and the client cert to `hack/cluster/.certs/` for the `dev curl` helpers. Tokens are
+  minted inside the devoidc pod, so the signing key never leaves the cluster.
 - **Trust config** lives in the `denylist` (both planes) and `oidc-issuers` (control plane) ConfigMaps in
   `tmprl-system`. The servers pick up edits within about a minute; Tilt reapplies the ConfigMaps when it starts or
   their manifests change, which resets local edits.
