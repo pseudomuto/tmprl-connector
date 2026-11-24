@@ -63,6 +63,19 @@ type (
 		denyErr  string
 	}
 
+	// CertificateRejectedError is the error VerifyConnection returns when it
+	// rejects a client certificate: an identity it can't derive, or one the
+	// denylist blocks. It mirrors tls.CertificateVerificationError, which
+	// covers failures in the standard chain verification that runs first, so
+	// a caller can describe either kind of rejection.
+	CertificateRejectedError struct {
+		// Leaf is the client's certificate, when one was presented.
+		Leaf *x509.Certificate
+
+		// Err says why it was rejected.
+		Err error
+	}
+
 	rootsSnapshot struct {
 		pool *x509.CertPool
 		raw  []byte // file contents, to detect changes
@@ -89,6 +102,16 @@ func NewTrustStore(rootsFile, denyFile string, logger logr.Logger) (*TrustStore,
 	}
 
 	return ts, nil
+}
+
+// Error describes why the certificate was rejected.
+func (e *CertificateRejectedError) Error() string {
+	return "client certificate rejected: " + e.Err.Error()
+}
+
+// Unwrap returns the reason, for errors.Is and errors.As.
+func (e *CertificateRejectedError) Unwrap() error {
+	return e.Err
 }
 
 // Run reloads the trust files every interval until ctx is canceled.
@@ -130,6 +153,20 @@ func (ts *TrustStore) VerifyConnection(cs tls.ConnectionState) error {
 		return nil
 	}
 
+	if err := ts.verifyConnection(cs); err != nil {
+		rejected := &CertificateRejectedError{Err: err}
+		switch {
+		case len(cs.PeerCertificates) > 0:
+			rejected.Leaf = cs.PeerCertificates[0]
+		case len(cs.VerifiedChains) > 0 && len(cs.VerifiedChains[0]) > 0:
+			rejected.Leaf = cs.VerifiedChains[0][0]
+		}
+		return rejected
+	}
+	return nil
+}
+
+func (ts *TrustStore) verifyConnection(cs tls.ConnectionState) error {
 	tenant, err := tenantFromChains(cs.VerifiedChains)
 	if err != nil {
 		return err

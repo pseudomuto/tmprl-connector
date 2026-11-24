@@ -324,7 +324,10 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 	// schema.
 	authFunc := recordTenant(authn.Authenticate)
 	opts := append(tr.serverOptions(),
-		grpc.Creds(credentials.NewTLS(tlsConfig)),
+		grpc.Creds(&handshakeLogger{
+			TransportCredentials: credentials.NewTLS(tlsConfig),
+			logger:               cfg.Logger.WithName("tls"),
+		}),
 		grpc.ChainUnaryInterceptor(
 			tenantSlotUnary,
 			logging.UnaryServerInterceptor(interceptorLogger(cfg.Logger), logOpts...),

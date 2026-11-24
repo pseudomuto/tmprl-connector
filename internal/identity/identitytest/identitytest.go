@@ -126,12 +126,7 @@ func (ca *CA) NewIssuingCA(t testing.TB, commonName string) *CA {
 func (ca *CA) NewIntermediate(t testing.TB, commonName string, uris ...string) *CA {
 	t.Helper()
 
-	parsed := make([]*url.URL, 0, len(uris))
-	for _, u := range uris {
-		p, err := url.Parse(u)
-		require.NoError(t, err)
-		parsed = append(parsed, p)
-	}
+	parsed := parseURIs(t, uris...)
 
 	key := newKey(t)
 	tmpl := &x509.Certificate{
@@ -179,12 +174,7 @@ func (ca *CA) IssueServer(t testing.TB) tls.Certificate {
 func (ca *CA) IssueClient(t testing.TB, commonName string, uris ...string) tls.Certificate {
 	t.Helper()
 
-	parsed := make([]*url.URL, 0, len(uris))
-	for _, u := range uris {
-		p, err := url.Parse(u)
-		require.NoError(t, err)
-		parsed = append(parsed, p)
-	}
+	parsed := parseURIs(t, uris...)
 
 	return ca.issueLeaf(t, &x509.Certificate{
 		Subject:     pkix.Name{CommonName: commonName},
@@ -202,12 +192,27 @@ func (ca *CA) IssueServiceAccount(t testing.TB, accountID, name string) tls.Cert
 	return ca.IssueClient(t, name, AccountURI(accountID), ServiceAccountURI(name))
 }
 
+// IssueExpiredServiceAccount is IssueServiceAccount for a certificate that
+// expired a minute ago, as a client whose renewal lapsed would present.
+func (ca *CA) IssueExpiredServiceAccount(t testing.TB, accountID, name string) tls.Certificate {
+	t.Helper()
+
+	tmpl := serviceAccountTemplate(t, accountID, name)
+	tmpl.NotBefore = time.Now().Add(-time.Hour)
+	tmpl.NotAfter = time.Now().Add(-time.Minute)
+	return ca.issueLeaf(t, tmpl)
+}
+
 func (ca *CA) issueLeaf(t testing.TB, tmpl *x509.Certificate) tls.Certificate {
 	t.Helper()
 
 	tmpl.SerialNumber = newSerial(t)
-	tmpl.NotBefore = time.Now().Add(-time.Hour)
-	tmpl.NotAfter = time.Now().Add(time.Hour)
+	if tmpl.NotBefore.IsZero() {
+		tmpl.NotBefore = time.Now().Add(-time.Hour)
+	}
+	if tmpl.NotAfter.IsZero() {
+		tmpl.NotAfter = time.Now().Add(time.Hour)
+	}
 	tmpl.KeyUsage = x509.KeyUsageDigitalSignature
 
 	key := newKey(t)
@@ -250,4 +255,27 @@ func newSerial(t testing.TB) *big.Int {
 func writeFile(t testing.TB, path string, data []byte) {
 	t.Helper()
 	require.NoError(t, os.WriteFile(path, data, 0o600))
+}
+
+// serviceAccountTemplate is the leaf template IssueServiceAccount uses.
+func serviceAccountTemplate(t testing.TB, accountID, name string) *x509.Certificate {
+	t.Helper()
+
+	return &x509.Certificate{
+		Subject:     pkix.Name{CommonName: name},
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		URIs:        parseURIs(t, AccountURI(accountID), ServiceAccountURI(name)),
+	}
+}
+
+func parseURIs(t testing.TB, uris ...string) []*url.URL {
+	t.Helper()
+
+	parsed := make([]*url.URL, 0, len(uris))
+	for _, u := range uris {
+		p, err := url.Parse(u)
+		require.NoError(t, err)
+		parsed = append(parsed, p)
+	}
+	return parsed
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -321,6 +322,12 @@ func TestVerifyConnection(t *testing.T) {
 			err := ts.VerifyConnection(tls.ConnectionState{PeerCertificates: peerCerts, VerifiedChains: tt.chains})
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
+
+				rejected, ok := errors.AsType[*identity.CertificateRejectedError](err)
+				require.True(t, ok, "want a *identity.CertificateRejectedError, got %T", err)
+				if len(peerCerts) > 0 {
+					require.Same(t, peerCerts[0], rejected.Leaf)
+				}
 				return
 			}
 			require.NoError(t, err)

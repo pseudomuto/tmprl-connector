@@ -184,7 +184,8 @@ a whole account, `service-account <account-id>/<name>` one service account, and 
 (a leaf or an issuing CA). The root bundle and denylist are re-read every 10 seconds, independently, so a bad edit to
 one can't block changes to the other. New connections from a denied client are refused right away; existing ones are
 closed within about 15 minutes, since the server makes every client reconnect (and re-check its certificate) at least
-that often. Locally:
+that often. Each rejected certificate (revoked, expired, or from an unknown CA) is logged as `rejected client
+certificate` with the peer address, reason, and certificate details. Locally:
 
 ```sh
 echo "service-account devacct/dev-client" >> .certs/denied.txt
