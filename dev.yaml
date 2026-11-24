@@ -5,6 +5,7 @@ deps:
   go: "1.27"
   golangci-lint: "2.15"
   aqua:mattn/goreman: "0.3.19"
+  jq: "1.8"
   actionlint: "1.7"
   helm: "4.2"
   shellcheck: "0.11"
@@ -54,6 +55,8 @@ commands:
         --denylist-file .certs/denied.txt \
         --oidc-issuers-file .certs/issuers.yaml \
         --oidc-ca-file .certs/root.pem \
+        --sa-issuing-ca-cert-file .certs/issuing-ca.pem \
+        --sa-issuing-ca-key-file .certs/issuing-ca-key.pem \
         "$@"
 
   certs:
@@ -77,6 +80,10 @@ commands:
       set -eu
       [ -f .certs/issuing-ca.pem ] || scripts/dev-certs.sh
       buf curl --protocol grpc --cacert .certs/root.pem --cert .certs/client.pem --key .certs/client-key.pem "$@"
+
+  issue-sa:
+    desc: Issue a cert for a devacct service account via the API as an account admin (needs `dev start`), e.g. `dev issue-sa ci`
+    run: scripts/dev-issue-sa.sh "$@"
 
   curl-admin:
     desc: Like `dev curl`, but as a global admin with a platform token, for APIs such as accounts.v1.AccountsService (needs `dev oidc`)

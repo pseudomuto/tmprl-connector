@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package serviceaccounts.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/serviceaccounts/v1;serviceaccounts";
+
+// Certificate is an issued service account certificate.
+message Certificate {
+  // The PEM-encoded chain to present as the client certificate: the leaf,
+  // then the issuing CA.
+  bytes chain = 1;
+
+  // When the leaf expires. Renew well before then.
+  google.protobuf.Timestamp not_after = 2;
+}

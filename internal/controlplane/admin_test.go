@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/accounts/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/serviceaccounts/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/controlplane"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
@@ -46,6 +47,11 @@ func TestAuthorizeStream(t *testing.T) {
 			method:      "/sites.v1.SitesService/Watch",
 			wantCode:    codes.OK,
 			wantHandled: true,
+		},
+		{
+			name:     "a method without a rule on a service with per-method rules is denied",
+			method:   "/" + serviceaccounts.ServiceAccountsService_ServiceDesc.ServiceName + "/Watch",
+			wantCode: codes.PermissionDenied,
 		},
 		{
 			name:     "a service account is denied a global-admin-only stream",

@@ -176,3 +176,18 @@ func (e *tokenEnv) Config(t *testing.T, env *testEnv) controlplane.Config {
 	cfg.OIDCHTTPClient = identitytest.HTTPClient(e.platform, e.acme)
 	return cfg
 }
+
+// accountAdmin mints a token for an acmeco account admin.
+func (e *tokenEnv) accountAdmin(t *testing.T) string {
+	return e.acme.Mint(t, map[string]any{"aud": testAudience, "sub": "owner", "groups": []string{"tmprl-owners"}})
+}
+
+// accountUser mints a token for an acmeco user who isn't an account admin.
+func (e *tokenEnv) accountUser(t *testing.T) string {
+	return e.acme.Mint(t, map[string]any{"aud": testAudience, "sub": "user"})
+}
+
+// globalAdmin mints a token for a global admin from the platform issuer.
+func (e *tokenEnv) globalAdmin(t *testing.T) string {
+	return e.platform.Mint(t, map[string]any{"aud": testAudience, "sub": "op", "groups": []string{"tmprl-platform-admins"}})
+}

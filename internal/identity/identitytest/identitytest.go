@@ -151,6 +151,12 @@ func (ca *CA) NewIntermediate(t testing.TB, commonName string, uris ...string) *
 	return &CA{Cert: sign(t, tmpl, ca.Cert, &key.PublicKey, ca.Key), Key: key, parent: ca}
 }
 
+// TLSCertificate returns the CA's certificate and key as a tls.Certificate,
+// e.g. to write the issuing CA's files with WriteKeyPair.
+func (ca *CA) TLSCertificate() tls.Certificate {
+	return tls.Certificate{Certificate: [][]byte{ca.Cert.Raw}, PrivateKey: ca.Key, Leaf: ca.Cert}
+}
+
 // IssueServer issues a server certificate valid for localhost and 127.0.0.1.
 func (ca *CA) IssueServer(t testing.TB) tls.Certificate {
 	t.Helper()

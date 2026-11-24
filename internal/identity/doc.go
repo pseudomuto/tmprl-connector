@@ -24,6 +24,10 @@
 // role) is rejected outright, so it fails loudly instead of silently changing
 // meaning.
 //
+// CertificateIssuer signs these leaves from a CSR. It sets every identity
+// field itself, so a CSR can only contribute its public key; callers decide
+// who may obtain which identity.
+//
 // Service accounts are never admins. The denylist revokes a certificate by
 // fingerprint (a leaf or an issuing CA), a whole account, or one service
 // account. Revoking by identity matters because service accounts renew their

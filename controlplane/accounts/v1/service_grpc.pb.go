@@ -40,8 +40,8 @@ type AccountsServiceClient interface {
 	Update(ctx context.Context, in *UpdateRequest, opts ...grpc.CallOption) (*UpdateResponse, error)
 	// Delete marks an account as deleted by setting its deleted_at, and returns
 	// the deleted account. Undelete reverses it. Deleting an account doesn't
-	// revoke its intermediate certificate; use the denylist to cut off its
-	// clients.
+	// revoke its certificates; add an "account <account-id>" denylist entry to
+	// cut off its clients.
 	Delete(ctx context.Context, in *DeleteRequest, opts ...grpc.CallOption) (*DeleteResponse, error)
 	// Undelete restores a deleted account by clearing its deleted_at, and
 	// returns the restored account.
@@ -111,8 +111,8 @@ type AccountsServiceServer interface {
 	Update(context.Context, *UpdateRequest) (*UpdateResponse, error)
 	// Delete marks an account as deleted by setting its deleted_at, and returns
 	// the deleted account. Undelete reverses it. Deleting an account doesn't
-	// revoke its intermediate certificate; use the denylist to cut off its
-	// clients.
+	// revoke its certificates; add an "account <account-id>" denylist entry to
+	// cut off its clients.
 	Delete(context.Context, *DeleteRequest) (*DeleteResponse, error)
 	// Undelete restores a deleted account by clearing its deleted_at, and
 	// returns the restored account.

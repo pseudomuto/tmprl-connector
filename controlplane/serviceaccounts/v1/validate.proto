@@ -1,0 +1,27 @@
+// Predefined protovalidate rules shared by the serviceaccounts.v1 API.
+// Extensions can't be declared in proto3, so this file is proto2; proto3
+// files can still import and use the rules.
+syntax = "proto2";
+
+package serviceaccounts.v1;
+
+import "buf/validate/validate.proto";
+
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/serviceaccounts/v1;serviceaccounts";
+
+extend buf.validate.StringRules {
+  // service_account_name requires a well-formed service account name: a DNS
+  // label of 1 to 63 lowercase letters, digits, and hyphens, not starting or
+  // ending with a hyphen. It must agree with
+  // identity.ValidateServiceAccountName, which
+  // FuzzServiceAccountNameRuleMatchesIdentity checks.
+  //
+  // 50001 is from the range protovalidate reserves for private schemas
+  // (50000 to 99999); accounts.v1 uses 50000, and extension numbers must be
+  // unique per extended message.
+  optional bool service_account_name = 50001 [(buf.validate.predefined).cel = {
+    id: "string.service_account_name"
+    message: "must be a DNS label of 1 to 63 lowercase letters, digits, and hyphens"
+    expression: "!rule || (this.size() <= 63 && this.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'))"
+  }];
+}

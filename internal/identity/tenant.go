@@ -189,6 +189,35 @@ func RequireAccount(ctx context.Context) error {
 	return nil
 }
 
+// RequireAccountAdmin returns nil if the RPC's tenant is an admin of its
+// account. Only users can be account admins, so service accounts and global
+// admins (who have no account) are denied with codes.PermissionDenied. It
+// fails closed the same way as RequireGlobalAdmin.
+func RequireAccountAdmin(ctx context.Context) error {
+	t, ok := TenantFromContext(ctx)
+	if !ok {
+		return status.Error(codes.Unauthenticated, "no authenticated tenant")
+	}
+	if !t.AccountAdmin || t.AccountID == "" {
+		return status.Errorf(codes.PermissionDenied, "%s %q is not an admin of an account", t.Principal.Kind, t.Principal.Name)
+	}
+	return nil
+}
+
+// RequireServiceAccount returns nil if the RPC's caller is a service account
+// (authenticated by a client certificate). Users are denied with
+// codes.PermissionDenied. It fails closed the same way as RequireGlobalAdmin.
+func RequireServiceAccount(ctx context.Context) error {
+	t, ok := TenantFromContext(ctx)
+	if !ok {
+		return status.Error(codes.Unauthenticated, "no authenticated tenant")
+	}
+	if t.Principal.Kind != PrincipalServiceAccount || t.AccountID == "" {
+		return status.Errorf(codes.PermissionDenied, "%s %q is not a service account", t.Principal.Kind, t.Principal.Name)
+	}
+	return nil
+}
+
 func withTenant(ctx context.Context, t Tenant) context.Context {
 	return context.WithValue(ctx, tenantKey{}, t)
 }

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Issues a certificate for a "devacct" service account through the control plane's
+# serviceaccounts.v1.ServiceAccountsService/IssueCertificate API, the way an account admin would. Needs `dev start`
+# running (the server and the dev OIDC issuers).
+#
+#   scripts/dev-issue-sa.sh <name> [addr]
+#
+# Writes <name>.pem (the leaf followed by the issuing CA, ready to present as a client cert) and <name>-key.pem to
+# $CERTS_DIR (default .certs). The private key never leaves this machine: only a CSR is sent. Never use these outside
+# local dev.
+set -euo pipefail
+
+name="${1:?usage: scripts/dev-issue-sa.sh <name> [addr]}"
+addr="${2:-https://localhost:8443}"
+dir="${CERTS_DIR:-.certs}"
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/key.pem"
+openssl req -new -key "$tmp/key.pem" -subj "/CN=$name" -out "$tmp/csr.pem"
+
+# An account admin token for devacct (see hack/devoidc and .certs/issuers.yaml).
+token="$(go run ./hack/devoidc mint --dir "$dir" --issuer devacct --sub dev-owner --groups tmprl-owners)"
+
+# Proto JSON encodes bytes fields as base64.
+jq -n --arg name "$name" --arg csr "$(base64 <"$tmp/csr.pem" | tr -d '\n')" '{name: $name, csr: $csr}' >"$tmp/req.json"
+
+buf curl --protocol grpc --cacert "$dir/root.pem" \
+  -H "Authorization: Bearer $token" --reflect-header '*' \
+  -d @"$tmp/req.json" \
+  "$addr/serviceaccounts.v1.ServiceAccountsService/IssueCertificate" >"$tmp/resp.json"
+
+jq -r '.certificate.chain' "$tmp/resp.json" | base64 -d >"$tmp/chain.pem"
+grep -q "BEGIN CERTIFICATE" "$tmp/chain.pem" || {
+  echo "unexpected response:" >&2
+  cat "$tmp/resp.json" >&2
+  exit 1
+}
+
+install -m 600 "$tmp/key.pem" "$dir/$name-key.pem"
+install -m 644 "$tmp/chain.pem" "$dir/$name.pem"
+echo "issued devacct/$name (expires $(jq -r '.certificate.notAfter' "$tmp/resp.json")): $dir/$name.pem, $dir/$name-key.pem"

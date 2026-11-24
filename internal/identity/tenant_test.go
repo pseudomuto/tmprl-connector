@@ -212,6 +212,97 @@ func TestRequireAccount(t *testing.T) {
 	}
 }
 
+func TestRequireAccountAdmin(t *testing.T) {
+	t.Parallel()
+
+	env := newIssuerEnv(t)
+	tokens := env.store(t, env.config())
+
+	tests := []struct {
+		name     string
+		ctx      func(*testing.T) context.Context
+		wantCode codes.Code
+	}{
+		{
+			name:     "an account admin is allowed",
+			ctx:      func(t *testing.T) context.Context { return accountAdminContext(t, env, tokens) },
+			wantCode: codes.OK,
+		},
+		{
+			name:     "an account user is denied",
+			ctx:      func(t *testing.T) context.Context { return accountUserContext(t, env, tokens) },
+			wantCode: codes.PermissionDenied,
+		},
+		{
+			name:     "a global admin is denied",
+			ctx:      func(t *testing.T) context.Context { return platformUserContext(t, env, tokens) },
+			wantCode: codes.PermissionDenied,
+		},
+		{
+			name:     "a service account is denied",
+			ctx:      serviceAccountContext,
+			wantCode: codes.PermissionDenied,
+		},
+		{
+			name:     "missing tenant is unauthenticated",
+			ctx:      func(t *testing.T) context.Context { return t.Context() },
+			wantCode: codes.Unauthenticated,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := identity.RequireAccountAdmin(tt.ctx(t))
+			require.Equal(t, tt.wantCode, status.Code(err), "error: %v", err)
+		})
+	}
+}
+
+func TestRequireServiceAccount(t *testing.T) {
+	t.Parallel()
+
+	env := newIssuerEnv(t)
+	tokens := env.store(t, env.config())
+
+	tests := []struct {
+		name     string
+		ctx      func(*testing.T) context.Context
+		wantCode codes.Code
+	}{
+		{
+			name:     "a service account is allowed",
+			ctx:      serviceAccountContext,
+			wantCode: codes.OK,
+		},
+		{
+			name:     "an account admin is denied",
+			ctx:      func(t *testing.T) context.Context { return accountAdminContext(t, env, tokens) },
+			wantCode: codes.PermissionDenied,
+		},
+		{
+			name:     "a global admin is denied",
+			ctx:      func(t *testing.T) context.Context { return platformUserContext(t, env, tokens) },
+			wantCode: codes.PermissionDenied,
+		},
+		{
+			name:     "missing tenant is unauthenticated",
+			ctx:      func(t *testing.T) context.Context { return t.Context() },
+			wantCode: codes.Unauthenticated,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := identity.RequireServiceAccount(tt.ctx(t))
+			require.Equal(t, tt.wantCode, status.Code(err), "error: %v", err)
+		})
+	}
+}
+
 // serviceAccountContext returns a context authenticated as an mTLS service
 // account.
 func serviceAccountContext(t *testing.T) context.Context {
@@ -255,4 +346,12 @@ func userContext(t *testing.T, tokens *identity.IssuerStore, token string) conte
 	ctx, err := identity.NewAuthenticator(tokens).Authenticate(ctx)
 	require.NoError(t, err)
 	return ctx
+}
+
+// accountUserContext returns a context authenticated as an acmeco user who
+// isn't an account admin.
+func accountUserContext(t *testing.T, env *issuerEnv, tokens *identity.IssuerStore) context.Context {
+	t.Helper()
+
+	return userContext(t, tokens, env.acme.Mint(t, map[string]any{"aud": testAudience, "sub": "u2"}))
 }

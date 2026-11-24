@@ -53,6 +53,12 @@ maintainer, not a drive-by fix.
 - Intermediates carry no identity. One with any `tmprl://` URI SAN is rejected, and certificates never grant roles.
 - The denylist revokes by certificate fingerprint (leaf or issuing CA), `account <account-id>`, or
   `service-account <account-id>/<name>`. Identity entries are what stop a revoked service account from renewing.
+- Only `serviceaccounts.v1.ServiceAccountsService` mints service account identities, through
+  `identity.CertificateIssuer`, which sets every identity field itself (a CSR only contributes its public key).
+  `IssueCertificate` requires an account admin; `RenewCertificate` requires the service account itself and keeps its
+  identity. Neither takes an account ID from the request, and both refuse identities the denylist blocks.
+- Per-method access rules for tenant-scoped services live in `methodRules` in `internal/controlplane/server.go`. A
+  service listed there denies any method without a rule.
 - For users, the account comes only from the issuer registration that matches the token's `iss`, never from a claim.
   Issuers are unique across all registrations.
 - Account admin comes only from the claim the account's registration names. Global admin comes only from the platform

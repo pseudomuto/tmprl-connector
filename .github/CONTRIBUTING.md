@@ -29,6 +29,7 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev oidc` | Run the dev OIDC issuers (platform and `devacct`) on `https://localhost:8444` |
 | `dev token` | Print a dev bearer token, e.g. `dev token --issuer devacct --groups tmprl-owners` |
 | `dev curl` | Call a gRPC server with `buf curl` using the dev client cert (a service account) |
+| `dev issue-sa` | Issue a cert for a `devacct` service account through the API as an account admin (needs `dev start`) |
 | `dev curl-admin` | Like `dev curl`, but as a global admin with a platform token, for APIs such as `accounts.v1.AccountsService` |
 | `dev test` | Run the tests, including envtest-based controller tests. Pass `./paths` to limit which packages run |
 | `dev generate` | Regenerate protobuf code, deepcopy code, CRDs, and RBAC, and sync them into the Helm chart |
@@ -163,6 +164,18 @@ See `scripts/dev-certs.sh` and `hack/devoidc` for details.
 dev curl-admin -d '{"name": "Acme"}' https://localhost:8443/accounts.v1.AccountsService/Create
 buf curl --protocol grpc --cacert .certs/root.pem --reflect-header '*' \
   -H "Authorization: Bearer $(dev token --issuer devacct --groups tmprl-owners)" \
+  -d '{"id": "gcp-us-east1-001"}' https://localhost:8443/sites.v1.SitesService/Register
+```
+
+Service account certificates come from `serviceaccounts.v1.ServiceAccountsService`, signed by the issuing CA
+(`--sa-issuing-ca-cert-file` / `--sa-issuing-ca-key-file`). They're short-lived (24 hours by default,
+`--sa-cert-lifetime`): an account admin issues a service account's first certificate with `IssueCertificate`, and
+the service account renews its own with `RenewCertificate` before it expires. Both send a CSR, so the private key
+never leaves the client. Locally:
+
+```sh
+dev issue-sa ci   # writes .certs/ci.pem and .certs/ci-key.pem
+buf curl --protocol grpc --cacert .certs/root.pem --cert .certs/ci.pem --key .certs/ci-key.pem \
   -d '{"id": "gcp-us-east1-001"}' https://localhost:8443/sites.v1.SitesService/Register
 ```
 

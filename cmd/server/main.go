@@ -49,6 +49,13 @@ func main() {
 	flag.StringVar(&cfg.DenylistFile, "denylist-file", "",
 		"Optional file of client certificates and identities to reject, one per line: SHA-256 fingerprints (a leaf or "+
 			"an issuing CA), `account <account-id>`, or `service-account <account-id>/<name>`. Reloaded periodically.")
+	flag.StringVar(&cfg.ServiceAccountCACertFile, "sa-issuing-ca-cert-file", "",
+		"Optional issuing CA certificate (PEM) for signing service account certificates. Set with "+
+			"--sa-issuing-ca-key-file to serve serviceaccounts.v1.ServiceAccountsService. Reloaded when it changes.")
+	flag.StringVar(&cfg.ServiceAccountCAKeyFile, "sa-issuing-ca-key-file", "",
+		"Private key (PEM) for --sa-issuing-ca-cert-file.")
+	flag.DurationVar(&cfg.ServiceAccountCertLifetime, "sa-cert-lifetime", controlplane.DefaultServiceAccountCertLifetime,
+		"How long issued service account certificates are valid, capped at the issuing CA's expiry.")
 	flag.DurationVar(&cfg.TrustReloadInterval, "trust-reload-interval", identity.DefaultTrustReloadInterval,
 		"How often to re-read --tls-client-ca-file, --denylist-file, and --oidc-issuers-file.")
 	flag.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", controlplane.DefaultShutdownTimeout,

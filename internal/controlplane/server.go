@@ -32,13 +32,30 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/accounts/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/serviceaccounts/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
-// DefaultShutdownTimeout is how long Serve waits for in-flight RPCs to finish
-// before forcing the server to stop.
-const DefaultShutdownTimeout = 30 * time.Second
+const (
+	// DefaultShutdownTimeout is how long Serve waits for in-flight RPCs to
+	// finish before forcing the server to stop.
+	DefaultShutdownTimeout = 30 * time.Second
+
+	// DefaultServiceAccountCertLifetime is how long issued service account
+	// certificates are valid. They're short-lived because service accounts
+	// renew their own.
+	DefaultServiceAccountCertLifetime = 24 * time.Hour
+)
+
+// methodRules holds per-method access rules for tenant-scoped services whose
+// RPCs need more than an account, keyed by service and then full method name.
+var methodRules = map[string]map[string]func(context.Context) error{
+	serviceaccounts.ServiceAccountsService_ServiceDesc.ServiceName: {
+		serviceaccounts.ServiceAccountsService_IssueCertificate_FullMethodName: identity.RequireAccountAdmin,
+		serviceaccounts.ServiceAccountsService_RenewCertificate_FullMethodName: identity.RequireServiceAccount,
+	},
+}
 
 type (
 	// Config configures a Server.
@@ -71,6 +88,19 @@ type (
 		// with a 10 second timeout when nil.
 		OIDCHTTPClient *http.Client
 
+		// ServiceAccountCACertFile and ServiceAccountCAKeyFile are the issuing
+		// CA (PEM) that signs service account certificates. Set both to serve
+		// serviceaccounts.v1.ServiceAccountsService; with neither, it isn't
+		// served and the key needn't be online. The CA should chain to a root
+		// in ClientCAFile. Rotated files are picked up without a restart.
+		ServiceAccountCACertFile string
+		ServiceAccountCAKeyFile  string
+
+		// ServiceAccountCertLifetime is how long issued certificates are
+		// valid, capped at the issuing CA's expiry. Defaults to
+		// DefaultServiceAccountCertLifetime when zero.
+		ServiceAccountCertLifetime time.Duration
+
 		// DenylistFile optionally lists client certificates and identities to
 		// reject, one per line: SHA-256 fingerprints (a leaf or an issuing
 		// CA), "account <account-id>", or
@@ -98,7 +128,8 @@ type (
 		health          *health.Server
 		certs           *certwatcher.CertWatcher
 		trust           *identity.TrustStore
-		issuers         *identity.IssuerStore // nil when bearer tokens are off
+		issuers         *identity.IssuerStore       // nil when bearer tokens are off
+		saIssuer        *identity.CertificateIssuer // nil when issuance is off
 		trustReload     time.Duration
 		shutdownTimeout time.Duration
 	}
@@ -144,12 +175,19 @@ func (s *Server) Serve(ctx context.Context, lis net.Listener) error {
 		go s.issuers.Run(ctx, s.trustReload)
 	}
 
-	errs := make(chan error, 2)
+	errs := make(chan error, 3)
 	go func() {
 		if err := s.certs.Start(ctx); err != nil {
 			errs <- fmt.Errorf("watching server certificate: %w", err)
 		}
 	}()
+	if s.saIssuer != nil {
+		go func() {
+			if err := s.saIssuer.Start(ctx); err != nil {
+				errs <- fmt.Errorf("watching service account issuing CA: %w", err)
+			}
+		}()
+	}
 	go func() {
 		// Serve only returns nil after Stop/GracefulStop, which only happens in
 		// s.stop below.
@@ -253,6 +291,11 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 	}
 	authn := identity.NewAuthenticator(issuers)
 
+	saIssuer, err := newServiceAccountIssuer(cfg)
+	if err != nil {
+		return nil, err
+	}
+
 	validator, err := protovalidate.New()
 	if err != nil {
 		return nil, fmt.Errorf("creating validator: %w", err)
@@ -303,6 +346,13 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 
 	sites.RegisterSitesServiceServer(srv, &SitesService{})
 	accounts.RegisterAccountsServiceServer(srv, &AccountsService{})
+	if saIssuer != nil {
+		serviceaccounts.RegisterServiceAccountsServiceServer(srv, &ServiceAccountsService{
+			issuer: saIssuer,
+			trust:  trust,
+			logger: cfg.Logger.WithName("serviceaccounts"),
+		})
+	}
 
 	healthSrv := health.NewServer()
 	healthpb.RegisterHealthServer(srv, healthSrv)
@@ -323,6 +373,7 @@ func newServer(cfg Config, tr transport) (*Server, error) {
 		certs:           certs,
 		trust:           trust,
 		issuers:         issuers,
+		saIssuer:        saIssuer,
 		trustReload:     trustReload,
 		shutdownTimeout: shutdownTimeout,
 	}, nil
@@ -394,9 +445,29 @@ func authorize(ctx context.Context, fullMethod string) error {
 		return identity.RequireGlobalAdmin(ctx)
 	case isInfrastructure(service):
 		return nil
-	default:
-		return identity.RequireAccount(ctx)
 	}
+
+	if err := identity.RequireAccount(ctx); err != nil {
+		return err
+	}
+	return authorizeMethod(ctx, service, fullMethod)
+}
+
+// authorizeMethod applies per-method rules on top of a tenant-scoped
+// service's account check. A service with per-method rules must have one for
+// every method: an RPC added to it later is denied until it gets one, rather
+// than being open to every account member.
+func authorizeMethod(ctx context.Context, service, fullMethod string) error {
+	rules, ok := methodRules[service]
+	if !ok {
+		return nil
+	}
+
+	rule, ok := rules[fullMethod]
+	if !ok {
+		return status.Errorf(codes.PermissionDenied, "%s has no access rule", fullMethod)
+	}
+	return rule(ctx)
 }
 
 // isGlobalAdminOnly reports whether service only allows global admins. It
@@ -464,4 +535,26 @@ func tenantSlotUnary(ctx context.Context, req any, _ *grpc.UnaryServerInfo, hand
 func tenantSlotStream(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 	ctx := context.WithValue(ss.Context(), tenantSlotKey{}, new(tenantSlot))
 	return handler(srv, &grpcmiddleware.WrappedServerStream{ServerStream: ss, WrappedContext: ctx})
+}
+
+// newServiceAccountIssuer builds the service account certificate issuer from
+// cfg, or returns nil when issuance isn't configured.
+func newServiceAccountIssuer(cfg Config) (*identity.CertificateIssuer, error) {
+	if (cfg.ServiceAccountCACertFile == "") != (cfg.ServiceAccountCAKeyFile == "") {
+		return nil, errors.New("ServiceAccountCACertFile and ServiceAccountCAKeyFile must be set together")
+	}
+	if cfg.ServiceAccountCACertFile == "" {
+		return nil, nil
+	}
+
+	lifetime := cfg.ServiceAccountCertLifetime
+	if lifetime == 0 {
+		lifetime = DefaultServiceAccountCertLifetime
+	}
+
+	issuer, err := identity.NewCertificateIssuer(cfg.ServiceAccountCACertFile, cfg.ServiceAccountCAKeyFile, lifetime)
+	if err != nil {
+		return nil, fmt.Errorf("loading service account issuing CA: %w", err)
+	}
+	return issuer, nil
 }
