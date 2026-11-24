@@ -10,6 +10,9 @@ deps:
   kind: "0.33"
   shellcheck: "0.11"
   tilt: "0.37"
+  # helm-unittest's standalone binary, `untt` (`dev test:chart`). Not a Helm
+  # plugin install, so it doesn't depend on Helm 4's plugin system.
+  github:helm-unittest/helm-unittest: "1.2"
 
   # The local kind cluster and its static infrastructure (cert-manager, the PKI,
   # Temporal). Tilt deploys our services on top: `dev tilt`. Skipped in CI.
@@ -124,6 +127,10 @@ commands:
   lint:actions:
     desc: Lint the GitHub Actions workflows
     run: actionlint "$@"
+
+  test:chart:
+    desc: Run the Helm charts' unit tests (helm-unittest suites in charts/*/tests)
+    run: untt --strict charts/tmprl-connector charts/tmprl-connector-api "$@"
 
   lint:chart:
     desc: Lint the Helm charts (the API chart with its CI values and the kind dev values)

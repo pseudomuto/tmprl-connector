@@ -1,0 +1,50 @@
+suite: release-wide resources
+templates:
+  - templates/validate.yaml
+  - templates/denylist-configmap.yaml
+release:
+  name: tmprl-connector-api
+  namespace: tmprl-system
+tests:
+  - it: fails a release that enables neither plane
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "enable dataplane.enabled and/or controlplane.enabled: this release would deploy nothing"
+
+  - it: renders the denylist entries one per line for the data plane alone
+    set:
+      dataplane.enabled: true
+      denylist.entries:
+        - account globex
+        - service-account acmeco/ci
+    template: templates/denylist-configmap.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: tmprl-connector-api-denylist
+      - equal:
+          path: data["denied.txt"]
+          value: |
+            account globex
+            service-account acmeco/ci
+
+  - it: renders an empty denylist for the control plane alone
+    set:
+      controlplane.enabled: true
+    template: templates/denylist-configmap.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: data["denied.txt"]
+          value: ""
+
+  - it: leaves the denylist to an existing ConfigMap when one is named
+    set:
+      dataplane.enabled: true
+      denylist.existingConfigMap: shared-denylist
+    template: templates/denylist-configmap.yaml
+    asserts:
+      - hasDocuments:
+          count: 0

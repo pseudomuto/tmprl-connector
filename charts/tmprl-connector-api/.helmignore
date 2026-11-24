@@ -1,0 +1,4 @@
+# Unit tests (`dev test:chart`) and lint-only values files (`dev lint:chart`)
+# aren't part of the packaged chart.
+tests/
+ci/

@@ -1,0 +1,194 @@
+suite: dataplane
+templates:
+  - templates/dataplane.yaml
+release:
+  name: tmprl-connector-api
+  namespace: tmprl-system
+values:
+  - ../ci/dataplane-only-values.yaml
+tests:
+  - it: renders nothing when the data plane is disabled
+    set:
+      dataplane.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: requires a serving certificate Secret
+    set:
+      dataplane.tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: dataplane.tls.secretName is required when the data plane is enabled
+
+  - it: requires a client CA Secret
+    set:
+      dataplane.clientCA.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: dataplane.clientCA.secretName is required when the data plane is enabled
+
+  - it: runs mTLS only, without issuance, by default
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: metadata.name
+          value: tmprl-connector-api-dataplane
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --bind-address=:9443
+            - --health-bind-address=:9081
+            - --tls-cert-file=/etc/tmprl/server/tls.crt
+            - --tls-key-file=/etc/tmprl/server/tls.key
+            - --tls-client-ca-file=/etc/tmprl/client-ca/ca.pem
+            - --denylist-file=/etc/tmprl/denylist/denied.txt
+            - --trust-reload-interval=10s
+            - --shutdown-timeout=30s
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: issuing-ca
+          any: true
+
+  - it: mounts the client CA bundle from the configured key
+    set:
+      dataplane.clientCA.key: tls.crt
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: client-ca
+            secret:
+              secretName: client-root-ca
+              items:
+                - key: tls.crt
+                  path: ca.pem
+
+  - it: enables assertions for the configured audience
+    set:
+      dataplane.assertionAudience: https://dataplane.example.com
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --sa-assertion-audience=https://dataplane.example.com
+
+  - it: signs renewals with the issuing CA when one is configured
+    set:
+      issuingCA.secretName: issuing-ca
+      issuingCA.certLifetime: 12h
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --sa-issuing-ca-cert-file=/etc/tmprl/issuing-ca/tls.crt
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --sa-cert-lifetime=12h
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: issuing-ca
+            secret:
+              secretName: issuing-ca
+              items:
+                - key: tls.crt
+                  path: tls.crt
+                - key: tls.key
+                  path: tls.key
+
+  - it: uses an existing denylist ConfigMap when one is named
+    set:
+      denylist.existingConfigMap: shared-denylist
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: denylist
+            configMap:
+              name: shared-denylist
+
+  - it: appends extra args after the managed flags
+    set:
+      dataplane.extraArgs:
+        - --zap-log-level=debug
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --zap-log-level=debug
+
+  - it: selects only data plane pods
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: tmprl-connector-api
+            app.kubernetes.io/instance: tmprl-connector-api
+            app.kubernetes.io/component: dataplane
+
+  - it: defaults the image tag to the chart's appVersion
+    chart:
+      appVersion: 1.2.3
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: tmprl-dataplane:1.2.3
+
+  - it: exposes a ClusterIP Service by default, without a node port
+    documentSelector:
+      path: kind
+      value: Service
+    asserts:
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - equal:
+          path: spec.ports
+          value:
+            - name: grpc
+              port: 9443
+              targetPort: grpc
+
+  - it: sets the node port only for a NodePort Service
+    set:
+      dataplane.service.type: NodePort
+      dataplane.service.nodePort: 30943
+    documentSelector:
+      path: kind
+      value: Service
+    asserts:
+      - equal:
+          path: spec.ports[0].nodePort
+          value: 30943
+
+  - it: ignores a node port for other Service types
+    set:
+      dataplane.service.nodePort: 30943
+    documentSelector:
+      path: kind
+      value: Service
+    asserts:
+      - notExists:
+          path: spec.ports[0].nodePort

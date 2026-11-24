@@ -1,0 +1,66 @@
+suite: operator rbac
+templates:
+  - templates/rbac.yaml
+release:
+  name: tmprl-connector
+  namespace: tmprl-system
+tests:
+  - it: grants the manager the rules controller-gen generated
+    documentSelector:
+      path: kind
+      value: ClusterRole
+    asserts:
+      - equal:
+          path: metadata.name
+          value: tmprl-connector-manager
+      - contains:
+          path: rules
+          content:
+            apiGroups:
+              - tmprl.pseudomuto.com
+            resources:
+              - sites
+            verbs:
+              - create
+              - delete
+              - get
+              - list
+              - patch
+              - update
+              - watch
+
+  - it: binds the manager role to the operator's service account
+    documentSelector:
+      path: kind
+      value: ClusterRoleBinding
+    asserts:
+      - equal:
+          path: roleRef.name
+          value: tmprl-connector-manager
+      - contains:
+          path: subjects
+          content:
+            kind: ServiceAccount
+            name: tmprl-connector
+            namespace: tmprl-system
+
+  - it: adds a namespaced leader election role when leader election is on
+    asserts:
+      - hasDocuments:
+          count: 4
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["coordination.k8s.io"]
+            resources: ["leases"]
+            verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+        documentSelector:
+          path: kind
+          value: Role
+
+  - it: leaves out the leader election role when leader election is off
+    set:
+      leaderElect: false
+    asserts:
+      - hasDocuments:
+          count: 2

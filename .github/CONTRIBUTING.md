@@ -36,6 +36,7 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev lint` | Lint Go code |
 | `dev lint:actions` | Lint GitHub Actions workflows |
 | `dev lint:chart` | Lint the Helm charts |
+| `dev test:chart` | Run the Helm charts' unit tests ([helm-unittest](https://github.com/helm-unittest/helm-unittest) suites in `charts/*/tests/`) |
 
 ## Project layout
 
@@ -78,7 +79,9 @@ CI runs `dev generate` and fails if it produces a diff, so commit regenerated fi
 caused them.
 
 Everything else under `operator/config/` and `charts/` (kustomizations, service account, bindings, Deployment, Helm
-templates, values) is hand-written and fine to edit.
+templates, values) is hand-written and fine to edit. When you change a chart's templates or values, cover the change in
+its `tests/` suites and run `dev test:chart`. The suites assert on rendered output, so test behavior (a flag appears
+when a value is set, a required value fails clearly) rather than restating the template.
 
 ## Making changes
 

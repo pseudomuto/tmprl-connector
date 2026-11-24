@@ -1,0 +1,81 @@
+suite: operator deployment
+templates:
+  - templates/deployment.yaml
+release:
+  name: tmprl-connector
+  namespace: tmprl-system
+tests:
+  - it: runs the manager with leader election and its probe and metrics ports
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: metadata.name
+          value: tmprl-connector
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --leader-elect=true
+            - --health-probe-bind-address=:8081
+            - --metrics-bind-address=:8080
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: tmprl-connector
+
+  - it: defaults the image tag to the chart's appVersion
+    chart:
+      appVersion: 1.2.3
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: tmprl-connector:1.2.3
+
+  - it: uses an explicit image tag over the appVersion
+    set:
+      image:
+        tag: dev
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: tmprl-connector:dev
+
+  - it: passes the configured ports and leader election to the manager
+    set:
+      leaderElect: false
+      probes:
+        port: 9091
+      metrics:
+        port: 9090
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --leader-elect=false
+            - --health-probe-bind-address=:9091
+            - --metrics-bind-address=:9090
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: probes
+            containerPort: 9091
+
+  - it: runs as non-root with a read-only root filesystem
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+
+  - it: renders scheduling constraints only when set
+    set:
+      nodeSelector:
+        kubernetes.io/os: linux
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            kubernetes.io/os: linux
+      - notExists:
+          path: spec.template.spec.tolerations

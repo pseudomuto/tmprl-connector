@@ -1,0 +1,139 @@
+suite: controlplane
+templates:
+  - templates/controlplane.yaml
+release:
+  name: tmprl-connector-api
+  namespace: tmprl-system
+values:
+  - ../ci/controlplane-only-values.yaml
+tests:
+  - it: renders nothing when the control plane is disabled
+    set:
+      controlplane.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: requires a serving certificate Secret
+    set:
+      controlplane.tls.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: controlplane.tls.secretName is required when the control plane is enabled
+
+  - it: requires OIDC issuers, since users are its only callers
+    set:
+      controlplane.oidc.issuers: null
+    asserts:
+      - failedTemplate:
+          errorPattern: controlplane.oidc.issuers \(or controlplane.oidc.existingConfigMap\) is required
+
+  - it: renders the issuers into a ConfigMap
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - equal:
+          path: metadata.name
+          value: tmprl-connector-api-oidc-issuers
+      - matchRegex:
+          path: data["issuers.yaml"]
+          pattern: "issuer: https://idp.example.com/acme"
+
+  - it: uses an existing issuers ConfigMap instead of rendering one
+    set:
+      controlplane.oidc.issuers: null
+      controlplane.oidc.existingConfigMap: my-issuers
+    asserts:
+      - hasDocuments:
+          count: 2
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: oidc-issuers
+            configMap:
+              name: my-issuers
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: serves users only, never asking for client certificates
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: metadata.name
+          value: tmprl-connector-api-controlplane
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --bind-address=:8443
+            - --health-bind-address=:8081
+            - --tls-cert-file=/etc/tmprl/server/tls.crt
+            - --tls-key-file=/etc/tmprl/server/tls.key
+            - --oidc-issuers-file=/etc/tmprl/oidc/issuers.yaml
+            - --denylist-file=/etc/tmprl/denylist/denied.txt
+            - --trust-reload-interval=10s
+            - --shutdown-timeout=30s
+
+  - it: trusts an extra CA for the identity provider when one is configured
+    set:
+      controlplane.oidc.ca.secretName: idp-ca
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --oidc-ca-file=/etc/tmprl/oidc-ca/ca.pem
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: oidc-ca
+            secret:
+              secretName: idp-ca
+              items:
+                - key: ca.crt
+                  path: ca.pem
+
+  - it: signs issued certificates with the issuing CA when one is configured
+    set:
+      issuingCA.secretName: issuing-ca
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --sa-issuing-ca-key-file=/etc/tmprl/issuing-ca/tls.key
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --sa-cert-lifetime=24h
+
+  - it: selects only control plane pods
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: tmprl-connector-api
+            app.kubernetes.io/instance: tmprl-connector-api
+            app.kubernetes.io/component: controlplane
+
+  - it: exposes the gRPC port on its Service
+    documentSelector:
+      path: kind
+      value: Service
+    asserts:
+      - equal:
+          path: metadata.name
+          value: tmprl-connector-api-controlplane
+      - equal:
+          path: spec.ports
+          value:
+            - name: grpc
+              port: 8443
+              targetPort: grpc

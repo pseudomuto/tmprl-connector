@@ -1,0 +1,2 @@
+# Unit tests (`dev test:chart`) aren't part of the packaged chart.
+tests/

@@ -38,3 +38,4 @@ jobs:
 
       - run: dev lint && dev lint:actions && dev lint:chart
       - run: dev test
+      - run: dev test:chart
