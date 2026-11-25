@@ -130,6 +130,29 @@ controlplane:
       secretName: ""
       key: ca.crt
 
+  # The Postgres database holding the control plane's records: a Secret whose
+  # key holds the connection URL, e.g.
+  # postgres://user:pass@db.example.com:5432/tmprl?sslmode=verify-full. It's
+  # passed to the server as $DATABASE_URL, never as a flag. Required when
+  # enabled.
+  database:
+    secretName: ""
+    key: url
+
+  # Applies the control plane's database migrations (`controlplane migrate
+  # up`) in a Job that Helm runs before every install and upgrade. The server
+  # refuses to start until they're applied, so only disable this if you run
+  # them another way.
+  migrate:
+    enabled: true
+    backoffLimit: 2
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        memory: 128Mi
+
   service:
     type: ClusterIP
     port: 8443

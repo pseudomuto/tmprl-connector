@@ -36,6 +36,9 @@ jobs:
             exit 1
           fi
 
+      - name: Check migrations match the schema
+        run: dev migrate:check
+
       - run: dev lint && dev lint:actions && dev lint:chart
       - run: dev test
       - run: dev test:chart

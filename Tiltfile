@@ -1,7 +1,8 @@
 # Deploys our services into the local kind cluster and keeps them up to date as
-# the code changes: the control plane, the data plane, the dev OIDC issuers,
-# and the operator. `dev up` creates the cluster and its static infrastructure
-# (cert-manager, the PKI, Temporal) first; see scripts/dev-cluster.sh.
+# the code changes: the control plane (and its database migrations), the data
+# plane, the dev OIDC issuers, and the operator. `dev up` creates the cluster
+# and its static infrastructure (cert-manager, the PKI, Temporal, Postgres)
+# first; see scripts/dev-cluster.sh.
 #
 #   dev tilt      tilt up: deploy, then rebuild and redeploy on every change
 #   tilt ci       deploy once and exit when everything is ready (or fails)
@@ -52,6 +53,15 @@ k8s_yaml(helm(
 k8s_yaml("operator/config/samples/site.yaml")
 
 k8s_resource("devoidc", labels = ["identity"])
-k8s_resource("tmprl-connector-api-controlplane", labels = ["api"], resource_deps = ["devoidc"])
+# helm() renders the chart like `helm template`, so the migration Job's Helm
+# hook annotations do nothing here: Tilt runs it as an ordinary Job (again on
+# every control plane image rebuild), and the server, which refuses to start
+# on an unmigrated database, waits for it.
+k8s_resource("tmprl-connector-api-controlplane-migrate", labels = ["api"])
+k8s_resource(
+    "tmprl-connector-api-controlplane",
+    labels = ["api"],
+    resource_deps = ["devoidc", "tmprl-connector-api-controlplane-migrate"],
+)
 k8s_resource("tmprl-connector-api-dataplane", labels = ["api"])
 k8s_resource("tmprl-connector", labels = ["operator"])

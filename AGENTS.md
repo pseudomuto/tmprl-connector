@@ -24,13 +24,15 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 | Lint           | `dev lint`                                    |                                                                       |
 | Test           | `dev test` or `dev test ./internal/identity/` | runs with `-race`; sets up envtest                                    |
 | Generated code | `dev generate`                                | needed after changing protos, `api/` types, or `+kubebuilder` markers |
+| Migrations     | `dev migrate:diff`, `dev migrate:check`       | needed after changing `controlplane/db/schema.sql`                    |
 
+- The control plane's tests need Docker: they run against Postgres in a container (`storetest`).
 - Plain `go test` works for every package. The `operator/internal/reconciler` packages find the envtest binaries
   themselves but never download them, so a `finding envtest ... binaries` failure means they aren't installed yet: run
   `dev test` once.
 - CI fails if `dev generate` produces a diff. Commit regenerated files with the change that caused them.
 - Never hand-edit generated files (`*.pb.go`, `zz_generated.deepcopy.go`, CRDs, `operator/config/rbac/role.yaml`, chart
-  copies). The full list is in `CONTRIBUTING.md`.
+  copies, `controlplane/db/migrations/`). The full list is in `CONTRIBUTING.md`.
 
 ## Package boundaries
 
@@ -44,6 +46,11 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   `internal/api` its server. `controlplane/internal/api` and `dataplane/internal/api` each own their server's `Config`,
   `NewServer` (which builds its `server.Plane`), `policy`, and service implementations. They consume `identity` and
   `server` through their exported APIs and shouldn't reimplement any trust logic.
+- `controlplane/internal/store` owns the control plane's records in Postgres. Only the control plane talks to the
+  database; the data plane gets control plane data through an API, never a connection. Store methods return sentinel
+  errors (`store.ErrNotFound`, ...) that handlers map to status codes; any other error is logged and returned as
+  `Internal`, so database errors never reach callers. The schema lives in `controlplane/db`, and the server never
+  migrates: it refuses to start until `controlplane migrate up` has applied every migration it embeds.
 - `internal/identity/identitytest` builds throwaway X.509 hierarchies and OIDC issuers for tests. Use it instead of
   hand-rolling certs or tokens.
 - `operator/internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls

@@ -13,9 +13,13 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/server"
 )
+
+// schemaCheckTimeout bounds NewServer's check that the database is migrated.
+const schemaCheckTimeout = 10 * time.Second
 
 // policy is who may call what, once authenticated. AccountsService acts on
 // the account ID in the request, so only global admins may call it.
@@ -33,6 +37,11 @@ var policy = server.Policy{
 
 // Config configures the control plane server.
 type Config struct {
+	// Store is the control plane's database. Required. The caller opens and
+	// closes it: close it only after the server has stopped, so RPCs draining
+	// during a graceful shutdown can still reach the database.
+	Store *store.Store
+
 	// CertFile and KeyFile are the server's TLS certificate and private key
 	// (PEM). They're reloaded when the files change, so rotated certificates
 	// are picked up without a restart.
@@ -82,12 +91,23 @@ type Config struct {
 }
 
 // NewServer builds the control plane server from cfg. It fails if the TLS,
-// OIDC, or denylist files are missing or invalid.
+// OIDC, or denylist files are missing or invalid, or if the database hasn't
+// had every migration applied (store.ErrSchemaOutdated).
 //
 // The server never asks for client certificates (tls.NoClientCert) and its
 // authenticator rejects them anyway, so it works behind any TLS-terminating
 // proxy and only ever identifies users.
 func NewServer(cfg Config) (*server.Server, error) {
+	if cfg.Store == nil {
+		return nil, errors.New("a store is required: the control plane keeps its records in Postgres")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), schemaCheckTimeout)
+	defer cancel()
+	if err := cfg.Store.CheckSchema(ctx); err != nil {
+		return nil, fmt.Errorf("checking database schema: %w", err)
+	}
+
 	if cfg.OIDCIssuersFile == "" {
 		return nil, errors.New("OIDCIssuersFile is required: the control plane only serves users with OIDC tokens")
 	}
@@ -143,7 +163,10 @@ func NewServer(cfg Config) (*server.Server, error) {
 			Authenticator: identity.NewUserAuthenticator(issuers),
 			Policy:        policy,
 			Register: func(srv grpc.ServiceRegistrar) {
-				accounts.RegisterAccountsServiceServer(srv, &AccountsService{})
+				accounts.RegisterAccountsServiceServer(srv, &AccountsService{
+					store:  cfg.Store,
+					logger: cfg.Logger.WithName("accounts"),
+				})
 				if issuer != nil {
 					serviceaccounts.RegisterServiceAccountsServiceServer(srv, &ServiceAccountsService{
 						signer: server.NewCertificateSigner(issuer, denylist, cfg.Logger.WithName("serviceaccounts")),

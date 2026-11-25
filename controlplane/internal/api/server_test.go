@@ -17,6 +17,8 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/api"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/storetest"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
 )
@@ -24,6 +26,10 @@ import (
 // The trust and authorization rules themselves are tested in identity and
 // server. These tests check that the control plane is wired to serve users
 // only, with the right rule on each service.
+
+func TestMain(m *testing.M) {
+	os.Exit(storetest.Run(m))
+}
 
 func TestServerAuthorizesCallers(t *testing.T) {
 	t.Parallel()
@@ -38,12 +44,12 @@ func TestServerAuthorizesCallers(t *testing.T) {
 		name         string
 		cert         bool
 		token        string
-		wantAccounts codes.Code // AccountsService.Create is a stub, so getting through means Unimplemented
+		wantAccounts codes.Code
 		wantIssue    codes.Code
 	}{
 		{name: "an account user", token: issuers.AccountUser(t), wantAccounts: codes.PermissionDenied, wantIssue: codes.PermissionDenied},
 		{name: "an account admin", token: issuers.AccountAdmin(t), wantAccounts: codes.PermissionDenied, wantIssue: codes.OK},
-		{name: "a global admin", token: issuers.GlobalAdmin(t), wantAccounts: codes.Unimplemented, wantIssue: codes.PermissionDenied},
+		{name: "a global admin", token: issuers.GlobalAdmin(t), wantAccounts: codes.OK, wantIssue: codes.PermissionDenied},
 		{name: "neither a certificate nor a token", wantAccounts: codes.Unauthenticated, wantIssue: codes.Unauthenticated},
 		{
 			// The server never asks for it, so the certificate isn't even sent.
@@ -197,6 +203,22 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 			wantErr: "loading denylist",
 		},
 		{
+			name: "no store",
+			cfg: func(c api.Config) api.Config {
+				c.Store = nil
+				return c
+			},
+			wantErr: "a store is required",
+		},
+		{
+			name: "an unmigrated database",
+			cfg: func(c api.Config) api.Config {
+				c.Store = storetest.OpenStore(t, storetest.NewDatabase(t))
+				return c
+			},
+			wantErr: store.ErrSchemaOutdated.Error(),
+		},
+		{
 			name: "an issuing CA certificate without its key",
 			cfg: func(c api.Config) api.Config {
 				c = withIssuance(t, env, c)
@@ -219,12 +241,13 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 	}
 }
 
-// config returns a control plane config using env's server certificate and
-// issuers' OIDC issuers.
+// config returns a control plane config using env's server certificate,
+// issuers' OIDC issuers, and a store on a new migrated database.
 func config(t *testing.T, env *servertest.Env, issuers *servertest.Issuers) api.Config {
 	t.Helper()
 
 	return api.Config{
+		Store:           storetest.NewStore(t),
 		CertFile:        env.ServerCertFile,
 		KeyFile:         env.ServerKeyFile,
 		OIDCIssuersFile: issuers.File,

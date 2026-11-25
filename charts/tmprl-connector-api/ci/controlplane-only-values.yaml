@@ -3,6 +3,8 @@ controlplane:
   enabled: true
   tls:
     secretName: controlplane-tls
+  database:
+    secretName: controlplane-database
   oidc:
     issuers:
       accounts:

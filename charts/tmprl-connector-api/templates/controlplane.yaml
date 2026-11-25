@@ -2,6 +2,7 @@
 {{- $cp := .Values.controlplane -}}
 {{- $name := include "tmprl-connector-api.componentName" (dict "ctx" . "component" "controlplane") -}}
 {{- $tlsSecret := required "controlplane.tls.secretName is required when the control plane is enabled" $cp.tls.secretName -}}
+{{- $dbSecret := required "controlplane.database.secretName is required when the control plane is enabled: it keeps its records in Postgres" $cp.database.secretName -}}
 {{- if and (not $cp.oidc.issuers) (not $cp.oidc.existingConfigMap) }}
 {{- fail "controlplane.oidc.issuers (or controlplane.oidc.existingConfigMap) is required when the control plane is enabled: users are its only callers" }}
 {{- end }}
@@ -65,6 +66,12 @@ spec:
             {{- range $cp.extraArgs }}
             - {{ . | quote }}
             {{- end }}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: {{ $cp.database.key }}
           ports:
             - name: grpc
               containerPort: {{ $cp.service.port }}

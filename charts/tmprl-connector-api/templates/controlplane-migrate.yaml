@@ -1,0 +1,66 @@
+{{- if and .Values.controlplane.enabled .Values.controlplane.migrate.enabled }}
+{{- $cp := .Values.controlplane -}}
+{{- $dbSecret := required "controlplane.database.secretName is required when the control plane is enabled: it keeps its records in Postgres" $cp.database.secretName -}}
+# Applies the control plane's database migrations before the Deployment
+# changes, so new pods find the schema they need (they refuse to start
+# otherwise). Concurrent runs are safe: migrations hold an advisory lock.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "tmprl-connector-api.componentName" (dict "ctx" . "component" "controlplane-migrate") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tmprl-connector-api.labels" (dict "ctx" . "component" "controlplane-migrate") | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ $cp.migrate.backoffLimit }}
+  template:
+    metadata:
+      labels:
+        {{- include "tmprl-connector-api.selectorLabels" (dict "ctx" . "component" "controlplane-migrate") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: {{ include "tmprl-connector-api.image" (dict "ctx" . "image" $cp.image) | quote }}
+          imagePullPolicy: {{ $cp.image.pullPolicy }}
+          # Flags (e.g. log level from extraArgs) must come before the
+          # subcommand.
+          args:
+            {{- range $cp.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+            - migrate
+            - up
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: {{ $cp.database.key }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml $cp.migrate.resources | nindent 12 }}
+      {{- with $cp.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $cp.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $cp.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Manages the local kind cluster's static infrastructure, backing the kind cluster dependency in dev.yaml: the cluster
-# itself, a local image registry, cert-manager, and hack/cluster/infra (the namespace, the throwaway PKI, and a Temporal
-# dev server). Our own
+# itself, a local image registry, cert-manager, and hack/cluster/infra (the namespace, the throwaway PKI, a Temporal
+# dev server, and the control plane's Postgres). Our own
 # services (both API planes, the dev OIDC issuers, and the operator) are deployed and kept up to date by Tilt instead
 # (see the Tiltfile and `dev tilt`).
 #
@@ -108,6 +108,7 @@ met() {
     kc -n "$ns" wait --for=condition=Ready certificate --all --timeout=5s >/dev/null 2>&1 &&
     kc -n "$ns" get secret devoidc-signing-key >/dev/null 2>&1 &&
     kc -n "$ns" wait --for=condition=Available deployment/temporal --timeout=5s >/dev/null 2>&1 &&
+    kc -n "$ns" wait --for=condition=Available deployment/postgres --timeout=5s >/dev/null 2>&1 &&
     [[ -f $certs_dir/root.pem && -f $certs_dir/client.pem && -f $certs_dir/client-key.pem ]]
 }
 
@@ -134,6 +135,7 @@ up() {
 
   kc -n "$ns" wait --for=condition=Ready certificate --all --timeout=2m
   kc -n "$ns" rollout status deployment/temporal --timeout=3m
+  kc -n "$ns" rollout status deployment/postgres --timeout=3m
 
   mkdir -p "$certs_dir"
   export_secret dev-root-ca tls.crt "$certs_dir/root.pem" 644

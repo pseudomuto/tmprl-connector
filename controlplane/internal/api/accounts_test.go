@@ -1,7 +1,6 @@
 package api_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -9,56 +8,108 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1"
-	"github.com/pseudomuto/tmprl-connector/controlplane/internal/api"
+	"github.com/pseudomuto/tmprl-connector/internal/identity"
+	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
 )
 
-// Validation rules are tested next to the proto in controlplane/accounts/v1.
-// These tests cover the handlers themselves.
+// Validation rules are tested next to the proto in controlplane/accounts/v1,
+// and the store's semantics in store. These tests cover the handlers: that
+// they reach the store and map its errors to the right codes.
 
-func TestAccountsServiceStubsReturnUnimplemented(t *testing.T) {
+func TestAccountsServiceManagesAccounts(t *testing.T) {
 	t.Parallel()
 
+	env := servertest.NewEnv(t)
+	issuers := servertest.NewIssuers(t)
+	addr := startServer(t, config(t, env, issuers))
+	client := accounts.NewAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
+	ctx := servertest.TokenContext(t, issuers.GlobalAdmin(t))
+
+	created, err := client.Create(ctx, &accounts.CreateRequest{Name: "Acme"})
+	require.NoError(t, err)
+	acct := created.GetAccount()
+	require.NoError(t, identity.ValidateAccountID(acct.GetId()))
+	require.Equal(t, "Acme", acct.GetName())
+	require.NotNil(t, acct.GetCreatedAt())
+	require.NotNil(t, acct.GetUpdatedAt())
+	require.Nil(t, acct.GetDeletedAt())
+
+	updated, err := client.Update(ctx, &accounts.UpdateRequest{Id: acct.GetId(), Name: "Acme Corp"})
+	require.NoError(t, err)
+	require.Equal(t, "Acme Corp", updated.GetAccount().GetName())
+
+	deleted, err := client.Delete(ctx, &accounts.DeleteRequest{Id: acct.GetId()})
+	require.NoError(t, err)
+	require.NotNil(t, deleted.GetAccount().GetDeletedAt())
+
+	_, err = client.Update(ctx, &accounts.UpdateRequest{Id: acct.GetId(), Name: "Too Late"})
+	require.Equal(t, codes.FailedPrecondition, status.Code(err), "updating a deleted account: %v", err)
+
+	restored, err := client.Undelete(ctx, &accounts.UndeleteRequest{Id: acct.GetId()})
+	require.NoError(t, err)
+	require.Nil(t, restored.GetAccount().GetDeletedAt())
+	require.Equal(t, "Acme Corp", restored.GetAccount().GetName())
+}
+
+func TestAccountsServiceReportsUnknownAccounts(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	issuers := servertest.NewIssuers(t)
+	addr := startServer(t, config(t, env, issuers))
+	client := accounts.NewAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
+	ctx := servertest.TokenContext(t, issuers.GlobalAdmin(t))
+
+	const unknown = "nosuchacct"
 	tests := []struct {
 		name string
-		call func(context.Context, *api.AccountsService) (any, error)
+		call func() error
 	}{
 		{
-			name: "create isn't implemented yet",
-			call: func(ctx context.Context, svc *api.AccountsService) (any, error) {
-				return svc.Create(ctx, &accounts.CreateRequest{Name: "Acme Corp"})
+			name: "update",
+			call: func() error {
+				_, err := client.Update(ctx, &accounts.UpdateRequest{Id: unknown, Name: "Nope"})
+				return err
 			},
 		},
 		{
-			name: "update isn't implemented yet",
-			call: func(ctx context.Context, svc *api.AccountsService) (any, error) {
-				return svc.Update(ctx, &accounts.UpdateRequest{Id: "acct123", Name: "Acme Corp"})
+			name: "delete",
+			call: func() error {
+				_, err := client.Delete(ctx, &accounts.DeleteRequest{Id: unknown})
+				return err
 			},
 		},
 		{
-			name: "delete isn't implemented yet",
-			call: func(ctx context.Context, svc *api.AccountsService) (any, error) {
-				return svc.Delete(ctx, &accounts.DeleteRequest{Id: "acct123"})
-			},
-		},
-		{
-			name: "undelete isn't implemented yet",
-			call: func(ctx context.Context, svc *api.AccountsService) (any, error) {
-				return svc.Undelete(ctx, &accounts.UndeleteRequest{Id: "acct123"})
+			name: "undelete",
+			call: func() error {
+				_, err := client.Undelete(ctx, &accounts.UndeleteRequest{Id: unknown})
+				return err
 			},
 		},
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+		t.Run(tt.name+" of an unknown account isn't found", func(t *testing.T) {
 			t.Parallel()
 
-			resp, err := tt.call(t.Context(), &api.AccountsService{})
-
-			require.Nil(t, resp)
-			require.Equal(t, codes.Unimplemented, status.Code(err), "err: %v", err)
-			// The stubs' own message, not the generated default, proves each
-			// RPC has an explicit stub in AccountsService.
-			require.Contains(t, status.Convert(err).Message(), "is not implemented yet")
+			err := tt.call()
+			require.Equal(t, codes.NotFound, status.Code(err), "err: %v", err)
 		})
 	}
+}
+
+func TestAccountsServiceHidesStoreFailures(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	issuers := servertest.NewIssuers(t)
+	cfg := config(t, env, issuers)
+	addr := startServer(t, cfg)
+	client := accounts.NewAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
+
+	cfg.Store.Close() // every query now fails
+
+	_, err := client.Create(servertest.TokenContext(t, issuers.GlobalAdmin(t)), &accounts.CreateRequest{Name: "Acme"})
+	require.Equal(t, codes.Internal, status.Code(err), "err: %v", err)
+	require.Equal(t, "creating account failed", status.Convert(err).Message(), "the cause stays in the logs")
 }

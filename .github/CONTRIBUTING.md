@@ -32,6 +32,9 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev issue-sa` | Issue a cert for a `devacct` service account through the cluster's control plane as an account admin |
 | `dev test` | Run the tests, including envtest-based controller tests. Pass `./paths` to limit which packages run |
 | `dev generate` | Regenerate protobuf code, deepcopy code, CRDs, and RBAC, and sync them into the Helm chart |
+| `dev migrate:diff` | Generate the next control plane migration from `controlplane/db/schema.sql`, e.g. `dev migrate:diff add_sites` |
+| `dev migrate:check` | Fail if the migrations were edited by hand or don't cover `schema.sql` (CI runs this) |
+| `dev migrate:hash` | Recompute `controlplane/db/migrations/atlas.sum`, e.g. after rebasing onto another branch's migration |
 | `dev fmt` | Format Go code |
 | `dev lint` | Lint Go code |
 | `dev lint:actions` | Lint GitHub Actions workflows |
@@ -48,8 +51,10 @@ operator/              The Kubernetes operator, self-contained:
   internal/reconciler/   Reconcilers, one subpackage per kind (sites/, ...), with their envtest tests
 controlplane/          The control plane (users), self-contained:
   api/                   Protobuf definitions plus generated Go code (a buf module)
-  cmd/server/            gRPC server entrypoint
+  cmd/server/            gRPC server entrypoint, plus the `migrate` subcommand
+  db/                    Desired database schema (schema.sql) and the migrations generated from it
   internal/api/          Server wiring (Config, NewServer, policy) and service implementations
+  internal/store/        The control plane's records in Postgres (storetest has its test helpers)
 dataplane/             The data plane (service accounts), laid out the same way as controlplane/
 internal/server/       gRPC server plumbing shared by the API servers (TLS, interceptors, authorization, health)
 internal/identity/     Client trust (root CAs, denylist, OIDC issuers) and tenant identity
@@ -68,6 +73,7 @@ These files are produced by tooling. **Do not edit them by hand**; your changes 
 | --- | --- | --- |
 | `{controlplane,dataplane}/api/**/*.pb.go`, `{controlplane,dataplane}/api/**/*_grpc.pb.go` | `.proto` files in `controlplane/api/` and `dataplane/api/` | `buf generate` (configured in `buf.gen.yaml`) |
 | `buf.lock` | Dependencies pinned in `buf.yaml` | `buf dep update` |
+| `controlplane/db/migrations/*` (goose SQL files and `atlas.sum`) | `controlplane/db/schema.sql` | `atlas migrate diff` (`dev migrate:diff`) |
 | `operator/api/v1alpha1/zz_generated.deepcopy.go` | Go types in `operator/api/v1alpha1/` | `controller-gen object` |
 | `operator/config/crd/bases/*.yaml` | Go types and `+kubebuilder` markers in `operator/api/` | `controller-gen crd` |
 | `operator/config/rbac/role.yaml` | `+kubebuilder:rbac` markers in `operator/internal/reconciler/` | `controller-gen rbac` |
@@ -100,6 +106,30 @@ when a value is set, a required value fails clearly) rather than restating the t
    new RPCs return `Unimplemented` until you do. Service tests only need to cover what the service adds, not re-test
    the validation rules.
 
+### Changing the database schema
+
+The control plane keeps its records in Postgres, and only the control plane talks to it. Its schema is declarative:
+`controlplane/db/schema.sql` is the schema as it should be, and [Atlas](https://atlasgo.io) generates the migrations
+that get a database there. The server applies them with goose, which is compiled in, so Atlas is a dev and CI tool
+only (configured in `atlas.hcl`).
+
+1. Edit `controlplane/db/schema.sql`.
+2. Run `dev migrate:diff <name>` (it needs Docker, for a throwaway Postgres to diff against). It writes the next file
+   to `controlplane/db/migrations/` and updates `atlas.sum`.
+3. Read the generated SQL. We use Atlas's community build, which has no migration linting, so review is what catches
+   destructive or locking changes. Migrations should keep working with the previous release, since pods running it
+   keep serving while the new schema is applied.
+4. Commit `schema.sql` and the migration together. CI runs `dev migrate:check`, which fails if they disagree or a
+   migration was edited by hand.
+
+If a rebase brings in another branch's migration, `atlas.sum` conflicts on purpose, which keeps the migration
+history in one line. Take theirs, rerun `dev migrate:diff` so your migration comes after theirs (delete your old
+file), then `dev migrate:hash`.
+
+The server never migrates on its own; it refuses to start until every migration it embeds is applied. Deployments run
+`controlplane migrate up` first: the Helm chart does it in a pre-install and pre-upgrade hook Job, and Tilt runs that
+Job before the control plane. Concurrent runs are safe, since migrating holds a Postgres advisory lock.
+
 ### Changing a custom resource type
 
 1. Edit the type in `operator/api/v1alpha1/`, adding validation or printcolumn markers as needed.
@@ -121,6 +151,10 @@ when a value is set, a required value fails clearly) rather than restating the t
 4. Run `dev generate` and add an envtest test for the reconciler.
 
 ## Testing
+
+The control plane's tests run against a real Postgres in a container
+([testcontainers](https://golang.testcontainers.org)), so they need Docker running. Each test gets its own database;
+see `controlplane/internal/store/storetest`.
 
 Controller tests use [envtest](https://book.kubebuilder.io/reference/envtest), which runs a real kube-apiserver and
 etcd locally. `dev test` downloads the binaries and sets `KUBEBUILDER_ASSETS` for you. Plain `go test` works too: the

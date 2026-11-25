@@ -1,6 +1,6 @@
 # The kind environment's static infrastructure, applied by `dev up` (see
-# scripts/dev-cluster.sh): the namespace, the throwaway PKI, and the Temporal
-# dev server. Our own services are in ../app, which Tilt deploys. Dev only:
+# scripts/dev-cluster.sh): the namespace, the throwaway PKI, the Temporal
+# dev server, and the control plane's Postgres. Our own services are in ../app, which Tilt deploys. Dev only:
 # names, ports, and the PKI are throwaway.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -9,3 +9,4 @@ resources:
   - namespace.yaml
   - pki.yaml
   - temporal.yaml
+  - postgres.yaml

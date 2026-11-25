@@ -21,6 +21,30 @@ tests:
       - failedTemplate:
           errorPattern: controlplane.tls.secretName is required when the control plane is enabled
 
+  - it: requires a database Secret, since it keeps its records in Postgres
+    set:
+      controlplane.database.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: controlplane.database.secretName is required when the control plane is enabled
+
+  - it: passes the database URL from the Secret as an environment variable, never a flag
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DATABASE_URL
+            valueFrom:
+              secretKeyRef:
+                name: controlplane-database
+                key: url
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: ^--database-url
+
   - it: requires OIDC issuers, since users are its only callers
     set:
       controlplane.oidc.issuers: null

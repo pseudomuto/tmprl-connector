@@ -25,6 +25,9 @@ controlplane:
   enabled: true
   tls:
     secretName: controlplane-tls
+  database:
+    # From hack/cluster/infra/postgres.yaml.
+    secretName: controlplane-database
   oidc:
     # Matches hack/devoidc's issuers and audience (hack/cluster/app/devoidc.yaml).
     issuers:

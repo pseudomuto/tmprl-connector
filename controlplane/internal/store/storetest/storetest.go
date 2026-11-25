@@ -1,0 +1,127 @@
+// Package storetest runs tests against a real Postgres in a throwaway
+// container.
+//
+// A package that needs a database calls Run from its TestMain, which starts
+// one container for the whole test binary. Each test then gets its own empty
+// database from NewDatabase, or a migrated store from NewStore, so tests can
+// run in parallel without seeing each other's rows. Needs Docker.
+package storetest
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"net/url"
+	"os"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/modules/postgres"
+
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
+)
+
+// image is the Postgres the tests run against. Keep its major version in
+// sync with the dev database in atlas.hcl.
+const image = "postgres:17-alpine"
+
+// adminURL connects to the container's default database, which NewDatabase
+// uses to create and drop per-test databases. Set by Run.
+var adminURL string
+
+// Run starts the Postgres container, runs the tests, and removes the
+// container. The return value is the process exit code, meant for os.Exit in
+// TestMain.
+func Run(m *testing.M) int {
+	code, err := run(m)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+
+	return code
+}
+
+// NewDatabase creates an empty database for t and returns its connection
+// URL. The database is dropped when t finishes, so close anything connected
+// to it in an earlier-registered cleanup or before the test returns.
+func NewDatabase(t testing.TB) string {
+	t.Helper()
+	require.NotEmpty(t, adminURL, "storetest.Run must be called from TestMain")
+
+	name := "test_" + rand.Text()[:16]
+	exec(t, fmt.Sprintf("CREATE DATABASE %q", name))
+	t.Cleanup(func() {
+		exec(t, fmt.Sprintf("DROP DATABASE %q WITH (FORCE)", name))
+	})
+
+	u, err := url.Parse(adminURL)
+	require.NoError(t, err)
+	u.Path = "/" + name
+
+	return u.String()
+}
+
+// NewStore opens a store on a new database with every migration applied. The
+// store is closed when t finishes.
+func NewStore(t testing.TB) *store.Store {
+	t.Helper()
+
+	s := OpenStore(t, NewDatabase(t))
+	_, err := s.Migrate(t.Context())
+	require.NoError(t, err)
+
+	return s
+}
+
+// OpenStore opens a store on databaseURL without migrating it. The store is
+// closed when t finishes.
+func OpenStore(t testing.TB, databaseURL string) *store.Store {
+	t.Helper()
+
+	s, err := store.Open(t.Context(), databaseURL)
+	require.NoError(t, err)
+	t.Cleanup(s.Close)
+
+	return s
+}
+
+// exec runs a statement against the container's default database. It uses
+// a background context because it also runs from cleanups, after t.Context
+// is canceled.
+func exec(t testing.TB, sql string) {
+	t.Helper()
+
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, adminURL)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close(ctx) }()
+
+	_, err = conn.Exec(ctx, sql)
+	require.NoError(t, err)
+}
+
+// run returns m.Run's exit code, or an error if the container couldn't be
+// started or removed.
+func run(m *testing.M) (code int, err error) {
+	ctx := context.Background()
+
+	ctr, err := postgres.Run(ctx, image, postgres.BasicWaitStrategies())
+	if err != nil {
+		return 0, fmt.Errorf("starting postgres container: %w", err)
+	}
+	defer func() {
+		if termErr := testcontainers.TerminateContainer(ctr); termErr != nil && err == nil {
+			err = fmt.Errorf("removing postgres container: %w", termErr)
+		}
+	}()
+
+	adminURL, err = ctr.ConnectionString(ctx, "sslmode=disable")
+	if err != nil {
+		return 0, fmt.Errorf("getting postgres connection string: %w", err)
+	}
+
+	return m.Run(), nil
+}
