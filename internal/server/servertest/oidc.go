@@ -62,6 +62,15 @@ func (e *Issuers) HTTPClient() *http.Client {
 	return identitytest.HTTPClient(e.Platform, e.Acme)
 }
 
+// CAFile writes both issuers' TLS certificates to a PEM file and returns its
+// path, for a server that loads its OIDC CAs from a file rather than taking
+// HTTPClient.
+func (e *Issuers) CAFile(t testing.TB) string {
+	t.Helper()
+
+	return identitytest.CAFile(t, e.Platform, e.Acme)
+}
+
 // AccountAdmin mints a token for an acmeco account admin.
 func (e *Issuers) AccountAdmin(t testing.TB) string {
 	t.Helper()

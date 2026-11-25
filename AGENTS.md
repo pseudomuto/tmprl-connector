@@ -116,9 +116,10 @@ maintainer, not a drive-by fix.
 - Every verified chain must agree on the account.
 - A reload failure keeps the last good roots, denylist, or issuers. Never fall back to "trust nothing" or "deny
   nothing".
-- The health port (`server.Server.HealthHandler`, `--health-bind-address`) is unauthenticated plain HTTP for load
-  balancers and kubelet probes. It only reports liveness and readiness; never add routes that reveal tenant, trust, or
-  request data, and never serve it on the gRPC port.
+- The health port (`server.Server.HealthHandler`; `health.addr` in the control plane's config file,
+  `--health-bind-address` on the data plane) is unauthenticated plain HTTP for load balancers and kubelet probes. It
+  only reports liveness and readiness; never add routes that reveal tenant, trust, or request data, and never serve it
+  on the gRPC port.
 - Handlers get the caller's account from `identity.TenantFromContext`. Don't derive it from request fields.
 - Tenant-scoped RPCs require an account (the `policy.Tenant` rule), so a global admin can't reach a handler with an
   empty account ID. Services are tenant-scoped unless listed otherwise in their plane's `policy`; `server.Policy`

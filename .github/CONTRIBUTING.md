@@ -191,7 +191,7 @@ dev curl -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesS
 There are two API servers, each multi-tenant and each serving exactly one kind of caller:
 
 - **The control plane serves users.** Every RPC needs a bearer token from an OpenID Connect issuer registered in
-  `--oidc-issuers-file`. Each account registers its own issuer, and a token's account is the one its issuer is
+  the file its config's `oidc.issuersFile` names. Each account registers its own issuer, and a token's account is the one its issuer is
   registered to, never a claim in the token. The control plane never asks for a client certificate (a client that has
   one configured never sends it) and rejects service account assertions, so it works behind any TLS-terminating proxy.
 - **The data plane serves service accounts**, such as the operator running in a customer's cluster. They authenticate
@@ -207,8 +207,9 @@ A bearer token's `typ` header alone decides whether it's an assertion or a user'
 `identity.TenantFromContext`. Health and reflection need authentication too, so `--list-services` needs a service
 account on the data plane and a token on the control plane (`dev curl-admin` sends one).
 
-Load balancers and kubelet probes use each server's separate plain HTTP health port (`--health-bind-address`, `:8081`
-on the control plane and `:9081` on the data plane), which serves only `/healthz` and `/readyz` and carries no data.
+Load balancers and kubelet probes use each server's separate plain HTTP health port (`:8081` on the control plane,
+set by `health.addr` in its config file, and `:9081` on the data plane, set by `--health-bind-address`), which serves
+only `/healthz` and `/readyz` and carries no data.
 
 There are two kinds of admin, and certificates grant neither:
 
@@ -232,8 +233,9 @@ buf curl --protocol grpc --cacert hack/cluster/.certs/root.pem --reflect-header 
   -d '{"name": "ci", "csr": "..."}' https://localhost:18443/serviceaccounts.v1.ServiceAccountsService/IssueCertificate
 ```
 
-Service account certificates are signed by the issuing CA (`--sa-issuing-ca-cert-file` / `--sa-issuing-ca-key-file`),
-which both servers hold. They're short-lived (24 hours by default, `--sa-cert-lifetime`): an account admin issues a
+Service account certificates are signed by the issuing CA (the control plane's `serviceAccounts.caCert` /
+`serviceAccounts.caKey` config keys, the data plane's `--sa-issuing-ca-cert-file` / `--sa-issuing-ca-key-file`), which
+both servers hold. They're short-lived (24 hours by default; `serviceAccounts.certLifetime` / `--sa-cert-lifetime`): an account admin issues a
 service account's first certificate with the control plane's
 `serviceaccounts.v1.ServiceAccountsService/IssueCertificate`, and the service account renews its own with the data
 plane's `certificates.v1.CertificatesService/Renew` before it expires. Both send a CSR, so the private key never leaves
@@ -256,7 +258,8 @@ go run ./hack/devassertion --cert hack/cluster/.certs/ci.pem --key hack/cluster/
   --aud https://localhost:19443
 ```
 
-To revoke without rotating the root, add a line to the denylist (`--denylist-file`, which both servers load):
+To revoke without rotating the root, add a line to the denylist, which both servers load (the control plane's
+`denylistFile` config key, the data plane's `--denylist-file`):
 `account <account-id>` cuts off a whole account, `service-account <account-id>/<name>` one service account, and a
 SHA-256 fingerprint one certificate (a leaf or an issuing CA). Neither server signs certificates for a denied identity.
 The data plane re-reads the root bundle and denylist every 10 seconds, independently, so a bad edit to one can't block

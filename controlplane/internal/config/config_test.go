@@ -1,0 +1,328 @@
+package config_test
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pseudomuto/go/slices"
+	"github.com/pseudomuto/go/validate"
+	"github.com/stretchr/testify/require"
+
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
+)
+
+// Decoding rules (strictness, URLs, empty documents) are tested in serde.
+// These tests cover what config adds: its keys and loading from a file.
+
+func TestLoad(t *testing.T) {
+	t.Parallel()
+
+	// Load checks that every file it's given exists.
+	dir := t.TempDir()
+	file := func(name string) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
+		return path
+	}
+	keyFile, certFile := file("tls.key"), file("tls.crt")
+	issuers, oidcCA, denylist := file("issuers.yaml"), file("oidc-ca.pem"), file("denied.txt")
+	saCert, saKey := file("sa.crt"), file("sa.key")
+
+	got, err := config.Load(strings.NewReader(`
+addr: :8443
+key: ` + keyFile + `
+cert: ` + certFile + `
+databaseUrl: postgres://tmprl@db.example.com:5432/tmprl
+health:
+  addr: :8081
+oidc:
+  issuersFile: ` + issuers + `
+  caFile: ` + oidcCA + `
+denylistFile: ` + denylist + `
+serviceAccounts:
+  caCert: ` + saCert + `
+  caKey: ` + saKey + `
+  certLifetime: 12h
+trustReloadInterval: 1m
+shutdownTimeout: 25s
+`))
+
+	require.NoError(t, err)
+	require.Equal(t, &config.Config{
+		Listener: config.Listener{
+			Addr:     ":8443",
+			KeyFile:  keyFile,
+			CertFile: certFile,
+		},
+		DatabaseURL:         "postgres://tmprl@db.example.com:5432/tmprl",
+		Health:              config.Listener{Addr: ":8081"},
+		OIDC:                config.OIDC{IssuersFile: issuers, CAFile: oidcCA},
+		DenylistFile:        denylist,
+		ServiceAccounts:     &config.ServiceAccounts{CACert: saCert, CAKey: saKey, CertLifetime: 12 * time.Hour},
+		TrustReloadInterval: time.Minute,
+		ShutdownTimeout:     25 * time.Second,
+	}, got)
+}
+
+func TestLoadDefaultsTheHealthAddress(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "no health key gets the default",
+			input: "",
+			want:  config.DefaultHealthAddr,
+		},
+		{
+			name:  "an explicit address is kept",
+			input: "health:\n  addr: 127.0.0.1:9000\n",
+			want:  "127.0.0.1:9000",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := config.Load(strings.NewReader(minimalConfig(t) + tt.input))
+
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got.Health.Addr)
+		})
+	}
+}
+
+func TestConfigValidateChecksTheAPISettings(t *testing.T) {
+	t.Parallel()
+
+	_, issuers := minimalConfigAndIssuers(t)
+	missing := filepath.Join(t.TempDir(), "missing")
+	base := func() config.Config {
+		return config.Config{
+			Listener:    config.Listener{Addr: ":8443"},
+			DatabaseURL: "postgres://x",
+			Health:      config.Listener{Addr: ":8081"},
+			OIDC:        config.OIDC{IssuersFile: issuers},
+		}
+	}
+
+	tests := []struct {
+		name    string
+		change  func(*config.Config)
+		wantErr string // empty when valid
+	}{
+		{
+			name:   "no serviceAccounts block isn't validated",
+			change: func(c *config.Config) { c.ServiceAccounts = nil },
+		},
+		{
+			name:    "a missing denylist file is invalid",
+			change:  func(c *config.Config) { c.DenylistFile = missing },
+			wantErr: "denylistFile: file not found: " + missing,
+		},
+		{
+			name:    "an empty serviceAccounts block is invalid, at its path",
+			change:  func(c *config.Config) { c.ServiceAccounts = &config.ServiceAccounts{} },
+			wantErr: "serviceAccounts.caCert: is required\nserviceAccounts.caKey: is required",
+		},
+		{
+			name:    "a negative trust reload interval is invalid",
+			change:  func(c *config.Config) { c.TrustReloadInterval = -time.Second },
+			wantErr: "trustReloadInterval: not greater than or equal to 0s",
+		},
+		{
+			name:    "a negative shutdown timeout is invalid",
+			change:  func(c *config.Config) { c.ShutdownTimeout = -time.Second },
+			wantErr: "shutdownTimeout: not greater than or equal to 0s",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := base()
+			tt.change(&c)
+			err := c.Validate()
+
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.EqualError(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestConfigDefault(t *testing.T) {
+	t.Parallel()
+
+	var empty config.Config
+	empty.Default()
+	require.Equal(t, config.DefaultHealthAddr, empty.Health.Addr)
+
+	set := config.Config{Health: config.Listener{Addr: "127.0.0.1:9000"}}
+	set.Default()
+	require.Equal(t, "127.0.0.1:9000", set.Health.Addr, "Default replaced an address that was set")
+}
+
+func TestConfigDefaultReadsTheDatabaseURLFromTheEnvironment(t *testing.T) {
+	// Not parallel: t.Setenv changes the whole process's environment.
+	t.Setenv("DATABASE_URL", "postgres://from-env")
+
+	var empty config.Config
+	empty.Default()
+	require.Equal(t, "postgres://from-env", empty.DatabaseURL)
+
+	set := config.Config{DatabaseURL: "postgres://from-file"}
+	set.Default()
+	require.Equal(t, "postgres://from-file", set.DatabaseURL, "the environment replaced the file's databaseUrl")
+}
+
+func TestLoadRejectsAnInvalidConfig(t *testing.T) {
+	// Not parallel: databaseUrl must stay missing even when the shell running
+	// the tests sets DATABASE_URL.
+	t.Setenv("DATABASE_URL", "")
+
+	// Decodes cleanly, but has no addr, names a key file that doesn't exist,
+	// and has no databaseUrl or oidc.issuersFile.
+	missing := filepath.Join(t.TempDir(), "missing.key")
+	got, err := config.Load(strings.NewReader("key: " + missing + "\n"))
+
+	require.Nil(t, got)
+	var verrs validate.Errors
+	require.True(t, errors.As(err, &verrs), "err: %v", err)
+	require.Equal(t, []string{"addr", "key", "databaseUrl", "issuersFile"}, slices.Map(verrs, validate.Error.Field))
+}
+
+func TestLoadRejectsANestedListener(t *testing.T) {
+	t.Parallel()
+
+	// The API listener's keys sit at the top level (addr, key, cert), so a
+	// listener block is a mistake rather than something to ignore.
+	_, err := config.Load(strings.NewReader("databaseUrl: postgres://x\nlistener:\n  addr: :8443\n"))
+
+	require.ErrorContains(t, err, `unknown field "listener"`)
+}
+
+func TestLoadFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	write := func(name, contents string) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
+		return path
+	}
+	minimal, issuers := minimalConfigAndIssuers(t)
+	valid := write("valid.yaml", minimal)
+	typo := write("typo.yaml", "databaseURL: postgres://x\n")
+	missing := filepath.Join(dir, "missing.yaml")
+
+	tests := []struct {
+		name    string
+		path    string
+		want    *config.Config
+		wantIs  error    // when set, the error must wrap it
+		wantMsg []string // substrings the error must contain
+	}{
+		{
+			name: "a valid file is loaded",
+			path: valid,
+			want: &config.Config{
+				Listener:    config.Listener{Addr: ":8443"},
+				DatabaseURL: "postgres://x",
+				Health:      config.Listener{Addr: config.DefaultHealthAddr},
+				OIDC:        config.OIDC{IssuersFile: issuers},
+			},
+		},
+		{
+			name:    "a missing file names the path",
+			path:    missing,
+			wantIs:  fs.ErrNotExist,
+			wantMsg: []string{missing},
+		},
+		{
+			// Keys are case-sensitive: databaseURL isn't databaseUrl.
+			name:    "a decoding error is returned",
+			path:    typo,
+			wantMsg: []string{`unknown field "databaseURL"`},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := config.LoadFile(tt.path)
+
+			if tt.want != nil {
+				require.NoError(t, err)
+				require.Equal(t, tt.want, got)
+				return
+			}
+			require.Nil(t, got)
+			if tt.wantIs != nil {
+				require.ErrorIs(t, err, tt.wantIs)
+			}
+			for _, msg := range tt.wantMsg {
+				require.ErrorContains(t, err, msg)
+			}
+		})
+	}
+}
+
+func TestConfigValidate(t *testing.T) {
+	t.Parallel()
+
+	_, issuers := minimalConfigAndIssuers(t)
+	valid := config.Config{
+		Listener:    config.Listener{Addr: ":8443"},
+		DatabaseURL: "postgres://x",
+		Health:      config.Listener{Addr: ":8081"},
+		OIDC:        config.OIDC{IssuersFile: issuers},
+	}
+	require.NoError(t, valid.Validate())
+
+	var verrs validate.Errors
+	require.True(t, errors.As((&config.Config{}).Validate(), &verrs))
+
+	// Paths are the YAML keys, so they name what to fix in the file. The
+	// API listener's keys are top-level, so its paths have no prefix.
+	require.Equal(t, []string{
+		"addr: is not a valid host:port",
+		"health.addr: is not a valid host:port",
+		"databaseUrl: is required",
+		"oidc.issuersFile: is required",
+	}, slices.Map(verrs, validate.Error.Error))
+}
+
+// minimalConfig returns the smallest valid config document; tests append the
+// keys they care about. Its OIDC issuers file is a real temp file, since
+// loading checks it exists.
+func minimalConfig(t *testing.T) string {
+	t.Helper()
+
+	doc, _ := minimalConfigAndIssuers(t)
+	return doc
+}
+
+// minimalConfigAndIssuers is minimalConfig, also returning the issuers file's
+// path for tests that compare the loaded Config.
+func minimalConfigAndIssuers(t *testing.T) (doc, issuersFile string) {
+	t.Helper()
+
+	issuersFile = filepath.Join(t.TempDir(), "issuers.yaml")
+	require.NoError(t, os.WriteFile(issuersFile, []byte("x"), 0o600))
+
+	return "addr: :8443\ndatabaseUrl: postgres://x\noidc:\n  issuersFile: " + issuersFile + "\n", issuersFile
+}

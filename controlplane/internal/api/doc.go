@@ -7,5 +7,6 @@
 // accounts, such as the operator, use the data plane instead.
 //
 // The service definitions live in controlplane/api/ as protobuf; this package
-// wires the server (see NewServer) and implements the services.
+// wires the server (see NewServer) and implements the services. Module runs
+// the server in an fx app, built from a loaded config.Config.
 package api

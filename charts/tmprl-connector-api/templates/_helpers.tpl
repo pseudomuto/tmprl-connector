@@ -37,3 +37,31 @@ helm.sh/chart: {{ printf "%s-%s" .ctx.Chart.Name .ctx.Chart.Version }}
 {{- define "tmprl-connector-api.oidcConfigMap" -}}
 {{- .Values.controlplane.oidc.existingConfigMap | default (printf "%s-oidc-issuers" (include "tmprl-connector-api.fullname" .)) -}}
 {{- end -}}
+
+{{/*
+The control plane's config file (see controlplane/internal/config), with paths
+matching the controlplane Deployment's volume mounts. Shared by its ConfigMap
+and the Deployment's checksum/config annotation, so they always agree.
+*/}}
+{{- define "tmprl-connector-api.controlplaneConfig" -}}
+{{- $cp := .Values.controlplane -}}
+addr: {{ printf ":%v" $cp.service.port | quote }}
+key: /etc/tmprl/server/tls.key
+cert: /etc/tmprl/server/tls.crt
+health:
+  addr: {{ printf ":%v" $cp.healthPort | quote }}
+oidc:
+  issuersFile: /etc/tmprl/oidc/issuers.yaml
+{{- if $cp.oidc.ca.secretName }}
+  caFile: /etc/tmprl/oidc-ca/ca.pem
+{{- end }}
+denylistFile: /etc/tmprl/denylist/denied.txt
+{{- if .Values.issuingCA.secretName }}
+serviceAccounts:
+  caCert: /etc/tmprl/issuing-ca/tls.crt
+  caKey: /etc/tmprl/issuing-ca/tls.key
+  certLifetime: {{ .Values.issuingCA.certLifetime }}
+{{- end }}
+trustReloadInterval: {{ .Values.trustReloadInterval }}
+shutdownTimeout: {{ .Values.shutdownTimeout }}
+{{- end }}

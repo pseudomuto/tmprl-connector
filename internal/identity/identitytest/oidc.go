@@ -6,9 +6,12 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -38,6 +41,23 @@ func HTTPClient(issuers ...*Issuer) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig.RootCAs = pool
 	return &http.Client{Transport: transport, Timeout: 5 * time.Second}
+}
+
+// CAFile writes the issuers' TLS certificates to a PEM file in a temp dir and
+// returns its path: HTTPClient's trust, for code that loads OIDC CAs from a
+// file.
+func CAFile(t testing.TB, issuers ...*Issuer) string {
+	t.Helper()
+
+	var buf []byte
+	for _, iss := range issuers {
+		buf = append(buf, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: iss.server.Certificate().Raw})...)
+	}
+
+	path := filepath.Join(t.TempDir(), "oidc-ca.pem")
+	require.NoError(t, os.WriteFile(path, buf, 0o600))
+
+	return path
 }
 
 // NewIssuer starts an issuer that signs tokens with a fresh ES256 key. It's

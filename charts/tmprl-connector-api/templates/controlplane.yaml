@@ -21,6 +21,20 @@ data:
     {{- toYaml $cp.oidc.issuers | nindent 4 }}
 ---
 {{- end }}
+# The server's settings (see controlplane/internal/config). The database URL
+# isn't here: it holds a password, so the server reads it from $DATABASE_URL,
+# which comes from controlplane.database's Secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tmprl-connector-api.labels" (dict "ctx" . "component" "controlplane") | nindent 4 }}
+data:
+  config.yaml: |
+    {{- include "tmprl-connector-api.controlplaneConfig" . | nindent 4 }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -35,6 +49,9 @@ spec:
       {{- include "tmprl-connector-api.selectorLabels" (dict "ctx" . "component" "controlplane") | nindent 6 }}
   template:
     metadata:
+      annotations:
+        # ConfigMap changes don't restart pods on their own.
+        checksum/config: {{ include "tmprl-connector-api.controlplaneConfig" . | sha256sum }}
       labels:
         {{- include "tmprl-connector-api.selectorLabels" (dict "ctx" . "component" "controlplane") | nindent 8 }}
     spec:
@@ -47,22 +64,7 @@ spec:
           image: {{ include "tmprl-connector-api.image" (dict "ctx" . "image" $cp.image) | quote }}
           imagePullPolicy: {{ $cp.image.pullPolicy }}
           args:
-            - --bind-address=:{{ $cp.service.port }}
-            - --health-bind-address=:{{ $cp.healthPort }}
-            - --tls-cert-file=/etc/tmprl/server/tls.crt
-            - --tls-key-file=/etc/tmprl/server/tls.key
-            - --oidc-issuers-file=/etc/tmprl/oidc/issuers.yaml
-            - --denylist-file=/etc/tmprl/denylist/denied.txt
-            - --trust-reload-interval={{ .Values.trustReloadInterval }}
-            - --shutdown-timeout={{ .Values.shutdownTimeout }}
-            {{- if $cp.oidc.ca.secretName }}
-            - --oidc-ca-file=/etc/tmprl/oidc-ca/ca.pem
-            {{- end }}
-            {{- if .Values.issuingCA.secretName }}
-            - --sa-issuing-ca-cert-file=/etc/tmprl/issuing-ca/tls.crt
-            - --sa-issuing-ca-key-file=/etc/tmprl/issuing-ca/tls.key
-            - --sa-cert-lifetime={{ .Values.issuingCA.certLifetime }}
-            {{- end }}
+            - --config=/etc/tmprl/config/config.yaml
             {{- range $cp.extraArgs }}
             - {{ . | quote }}
             {{- end }}
@@ -98,6 +100,9 @@ spec:
           resources:
             {{- toYaml $cp.resources | nindent 12 }}
           volumeMounts:
+            - name: config
+              mountPath: /etc/tmprl/config
+              readOnly: true
             - name: server-tls
               mountPath: /etc/tmprl/server
               readOnly: true
@@ -118,6 +123,9 @@ spec:
               readOnly: true
             {{- end }}
       volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}-config
         - name: server-tls
           secret:
             secretName: {{ $tlsSecret }}
