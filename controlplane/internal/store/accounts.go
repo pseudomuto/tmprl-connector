@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/internal/dbq"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
@@ -25,8 +26,6 @@ const (
 	// uniqueViolation is Postgres's SQLSTATE for a unique constraint
 	// violation.
 	uniqueViolation = "23505"
-
-	accountColumns = "id, name, created_at, updated_at, deleted_at"
 )
 
 // Account is a tenant: the control plane's record of an account.
@@ -47,19 +46,18 @@ type Account struct {
 // CreateAccount creates an active account named name with a new random ID.
 func (s *Store) CreateAccount(ctx context.Context, name string) (*Account, error) {
 	for range accountIDAttempts {
-		id := identity.NewAccountID()
-		acct, err := scanAccount(s.pool.QueryRow(ctx,
-			`INSERT INTO accounts (id, name) VALUES ($1, $2) RETURNING `+accountColumns, id, name))
+		row, err := s.q.CreateAccount(ctx, dbq.CreateAccountParams{ID: identity.NewAccountID(), Name: name})
 
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation && pgErr.ConstraintName == accountsPkey {
 			continue
 		}
+
 		if err != nil {
 			return nil, fmt.Errorf("creating account: %w", err)
 		}
 
-		return acct, nil
+		return accountFromRow(row), nil
 	}
 
 	return nil, fmt.Errorf("creating account: %d generated IDs were all taken", accountIDAttempts)
@@ -69,91 +67,85 @@ func (s *Store) CreateAccount(ctx context.Context, name string) (*Account, error
 // Deleting a deleted account changes nothing and returns it as it is. It
 // returns ErrNotFound if there's no such account.
 func (s *Store) DeleteAccount(ctx context.Context, id string) (*Account, error) {
-	// One statement, so a concurrent undelete can't land between "it's
-	// already deleted" and reading the row back.
-	acct, err := scanAccount(s.pool.QueryRow(ctx, `
-		WITH deleted AS (
-			UPDATE accounts SET deleted_at = now(), updated_at = now()
-			WHERE id = $1 AND deleted_at IS NULL
-			RETURNING `+accountColumns+`
-		)
-		SELECT `+accountColumns+` FROM deleted
-		UNION ALL
-		SELECT `+accountColumns+` FROM accounts WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM deleted)`,
-		id))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("deleting account %q: %w", id, ErrNotFound)
-	}
-	if err != nil {
+	var acct dbq.Account
+	if err := s.inTx(ctx, func(q *dbq.Queries) error {
+		var err error
+		if acct, err = q.GetAccountForUpdate(ctx, id); err != nil || acct.DeletedAt != nil {
+			return err
+		}
+
+		acct, err = q.MarkAccountDeleted(ctx, id)
+		return err
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("deleting account %q: %w", id, ErrNotFound)
+		}
+
 		return nil, fmt.Errorf("deleting account %q: %w", id, err)
 	}
 
-	return acct, nil
+	return accountFromRow(acct), nil
 }
 
 // UpdateAccountName renames the active account with the given ID and returns
 // it. It returns ErrAccountDeleted if the account is deleted, and ErrNotFound
 // if there's no such account.
 func (s *Store) UpdateAccountName(ctx context.Context, id, name string) (*Account, error) {
-	var (
-		acct    Account
-		updated bool
-	)
-	// One statement, so the account can't be deleted or undeleted between the
-	// update missing and reading back why.
-	err := s.pool.QueryRow(ctx, `
-		WITH updated AS (
-			UPDATE accounts SET name = $2, updated_at = now()
-			WHERE id = $1 AND deleted_at IS NULL
-			RETURNING `+accountColumns+`
-		)
-		SELECT `+accountColumns+`, true FROM updated
-		UNION ALL
-		SELECT `+accountColumns+`, false FROM accounts WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM updated)`,
-		id, name).Scan(&acct.ID, &acct.Name, &acct.CreatedAt, &acct.UpdatedAt, &acct.DeletedAt, &updated)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		return nil, fmt.Errorf("updating account %q: %w", id, ErrNotFound)
-	case err != nil:
+	var acct dbq.Account
+	if err := s.inTx(ctx, func(q *dbq.Queries) error {
+		var err error
+		if acct, err = q.GetAccountForUpdate(ctx, id); err != nil {
+			return err
+		}
+
+		if acct.DeletedAt != nil {
+			return ErrAccountDeleted
+		}
+
+		acct, err = q.SetAccountName(ctx, dbq.SetAccountNameParams{ID: id, Name: name})
+		return err
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("updating account %q: %w", id, ErrNotFound)
+		}
+
 		return nil, fmt.Errorf("updating account %q: %w", id, err)
-	case !updated:
-		return nil, fmt.Errorf("updating account %q: %w", id, ErrAccountDeleted)
 	}
 
-	return &acct, nil
+	return accountFromRow(acct), nil
 }
 
 // UndeleteAccount restores the deleted account with the given ID and returns
 // it. Undeleting an active account changes nothing and returns it as it is.
 // It returns ErrNotFound if there's no such account.
 func (s *Store) UndeleteAccount(ctx context.Context, id string) (*Account, error) {
-	// One statement for the same reason as DeleteAccount.
-	acct, err := scanAccount(s.pool.QueryRow(ctx, `
-		WITH restored AS (
-			UPDATE accounts SET deleted_at = NULL, updated_at = now()
-			WHERE id = $1 AND deleted_at IS NOT NULL
-			RETURNING `+accountColumns+`
-		)
-		SELECT `+accountColumns+` FROM restored
-		UNION ALL
-		SELECT `+accountColumns+` FROM accounts WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM restored)`,
-		id))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("undeleting account %q: %w", id, ErrNotFound)
-	}
-	if err != nil {
+	var acct dbq.Account
+	if err := s.inTx(ctx, func(q *dbq.Queries) error {
+		var err error
+		if acct, err = q.GetAccountForUpdate(ctx, id); err != nil || acct.DeletedAt == nil {
+			return err
+		}
+
+		acct, err = q.MarkAccountRestored(ctx, id)
+		return err
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("undeleting account %q: %w", id, ErrNotFound)
+		}
+
 		return nil, fmt.Errorf("undeleting account %q: %w", id, err)
 	}
 
-	return acct, nil
+	return accountFromRow(acct), nil
 }
 
-// scanAccount reads one account row, selected as accountColumns.
-func scanAccount(row pgx.Row) (*Account, error) {
-	var a Account
-	if err := row.Scan(&a.ID, &a.Name, &a.CreatedAt, &a.UpdatedAt, &a.DeletedAt); err != nil {
-		return nil, err
+// accountFromRow converts a generated account row to an Account.
+func accountFromRow(row dbq.Account) *Account {
+	return &Account{
+		ID:        row.ID,
+		Name:      row.Name,
+		CreatedAt: row.CreatedAt,
+		UpdatedAt: row.UpdatedAt,
+		DeletedAt: row.DeletedAt,
 	}
-
-	return &a, nil
 }

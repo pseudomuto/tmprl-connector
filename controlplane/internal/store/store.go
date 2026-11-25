@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/db"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/internal/dbq"
 )
 
 // MigrationLockID is the Postgres advisory lock Migrate holds while it runs
@@ -35,6 +37,7 @@ var (
 // concurrent use.
 type Store struct {
 	pool *pgxpool.Pool
+	q    *dbq.Queries
 }
 
 // Open connects to the Postgres database at databaseURL (a postgres:// URL or
@@ -51,7 +54,7 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 		return nil, fmt.Errorf("connecting to database: %w", err)
 	}
 
-	return &Store{pool: pool}, nil
+	return &Store{pool: pool, q: dbq.New(pool)}, nil
 }
 
 // CheckSchema returns an error wrapping ErrSchemaOutdated unless every
@@ -104,6 +107,14 @@ func (s *Store) Migrate(ctx context.Context) ([]int64, error) {
 	}
 
 	return applied, nil
+}
+
+// inTx runs fn with queries in a new transaction, committing if fn returns
+// nil and rolling back otherwise.
+func (s *Store) inTx(ctx context.Context, fn func(q *dbq.Queries) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return fn(s.q.WithTx(tx))
+	})
 }
 
 // provider returns a goose provider over the embedded migrations. Closing it

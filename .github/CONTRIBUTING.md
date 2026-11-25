@@ -52,9 +52,11 @@ operator/              The Kubernetes operator, self-contained:
 controlplane/          The control plane (users), self-contained:
   api/                   Protobuf definitions plus generated Go code (a buf module)
   cmd/server/            gRPC server entrypoint, plus the `migrate` subcommand
-  db/                    Desired database schema (schema.sql) and the migrations generated from it
+  db/                    Desired database schema (schema.sql), the migrations generated from it, and the
+                         store's queries (queries/)
   internal/api/          Server wiring (Config, NewServer, policy) and service implementations
-  internal/store/        The control plane's records in Postgres (storetest has its test helpers)
+  internal/store/        The control plane's records in Postgres: internal/dbq/ is sqlc's generated query code,
+                         storetest/ has the test helpers
 dataplane/             The data plane (service accounts), laid out the same way as controlplane/
 internal/server/       gRPC server plumbing shared by the API servers (TLS, interceptors, authorization, health)
 internal/identity/     Client trust (root CAs, denylist, OIDC issuers) and tenant identity
@@ -74,6 +76,7 @@ These files are produced by tooling. **Do not edit them by hand**; your changes 
 | `{controlplane,dataplane}/api/**/*.pb.go`, `{controlplane,dataplane}/api/**/*_grpc.pb.go` | `.proto` files in `controlplane/api/` and `dataplane/api/` | `buf generate` (configured in `buf.gen.yaml`) |
 | `buf.lock` | Dependencies pinned in `buf.yaml` | `buf dep update` |
 | `controlplane/db/migrations/*` (goose SQL files and `atlas.sum`) | `controlplane/db/schema.sql` | `atlas migrate diff` (`dev migrate:diff`) |
+| `controlplane/internal/store/internal/dbq/*` | `controlplane/db/schema.sql` and `controlplane/db/queries/*.sql`, configured in `sqlc.yaml` | [sqlc](https://sqlc.dev) (`dev generate`) |
 | `operator/api/v1alpha1/zz_generated.deepcopy.go` | Go types in `operator/api/v1alpha1/` | `controller-gen object` |
 | `operator/config/crd/bases/*.yaml` | Go types and `+kubebuilder` markers in `operator/api/` | `controller-gen crd` |
 | `operator/config/rbac/role.yaml` | `+kubebuilder:rbac` markers in `operator/internal/reconciler/` | `controller-gen rbac` |
@@ -119,8 +122,11 @@ only (configured in `atlas.hcl`).
 3. Read the generated SQL. We use Atlas's community build, which has no migration linting, so review is what catches
    destructive or locking changes. Migrations should keep working with the previous release, since pods running it
    keep serving while the new schema is applied.
-4. Commit `schema.sql` and the migration together. CI runs `dev migrate:check`, which fails if they disagree or a
-   migration was edited by hand.
+4. Update the store's queries in `controlplane/db/queries/` to match, and run `dev generate`. sqlc checks every query
+   against `schema.sql`, so it fails on a query that no longer fits the schema.
+5. Commit `schema.sql`, the migration, the queries, and the generated code together. CI runs `dev migrate:check`,
+   which fails if the migrations and schema disagree or a migration was edited by hand, and fails on stale generated
+   code like any other.
 
 If a rebase brings in another branch's migration, `atlas.sum` conflicts on purpose, which keeps the migration
 history in one line. Take theirs, rerun `dev migrate:diff` so your migration comes after theirs (delete your old

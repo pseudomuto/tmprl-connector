@@ -32,7 +32,8 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   `dev test` once.
 - CI fails if `dev generate` produces a diff. Commit regenerated files with the change that caused them.
 - Never hand-edit generated files (`*.pb.go`, `zz_generated.deepcopy.go`, CRDs, `operator/config/rbac/role.yaml`, chart
-  copies, `controlplane/db/migrations/`). The full list is in `CONTRIBUTING.md`.
+  copies, `controlplane/db/migrations/`, `controlplane/internal/store/internal/dbq/`). The full list is in
+  `CONTRIBUTING.md`.
 
 ## Package boundaries
 
@@ -49,8 +50,12 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 - `controlplane/internal/store` owns the control plane's records in Postgres. Only the control plane talks to the
   database; the data plane gets control plane data through an API, never a connection. Store methods return sentinel
   errors (`store.ErrNotFound`, ...) that handlers map to status codes; any other error is logged and returned as
-  `Internal`, so database errors never reach callers. The schema lives in `controlplane/db`, and the server never
-  migrates: it refuses to start until `controlplane migrate up` has applied every migration it embeds.
+  `Internal`, so database errors never reach callers. A single-statement change needs no transaction. A change that
+  reads before it writes, or touches more than one row or table, runs in `Store.inTx`, and one that depends on a
+  row's current state locks it first (`GetAccountForUpdate`, i.e. `SELECT ... FOR UPDATE`): under Postgres's default
+  READ COMMITTED, anything else can act on a stale read. The schema and the store's SQL live in `controlplane/db`
+  (`queries/` is compiled by sqlc into `store/internal/dbq`, so only `store` can use it), and the server
+  never migrates: it refuses to start until `controlplane migrate up` has applied every migration it embeds.
 - `internal/identity/identitytest` builds throwaway X.509 hierarchies and OIDC issuers for tests. Use it instead of
   hand-rolling certs or tokens.
 - `operator/internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls

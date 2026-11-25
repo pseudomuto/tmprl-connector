@@ -1,0 +1,20 @@
+# sqlc generates the control plane store's query code
+# (controlplane/internal/store/internal/dbq) from the queries in
+# controlplane/db/queries, checked against the desired schema that Atlas also
+# reads. Run through `dev generate`; never edit dbq by hand.
+version: "2"
+sql:
+  - engine: postgresql
+    schema: controlplane/db/schema.sql
+    queries: controlplane/db/queries
+    gen:
+      go:
+        package: dbq
+        out: controlplane/internal/store/internal/dbq
+        sql_package: pgx/v5
+        overrides:
+          - db_type: timestamptz
+            go_type: time.Time
+          - db_type: timestamptz
+            nullable: true
+            go_type: {type: time.Time, pointer: true}
