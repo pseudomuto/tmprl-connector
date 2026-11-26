@@ -7,7 +7,6 @@
 package identity
 
 import (
-	_ "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -77,84 +76,11 @@ func (Role) EnumDescriptor() ([]byte, []int) {
 	return file_identity_v1_role_proto_rawDescGZIP(), []int{0}
 }
 
-// RoleClaim grants a role to users whose token carries a matching claim.
-type RoleClaim struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The name of the token claim to inspect, 1 to 255 characters. For example,
-	// "groups".
-	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// The value that grants the role, 1 to 255 characters. If the claim is a
-	// list, it matches when the list contains this value.
-	Value string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
-	// The role granted on a match. Must be a defined, non-zero role.
-	Role          Role `protobuf:"varint,3,opt,name=role,proto3,enum=identity.v1.Role" json:"role,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *RoleClaim) Reset() {
-	*x = RoleClaim{}
-	mi := &file_identity_v1_role_proto_msgTypes[0]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RoleClaim) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RoleClaim) ProtoMessage() {}
-
-func (x *RoleClaim) ProtoReflect() protoreflect.Message {
-	mi := &file_identity_v1_role_proto_msgTypes[0]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RoleClaim.ProtoReflect.Descriptor instead.
-func (*RoleClaim) Descriptor() ([]byte, []int) {
-	return file_identity_v1_role_proto_rawDescGZIP(), []int{0}
-}
-
-func (x *RoleClaim) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *RoleClaim) GetValue() string {
-	if x != nil {
-		return x.Value
-	}
-	return ""
-}
-
-func (x *RoleClaim) GetRole() Role {
-	if x != nil {
-		return x.Role
-	}
-	return Role_ROLE_UNSPECIFIED
-}
-
 var File_identity_v1_role_proto protoreflect.FileDescriptor
 
 const file_identity_v1_role_proto_rawDesc = "" +
 	"\n" +
-	"\x16identity/v1/role.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\"\x80\x01\n" +
-	"\tRoleClaim\x12\x1e\n" +
-	"\x04name\x18\x01 \x01(\tB\n" +
-	"\xbaH\ar\x05\x10\x01\x18\xff\x01R\x04name\x12 \n" +
-	"\x05value\x18\x02 \x01(\tB\n" +
-	"\xbaH\ar\x05\x10\x01\x18\xff\x01R\x05value\x121\n" +
-	"\x04role\x18\x03 \x01(\x0e2\x11.identity.v1.RoleB\n" +
-	"\xbaH\a\x82\x01\x04\x10\x01 \x00R\x04role*=\n" +
+	"\x16identity/v1/role.proto\x12\videntity.v1*=\n" +
 	"\x04Role\x12\x14\n" +
 	"\x10ROLE_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vROLE_MEMBER\x10\x01\x12\x0e\n" +
@@ -175,18 +101,15 @@ func file_identity_v1_role_proto_rawDescGZIP() []byte {
 }
 
 var file_identity_v1_role_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_identity_v1_role_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_identity_v1_role_proto_goTypes = []any{
-	(Role)(0),         // 0: identity.v1.Role
-	(*RoleClaim)(nil), // 1: identity.v1.RoleClaim
+	(Role)(0), // 0: identity.v1.Role
 }
 var file_identity_v1_role_proto_depIdxs = []int32{
-	0, // 0: identity.v1.RoleClaim.role:type_name -> identity.v1.Role
-	1, // [1:1] is the sub-list for method output_type
-	1, // [1:1] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	0, // [0:0] is the sub-list for method output_type
+	0, // [0:0] is the sub-list for method input_type
+	0, // [0:0] is the sub-list for extension type_name
+	0, // [0:0] is the sub-list for extension extendee
+	0, // [0:0] is the sub-list for field type_name
 }
 
 func init() { file_identity_v1_role_proto_init() }
@@ -200,14 +123,13 @@ func file_identity_v1_role_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_identity_v1_role_proto_rawDesc), len(file_identity_v1_role_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   1,
+			NumMessages:   0,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_identity_v1_role_proto_goTypes,
 		DependencyIndexes: file_identity_v1_role_proto_depIdxs,
 		EnumInfos:         file_identity_v1_role_proto_enumTypes,
-		MessageInfos:      file_identity_v1_role_proto_msgTypes,
 	}.Build()
 	File_identity_v1_role_proto = out.File
 	file_identity_v1_role_proto_goTypes = nil

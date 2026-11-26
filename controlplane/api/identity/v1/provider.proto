@@ -4,7 +4,7 @@ package identity.v1;
 
 import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
-import "identity/v1/role.proto";
+import "identity/v1/role_claim.proto";
 
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity";
 

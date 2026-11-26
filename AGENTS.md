@@ -52,11 +52,11 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   database; the data plane gets control plane data through an API, never a connection. Store methods return sentinel
   errors (`store.ErrNotFound`, ...) that handlers map to status codes; any other error is logged and returned as
   `Internal`, so database errors never reach callers. A single-statement change needs no transaction. A change that
-  reads before it writes, or touches more than one row or table, runs in `Store.inTx`, and one that depends on a
-  row's current state locks it first (`GetAccountForUpdate`, i.e. `SELECT ... FOR UPDATE`): under Postgres's default
-  READ COMMITTED, anything else can act on a stale read. The schema and the store's SQL live in `controlplane/db`
-  (`queries/` is compiled by sqlc into `store/internal/dbq`, so only `store` can use it), and the server
-  never migrates: it refuses to start until `controlplane migrate up` has applied every migration it embeds.
+  reads before it writes, or touches more than one row or table, runs in `Store.inTx`, and one that depends on a row's
+  current state locks it first (`GetAccountForUpdate`, i.e. `SELECT ... FOR UPDATE`): under Postgres's default READ
+  COMMITTED, anything else can act on a stale read. The schema and the store's SQL live in `controlplane/db` (`queries/`
+  is compiled by sqlc into `store/internal/dbq`, so only `store` can use it), and the server never migrates: it refuses
+  to start until `controlplane migrate up` has applied every migration it embeds.
 - `internal/identity/identitytest` builds throwaway X.509 hierarchies and OIDC issuers for tests. Use it instead of
   hand-rolling certs or tokens.
 - `operator/internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls
@@ -72,8 +72,8 @@ maintainer, not a drive-by fix.
   verifies, or derives identity from a client certificate, and it works behind any L7 proxy. The data plane serves only
   service accounts: it authenticates with `identity.NewServiceAccountAuthenticator`, never loads an `IssuerStore`, and
   its TLS config is `RequireAndVerifyClientCert`, or `VerifyClientCertIfGiven` when `--sa-assertion-audience` enables
-  assertions. `server.New` rejects any other `ClientAuth` and requires a `TrustStore` exactly when client
-  certificates are verified.
+  assertions. `server.New` rejects any other `ClientAuth` and requires a `TrustStore` exactly when client certificates
+  are verified.
 - The auth method fixes the principal kind. A service account authenticates with its client certificate, either over
   mTLS or as a service account assertion: a bearer JWT with `typ` `tmprl-sa+jwt`, signed by the leaf's key, carrying
   `[leaf, issuing CA]` in `x5c`. Every other bearer token is a user. Only the `typ` header decides which kind a bearer
@@ -91,37 +91,37 @@ maintainer, not a drive-by fix.
 - Intermediates carry no identity. One with any `tmprl://` URI SAN is rejected, and certificates never grant roles.
 - The denylist revokes by certificate fingerprint (leaf or issuing CA), `account <account-id>`, or
   `service-account <account-id>/<name>`. Identity entries are what stop a revoked service account from renewing. It's
-  checked at every data plane TLS handshake, on every RPC authenticated by an assertion, and before either plane signs
-  a certificate. The control plane loads it on its own (`identity.Denylist`), with no root bundle.
+  checked at every data plane TLS handshake, on every RPC authenticated by an assertion, and before either plane signs a
+  certificate. The control plane loads it on its own (`identity.Denylist`), with no root bundle.
 - Only `serviceaccounts.v1.ServiceAccountsService.IssueCertificate` (control plane, account admins) and
   `certificates.v1.CertificatesService.Renew` (data plane, the calling service account, keeping its identity) mint
-  service account certificates. Both go through `server.CertificateSigner` and `identity.CertificateIssuer`, which
-  sets every identity field itself (a CSR only contributes its public key). Neither takes an account ID from the
-  request, and both refuse identities the denylist blocks. Both planes hold the issuing CA key.
+  service account certificates. Both go through `server.CertificateSigner` and `identity.CertificateIssuer`, which sets
+  every identity field itself (a CSR only contributes its public key). Neither takes an account ID from the request, and
+  both refuse identities the denylist blocks. Both planes hold the issuing CA key.
 - Each plane's access rules are its `policy` (an `server.Policy`) in `controlplane/internal/api/server.go` and
   `dataplane/internal/api/server.go`. `Tenant` applies to every tenant-scoped service (`identity.RequireAccount` on the
   control plane, `identity.RequireServiceAccount` on the data plane), and `MethodRules` add per-method rules on top. A
   service listed in `MethodRules` denies any method without a rule.
 - A service is served by exactly one plane, and its protos live under that plane's directory (`controlplane/`,
-  `dataplane/`). Don't serve user-facing APIs on the data plane or service-account-facing ones on the control plane,
-  and don't import the other plane's messages.
+  `dataplane/`). Don't serve user-facing APIs on the data plane or service-account-facing ones on the control plane, and
+  don't import the other plane's messages.
 - For users, the account comes only from the one identity provider registration that matches the token's `iss` and
   `aud`, never from a claim. `(issuer, audience)` pairs are unique across all registrations, and a token whose `iss` and
   `aud` match zero or several registrations is rejected.
-- Account admin comes only from the role claims the account's provider names. Global admin comes only from an admin
-  role on the platform account's providers (`identity.PlatformAccountID`); no other account's provider or claim can
-  grant it. The platform account can't be deleted and its ID is reserved.
+- Account admin comes only from the role claims the account's provider names. Global admin comes only from an admin role
+  on the platform account's providers (`identity.PlatformAccountID`); no other account's provider or claim can grant it.
+  The platform account can't be deleted and its ID is reserved.
 - Every identity provider write (`store.CreateIdentityProvider`, `UpdateIdentityProvider`, `Bootstrap`) checks the
   provider with `identity.ValidateIssuerRegistration` before it's persisted. `IssuerStore` loads are all or nothing, so
   one row it can't load would stop every account's providers from reloading.
 - Role claims grant only `RoleMember` or `RoleAdmin`, one each. Nothing stored can grant `RoleGlobalAdmin`.
 - Account admins (`identity.v1.IdentityService`) can't register, or change a provider's issuer to, an issuer that any
   other account registers, deleted accounts included (`store.ExclusiveIssuer`, checked under the issuer's advisory
-  lock). Edits that keep a provider's issuer are allowed even after a global admin shares that issuer.
-  The one exception is an issuer listed exactly in the control plane's `oidc.sharedIssuers`
-  (`api.Config.SharedIssuers`), such as Google, whose tokens carry a single audience per client: account admins may
-  register it with their own audience. Only operators add to that list. Any other issuer is shared across accounts
-  only by global admins, through `identityadmin.v1.IdentityAdminService`.
+  lock). Edits that keep a provider's issuer are allowed even after a global admin shares that issuer. The one exception
+  is an issuer listed exactly in the control plane's `oidc.sharedIssuers` (`api.Config.SharedIssuers`), such as Google,
+  whose tokens carry a single audience per client: account admins may register it with their own audience. Only
+  operators add to that list. Any other issuer is shared across accounts only by global admins, through
+  `identityadmin.v1.IdentityAdminService`.
 - The platform account's last provider with an admin role claim can't be deleted or lose that claim
   (`store.ErrLastPlatformAdmin`), so someone can always become a global admin.
 - OIDC discovery and key fetches go through `identity.NewOIDCHTTPClient`: https only (redirects and `jwks_uri`
@@ -131,11 +131,11 @@ maintainer, not a drive-by fix.
   fixed message per kind of failure and only logs the cause, so a token error never echoes an identity provider's
   response to the caller.
 - The chart owns the bootstrap provider: every `helm install` and `helm upgrade` runs `controlplane bootstrap`, which
-  resets the role claims and `require_role_claim` of the `controlplane.bootstrap.platform` (issuer, audience)
-  provider. Manage any other platform provider through the API.
+  resets the role claims and `require_role_claim` of the `controlplane.bootstrap.platform` (issuer, audience) provider.
+  Manage any other platform provider through the API.
 - Roles live in `Tenant.Roles` and are checked with `Tenant.Is`. Global admin is its own role (`RoleGlobalAdmin`), set
-  only by `IssuerStore.Verify` for `RoleAdmin` on the platform account, and never inferred from `RoleAdmin` alone, so
-  an account admin is never mistaken for a global admin. A tenant with an empty account fails closed.
+  only by `IssuerStore.Verify` for `RoleAdmin` on the platform account, and never inferred from `RoleAdmin` alone, so an
+  account admin is never mistaken for a global admin. A tenant with an empty account fails closed.
 - Every account ID, whether from a certificate, an issuer registration, or a request, must pass
   `identity.ValidateAccountID`. Account ID fields in protos must use the `(accounts.v1.account_id)` rule, which is kept
   in sync with it.
@@ -170,6 +170,17 @@ maintainer, not a drive-by fix.
 - All files should have the following order: package, const, vars, types, exported pure functions, methods (grouped by
   type, exported, then unexported per group), then pure unexported functions.
 
+## Proto conventions
+
+- Follow [1-1-1](https://protobuf.dev/best-practices/1-1-1/) where it makes sense: one top-level message, enum, service,
+  or extension per file, named for it in snake_case (`provider.proto` holds `Provider`).
+- An RPC's request and response share one file named for the RPC (`create_provider.proto` holds `CreateProviderRequest`
+  and `CreateProviderResponse`). A message used by more than one RPC gets its own file.
+- Each package's service lives in `service.proto`, and its predefined validation rules (extensions) in `validate.proto`.
+- Nest a message inside the one message that uses it (`Provider.Spec`) rather than giving it a file.
+- It's a guideline: when types are tightly coupled enough to read better together, or splitting would create an import
+  cycle, keep them in one file and say why in a comment.
+
 ## Testing conventions
 
 - Use `testify/require` only. No `assert`, no bare `t.Fatal`/`t.Errorf`.
@@ -187,9 +198,8 @@ maintainer, not a drive-by fix.
 
 ## Commits
 
-- Conventional Commits: `type(scope): subject`, scope is usually the package (`controlplane`, `dataplane`,
-  `server`, `api`, `identity`). Leave
-  out the scope when a change spans several areas.
+- Conventional Commits: `type(scope): subject`, scope is usually the package (`controlplane`, `dataplane`, `server`,
+  `api`, `identity`). Leave out the scope when a change spans several areas.
 - Subject at most 72 characters, imperative mood. Body wrapped at 72 that explains the problem and why this fix, for a
   reader who knows the codebase but not the context.
 - Stage files explicitly; never `git add .` or `git add -A`.

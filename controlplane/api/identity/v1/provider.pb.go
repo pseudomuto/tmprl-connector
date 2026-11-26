@@ -195,7 +195,7 @@ var File_identity_v1_provider_proto protoreflect.FileDescriptor
 
 const file_identity_v1_provider_proto_rawDesc = "" +
 	"\n" +
-	"\x1aidentity/v1/provider.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16identity/v1/role.proto\"\xfc\x04\n" +
+	"\x1aidentity/v1/provider.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1cidentity/v1/role_claim.proto\"\xfc\x04\n" +
 	"\bProvider\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x1d\n" +
 	"\n" +
@@ -252,7 +252,7 @@ func file_identity_v1_provider_proto_init() {
 	if File_identity_v1_provider_proto != nil {
 		return
 	}
-	file_identity_v1_role_proto_init()
+	file_identity_v1_role_claim_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

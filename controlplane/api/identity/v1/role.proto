@@ -2,8 +2,6 @@ syntax = "proto3";
 
 package identity.v1;
 
-import "buf/validate/validate.proto";
-
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity";
 
 // Role is a permission a user holds within an account.
@@ -18,27 +16,4 @@ enum Role {
   // ROLE_ADMIN can manage the account. Global admin is not grantable through
   // a role claim; it comes only from the platform account's provider.
   ROLE_ADMIN = 2;
-}
-
-// RoleClaim grants a role to users whose token carries a matching claim.
-message RoleClaim {
-  // The name of the token claim to inspect, 1 to 255 characters. For example,
-  // "groups".
-  string name = 1 [(buf.validate.field).string = {
-    min_len: 1
-    max_len: 255
-  }];
-
-  // The value that grants the role, 1 to 255 characters. If the claim is a
-  // list, it matches when the list contains this value.
-  string value = 2 [(buf.validate.field).string = {
-    min_len: 1
-    max_len: 255
-  }];
-
-  // The role granted on a match. Must be a defined, non-zero role.
-  Role role = 3 [(buf.validate.field).enum = {
-    defined_only: true
-    not_in: [0]
-  }];
 }
