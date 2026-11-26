@@ -39,8 +39,8 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 
 - `internal/identity` owns client trust and tenancy: the root CA bundle, the denylist (`Denylist`, which `TrustStore`
   composes), the OIDC issuer registrations (which an `IssuerStore` loads from an `IssuerSource`, the control plane's
-  database), reloading all three, and deriving the `Tenant` from a verified chain or
-  bearer token. Its `doc.go` describes the model and how each plane wires it up.
+  database), reloading all three, and deriving the `Tenant` from a verified chain or bearer token. Its `doc.go`
+  describes the model and how each plane wires it up.
 - `internal/server` owns the gRPC server plumbing every API server shares: TLS, connection limits, the interceptor
   chain, `Policy` authorization, health and reflection, and the service account `CertificateSigner`. It hosts no
   services and makes no trust decisions; a `Plane` supplies those. `servertest` has its test helpers.
@@ -111,6 +111,28 @@ maintainer, not a drive-by fix.
 - Account admin comes only from the role claims the account's provider names. Global admin comes only from an admin
   role on the platform account's providers (`identity.PlatformAccountID`); no other account's provider or claim can
   grant it. The platform account can't be deleted and its ID is reserved.
+- Every identity provider write (`store.CreateIdentityProvider`, `UpdateIdentityProvider`, `Bootstrap`) checks the
+  provider with `identity.ValidateIssuerRegistration` before it's persisted. `IssuerStore` loads are all or nothing, so
+  one row it can't load would stop every account's providers from reloading.
+- Role claims grant only `RoleMember` or `RoleAdmin`, one each. Nothing stored can grant `RoleGlobalAdmin`.
+- Account admins (`identity.v1.IdentityService`) can't register, or change a provider's issuer to, an issuer that any
+  other account registers, deleted accounts included (`store.ExclusiveIssuer`, checked under the issuer's advisory
+  lock). Edits that keep a provider's issuer are allowed even after a global admin shares that issuer.
+  The one exception is an issuer listed exactly in the control plane's `oidc.sharedIssuers`
+  (`api.Config.SharedIssuers`), such as Google, whose tokens carry a single audience per client: account admins may
+  register it with their own audience. Only operators add to that list. Any other issuer is shared across accounts
+  only by global admins, through `identityadmin.v1.IdentityAdminService`.
+- The platform account's last provider with an admin role claim can't be deleted or lose that claim
+  (`store.ErrLastPlatformAdmin`), so someone can always become a global admin.
+- OIDC discovery and key fetches go through `identity.NewOIDCHTTPClient`: https only (redirects and `jwks_uri`
+  included), always dialed directly (environment proxies such as `HTTPS_PROXY` are ignored, since through a proxy the
+  guard would only check the proxy), and never to loopback, private, link-local, or CGNAT addresses unless the host is
+  in `oidc.allowedPrivateHosts`. Whoever registers an issuer chooses those URLs. `Authenticator.Authenticate` returns a
+  fixed message per kind of failure and only logs the cause, so a token error never echoes an identity provider's
+  response to the caller.
+- The chart owns the bootstrap provider: every `helm install` and `helm upgrade` runs `controlplane bootstrap`, which
+  resets the role claims and `require_role_claim` of the `controlplane.bootstrap.platform` (issuer, audience)
+  provider. Manage any other platform provider through the API.
 - Roles live in `Tenant.Roles` and are checked with `Tenant.Is`. Global admin is its own role (`RoleGlobalAdmin`), set
   only by `IssuerStore.Verify` for `RoleAdmin` on the platform account, and never inferred from `RoleAdmin` alone, so
   an account admin is never mistaken for a global admin. A tenant with an empty account fails closed.
@@ -124,14 +146,15 @@ maintainer, not a drive-by fix.
   `--health-bind-address` on the data plane) is unauthenticated plain HTTP for load balancers and kubelet probes. It
   only reports liveness and readiness; never add routes that reveal tenant, trust, or request data, and never serve it
   on the gRPC port.
-- Handlers get the caller's account from `identity.TenantFromContext`. Don't derive it from request fields.
+- Handlers get the caller's account from `identity.TenantFromContext`. Don't derive it from request fields, except in
+  the global-admin-only services below, whose RPCs act on the account named in the request.
 - Tenant-scoped RPCs require an account (the `policy.Tenant` rule), so a tenant with an empty account ID never reaches a
   handler. A global admin's account is the platform account, so it can use tenant-scoped services, but only scoped to
   the platform account. Services are tenant-scoped unless listed otherwise in their plane's `policy`; `server.Policy`
   documents how it's applied.
-- The one exception is `accounts.v1.AccountsService`: its RPCs act on the account ID in the request, so the control
-  plane requires a global admin for every RPC on it (`policy.GlobalAdminOnly`). Global-admin-only services exist only
-  on the control plane.
+- The exceptions are `accounts.v1.AccountsService` and `identityadmin.v1.IdentityAdminService`: their RPCs act on the
+  account ID in the request, so the control plane requires a global admin for every RPC on them
+  (`policy.GlobalAdminOnly`). Global-admin-only services exist only on the control plane.
 
 ## Code conventions
 

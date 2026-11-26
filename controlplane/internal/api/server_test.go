@@ -15,6 +15,8 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1"
+	identityv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/api"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
@@ -41,30 +43,63 @@ func TestServerAuthorizesCallers(t *testing.T) {
 	assertion := identitytest.SignAssertion(t, *env.AccountClient(t), "https://localhost:9443", nil, nil)
 
 	tests := []struct {
-		name         string
-		cert         bool
-		token        string
-		wantAccounts codes.Code
-		wantIssue    codes.Code
+		name               string
+		cert               bool
+		token              string
+		wantAccounts       codes.Code
+		wantIssue          codes.Code
+		wantProviders      codes.Code
+		wantAdminProviders codes.Code
 	}{
-		{name: "an account user", token: issuers.AccountUser(t), wantAccounts: codes.PermissionDenied, wantIssue: codes.PermissionDenied},
-		{name: "an account admin", token: issuers.AccountAdmin(t), wantAccounts: codes.PermissionDenied, wantIssue: codes.OK},
-		// A global admin is an admin of the platform account, so it
-		// issues for that account.
-		{name: "a global admin", token: issuers.GlobalAdmin(t), wantAccounts: codes.OK, wantIssue: codes.OK},
-		{name: "neither a certificate nor a token", wantAccounts: codes.Unauthenticated, wantIssue: codes.Unauthenticated},
 		{
-			// The server never asks for it, so the certificate isn't even sent.
-			name:         "a service account's client certificate",
-			cert:         true,
-			wantAccounts: codes.Unauthenticated,
-			wantIssue:    codes.Unauthenticated,
+			name:               "an account user",
+			token:              issuers.AccountUser(t),
+			wantAccounts:       codes.PermissionDenied,
+			wantIssue:          codes.PermissionDenied,
+			wantProviders:      codes.PermissionDenied,
+			wantAdminProviders: codes.PermissionDenied,
 		},
 		{
-			name:         "a service account assertion",
-			token:        assertion,
-			wantAccounts: codes.Unauthenticated,
-			wantIssue:    codes.Unauthenticated,
+			name:               "an account admin",
+			token:              issuers.AccountAdmin(t),
+			wantAccounts:       codes.PermissionDenied,
+			wantIssue:          codes.OK,
+			wantProviders:      codes.OK,
+			wantAdminProviders: codes.PermissionDenied,
+		},
+		{
+			// A global admin is an admin of the platform account, so it
+			// issues for, and manages the providers of, that account.
+			name:               "a global admin",
+			token:              issuers.GlobalAdmin(t),
+			wantAccounts:       codes.OK,
+			wantIssue:          codes.OK,
+			wantProviders:      codes.OK,
+			wantAdminProviders: codes.OK,
+		},
+		{
+			name:               "neither a certificate nor a token",
+			wantAccounts:       codes.Unauthenticated,
+			wantIssue:          codes.Unauthenticated,
+			wantProviders:      codes.Unauthenticated,
+			wantAdminProviders: codes.Unauthenticated,
+		},
+		{
+			// The server never asks for it, so the certificate isn't even sent.
+			name:               "a service account's client certificate",
+			cert:               true,
+			wantAccounts:       codes.Unauthenticated,
+			wantIssue:          codes.Unauthenticated,
+			wantProviders:      codes.Unauthenticated,
+			wantAdminProviders: codes.Unauthenticated,
+		},
+		{
+			name:               "a service account assertion",
+			token:              assertion,
+			wantAccounts:       codes.Unauthenticated,
+			wantIssue:          codes.Unauthenticated,
+			wantProviders:      codes.Unauthenticated,
+			wantAdminProviders: codes.Unauthenticated,
 		},
 	}
 
@@ -90,6 +125,13 @@ func TestServerAuthorizesCallers(t *testing.T) {
 			_, err = serviceaccounts.NewServiceAccountsServiceClient(conn).
 				IssueCertificate(ctx, &serviceaccounts.IssueCertificateRequest{Name: "ci", Csr: csr})
 			require.Equal(t, tt.wantIssue, status.Code(err), "IssueCertificate error: %v", err)
+
+			_, err = identityv1.NewIdentityServiceClient(conn).ListProviders(ctx, &identityv1.ListProvidersRequest{})
+			require.Equal(t, tt.wantProviders, status.Code(err), "IdentityService error: %v", err)
+
+			_, err = identityadmin.NewIdentityAdminServiceClient(conn).
+				ListProviders(ctx, &identityadmin.ListProvidersRequest{AccountId: acmeAccountID})
+			require.Equal(t, tt.wantAdminProviders, status.Code(err), "IdentityAdminService error: %v", err)
 		})
 	}
 }
@@ -170,6 +212,7 @@ func TestNewServerRequiresABootstrappedDatabase(t *testing.T) {
 
 	require.Nil(t, srv)
 	require.ErrorIs(t, err, store.ErrNotBootstrapped)
+	require.Equal(t, 1, strings.Count(err.Error(), "run `controlplane bootstrap`"), "error: %v", err)
 }
 
 func TestNewServerRejectsBadConfig(t *testing.T) {
@@ -257,12 +300,17 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 }
 
 // config returns a control plane config using env's server certificate,
-// issuers' OIDC issuers, and a bootstrapped store on a new migrated database.
+// issuers' OIDC issuers, and a bootstrapped store on a new migrated database
+// that has the account issuers' acme tokens belong to.
 func config(t *testing.T, env *servertest.Env, issuers *servertest.Issuers) api.Config {
 	t.Helper()
 
-	s := storetest.NewStore(t)
+	databaseURL := storetest.NewDatabase(t)
+	s := storetest.OpenStore(t, databaseURL)
+	_, err := s.Migrate(t.Context())
+	require.NoError(t, err)
 	storetest.Bootstrap(t, s)
+	storetest.CreateAccount(t, databaseURL, acmeAccountID, "Acme")
 
 	return api.Config{
 		Store:           s,

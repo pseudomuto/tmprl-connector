@@ -135,6 +135,27 @@ func (q *Queries) GetIdentityProviderForUpdate(ctx context.Context, arg GetIdent
 	return i, err
 }
 
+const issuerUsedByOtherAccount = `-- name: IssuerUsedByOtherAccount :one
+SELECT EXISTS (
+  SELECT 1 FROM identity_providers
+  WHERE issuer = $1 AND account_id <> $2
+)
+`
+
+type IssuerUsedByOtherAccountParams struct {
+	Issuer    string
+	AccountID string
+}
+
+// Reports whether any provider for the issuer belongs to an account other
+// than the given one, deleted accounts included.
+func (q *Queries) IssuerUsedByOtherAccount(ctx context.Context, arg IssuerUsedByOtherAccountParams) (bool, error) {
+	row := q.db.QueryRow(ctx, issuerUsedByOtherAccount, arg.Issuer, arg.AccountID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listActiveIdentityProviders = `-- name: ListActiveIdentityProviders :many
 SELECT p.id, p.account_id, p.issuer, p.audience, p.require_role_claim, p.role_claims, p.created_at, p.updated_at
 FROM identity_providers p
@@ -205,6 +226,17 @@ func (q *Queries) ListIdentityProviders(ctx context.Context, accountID string) (
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockIssuer = `-- name: LockIssuer :exec
+SELECT pg_advisory_xact_lock(hashtext($1::text))
+`
+
+// Serializes writes of providers for one issuer until the transaction ends,
+// so checking who else uses the issuer and then writing is atomic.
+func (q *Queries) LockIssuer(ctx context.Context, issuer string) error {
+	_, err := q.db.Exec(ctx, lockIssuer, issuer)
+	return err
 }
 
 const updateIdentityProvider = `-- name: UpdateIdentityProvider :one

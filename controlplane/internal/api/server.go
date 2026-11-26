@@ -3,15 +3,20 @@ package api
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"slices"
 	"time"
 
 	"github.com/go-logr/logr"
 	"google.golang.org/grpc"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1"
+	identityv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
@@ -21,14 +26,25 @@ import (
 // schemaCheckTimeout bounds NewServer's check that the database is migrated.
 const schemaCheckTimeout = 10 * time.Second
 
-// policy is who may call what, once authenticated. AccountsService acts on
-// the account ID in the request, so only global admins may call it.
-// ServiceAccountsService mints identities, so each of its RPCs has its own
-// rule.
+// policy is who may call what, once authenticated. AccountsService and
+// IdentityAdminService act on the account ID in the request, so only global
+// admins may call them. ServiceAccountsService mints identities and
+// IdentityService decides who can sign in to the caller's account, so each of
+// their RPCs needs an account admin.
 var policy = server.Policy{
-	GlobalAdminOnly: []string{accounts.AccountsService_ServiceDesc.ServiceName},
-	Tenant:          identity.RequireAccount,
+	GlobalAdminOnly: []string{
+		accounts.AccountsService_ServiceDesc.ServiceName,
+		identityadmin.IdentityAdminService_ServiceDesc.ServiceName,
+	},
+	Tenant: identity.RequireAccount,
 	MethodRules: map[string]map[string]func(context.Context) error{
+		identityv1.IdentityService_ServiceDesc.ServiceName: {
+			identityv1.IdentityService_CreateProvider_FullMethodName: identity.RequireAccountAdmin,
+			identityv1.IdentityService_GetProvider_FullMethodName:    identity.RequireAccountAdmin,
+			identityv1.IdentityService_ListProviders_FullMethodName:  identity.RequireAccountAdmin,
+			identityv1.IdentityService_UpdateProvider_FullMethodName: identity.RequireAccountAdmin,
+			identityv1.IdentityService_DeleteProvider_FullMethodName: identity.RequireAccountAdmin,
+		},
 		serviceaccounts.ServiceAccountsService_ServiceDesc.ServiceName: {
 			serviceaccounts.ServiceAccountsService_IssueCertificate_FullMethodName: identity.RequireAccountAdmin,
 		},
@@ -54,10 +70,28 @@ type Config struct {
 	// database. Admins of identity.PlatformAccountID are global admins.
 	Issuers identity.IssuerSource
 
-	// OIDCHTTPClient fetches providers' discovery documents and keys, e.g. to go
-	// through a proxy or trust a private CA. Defaults to a client with a 10
-	// second timeout when nil.
+	// OIDCCAFile is an optional PEM bundle of root CAs to trust, on top of
+	// the system roots, when fetching providers' discovery documents and
+	// keys.
+	OIDCCAFile string
+
+	// OIDCAllowedPrivateHosts are the hosts providers' documents and keys
+	// may be fetched from even though they resolve to internal addresses
+	// (see identity.NewOIDCHTTPClient, which refuses every other internal
+	// destination).
+	OIDCAllowedPrivateHosts []string
+
+	// OIDCHTTPClient replaces the client built from OIDCCAFile and
+	// OIDCAllowedPrivateHosts. It's for tests: it bypasses the destination
+	// checks unless it comes from identity.NewOIDCHTTPClient.
 	OIDCHTTPClient *http.Client
+
+	// SharedIssuers are the issuers, matched exactly, that account admins
+	// may register through identity.v1.IdentityService even when another
+	// account registers them. Every other issuer is exclusive there
+	// (store.ExclusiveIssuer). identityadmin.v1.IdentityAdminService can
+	// share any issuer regardless.
+	SharedIssuers []string
 
 	// DenylistFile optionally lists identities issuance must refuse, one per
 	// line: "account <account-id>" or "service-account <account-id>/<name>"
@@ -114,10 +148,18 @@ func NewServer(cfg Config) (*server.Server, error) {
 	}
 
 	if err := cfg.Store.CheckBootstrapped(ctx); err != nil {
-		return nil, fmt.Errorf("checking the platform account is bootstrapped (run `controlplane bootstrap`): %w", err)
+		return nil, fmt.Errorf("checking the platform account is bootstrapped: %w", err)
 	}
 
-	issuers, err := identity.NewIssuerStore(ctx, cfg.Issuers, cfg.OIDCHTTPClient, cfg.Logger.WithName("oidc"))
+	oidcClient := cfg.OIDCHTTPClient
+	if oidcClient == nil {
+		var err error
+		if oidcClient, err = newOIDCHTTPClient(cfg.OIDCCAFile, cfg.OIDCAllowedPrivateHosts); err != nil {
+			return nil, err
+		}
+	}
+
+	issuers, err := identity.NewIssuerStore(ctx, cfg.Issuers, oidcClient, cfg.Logger.WithName("oidc"))
 	if err != nil {
 		return nil, fmt.Errorf("loading OIDC providers: %w", err)
 	}
@@ -165,13 +207,19 @@ func NewServer(cfg Config) (*server.Server, error) {
 		},
 		server.Plane{
 			ClientAuth:    tls.NoClientCert,
-			Authenticator: identity.NewUserAuthenticator(issuers),
+			Authenticator: identity.NewUserAuthenticator(issuers, cfg.Logger.WithName("auth")),
 			Policy:        policy,
 			Register: func(srv grpc.ServiceRegistrar) {
 				accounts.RegisterAccountsServiceServer(srv, &AccountsService{
 					store:  cfg.Store,
 					logger: cfg.Logger.WithName("accounts"),
 				})
+				providers := providers{store: cfg.Store, logger: cfg.Logger.WithName("identity")}
+				identityv1.RegisterIdentityServiceServer(srv, &IdentityService{
+					providers:     providers,
+					sharedIssuers: slices.Clone(cfg.SharedIssuers),
+				})
+				identityadmin.RegisterIdentityAdminServiceServer(srv, &IdentityAdminService{providers: providers})
 				if issuer != nil {
 					serviceaccounts.RegisterServiceAccountsServiceServer(srv, &ServiceAccountsService{
 						signer: server.NewCertificateSigner(issuer, denylist, cfg.Logger.WithName("serviceaccounts")),
@@ -181,4 +229,30 @@ func NewServer(cfg Config) (*server.Server, error) {
 			Background: background,
 		},
 	)
+}
+
+// newOIDCHTTPClient returns the client for OIDC discovery and key fetches:
+// identity.NewOIDCHTTPClient trusting the system roots plus the CAs in
+// caFile, when it's set, and allowing allowedPrivateHosts.
+func newOIDCHTTPClient(caFile string, allowedPrivateHosts []string) (*http.Client, error) {
+	var pool *x509.CertPool
+	if caFile != "" {
+		pem, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, fmt.Errorf("reading OIDC CA file: %w", err)
+		}
+
+		pool, err = x509.SystemCertPool()
+		if err != nil {
+			return nil, fmt.Errorf("loading system root CAs: %w", err)
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("no PEM certificates found in OIDC CA file %s", caFile)
+		}
+	}
+
+	return identity.NewOIDCHTTPClient(identity.OIDCClientConfig{
+		RootCAs:             pool,
+		AllowedPrivateHosts: allowedPrivateHosts,
+	}), nil
 }

@@ -53,3 +53,16 @@ ON CONFLICT (issuer, audience) DO UPDATE
       updated_at = now()
   WHERE identity_providers.account_id = 'platform'
 RETURNING *;
+
+-- name: LockIssuer :exec
+-- Serializes writes of providers for one issuer until the transaction ends,
+-- so checking who else uses the issuer and then writing is atomic.
+SELECT pg_advisory_xact_lock(hashtext(sqlc.arg(issuer)::text));
+
+-- name: IssuerUsedByOtherAccount :one
+-- Reports whether any provider for the issuer belongs to an account other
+-- than the given one, deleted accounts included.
+SELECT EXISTS (
+  SELECT 1 FROM identity_providers
+  WHERE issuer = sqlc.arg(issuer) AND account_id <> sqlc.arg(account_id)
+);

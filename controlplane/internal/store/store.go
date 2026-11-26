@@ -25,6 +25,24 @@ var (
 	// be changed until it's undeleted.
 	ErrAccountDeleted = errors.New("account is deleted")
 
+	// ErrInvalidProvider means an identity provider breaks a rule the
+	// identity.IssuerStore enforces when it loads providers (see
+	// identity.ValidateIssuerRegistration). The wrapped message says which.
+	// Loads are all or nothing, so writing such a provider would stop every
+	// account's providers from reloading.
+	ErrInvalidProvider = errors.New("invalid identity provider")
+
+	// ErrIssuerInUse means an exclusive write (see ExclusiveIssuer) named an
+	// issuer that another account, deleted or not, already registers. Only
+	// a write without that option, such as a global admin's, can share an
+	// issuer across accounts.
+	ErrIssuerInUse = errors.New("issuer is registered to another account")
+
+	// ErrLastPlatformAdmin means a write would leave the platform account
+	// with no identity provider that has an admin role claim, so nobody
+	// could become a global admin again without `controlplane bootstrap`.
+	ErrLastPlatformAdmin = errors.New("the platform account needs an identity provider that can grant admin")
+
 	// ErrNotFound means the record asked for doesn't exist.
 	ErrNotFound = errors.New("not found")
 

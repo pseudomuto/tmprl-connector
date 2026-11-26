@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package identityadmin.v1;
+
+import "accounts/v1/validate.proto";
+import "buf/validate/validate.proto";
+import "identity/v1/provider.proto";
+
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin";
+
+// UpdateProviderRequest is the input to IdentityAdminService.UpdateProvider.
+message UpdateProviderRequest {
+  // The ID of the account that owns the provider. Must be a valid account ID
+  // (see the account_id rule in accounts/v1/validate.proto).
+  string account_id = 1 [(buf.validate.field).string.(accounts.v1.account_id) = true];
+
+  // The provider's ID.
+  int64 id = 2 [(buf.validate.field).int64.gt = 0];
+
+  // The provider's configuration.
+  identity.v1.Provider.Spec spec = 3 [(buf.validate.field).required = true];
+}
+
+// UpdateProviderResponse is the result of IdentityAdminService.UpdateProvider.
+message UpdateProviderResponse {
+  // The updated provider.
+  identity.v1.Provider provider = 1;
+}

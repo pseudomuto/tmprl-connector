@@ -42,6 +42,8 @@ health:
   addr: :8081
 oidc:
   caFile: ` + oidcCA + `
+  allowedPrivateHosts: [devoidc.tmprl-system.svc]
+  sharedIssuers: [https://accounts.google.com]
 denylistFile: ` + denylist + `
 serviceAccounts:
   caCert: ` + saCert + `
@@ -58,14 +60,37 @@ shutdownTimeout: 25s
 			KeyFile:  keyFile,
 			CertFile: certFile,
 		},
-		DatabaseURL:         "postgres://tmprl@db.example.com:5432/tmprl",
-		Health:              config.Listener{Addr: ":8081"},
-		OIDC:                config.OIDC{CAFile: oidcCA},
+		DatabaseURL: "postgres://tmprl@db.example.com:5432/tmprl",
+		Health:      config.Listener{Addr: ":8081"},
+		OIDC: config.OIDC{
+			CAFile:              oidcCA,
+			AllowedPrivateHosts: []string{"devoidc.tmprl-system.svc"},
+			SharedIssuers:       []string{"https://accounts.google.com"},
+		},
 		DenylistFile:        denylist,
 		ServiceAccounts:     &config.ServiceAccounts{CACert: saCert, CAKey: saKey, CertLifetime: 12 * time.Hour},
 		TrustReloadInterval: time.Minute,
 		ShutdownTimeout:     25 * time.Second,
 	}, got)
+}
+
+func TestLoadExplainsTheRemovedIssuersFile(t *testing.T) {
+	t.Parallel()
+
+	_, err := config.Load(strings.NewReader(minimalConfig(t) + "oidc:\n  issuersFile: /etc/tmprl/oidc/issuers.yaml\n"))
+
+	require.ErrorContains(t, err, "oidc.issuersFile: was removed: identity providers now live in the database; "+
+		"run `controlplane bootstrap` for the platform provider, then register the others through "+
+		"identityadmin.v1.IdentityAdminService")
+}
+
+func TestLoadSharesNoIssuersByDefault(t *testing.T) {
+	t.Parallel()
+
+	got, err := config.Load(strings.NewReader(minimalConfig(t)))
+
+	require.NoError(t, err)
+	require.Empty(t, got.OIDC.SharedIssuers)
 }
 
 func TestLoadDefaultsTheHealthAddress(t *testing.T) {

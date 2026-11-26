@@ -29,8 +29,8 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev curl-sa` | Like `dev curl`, but sends a service account assertion signed by the client cert's key instead of using mTLS |
 | `dev curl-admin` | Call the cluster's control plane as a global admin, for APIs such as `accounts.v1.AccountsService` |
 | `dev token` | Print a bearer token from the cluster's dev OIDC issuers, e.g. `dev token --issuer devacct --groups tmprl-owners` |
-| `dev seed` | Create the dev account and register devoidc's `/devacct` issuer for it (not implemented yet) |
-| `dev issue-sa` | Issue a cert for a `devacct` service account through the cluster's control plane as an account admin |
+| `dev seed` | Create the dev account, register devoidc's `/devacct` issuer for it, and print its ID (safe to re-run) |
+| `dev issue-sa` | Issue a cert for a service account in the dev account through the cluster's control plane as an account admin |
 | `dev test` | Run the tests, including envtest-based controller tests. Pass `./paths` to limit which packages run |
 | `dev generate` | Regenerate protobuf code, deepcopy code, CRDs, and RBAC, and sync them into the Helm chart |
 | `dev migrate:diff` | Generate the next control plane migration from `controlplane/db/schema.sql`, e.g. `dev migrate:diff add_sites` |
@@ -183,6 +183,7 @@ work as usual:
 ```sh
 dev up
 dev tilt
+dev seed
 dev curl --list-services https://localhost:19443
 dev curl -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
 ```
@@ -195,10 +196,15 @@ There are two API servers, each multi-tenant and each serving exactly one kind o
   registered in its database. Each account registers its own providers, and a token's account is the one its `iss` and
   `aud` match, never a claim in the token. Providers are unique by `(issuer, audience)`. The server refuses to start
   until `controlplane bootstrap` has created the platform account and its provider (the chart runs it as a Job;
-  see `controlplane.bootstrap`). Don't register a Google provider (`https://accounts.google.com`) for an account unless
-  you check the `hd` claim: any Google user can get a token for your audience, so without a role claim on `hd` the
-  provider admits everyone. The control plane never asks for a client certificate (a client that has
-  one configured never sends it) and rejects service account assertions, so it works behind any TLS-terminating proxy.
+  see `controlplane.bootstrap`). The chart owns that provider: every `helm install` and `helm upgrade` resets its
+  role claims and `require_role_claim` to the chart's values, so manage any other platform provider through the API.
+  An account admin can't register an issuer another account already uses, unless it's listed in the control plane's
+  `oidc.sharedIssuers` (the chart's `controlplane.oidc.sharedIssuers`); a global admin can share any other issuer
+  through `identityadmin.v1.IdentityAdminService`. Don't register a Google provider
+  (`https://accounts.google.com`) for an account unless you check the `hd` claim: any Google user can get a token for
+  your audience, so without a role claim on `hd` the provider admits everyone. The control plane never asks for a
+  client certificate (a client that has one configured never sends it) and rejects service account assertions, so it
+  works behind any TLS-terminating proxy.
 - **The data plane serves service accounts**, such as the operator running in a customer's cluster. They authenticate
   with a client certificate whose chain is **leaf -> issuing CA -> root**; we hold every CA key. The leaf carries the
   identity: a `tmprl://accounts/<account-id>` URI SAN and a `tmprl://service-accounts/<name>` URI SAN. Intermediates
@@ -225,9 +231,13 @@ There are two kinds of admin, and certificates grant neither:
   customer's identity provider can grant it. The platform account can't be deleted. Global admins belong to the
   platform account, so they can call tenant-scoped APIs only as that account.
 
-The cluster has a throwaway PKI and OIDC setup for an account called `devacct`, and `dev up` exports its root and the
-`devacct/dev-client` client cert to `hack/cluster/.certs/` (gitignored). `dev curl` uses that client cert against the
-data plane. For tokens, the dev OIDC issuers (`hack/devoidc`) serve a `platform` issuer and a `devacct` issuer.
+The cluster has a throwaway PKI and OIDC setup. `dev up` exports its root and a `devacct/dev-client` client cert to
+`hack/cluster/.certs/` (gitignored), and `dev curl` uses that client cert against the data plane. For tokens, the dev
+OIDC issuers (`hack/devoidc`) serve a `platform` issuer, which the bootstrap Job registers for the platform account,
+and a `devacct` issuer. Account IDs are assigned by the server, so `devacct` isn't an account ID: `dev seed` creates
+the "Dev account" and registers the `devacct` issuer for it, and prints the ID it got. Until it's run (and the
+control plane has reloaded its providers, within `trustReloadInterval`, 10 seconds by default), `devacct` tokens are
+rejected.
 `dev curl-admin` calls the control plane as a global admin, and `dev token` mints other tokens to use with plain
 `buf curl`; both mint inside the devoidc pod, so the signing key never leaves the cluster. Pass `--reflect-header '*'`
 so buf's reflection requests carry the token too.
@@ -302,6 +312,7 @@ each part changes:
 ```sh
 dev up
 dev tilt
+dev seed
 dev curl --list-services https://localhost:19443
 dev curl -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
 dev curl-sa -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
@@ -314,10 +325,27 @@ dev down
   `localhost:7233`, and the Temporal UI on `http://localhost:8233`. kind only applies port mappings when it creates the
   cluster, so after they change, recreate it with `dev down && dev up`; `dev up` tells you when.
 - **PKI:** cert-manager issues the chain shape the data plane requires (root, issuing CA, `devacct/dev-client` leaf).
+  That leaf's account ID, `devacct`, is fixed in `hack/cluster/infra/` and isn't the seeded dev account; use
+  `dev issue-sa` for a certificate in the dev account.
   `dev up` exports the root and the client cert to `hack/cluster/.certs/` for the `dev curl` helpers. Tokens are
   minted inside the devoidc pod, so the signing key never leaves the cluster.
 - **Trust config** lives in the `tmprl-connector-api-denylist` ConfigMap (both planes) in `tmprl-system`, rendered from
   `hack/cluster/api-values.yaml`; identity providers are in the control plane's database (the platform one comes from
-  the bootstrap Job, the rest from `dev seed`). The servers pick up edits within about a minute; Tilt reapplies the chart when it starts or its values change, which resets local edits.
+  the bootstrap Job, the rest from `dev seed`). The servers pick up edits within about a minute; Tilt reapplies the
+  chart when it starts or its values change, which resets local edits.
 - Every command pins the `kind-tmprl-connector` context, and the `Tiltfile` refuses any other, so your current
   kubeconfig context is never touched.
+
+### Upgrading to database identity providers
+
+Identity providers used to come from an issuers file (the chart's `controlplane.oidc.issuers` or
+`controlplane.oidc.existingConfigMap`, and the server's `oidc.issuersFile`). They now live in the control plane's
+database, and the chart and server refuse the old settings rather than ignore them. To upgrade:
+
+1. Remove `controlplane.oidc.issuers` and `controlplane.oidc.existingConfigMap` from your values.
+2. Set `controlplane.bootstrap.platform` to your old platform issuer, audience, and admin claims. The bootstrap Job
+   creates the platform account and its provider on the next `helm upgrade`, after the migrations.
+3. Once it's running, register each account's old issuer as a global admin through
+   `identityadmin.v1.IdentityAdminService.CreateProvider`.
+4. If an identity provider runs in the cluster (or anywhere on a private address), add its hostname to
+   `controlplane.oidc.allowedPrivateHosts`: the server refuses to fetch from internal addresses otherwise.

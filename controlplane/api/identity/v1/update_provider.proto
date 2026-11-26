@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package identity.v1;
+
+import "buf/validate/validate.proto";
+import "identity/v1/provider.proto";
+
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity";
+
+// UpdateProviderRequest is the input to IdentityService.UpdateProvider.
+message UpdateProviderRequest {
+  // The provider's ID.
+  int64 id = 1 [(buf.validate.field).int64.gt = 0];
+
+  // The provider's configuration.
+  Provider.Spec spec = 2 [(buf.validate.field).required = true];
+}
+
+// UpdateProviderResponse is the result of IdentityService.UpdateProvider.
+message UpdateProviderResponse {
+  // The updated provider.
+  Provider provider = 1;
+}

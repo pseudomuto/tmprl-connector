@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/go-logr/logr/testr"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -38,7 +39,7 @@ func mtlsPlane(t *testing.T, env *servertest.Env, denyFile string) server.Plane 
 	return server.Plane{
 		ClientAuth:    tls.RequireAndVerifyClientCert,
 		Trust:         trust,
-		Authenticator: identity.NewServiceAccountAuthenticator(nil),
+		Authenticator: identity.NewServiceAccountAuthenticator(nil, logr.Discard()),
 		Policy:        server.Policy{Tenant: identity.RequireAccount},
 		Background: []func(context.Context) error{
 			func(ctx context.Context) error {
@@ -54,7 +55,7 @@ func TestNewRejectsInvalidPlanes(t *testing.T) {
 
 	env := servertest.NewEnv(t)
 	valid := mtlsPlane(t, env, "")
-	users := identity.NewUserAuthenticator(nil)
+	users := identity.NewUserAuthenticator(nil, logr.Discard())
 
 	tests := []struct {
 		name    string
@@ -168,7 +169,7 @@ func TestServerRequestsClientCertificatesOnlyWithATrustStore(t *testing.T) {
 	env := servertest.NewEnv(t)
 	usersOnly := server.Plane{
 		ClientAuth:    tls.NoClientCert,
-		Authenticator: identity.NewUserAuthenticator(nil),
+		Authenticator: identity.NewUserAuthenticator(nil, logr.Discard()),
 		Policy:        server.Policy{Tenant: identity.RequireAccount},
 	}
 	optionalCerts := mtlsPlane(t, env, "")

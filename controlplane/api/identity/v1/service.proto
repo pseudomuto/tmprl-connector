@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package identity.v1;
+
+import "identity/v1/create_provider.proto";
+import "identity/v1/delete_provider.proto";
+import "identity/v1/get_provider.proto";
+import "identity/v1/list_providers.proto";
+import "identity/v1/update_provider.proto";
+
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity";
+
+// IdentityService manages OIDC identity providers, which decide who can sign in to an
+// account as a user. It's for account admins, and only ever touches the caller's own account.
+//
+// An account admin can't register, or change a provider's issuer to, an issuer that another
+// account registers, deleted accounts included, so one account can't attach to another's identity
+// provider. Writes that would are FAILED_PRECONDITION. The exception is an issuer the server's
+// operator lists as shared (the control plane's oidc.sharedIssuers), such as Google: each account
+// may register it with its own audience. A global admin can share any other issuer through
+// identityadmin.v1.IdentityAdminService; edits that keep a provider's issuer are allowed even once
+// it's shared.
+service IdentityService {
+  // CreateProvider registers a provider for the caller's account and returns it. The
+  // (issuer, audience) pair must be unique across all providers, and the issuer can't be
+  // registered to another account unless it's a shared issuer.
+  rpc CreateProvider(CreateProviderRequest) returns (CreateProviderResponse) {}
+
+  // GetProvider returns one provider of the caller's account.
+  rpc GetProvider(GetProviderRequest) returns (GetProviderResponse) {}
+
+  // ListProviders returns all providers of the caller's account.
+  rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse) {}
+
+  // UpdateProvider replaces a provider's spec and returns the updated
+  // provider. Changing the issuer to one another account registers is refused unless it's a
+  // shared issuer; keeping the issuer is always allowed.
+  // On the platform account it's FAILED_PRECONDITION to remove the last
+  // provider with an admin role claim, which would leave nobody able to
+  // become a global admin.
+  rpc UpdateProvider(UpdateProviderRequest) returns (UpdateProviderResponse) {}
+
+  // DeleteProvider removes a provider and returns it. Users it let in lose
+  // access once the server reloads its providers.
+  // The platform account's last provider with an admin role claim can't be
+  // deleted (FAILED_PRECONDITION).
+  rpc DeleteProvider(DeleteProviderRequest) returns (DeleteProviderResponse) {}
+}

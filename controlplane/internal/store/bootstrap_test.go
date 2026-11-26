@@ -92,7 +92,21 @@ func TestBootstrap(t *testing.T) {
 	require.Len(t, list, 1)
 
 	_, err = s.DeleteIdentityProvider(t.Context(), identity.PlatformAccountID, p.ID)
+	require.ErrorIs(t, err, store.ErrLastPlatformAdmin, "the only platform provider can't be deleted")
+	require.NoError(t, s.CheckBootstrapped(t.Context()))
+}
+
+func TestCheckBootstrappedNeedsAPlatformProvider(t *testing.T) {
+	t.Parallel()
+
+	// The store never leaves the platform account without a provider, so
+	// make one by hand.
+	databaseURL := storetest.NewDatabase(t)
+	s := storetest.OpenStore(t, databaseURL)
+	_, err := s.Migrate(t.Context())
 	require.NoError(t, err)
+	storetest.CreateAccount(t, databaseURL, identity.PlatformAccountID, "Platform")
+
 	require.ErrorIs(t, s.CheckBootstrapped(t.Context()), store.ErrNotBootstrapped,
 		"a platform account with no providers isn't bootstrapped")
 }

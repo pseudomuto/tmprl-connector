@@ -30,6 +30,51 @@ func TestOIDCValidate(t *testing.T) {
 			o:       config.OIDC{CAFile: missing},
 			wantErr: "caFile: file not found: " + missing,
 		},
+		{
+			name: "private hosts may be hostnames or IP literals",
+			o:    config.OIDC{AllowedPrivateHosts: []string{"devoidc.tmprl-system.svc", "idp", "10.0.0.5", "::1"}},
+		},
+		{
+			name:    "an empty private host is invalid",
+			o:       config.OIDC{AllowedPrivateHosts: []string{"idp", " "}},
+			wantErr: `allowedPrivateHosts[1]: " " is not a hostname`,
+		},
+		{
+			name:    "a private host can't have a scheme",
+			o:       config.OIDC{AllowedPrivateHosts: []string{"https://idp"}},
+			wantErr: `allowedPrivateHosts[0]: "https://idp" is not a hostname`,
+		},
+		{
+			name:    "a private host can't have a port",
+			o:       config.OIDC{AllowedPrivateHosts: []string{"idp:8443"}},
+			wantErr: `allowedPrivateHosts[0]: "idp:8443" is not a hostname`,
+		},
+		{
+			name:    "a private host can't have a path",
+			o:       config.OIDC{AllowedPrivateHosts: []string{"idp/platform"}},
+			wantErr: `allowedPrivateHosts[0]: "idp/platform" is not a hostname`,
+		},
+		{
+			name: "shared issuers may be https issuer URLs",
+			o:    config.OIDC{SharedIssuers: []string{"https://accounts.google.com", "https://idp.example.com/tenant"}},
+		},
+		{
+			name:    "a plain HTTP shared issuer is invalid",
+			o:       config.OIDC{SharedIssuers: []string{"https://accounts.google.com", "http://idp.example.com"}},
+			wantErr: `sharedIssuers[1]: issuer "http://idp.example.com" must be an https URL without user info, query, or fragment`,
+		},
+		{
+			name:    "an empty shared issuer is invalid",
+			o:       config.OIDC{SharedIssuers: []string{""}},
+			wantErr: `sharedIssuers[0]: issuer "" must be an https URL without user info, query, or fragment`,
+		},
+		{
+			name: "a shared issuer can't be listed twice",
+			o: config.OIDC{SharedIssuers: []string{
+				"https://accounts.google.com", "https://idp.example.com", "https://accounts.google.com",
+			}},
+			wantErr: "sharedIssuers: contains duplicate value: https://accounts.google.com",
+		},
 	}
 
 	for _, tt := range tests {

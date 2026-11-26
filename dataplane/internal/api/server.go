@@ -146,7 +146,7 @@ func NewServer(cfg Config) (*server.Server, error) {
 		server.Plane{
 			ClientAuth:    clientAuth,
 			Trust:         trust,
-			Authenticator: identity.NewServiceAccountAuthenticator(assertions),
+			Authenticator: identity.NewServiceAccountAuthenticator(assertions, cfg.Logger.WithName("auth")),
 			Policy:        policy,
 			Register: func(srv grpc.ServiceRegistrar) {
 				sites.RegisterSitesServiceServer(srv, &SitesService{})

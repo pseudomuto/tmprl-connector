@@ -32,8 +32,8 @@ import (
 //
 // Errors are gRPC status errors: NotFound for an unknown account,
 // FailedPrecondition for changing a deleted one or deleting the platform
-// account, and Internal (logged, with
-// the cause kept out of the response) otherwise.
+// account, and Internal (logged, with the cause kept out of the response)
+// otherwise.
 type AccountsService struct {
 	accounts.UnimplementedAccountsServiceServer
 

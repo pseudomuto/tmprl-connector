@@ -28,6 +28,12 @@
 // It is idempotent: the same issuer and audience update the existing
 // provider's claims. A different issuer or audience adds another platform
 // provider rather than replacing the first.
+//
+// Whatever runs it owns that provider: each run resets its role claims and
+// require_role_claim to the flags, discarding changes made through the API.
+// The Helm chart runs it on every install and upgrade, so change the
+// provider's claims through the chart's values (controlplane.bootstrap), and
+// manage any other platform provider through the API.
 package main
 
 import (
@@ -136,7 +142,7 @@ func newCommand(log *logr.Logger) *cli.Command {
 				Flags: []cli.Flag{
 					&cli.StringFlag{
 						Name: "config",
-						Usage: "YAML file of the server's settings (listeners, TLS, OIDC issuers, denylist, " +
+						Usage: "YAML file of the server's settings (listeners, TLS, OIDC fetching, denylist, " +
 							"service account CA, ...).",
 						Required: true,
 					},
@@ -152,7 +158,10 @@ func newCommand(log *logr.Logger) *cli.Command {
 				Description: "Creates the platform account if needed and upserts a provider keyed by " +
 					"(issuer, audience). Re-running with the same pair updates its admin claims and keeps its ID. " +
 					"Running with a different issuer or audience ADDS another platform provider; it does not " +
-					"replace the first. Tokens must carry at least one admin claim.",
+					"replace the first. Tokens must carry at least one admin claim. Each run resets that provider's " +
+					"role claims and require_role_claim to these flags, discarding API changes, so whatever runs " +
+					"it (the Helm chart, on every install and upgrade) owns that provider; manage other platform " +
+					"providers through the API.",
 				Flags: []cli.Flag{
 					&cli.StringFlag{Name: "platform-issuer", Usage: "Issuer URL of the platform OIDC provider.", Required: true},
 					&cli.StringFlag{Name: "platform-audience", Usage: "Audience its tokens must carry.", Required: true},

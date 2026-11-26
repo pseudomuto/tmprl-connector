@@ -14,12 +14,17 @@ import (
 // Bootstrap creates the platform account if it doesn't exist and sets its
 // identity provider to spec, updating the provider already registered for
 // the same issuer and audience. It's safe to run repeatedly. It returns
+// ErrInvalidProvider if the issuer store couldn't load spec,
 // ErrAccountDeleted if the platform account is deleted, and ErrProviderTaken
 // if another account registers the issuer and audience.
 //
 // It doesn't check that spec can grant admin; callers decide what a usable
 // platform provider looks like.
 func (s *Store) Bootstrap(ctx context.Context, spec IdentityProviderSpec) (*IdentityProvider, error) {
+	if err := validateProvider(identity.PlatformAccountID, spec); err != nil {
+		return nil, fmt.Errorf("bootstrapping the platform account: %w", err)
+	}
+
 	claims, err := encodeRoleClaims(spec.RoleClaims)
 	if err != nil {
 		return nil, fmt.Errorf("bootstrapping the platform account: %w", err)
@@ -32,6 +37,10 @@ func (s *Store) Bootstrap(ctx context.Context, spec IdentityProviderSpec) (*Iden
 		}
 
 		if err := requireActiveAccount(ctx, q, identity.PlatformAccountID); err != nil {
+			return err
+		}
+
+		if err := lockIssuer(ctx, q, identity.PlatformAccountID, spec.Issuer, false); err != nil {
 			return err
 		}
 

@@ -2,3 +2,13 @@
 {{- if not (or .Values.dataplane.enabled .Values.controlplane.enabled) }}
 {{- fail "enable dataplane.enabled and/or controlplane.enabled: this release would deploy nothing" }}
 {{- end }}
+{{- /* The control plane's OIDC issuers moved from the chart to its database. */ -}}
+{{- $removed := "identity providers now live in the control plane's database. Set controlplane.bootstrap.platform for the platform provider and register the others through identityadmin.v1.IdentityAdminService; see \"Upgrading to database identity providers\" in .github/CONTRIBUTING.md" -}}
+{{- with .Values.controlplane.oidc }}
+{{- if .issuers }}
+{{- fail (printf "controlplane.oidc.issuers was removed: %s" $removed) }}
+{{- end }}
+{{- if .existingConfigMap }}
+{{- fail (printf "controlplane.oidc.existingConfigMap was removed: %s" $removed) }}
+{{- end }}
+{{- end }}

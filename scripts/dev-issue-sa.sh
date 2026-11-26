@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Issues a certificate for a "devacct" service account through the control plane's
+# Issues a certificate for a service account in the dev account through the control plane's
 # serviceaccounts.v1.ServiceAccountsService/IssueCertificate API in the kind cluster, the way an account admin would.
-# Needs `dev up` and `dev tilt`. The certificate authenticates to the data plane (https://localhost:19443).
+# Needs `dev up`, `dev tilt`, and `dev seed`. The certificate authenticates to the data plane (https://localhost:19443).
 #
 #   scripts/dev-issue-sa.sh <name> [addr]
 #
@@ -20,7 +20,8 @@ trap 'rm -rf "$tmp"' EXIT
 openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/key.pem"
 openssl req -new -key "$tmp/key.pem" -subj "/CN=$name" -out "$tmp/csr.pem"
 
-# An account admin token for devacct (see hack/devoidc and controlplane.oidc.issuers in hack/cluster/api-values.yaml).
+# An account admin token from devoidc's devacct issuer, which `dev seed` registers for the dev account (see
+# hack/devoidc and scripts/dev-seed.sh). The control plane takes the account from that registration.
 token="$(scripts/dev-token.sh --issuer devacct --sub dev-owner --groups tmprl-owners)"
 
 # Proto JSON encodes bytes fields as base64.
@@ -38,6 +39,10 @@ grep -q "BEGIN CERTIFICATE" "$tmp/chain.pem" || {
   exit 1
 }
 
+# The dev account's ID is assigned by the server; the leaf's account URI SAN says which it is.
+account="$(openssl x509 -in "$tmp/chain.pem" -noout -text | grep -o 'tmprl://accounts/[a-z0-9]*' | head -n 1)"
+account="${account#tmprl://accounts/}"
+
 install -m 600 "$tmp/key.pem" "$dir/$name-key.pem"
 install -m 644 "$tmp/chain.pem" "$dir/$name.pem"
-echo "issued devacct/$name (expires $(jq -r '.certificate.notAfter' "$tmp/resp.json")): $dir/$name.pem, $dir/$name-key.pem"
+echo "issued $account/$name (expires $(jq -r '.certificate.notAfter' "$tmp/resp.json")): $dir/$name.pem, $dir/$name-key.pem"

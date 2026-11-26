@@ -2,13 +2,10 @@ package api
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -24,10 +21,6 @@ const (
 	// a request's headers, so a slow client can't hold a connection open.
 	// It matches server.ListenAndServe's.
 	healthReadHeaderTimeout = 5 * time.Second
-
-	// oidcHTTPTimeout bounds each OIDC discovery and key fetch, matching the
-	// IssuerStore's default client.
-	oidcHTTPTimeout = 10 * time.Second
 )
 
 // Module serves the control plane API in an fx app. It needs a
@@ -71,22 +64,17 @@ type (
 // provideServer builds the server from the loaded config and the store.
 func provideServer(p serverParams) (*server.Server, error) {
 	cfg := Config{
-		Store:               p.Store,
-		CertFile:            p.Config.Listener.CertFile,
-		KeyFile:             p.Config.Listener.KeyFile,
-		Issuers:             p.Store,
-		DenylistFile:        p.Config.DenylistFile,
-		TrustReloadInterval: p.Config.TrustReloadInterval,
-		Logger:              p.Logger.WithName("grpc"),
-		ShutdownTimeout:     p.Config.ShutdownTimeout,
-	}
-
-	if p.Config.OIDC.CAFile != "" {
-		client, err := oidcHTTPClient(p.Config.OIDC.CAFile)
-		if err != nil {
-			return nil, err
-		}
-		cfg.OIDCHTTPClient = client
+		Store:                   p.Store,
+		CertFile:                p.Config.Listener.CertFile,
+		KeyFile:                 p.Config.Listener.KeyFile,
+		Issuers:                 p.Store,
+		OIDCCAFile:              p.Config.OIDC.CAFile,
+		OIDCAllowedPrivateHosts: p.Config.OIDC.AllowedPrivateHosts,
+		SharedIssuers:           p.Config.OIDC.SharedIssuers,
+		DenylistFile:            p.Config.DenylistFile,
+		TrustReloadInterval:     p.Config.TrustReloadInterval,
+		Logger:                  p.Logger.WithName("grpc"),
+		ShutdownTimeout:         p.Config.ShutdownTimeout,
 	}
 
 	if sa := p.Config.ServiceAccounts; sa != nil {
@@ -156,25 +144,4 @@ func run(p runParams) {
 			}
 		},
 	})
-}
-
-// oidcHTTPClient returns an HTTP client for OIDC discovery and key fetches
-// that trusts the system roots plus the CAs in caFile.
-func oidcHTTPClient(caFile string) (*http.Client, error) {
-	pem, err := os.ReadFile(caFile)
-	if err != nil {
-		return nil, fmt.Errorf("reading OIDC CA file: %w", err)
-	}
-
-	pool, err := x509.SystemCertPool()
-	if err != nil {
-		return nil, fmt.Errorf("loading system root CAs: %w", err)
-	}
-	if !pool.AppendCertsFromPEM(pem) {
-		return nil, fmt.Errorf("no PEM certificates found in OIDC CA file %s", caFile)
-	}
-
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}
-	return &http.Client{Transport: transport, Timeout: oidcHTTPTimeout}, nil
 }

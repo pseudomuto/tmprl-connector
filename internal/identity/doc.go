@@ -80,6 +80,15 @@
 // tenant-scoped services scoped to it, and RequireGlobalAdmin guards
 // admin-only services. Tenant.Is checks which roles a user holds.
 //
+// Whoever registers an issuer chooses the URLs the server fetches its
+// discovery document and keys from, so fetches go through
+// NewOIDCHTTPClient: https only, always dialed directly (environment proxies
+// are ignored), and never to loopback, private, link-local, or CGNAT
+// addresses unless the host is explicitly allowed. A rejected
+// credential's cause, which can echo what an identity provider answered, is
+// logged; the caller only gets a fixed message (see
+// Authenticator.Authenticate).
+//
 // # Wiring
 //
 // Each server accepts exactly one kind of principal, so it wires up only the
@@ -107,7 +116,7 @@
 //	tlsConfig := base.Clone()
 //	tlsConfig.GetConfigForClient = ts.ConfigForClient(base)
 //	go ts.Run(ctx, identity.DefaultTrustReloadInterval)
-//	authn := identity.NewServiceAccountAuthenticator(assertions)
+//	authn := identity.NewServiceAccountAuthenticator(assertions, logger)
 //
 // A server for users (the control plane) never asks for client certificates,
 // and its Authenticator, from NewUserAuthenticator, rejects any it's given
@@ -122,7 +131,7 @@
 //	tlsConfig := &tls.Config{ClientAuth: tls.NoClientCert /* ... */}
 //	go issuers.Run(ctx, identity.DefaultTrustReloadInterval)
 //	go denylist.Run(ctx, identity.DefaultTrustReloadInterval)
-//	authn := identity.NewUserAuthenticator(issuers)
+//	authn := identity.NewUserAuthenticator(issuers, logger)
 //
 // In every case a reload that fails keeps the last good version, and
 // Authenticator.Authenticate runs per RPC as a gRPC auth interceptor, putting

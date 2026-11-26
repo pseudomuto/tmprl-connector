@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/go-logr/logr"
 	"github.com/go-logr/logr/testr"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -79,7 +80,7 @@ func TestCertificateSigner(t *testing.T) {
 		ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{
 			VerifiedChains: [][]*x509.Certificate{{leaf, env.Issuing.Cert, env.Root.Cert}},
 		}}})
-		ctx, err := identity.NewServiceAccountAuthenticator(nil).Authenticate(ctx)
+		ctx, err := identity.NewServiceAccountAuthenticator(nil, logr.Discard()).Authenticate(ctx)
 		require.NoError(t, err)
 		return ctx
 	}

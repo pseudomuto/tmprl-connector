@@ -46,9 +46,19 @@ key: /etc/tmprl/server/tls.key
 cert: /etc/tmprl/server/tls.crt
 health:
   addr: {{ printf ":%v" $cp.healthPort | quote }}
-{{- if $cp.oidc.ca.secretName }}
+{{- if or $cp.oidc.ca.secretName $cp.oidc.allowedPrivateHosts $cp.oidc.sharedIssuers }}
 oidc:
+  {{- if $cp.oidc.ca.secretName }}
   caFile: /etc/tmprl/oidc-ca/ca.pem
+  {{- end }}
+  {{- with $cp.oidc.allowedPrivateHosts }}
+  allowedPrivateHosts:
+    {{- toYaml . | nindent 2 }}
+  {{- end }}
+  {{- with $cp.oidc.sharedIssuers }}
+  sharedIssuers:
+    {{- toYaml . | nindent 2 }}
+  {{- end }}
 {{- end }}
 denylistFile: /etc/tmprl/denylist/denied.txt
 {{- if .Values.issuingCA.secretName }}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/go-logr/logr"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
@@ -95,6 +96,15 @@ type (
 		tokens       *IssuerStore       // nil when user tokens aren't accepted
 		assertions   *AssertionVerifier // nil when assertions aren't accepted
 		certificates bool               // whether verified client chains are accepted
+		logger       logr.Logger
+	}
+
+	// authError is a rejection whose public message is safe to return to
+	// the caller. The cause, which may hold anything an identity provider
+	// or client sent, is only logged.
+	authError struct {
+		public string
+		cause  error
 	}
 
 	tenantKey struct{}
@@ -112,16 +122,17 @@ func TenantFromContext(ctx context.Context) (Tenant, bool) {
 // bearer tokens from the issuers in tokens. It rejects any verified client
 // certificate chain and any service account assertion, so a server that
 // serves only users stays that way even if its TLS config were changed to
-// request client certificates.
-func NewUserAuthenticator(tokens *IssuerStore) *Authenticator {
-	return &Authenticator{tokens: tokens}
+// request client certificates. Rejections are logged to logger at V(1).
+func NewUserAuthenticator(tokens *IssuerStore, logger logr.Logger) *Authenticator {
+	return &Authenticator{tokens: tokens, logger: logger}
 }
 
 // NewServiceAccountAuthenticator returns an Authenticator that accepts only
 // service accounts: client certificates over mTLS and, when assertions isn't
 // nil, service account assertions. It rejects users' bearer tokens.
-func NewServiceAccountAuthenticator(assertions *AssertionVerifier) *Authenticator {
-	return &Authenticator{assertions: assertions, certificates: true}
+// Rejections are logged to logger at V(1).
+func NewServiceAccountAuthenticator(assertions *AssertionVerifier, logger logr.Logger) *Authenticator {
+	return &Authenticator{assertions: assertions, certificates: true, logger: logger}
 }
 
 // TenantFromPeer derives the tenant from the RPC's TLS connection. The TLS
@@ -190,25 +201,36 @@ func (r Role) String() string {
 //
 // A request with a client certificate and a bearer token is rejected, so it's
 // never ambiguous which identity applies, as is one with neither. Every
-// failure is a codes.Unauthenticated status error.
+// failure is a codes.Unauthenticated status error with a fixed message per
+// kind of failure (e.g. "invalid bearer token"). Why a credential failed is
+// logged at V(1) and never returned: the cause can hold whatever an identity
+// provider answered, and anyone who can register an issuer chooses that.
 func (a *Authenticator) Authenticate(ctx context.Context) (context.Context, error) {
 	t, err := a.authenticate(ctx)
 	if err != nil {
-		return nil, status.Error(codes.Unauthenticated, err.Error())
+		public := "unauthenticated"
+		if ae, ok := errors.AsType[*authError](err); ok {
+			public = ae.public
+		}
+
+		a.logger.V(1).Info("rejected credentials", "reason", public, "error", err.Error())
+		return nil, status.Error(codes.Unauthenticated, public)
 	}
 
 	return withTenant(ctx, t), nil
 }
 
+// authenticate identifies the caller. Every error it returns is an
+// *authError, so Authenticate never has to fall back to its cause's text.
 func (a *Authenticator) authenticate(ctx context.Context) (Tenant, error) {
 	p, ok := peer.FromContext(ctx)
 	if !ok {
-		return Tenant{}, errors.New("no peer information on the connection")
+		return Tenant{}, rejected("no peer information on the connection", nil)
 	}
 
 	info, ok := p.AuthInfo.(credentials.TLSInfo)
 	if !ok {
-		return Tenant{}, errors.New("connection is not using TLS")
+		return Tenant{}, rejected("connection is not using TLS", nil)
 	}
 
 	token, hasAuth, err := bearerToken(ctx)
@@ -218,32 +240,58 @@ func (a *Authenticator) authenticate(ctx context.Context) (Tenant, error) {
 
 	switch {
 	case len(info.State.VerifiedChains) > 0 && !a.certificates:
-		return Tenant{}, errors.New("client certificates aren't accepted by this server")
+		return Tenant{}, rejected("client certificates aren't accepted by this server", nil)
 	case len(info.State.VerifiedChains) > 0 && hasAuth:
-		return Tenant{}, errors.New("request has both a client certificate and an authorization header; use one")
+		return Tenant{}, rejected("request has both a client certificate and an authorization header; use one", nil)
 	case len(info.State.VerifiedChains) > 0:
-		return tenantFromChains(info.State.VerifiedChains)
+		t, err := tenantFromChains(info.State.VerifiedChains)
+		if err != nil {
+			return Tenant{}, rejected("invalid client certificate", err)
+		}
+		return t, nil
 	case !hasAuth:
-		return Tenant{}, errors.New("no client certificate or bearer token")
+		return Tenant{}, rejected("no client certificate or bearer token", nil)
 	}
 
 	typ, err := peekType(token)
 	if err != nil {
-		return Tenant{}, fmt.Errorf("malformed bearer token: %w", err)
+		return Tenant{}, rejected("malformed bearer token", err)
 	}
 	if isAssertionType(typ) {
 		if a.assertions == nil {
 			if a.certificates {
-				return Tenant{}, errors.New("service account assertions aren't accepted by this server; use a client certificate")
+				return Tenant{}, rejected(
+					"service account assertions aren't accepted by this server; use a client certificate", nil)
 			}
-			return Tenant{}, errors.New("service account assertions aren't accepted by this server")
+			return Tenant{}, rejected("service account assertions aren't accepted by this server", nil)
 		}
-		return a.assertions.Verify(token)
+		t, err := a.assertions.Verify(token)
+		if err != nil {
+			return Tenant{}, rejected("invalid service account assertion", err)
+		}
+		return t, nil
 	}
 	if a.tokens == nil {
-		return Tenant{}, errors.New("user bearer tokens aren't accepted by this server")
+		return Tenant{}, rejected("user bearer tokens aren't accepted by this server", nil)
 	}
-	return a.tokens.Verify(ctx, token)
+	t, err := a.tokens.Verify(ctx, token)
+	if err != nil {
+		return Tenant{}, rejected("invalid bearer token", err)
+	}
+	return t, nil
+}
+
+// Error returns the public message and the cause, for logs.
+func (e *authError) Error() string {
+	if e.cause == nil {
+		return e.public
+	}
+	return e.public + ": " + e.cause.Error()
+}
+
+// Unwrap returns the cause.
+func (e *authError) Unwrap() error {
+	return e.cause
 }
 
 // RequireGlobalAdmin returns nil if the RPC's tenant is a global admin.
@@ -314,6 +362,12 @@ func RequireServiceAccount(ctx context.Context) error {
 	return nil
 }
 
+// rejected returns an *authError that tells the caller public and logs
+// cause.
+func rejected(public string, cause error) error {
+	return &authError{public: public, cause: cause}
+}
+
 func withTenant(ctx context.Context, t Tenant) context.Context {
 	return context.WithValue(ctx, tenantKey{}, t)
 }
@@ -329,12 +383,12 @@ func bearerToken(ctx context.Context) (string, bool, error) {
 		return "", false, nil
 	case 1:
 	default:
-		return "", true, fmt.Errorf("request has %d authorization headers, want 1", len(values))
+		return "", true, rejected("request has more than one authorization header", nil)
 	}
 
 	scheme, token, ok := strings.Cut(values[0], " ")
 	if !ok || !strings.EqualFold(scheme, "bearer") || token == "" {
-		return "", true, errors.New(`unsupported authorization scheme; want "Bearer <token>"`)
+		return "", true, rejected(`unsupported authorization scheme; want "Bearer <token>"`, nil)
 	}
 
 	return token, true, nil

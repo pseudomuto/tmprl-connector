@@ -63,7 +63,7 @@ commands:
     run: scripts/dev-curl.sh sa "$@"
 
   issue-sa:
-    desc: Issue a cert for a devacct service account via the cluster's control plane as an account admin, e.g. `dev issue-sa ci`
+    desc: Issue a cert for a service account in the dev account (see `dev seed`) via the cluster's control plane as an account admin, e.g. `dev issue-sa ci`
     run: scripts/dev-issue-sa.sh "$@"
 
   curl-admin:
@@ -71,10 +71,8 @@ commands:
     run: scripts/dev-curl.sh admin "$@"
 
   seed:
-    desc: Create the "Dev account" and register devoidc's /devacct issuer for it (not implemented yet)
-    run: |
-      echo "dev seed isn't implemented yet: it needs IdentityAdminService, which a later change adds." >&2
-      exit 1
+    desc: Create the "Dev account" and register devoidc's /devacct issuer for it, then print its ID (safe to re-run)
+    run: scripts/dev-seed.sh "$@"
 
   tilt:
     desc: Deploy our services into the kind cluster from `dev up` and redeploy them as the code changes (tilt up)

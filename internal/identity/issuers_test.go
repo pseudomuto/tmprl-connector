@@ -1,9 +1,16 @@
 package identity_test
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-logr/logr/testr"
@@ -15,12 +22,23 @@ import (
 
 const testAudience = "tmprl-connector"
 
-// issuerEnv is a platform issuer, two account issuers (acme, whose
-// registration has an admin claim, and globex, whose has none), and a shared
-// issuer, like Google, that two accounts register with different audiences.
-type issuerEnv struct {
-	platform, acme, globex, shared *identitytest.Issuer
-}
+type (
+	// issuerEnv is a platform issuer, two account issuers (acme, whose
+	// registration has an admin claim, and globex, whose has none), and a
+	// shared issuer, like Google, that two accounts register with different
+	// audiences.
+	issuerEnv struct {
+		platform, acme, globex, shared *identitytest.Issuer
+	}
+
+	// hangingSource returns no registrations the first time and then hangs
+	// until its context ends, counting the calls that ended by deadline.
+	hangingSource struct {
+		mu        sync.Mutex
+		calls     int
+		deadlines int
+	}
+)
 
 func TestIssuerStoreVerify(t *testing.T) {
 	t.Parallel()
@@ -93,6 +111,13 @@ func TestIssuerStoreVerify(t *testing.T) {
 			want: user(identity.PlatformAccountID, "op1", "", identity.RoleMember|identity.RoleAdmin|identity.RoleGlobalAdmin),
 		},
 		{
+			name: "a platform token matching only a member claim is a member, never an admin",
+			token: func(t *testing.T) string {
+				return env.platform.Mint(t, map[string]any{"aud": testAudience, "sub": "op1", "groups": []string{"tmprl-platform-users"}})
+			},
+			want: user(identity.PlatformAccountID, "op1", "", member),
+		},
+		{
 			name: "a platform token matching no role claim is rejected",
 			token: func(t *testing.T) string {
 				return env.platform.Mint(t, map[string]any{"aud": testAudience, "sub": "op1", "groups": []string{"eng"}})
@@ -119,6 +144,20 @@ func TestIssuerStoreVerify(t *testing.T) {
 				return env.shared.Mint(t, map[string]any{"aud": []string{"aud-a", "aud-b"}, "sub": "u1", "hd": "a.example"})
 			},
 			wantErr: "ambiguous",
+		},
+		{
+			name: "an aud list with one registered and one unregistered audience resolves to the registered one",
+			token: func(t *testing.T) string {
+				return env.shared.Mint(t, map[string]any{"aud": []string{"aud-c", "aud-a"}, "sub": "u1", "hd": "a.example"})
+			},
+			want: user("accta", "u1", "", member),
+		},
+		{
+			name: "a shared issuer's token for one account with another account's domain is rejected",
+			token: func(t *testing.T) string {
+				return env.shared.Mint(t, map[string]any{"aud": "aud-a", "sub": "u1", "hd": "b.example"})
+			},
+			wantErr: "matches none of its registration's role claims",
 		},
 		{
 			name: "a shared issuer's token for an unregistered audience is rejected",
@@ -309,6 +348,102 @@ func TestNewIssuerStoreRejects(t *testing.T) {
 	})
 }
 
+func TestValidateIssuerRegistration(t *testing.T) {
+	t.Parallel()
+
+	valid := func() identity.IssuerRegistration {
+		return identity.IssuerRegistration{
+			Issuer:           "https://idp.example.com/tenant",
+			Audience:         testAudience,
+			AccountID:        "acmeco",
+			RequireRoleClaim: true,
+			RoleClaims: []identity.RoleClaim{
+				{Name: "groups", Value: "staff", Role: identity.RoleMember},
+				{Name: "groups", Value: "owners", Role: identity.RoleAdmin},
+			},
+		}
+	}
+
+	tests := []struct {
+		name    string
+		change  func(r *identity.IssuerRegistration)
+		wantErr string
+	}{
+		{
+			name:   "a valid registration is accepted",
+			change: func(*identity.IssuerRegistration) {},
+		},
+		{
+			name:    "a plain HTTP issuer is rejected",
+			change:  func(r *identity.IssuerRegistration) { r.Issuer = "http://idp.example.com" },
+			wantErr: "must be an https URL",
+		},
+		{
+			name:    "an issuer with a percent-escaped host is rejected",
+			change:  func(r *identity.IssuerRegistration) { r.Issuer = "https://%41" },
+			wantErr: "must be an https URL",
+		},
+		{
+			name:    "an issuer with user info is rejected",
+			change:  func(r *identity.IssuerRegistration) { r.Issuer = "https://user@idp.example.com" },
+			wantErr: "must be an https URL",
+		},
+		{
+			name:    "an empty audience is rejected",
+			change:  func(r *identity.IssuerRegistration) { r.Audience = "" },
+			wantErr: "audience is required",
+		},
+		{
+			name:    "an invalid account ID is rejected",
+			change:  func(r *identity.IssuerRegistration) { r.AccountID = "Acme-Co" },
+			wantErr: "invalid account ID",
+		},
+		{
+			name:    "a role claim without a name is rejected",
+			change:  func(r *identity.IssuerRegistration) { r.RoleClaims[0].Name = "" },
+			wantErr: "needs a name and a value",
+		},
+		{
+			name:    "a role claim without a value is rejected",
+			change:  func(r *identity.IssuerRegistration) { r.RoleClaims[0].Value = "" },
+			wantErr: "needs a name and a value",
+		},
+		{
+			name:    "a role claim granting global admin is rejected",
+			change:  func(r *identity.IssuerRegistration) { r.RoleClaims[1].Role = identity.RoleGlobalAdmin },
+			wantErr: "must grant exactly one of member or admin",
+		},
+		{
+			name: "a role claim granting several roles is rejected",
+			change: func(r *identity.IssuerRegistration) {
+				r.RoleClaims[1].Role = identity.RoleMember | identity.RoleAdmin
+			},
+			wantErr: "must grant exactly one of member or admin",
+		},
+		{
+			name:    "a role claim granting no role is rejected",
+			change:  func(r *identity.IssuerRegistration) { r.RoleClaims[1].Role = 0 },
+			wantErr: "must grant exactly one of member or admin",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := valid()
+			tt.change(&r)
+
+			err := identity.ValidateIssuerRegistration(r)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
 func TestIssuerStoreRun(t *testing.T) {
 	t.Parallel()
 
@@ -374,18 +509,16 @@ func newIssuerEnv(t *testing.T) *issuerEnv {
 
 // registrations returns the registrations for the env's issuers.
 func (e *issuerEnv) registrations() []identity.IssuerRegistration {
-	domainClaims := []identity.RoleClaim{
-		{Name: "hd", Value: "a.example", Role: identity.RoleMember},
-		{Name: "hd", Value: "b.example", Role: identity.RoleMember},
-	}
-
 	return []identity.IssuerRegistration{
 		{
 			Issuer:           e.platform.URL,
 			Audience:         testAudience,
 			AccountID:        identity.PlatformAccountID,
 			RequireRoleClaim: true,
-			RoleClaims:       []identity.RoleClaim{{Name: "groups", Value: "tmprl-platform-admins", Role: identity.RoleAdmin}},
+			RoleClaims: []identity.RoleClaim{
+				{Name: "groups", Value: "tmprl-platform-admins", Role: identity.RoleAdmin},
+				{Name: "groups", Value: "tmprl-platform-users", Role: identity.RoleMember},
+			},
 		},
 		{
 			Issuer:     e.acme.URL,
@@ -394,8 +527,15 @@ func (e *issuerEnv) registrations() []identity.IssuerRegistration {
 			RoleClaims: []identity.RoleClaim{{Name: "groups", Value: "tmprl-owners", Role: identity.RoleAdmin}},
 		},
 		{Issuer: e.globex.URL, Audience: testAudience, AccountID: "globex"},
-		{Issuer: e.shared.URL, Audience: "aud-a", AccountID: "accta", RequireRoleClaim: true, RoleClaims: domainClaims},
-		{Issuer: e.shared.URL, Audience: "aud-b", AccountID: "acctb", RequireRoleClaim: true, RoleClaims: domainClaims},
+		// Each account of the shared issuer admits only its own domain.
+		{
+			Issuer: e.shared.URL, Audience: "aud-a", AccountID: "accta", RequireRoleClaim: true,
+			RoleClaims: []identity.RoleClaim{{Name: "hd", Value: "a.example", Role: identity.RoleMember}},
+		},
+		{
+			Issuer: e.shared.URL, Audience: "aud-b", AccountID: "acctb", RequireRoleClaim: true,
+			RoleClaims: []identity.RoleClaim{{Name: "hd", Value: "b.example", Role: identity.RoleMember}},
+		},
 	}
 }
 
@@ -412,4 +552,116 @@ func (e *issuerEnv) store(t *testing.T, source identity.IssuerSource) *identity.
 	store, err := identity.NewIssuerStore(t.Context(), source, e.httpClient(), testr.New(t))
 	require.NoError(t, err)
 	return store
+}
+
+func TestIssuerStoreRequiresAnHTTPSKeySet(t *testing.T) {
+	t.Parallel()
+
+	signer := identitytest.NewIssuer(t) // its key signs; the iss is overridden
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		base := "https://" + r.Host
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"issuer":%q,"jwks_uri":%q,"id_token_signing_alg_values_supported":["ES256"]}`,
+			base, "http://"+r.Host+"/keys")
+	}))
+	t.Cleanup(srv.Close)
+
+	// A plain client, so only the store's own check can refuse the key set.
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}
+	store, err := identity.NewIssuerStore(t.Context(),
+		identitytest.NewStaticIssuerSource(identity.IssuerRegistration{
+			Issuer: srv.URL, Audience: testAudience, AccountID: "acmeco",
+		}),
+		&http.Client{Transport: transport},
+		testr.New(t))
+	require.NoError(t, err)
+
+	_, err = store.Verify(t.Context(), signer.Mint(t, map[string]any{"iss": srv.URL, "aud": testAudience, "sub": "u1"}))
+
+	require.ErrorContains(t, err, "jwks_uri")
+}
+
+func TestIssuerStoreRunBoundsEachReload(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		source := &hangingSource{}
+		store, err := identity.NewIssuerStore(t.Context(), source, nil, testr.New(t))
+		require.NoError(t, err)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			store.Run(ctx, time.Second)
+		}()
+
+		// Hung reloads end at their deadline, so Run keeps ticking.
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		require.GreaterOrEqual(t, source.deadlinesHit(), 2)
+
+		cancel()
+		<-done
+	})
+}
+
+func (s *hangingSource) IssuerRegistrations(ctx context.Context) ([]identity.IssuerRegistration, error) {
+	s.mu.Lock()
+	s.calls++
+	first := s.calls == 1
+	s.mu.Unlock()
+	if first {
+		return nil, nil
+	}
+
+	<-ctx.Done()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		s.mu.Lock()
+		s.deadlines++
+		s.mu.Unlock()
+	}
+	return nil, ctx.Err()
+}
+
+func (s *hangingSource) deadlinesHit() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deadlines
+}
+
+func TestValidateIssuerURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		issuer  string
+		wantErr bool
+	}{
+		{name: "an https URL is accepted", issuer: "https://accounts.google.com"},
+		{name: "an https URL with a path is accepted", issuer: "https://idp.example.com/tenant"},
+		{name: "an empty issuer is rejected", issuer: "", wantErr: true},
+		{name: "a plain HTTP issuer is rejected", issuer: "http://idp.example.com", wantErr: true},
+		{name: "an issuer without a host is rejected", issuer: "https:///tenant", wantErr: true},
+		{name: "an issuer with a percent-escaped host is rejected", issuer: "https://%41", wantErr: true},
+		{name: "an issuer with user info is rejected", issuer: "https://user@idp.example.com", wantErr: true},
+		{name: "an issuer with a query is rejected", issuer: "https://idp.example.com?a=b", wantErr: true},
+		{name: "an issuer with a fragment is rejected", issuer: "https://idp.example.com#a", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := identity.ValidateIssuerURL(tt.issuer)
+			if !tt.wantErr {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, "must be an https URL")
+		})
+	}
 }

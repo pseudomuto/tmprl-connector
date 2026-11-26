@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package identityadmin.v1;
+
+import "identityadmin/v1/create_provider.proto";
+import "identityadmin/v1/delete_provider.proto";
+import "identityadmin/v1/get_provider.proto";
+import "identityadmin/v1/list_providers.proto";
+import "identityadmin/v1/update_provider.proto";
+
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin";
+
+// IdentityAdminService manages OIDC identity providers, which decide who can sign in to an
+// account as a user. It's intended for global admins only, which is why requests name the target account.
+service IdentityAdminService {
+  // CreateProvider registers a provider for the account named in the request and returns it. The
+  // (issuer, audience) pair must be unique across all providers, but unlike
+  // identity.v1.IdentityService the issuer may be shared with other accounts, as a shared issuer
+  // such as Google needs.
+  rpc CreateProvider(CreateProviderRequest) returns (CreateProviderResponse) {}
+
+  // GetProvider returns one provider of the account named in the request.
+  rpc GetProvider(GetProviderRequest) returns (GetProviderResponse) {}
+
+  // ListProviders returns all providers of the account named in the request.
+  rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse) {}
+
+  // UpdateProvider replaces a provider's spec and returns the updated
+  // provider.
+  // On the platform account it's FAILED_PRECONDITION to remove the last
+  // provider with an admin role claim, which would leave nobody able to
+  // become a global admin.
+  rpc UpdateProvider(UpdateProviderRequest) returns (UpdateProviderResponse) {}
+
+  // DeleteProvider removes a provider and returns it. Users it let in lose
+  // access once the server reloads its providers.
+  // The platform account's last provider with an admin role claim can't be
+  // deleted (FAILED_PRECONDITION).
+  rpc DeleteProvider(DeleteProviderRequest) returns (DeleteProviderResponse) {}
+}

@@ -81,6 +81,38 @@ func TestModuleAuthenticatesAgainstProvidersInTheStore(t *testing.T) {
 	}
 }
 
+func TestModuleOnlyFetchesFromPrivateHostsItAllows(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		allowed []string
+		want    codes.Code
+	}{
+		{name: "an allowlisted in-cluster issuer is reachable", allowed: []string{"127.0.0.1"}, want: codes.OK},
+		{name: "an issuer on a private address isn't", want: codes.Unauthenticated},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			env := servertest.NewEnv(t)
+			issuers := servertest.NewIssuers(t)
+			cfg := moduleConfig(t, env, issuers)
+			cfg.OIDC.AllowedPrivateHosts = tt.allowed
+			app := fxtest.New(t, moduleDeps(t, cfg, issuers), api.Module)
+			app.RequireStart()
+			t.Cleanup(app.RequireStop)
+			client := accounts.NewAccountsServiceClient(servertest.Dial(t, cfg.Listener.Addr, env.ClientTLS(nil)))
+
+			_, err := client.Create(servertest.TokenContext(t, issuers.GlobalAdmin(t)), &accounts.CreateRequest{Name: "Acme"})
+
+			require.Equal(t, tt.want, status.Code(err), "err: %v", err)
+		})
+	}
+}
+
 func TestModuleFailsToStartWhenAPortIsTaken(t *testing.T) {
 	t.Parallel()
 
@@ -173,15 +205,16 @@ func TestModuleServesServiceAccountsOnlyWithAnIssuingCA(t *testing.T) {
 }
 
 // moduleConfig returns a config for api.Module serving on free local ports,
-// with env's server certificate. The issuers'
-// TLS certificates go in a CA file, the way the module trusts them.
+// with env's server certificate. The issuers' TLS certificates go in a CA
+// file, the way the module trusts them, and their host (127.0.0.1) is an
+// allowed private host, like an in-cluster identity provider.
 func moduleConfig(t *testing.T, env *servertest.Env, issuers *servertest.Issuers) *cpconfig.Config {
 	t.Helper()
 
 	return &cpconfig.Config{
 		Listener: cpconfig.Listener{Addr: freeAddr(t), KeyFile: env.ServerKeyFile, CertFile: env.ServerCertFile},
 		Health:   cpconfig.Listener{Addr: freeAddr(t)},
-		OIDC:     cpconfig.OIDC{CAFile: issuers.CAFile(t)},
+		OIDC:     cpconfig.OIDC{CAFile: issuers.CAFile(t), AllowedPrivateHosts: []string{"127.0.0.1"}},
 	}
 }
 

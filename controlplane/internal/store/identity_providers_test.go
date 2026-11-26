@@ -1,6 +1,8 @@
 package store_test
 
 import (
+	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -261,7 +263,7 @@ func TestIdentityProviderRoleClaimsRejectOtherRoles(t *testing.T) {
 			bad.RoleClaims = []identity.RoleClaim{{Name: "groups", Value: "x", Role: tt.role}}
 
 			_, err = s.CreateIdentityProvider(t.Context(), acct.ID, bad)
-			require.Error(t, err, "create must reject the role")
+			require.ErrorIs(t, err, store.ErrInvalidProvider, "create must reject the role")
 
 			listed, err := s.ListIdentityProviders(t.Context(), acct.ID)
 			require.NoError(t, err)
@@ -271,11 +273,328 @@ func TestIdentityProviderRoleClaimsRejectOtherRoles(t *testing.T) {
 			require.NoError(t, err)
 
 			_, err = s.UpdateIdentityProvider(t.Context(), acct.ID, existing.ID, bad)
-			require.Error(t, err, "update must reject the role")
+			require.ErrorIs(t, err, store.ErrInvalidProvider, "update must reject the role")
 
 			got, err := s.GetIdentityProvider(t.Context(), acct.ID, existing.ID)
 			require.NoError(t, err)
 			require.Equal(t, existing, got, "a rejected update must leave the provider unchanged")
+		})
+	}
+}
+
+// The issuer store loads every provider or none, so a row it can't load
+// would stop every account's providers from reloading. Writes must reject
+// anything the load would.
+func TestIdentityProviderWritesRejectWhatTheIssuerStoreCantLoad(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		change func(spec *store.IdentityProviderSpec)
+	}{
+		{
+			name:   "a percent-escaped host",
+			change: func(spec *store.IdentityProviderSpec) { spec.Issuer = "https://%41" },
+		},
+		{
+			name:   "an issuer with user info",
+			change: func(spec *store.IdentityProviderSpec) { spec.Issuer = "https://user@idp.example.com" },
+		},
+		{
+			name:   "a plain HTTP issuer",
+			change: func(spec *store.IdentityProviderSpec) { spec.Issuer = "http://idp.example.com" },
+		},
+		{
+			name:   "an empty audience",
+			change: func(spec *store.IdentityProviderSpec) { spec.Audience = "" },
+		},
+		{
+			name: "a role claim granting global admin",
+			change: func(spec *store.IdentityProviderSpec) {
+				spec.RoleClaims = []identity.RoleClaim{{Name: "groups", Value: "ops", Role: identity.RoleGlobalAdmin}}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		bad := providerSpec("https://bad.example.com", "tmprl")
+		tt.change(&bad)
+
+		t.Run("create rejects "+tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := storetest.NewStore(t)
+			acct, err := s.CreateAccount(t.Context(), "Acme")
+			require.NoError(t, err)
+
+			_, err = s.CreateIdentityProvider(t.Context(), acct.ID, bad)
+			require.ErrorIs(t, err, store.ErrInvalidProvider)
+
+			listed, err := s.ListIdentityProviders(t.Context(), acct.ID)
+			require.NoError(t, err)
+			require.Empty(t, listed, "a rejected create must not leave a row")
+		})
+
+		t.Run("update rejects "+tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := storetest.NewStore(t)
+			acct, err := s.CreateAccount(t.Context(), "Acme")
+			require.NoError(t, err)
+			existing, err := s.CreateIdentityProvider(t.Context(), acct.ID, providerSpec("https://ok.example.com", "tmprl"))
+			require.NoError(t, err)
+
+			_, err = s.UpdateIdentityProvider(t.Context(), acct.ID, existing.ID, bad)
+			require.ErrorIs(t, err, store.ErrInvalidProvider)
+
+			got, err := s.GetIdentityProvider(t.Context(), acct.ID, existing.ID)
+			require.NoError(t, err)
+			require.Equal(t, existing, got, "a rejected update must leave the provider unchanged")
+		})
+
+		t.Run("bootstrap rejects "+tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := storetest.NewStore(t)
+
+			_, err := s.Bootstrap(t.Context(), bad)
+			require.ErrorIs(t, err, store.ErrInvalidProvider)
+
+			listed, err := s.ListIdentityProviders(t.Context(), identity.PlatformAccountID)
+			require.NoError(t, err)
+			require.Empty(t, listed, "a rejected bootstrap must not leave a row")
+			require.ErrorIs(t, s.CheckBootstrapped(t.Context()), store.ErrNotBootstrapped)
+		})
+	}
+}
+
+func TestExclusiveIssuer(t *testing.T) {
+	t.Parallel()
+
+	const issuer = "https://idp.example.com"
+
+	tests := []struct {
+		name string
+		// write writes a provider for issuer and returns the error. owner
+		// already has one for issuer; target has none.
+		write   func(t *testing.T, s *store.Store, owner, target *store.Account) error
+		setup   func(t *testing.T, s *store.Store, owner *store.Account)
+		wantErr error
+	}{
+		{
+			name: "creating with another active account's issuer is refused",
+			write: func(t *testing.T, s *store.Store, _, target *store.Account) error {
+				_, err := s.CreateIdentityProvider(t.Context(), target.ID, providerSpec(issuer, "mine"), store.ExclusiveIssuer())
+				return err
+			},
+			wantErr: store.ErrIssuerInUse,
+		},
+		{
+			name: "creating with a deleted account's issuer is refused",
+			setup: func(t *testing.T, s *store.Store, owner *store.Account) {
+				_, err := s.DeleteAccount(t.Context(), owner.ID)
+				require.NoError(t, err)
+			},
+			write: func(t *testing.T, s *store.Store, _, target *store.Account) error {
+				_, err := s.CreateIdentityProvider(t.Context(), target.ID, providerSpec(issuer, "mine"), store.ExclusiveIssuer())
+				return err
+			},
+			wantErr: store.ErrIssuerInUse,
+		},
+		{
+			name: "updating to another account's issuer is refused",
+			write: func(t *testing.T, s *store.Store, _, target *store.Account) error {
+				p, err := s.CreateIdentityProvider(t.Context(), target.ID,
+					providerSpec("https://mine.example.com", "mine"), store.ExclusiveIssuer())
+				require.NoError(t, err)
+
+				_, err = s.UpdateIdentityProvider(t.Context(), target.ID, p.ID, providerSpec(issuer, "mine"), store.ExclusiveIssuer())
+				return err
+			},
+			wantErr: store.ErrIssuerInUse,
+		},
+		{
+			name: "the same account can register its issuer for a second audience",
+			write: func(t *testing.T, s *store.Store, owner, _ *store.Account) error {
+				_, err := s.CreateIdentityProvider(t.Context(), owner.ID, providerSpec(issuer, "second"), store.ExclusiveIssuer())
+				return err
+			},
+		},
+		{
+			name: "the same account can update its own provider in place",
+			write: func(t *testing.T, s *store.Store, owner, _ *store.Account) error {
+				ps, err := s.ListIdentityProviders(t.Context(), owner.ID)
+				require.NoError(t, err)
+
+				spec := providerSpec(issuer, "tmprl")
+				spec.RequireRoleClaim = false
+				_, err = s.UpdateIdentityProvider(t.Context(), owner.ID, ps[0].ID, spec, store.ExclusiveIssuer())
+				return err
+			},
+		},
+		{
+			name: "the owner can still edit its provider after a global admin shares the issuer",
+			setup: func(t *testing.T, s *store.Store, _ *store.Account) {
+				other, err := s.CreateAccount(t.Context(), "Shared with")
+				require.NoError(t, err)
+				_, err = s.CreateIdentityProvider(t.Context(), other.ID, providerSpec(issuer, "shared"))
+				require.NoError(t, err)
+			},
+			write: func(t *testing.T, s *store.Store, owner, _ *store.Account) error {
+				ps, err := s.ListIdentityProviders(t.Context(), owner.ID)
+				require.NoError(t, err)
+
+				spec := providerSpec(issuer, "renamed")
+				spec.RoleClaims = []identity.RoleClaim{{Name: "groups", Value: "admins", Role: identity.RoleAdmin}}
+				_, err = s.UpdateIdentityProvider(t.Context(), owner.ID, ps[0].ID, spec, store.ExclusiveIssuer())
+				return err
+			},
+		},
+		{
+			name: "without the option another account's issuer is allowed",
+			write: func(t *testing.T, s *store.Store, _, target *store.Account) error {
+				_, err := s.CreateIdentityProvider(t.Context(), target.ID, providerSpec(issuer, "mine"))
+				return err
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := storetest.NewStore(t)
+			owner, err := s.CreateAccount(t.Context(), "Owner")
+			require.NoError(t, err)
+			target, err := s.CreateAccount(t.Context(), "Target")
+			require.NoError(t, err)
+			_, err = s.CreateIdentityProvider(t.Context(), owner.ID, providerSpec(issuer, "tmprl"))
+			require.NoError(t, err)
+			if tt.setup != nil {
+				tt.setup(t, s, owner)
+			}
+
+			err = tt.write(t, s, owner, target)
+
+			if tt.wantErr == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestExclusiveIssuerIsAtomic(t *testing.T) {
+	t.Parallel()
+
+	const writers = 8
+	s := storetest.NewStore(t)
+	accounts := make([]*store.Account, writers)
+	for i := range accounts {
+		acct, err := s.CreateAccount(t.Context(), fmt.Sprintf("Acct %d", i))
+		require.NoError(t, err)
+		accounts[i] = acct
+	}
+
+	errs := make([]error, writers)
+	var wg sync.WaitGroup
+	for i, acct := range accounts {
+		wg.Go(func() {
+			_, errs[i] = s.CreateIdentityProvider(t.Context(), acct.ID,
+				providerSpec("https://race.example.com", fmt.Sprintf("aud-%d", i)), store.ExclusiveIssuer())
+		})
+	}
+	wg.Wait()
+
+	var created int
+	for _, err := range errs {
+		if err == nil {
+			created++
+			continue
+		}
+		require.ErrorIs(t, err, store.ErrIssuerInUse)
+	}
+	require.Equal(t, 1, created, "exactly one account gets the issuer")
+}
+
+func TestThePlatformKeepsAnAdminCapableProvider(t *testing.T) {
+	t.Parallel()
+
+	memberOnly := store.IdentityProviderSpec{
+		Issuer:     "https://platform.invalid",
+		Audience:   "tmprl-connector",
+		RoleClaims: []identity.RoleClaim{{Name: "groups", Value: "platform-admins", Role: identity.RoleMember}},
+	}
+
+	tests := []struct {
+		name string
+		// write changes the platform's bootstrapped provider, first, and
+		// returns the error. A refused write must leave first unchanged.
+		write      func(t *testing.T, s *store.Store, first *store.IdentityProvider) error
+		withSecond bool // whether the platform has a second admin-capable provider
+		wantErr    error
+	}{
+		{
+			name: "deleting the last admin-capable provider is refused",
+			write: func(t *testing.T, s *store.Store, first *store.IdentityProvider) error {
+				_, err := s.DeleteIdentityProvider(t.Context(), identity.PlatformAccountID, first.ID)
+				return err
+			},
+			wantErr: store.ErrLastPlatformAdmin,
+		},
+		{
+			name: "stripping the last provider's admin claim is refused",
+			write: func(t *testing.T, s *store.Store, first *store.IdentityProvider) error {
+				_, err := s.UpdateIdentityProvider(t.Context(), identity.PlatformAccountID, first.ID, memberOnly)
+				return err
+			},
+			wantErr: store.ErrLastPlatformAdmin,
+		},
+		{
+			name: "with another admin-capable provider, deleting one works",
+			write: func(t *testing.T, s *store.Store, first *store.IdentityProvider) error {
+				_, err := s.DeleteIdentityProvider(t.Context(), identity.PlatformAccountID, first.ID)
+				return err
+			},
+			withSecond: true,
+		},
+		{
+			name: "with another admin-capable provider, stripping one works",
+			write: func(t *testing.T, s *store.Store, first *store.IdentityProvider) error {
+				_, err := s.UpdateIdentityProvider(t.Context(), identity.PlatformAccountID, first.ID, memberOnly)
+				return err
+			},
+			withSecond: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := storetest.NewStore(t)
+			storetest.Bootstrap(t, s)
+			ps, err := s.ListIdentityProviders(t.Context(), identity.PlatformAccountID)
+			require.NoError(t, err)
+			require.Len(t, ps, 1)
+			first := ps[0]
+			if tt.withSecond {
+				_, err := s.CreateIdentityProvider(t.Context(), identity.PlatformAccountID,
+					providerSpec("https://platform2.invalid", "tmprl-connector"))
+				require.NoError(t, err)
+			}
+
+			err = tt.write(t, s, first)
+
+			if tt.wantErr == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, tt.wantErr)
+			got, err := s.GetIdentityProvider(t.Context(), identity.PlatformAccountID, first.ID)
+			require.NoError(t, err)
+			require.Equal(t, first, got)
 		})
 	}
 }

@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package identityadmin.v1;
+
+import "accounts/v1/validate.proto";
+import "buf/validate/validate.proto";
+import "identity/v1/provider.proto";
+
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin";
+
+// ListProvidersRequest is the input to IdentityAdminService.ListProviders.
+message ListProvidersRequest {
+  // The ID of the account that owns the provider. Must be a valid account ID
+  // (see the account_id rule in accounts/v1/validate.proto).
+  string account_id = 1 [(buf.validate.field).string.(accounts.v1.account_id) = true];
+}
+
+// ListProvidersResponse is the result of IdentityAdminService.ListProviders.
+message ListProvidersResponse {
+  // The account's providers.
+  repeated identity.v1.Provider providers = 1;
+}

@@ -108,9 +108,13 @@ controlplane:
 
   # Identity providers (users' OIDC issuers) live in the control plane's
   # database, not in the chart. Only the platform account's provider is set
-  # here: it's how global admins sign in, and it bootstraps everything else
-  # (a global admin then registers each account's providers through the API).
-  # The server refuses to start until the platform account exists.
+  # here (see bootstrap): it's how global admins sign in, and it bootstraps
+  # everything else (other providers are registered through the API, by
+  # account admins for their own account or by a global admin; see
+  # sharedIssuers for issuers several accounts share). The server refuses to
+  # start until the platform account exists. The old oidc.issuers and
+  # oidc.existingConfigMap values are refused; see .github/CONTRIBUTING.md for
+  # upgrading.
   oidc:
     # Extra root CAs to trust when fetching issuers' discovery documents and
     # keys, on top of the system roots, for identity providers behind a
@@ -118,6 +122,20 @@ controlplane:
     ca:
       secretName: ""
       key: ca.crt
+    # Hostnames (exact match) the server may fetch discovery documents and
+    # keys from even though they resolve to loopback, private, link-local, or
+    # CGNAT addresses, e.g. an in-cluster identity provider. Every other
+    # issuer must resolve to a public address, so one registered through the
+    # API can't reach the cluster's network.
+    allowedPrivateHosts: []
+    # Issuer URLs (exact match) that account admins may register for their
+    # own account even when another account already registers them, e.g.
+    # https://accounts.google.com. Every other issuer belongs to the first
+    # account that registers it, unless a global admin shares it. Each
+    # account then registers its own OAuth client ID as the audience, and
+    # should set requireRoleClaim with role claims on hd (its Google
+    # Workspace domain), so only its own users can sign in.
+    sharedIssuers: []
 
   # The Postgres database holding the control plane's records: a Secret whose
   # key holds the connection URL, e.g.
@@ -133,6 +151,10 @@ controlplane:
   # upgrade. It's idempotent for the same issuer and audience, but a different
   # issuer or audience adds a second platform provider rather than replacing
   # the first. Required unless you bootstrap another way.
+  #
+  # The chart owns this provider: every install and upgrade resets its role
+  # claims and require_role_claim to these values, discarding changes made
+  # through the API. Manage any other platform provider through the API.
   bootstrap:
     enabled: true
     platform:

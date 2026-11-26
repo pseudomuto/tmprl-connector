@@ -31,7 +31,8 @@ type Config struct {
 	// to DefaultHealthAddr (see Default).
 	Health Listener `yaml:"health"`
 
-	// OIDC registers the issuers whose tokens are accepted (key oidc).
+	// OIDC configures how identity providers' discovery documents and keys
+	// are fetched (key oidc). The providers themselves live in the database.
 	OIDC OIDC `yaml:"oidc"`
 
 	// DenylistFile optionally lists identities issuance must refuse, one per

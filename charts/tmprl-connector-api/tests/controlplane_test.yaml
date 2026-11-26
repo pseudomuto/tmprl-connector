@@ -134,6 +134,46 @@ tests:
           path: kind
           value: Deployment
 
+  - it: allows fetching from the configured private OIDC hosts
+    set:
+      controlplane.oidc.allowedPrivateHosts: [devoidc.tmprl-system.svc, idp.internal]
+    documentSelector:
+      path: metadata.name
+      value: tmprl-connector-api-controlplane-config
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^oidc:\n  allowedPrivateHosts:\n  - devoidc.tmprl-system.svc\n  - idp.internal$"
+
+  - it: allows no private OIDC hosts by default
+    documentSelector:
+      path: metadata.name
+      value: tmprl-connector-api-controlplane-config
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: allowedPrivateHosts
+
+  - it: lets accounts share the configured issuers
+    set:
+      controlplane.oidc.sharedIssuers: [https://accounts.google.com, https://login.example.com]
+    documentSelector:
+      path: metadata.name
+      value: tmprl-connector-api-controlplane-config
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^oidc:\n  sharedIssuers:\n  - https://accounts.google.com\n  - https://login.example.com$"
+
+  - it: shares no issuers by default
+    documentSelector:
+      path: metadata.name
+      value: tmprl-connector-api-controlplane-config
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: sharedIssuers
+
   - it: signs issued certificates with the issuing CA when one is configured
     set:
       issuingCA.secretName: issuing-ca

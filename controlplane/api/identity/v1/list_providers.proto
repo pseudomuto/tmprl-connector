@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package identity.v1;
+
+import "identity/v1/provider.proto";
+
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity";
+
+// ListProvidersRequest is the input to IdentityService.ListProviders. It has
+// no fields; the account comes from the caller.
+message ListProvidersRequest {}
+
+// ListProvidersResponse is the result of IdentityService.ListProviders.
+message ListProvidersResponse {
+  // The account's providers.
+  repeated Provider providers = 1;
+}

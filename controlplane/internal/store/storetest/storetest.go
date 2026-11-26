@@ -21,6 +21,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/internal/dbq"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
@@ -43,6 +44,21 @@ func Run(m *testing.M) int {
 	}
 
 	return code
+}
+
+// CreateAccount adds an active account with a fixed ID to the migrated
+// database at databaseURL. store.Store.CreateAccount always picks a random ID,
+// but fixtures such as servertest.Issuers map tokens to a known account,
+// which has to exist for the store to act on it.
+func CreateAccount(t testing.TB, databaseURL, id, name string) {
+	t.Helper()
+
+	conn, err := pgx.Connect(t.Context(), databaseURL)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close(context.Background()) }()
+
+	_, err = dbq.New(conn).CreateAccount(t.Context(), dbq.CreateAccountParams{ID: id, Name: name})
+	require.NoError(t, err)
 }
 
 // NewDatabase creates an empty database for t and returns its connection

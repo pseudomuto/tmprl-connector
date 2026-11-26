@@ -41,6 +41,8 @@ controlplane:
     ca:
       secretName: dev-root-ca
       key: tls.crt
+    # devoidc runs in the cluster, so its address is private.
+    allowedPrivateHosts: [devoidc.tmprl-system.svc]
   service:
     type: NodePort
     nodePort: 30443

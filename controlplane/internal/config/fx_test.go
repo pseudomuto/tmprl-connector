@@ -51,7 +51,11 @@ func TestFromFileFailsTheAppOnABadFile(t *testing.T) {
 		{name: "a missing file", path: missing, wantIs: fs.ErrNotExist, wantMsg: missing},
 		{name: "an unknown key", path: typo, wantMsg: `unknown field "databaseURL"`},
 		{name: "an invalid config", path: invalid, wantMsg: "databaseUrl: is required"},
-		{name: "the retired issuersFile key", path: retired, wantMsg: `unknown field "issuersFile"`},
+		{
+			name:    "the retired issuersFile key",
+			path:    retired,
+			wantMsg: "oidc.issuersFile: was removed: identity providers now live in the database",
+		},
 	}
 
 	for _, tt := range tests {

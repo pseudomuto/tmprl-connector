@@ -20,9 +20,16 @@ import (
 	"github.com/go-logr/logr"
 )
 
-// defaultOIDCHTTPTimeout bounds each discovery and JWKS fetch, so a slow
-// identity provider can't hold up RPCs indefinitely.
-const defaultOIDCHTTPTimeout = 10 * time.Second
+const (
+	// defaultOIDCHTTPTimeout bounds each discovery and JWKS fetch, so a slow
+	// identity provider can't hold up RPCs indefinitely.
+	defaultOIDCHTTPTimeout = 10 * time.Second
+
+	// issuerReloadTimeout bounds each reload Run does, so a hung source
+	// (e.g. a stuck database query) fails that reload instead of stopping
+	// every later one.
+	issuerReloadTimeout = 30 * time.Second
+)
 
 type (
 	// IssuerSource supplies the issuer registrations an IssuerStore trusts,
@@ -118,11 +125,11 @@ type (
 // NewIssuerStore loads the registrations from source. Unlike later reloads,
 // any error here is fatal: there's no previous version to fall back to.
 //
-// client fetches discovery documents and keys. When nil, a client with a
-// 10 second timeout is used.
+// client fetches discovery documents and keys. When nil, it's
+// NewOIDCHTTPClient with the system roots and no private hosts allowed.
 func NewIssuerStore(ctx context.Context, source IssuerSource, client *http.Client, logger logr.Logger) (*IssuerStore, error) {
 	if client == nil {
-		client = &http.Client{Timeout: defaultOIDCHTTPTimeout}
+		client = NewOIDCHTTPClient(OIDCClientConfig{})
 	}
 
 	s := &IssuerStore{
@@ -138,9 +145,56 @@ func NewIssuerStore(ctx context.Context, source IssuerSource, client *http.Clien
 	return s, nil
 }
 
+// ValidateIssuerRegistration checks one registration with the same rules an
+// IssuerStore applies when it loads: the issuer is an https URL without user
+// info, query, or fragment; the audience is set; the account ID is valid; and
+// every role claim has a name and a value and grants exactly RoleMember or
+// RoleAdmin. It doesn't check for duplicates across registrations.
+//
+// A load is all or nothing, so callers that write registrations to an
+// IssuerSource must check them with this first: one invalid row would keep
+// every account's issuers from reloading.
+func ValidateIssuerRegistration(r IssuerRegistration) error {
+	if err := ValidateIssuerURL(r.Issuer); err != nil {
+		return err
+	}
+	if r.Audience == "" {
+		return errors.New("audience is required")
+	}
+	if err := ValidateAccountID(r.AccountID); err != nil {
+		return err
+	}
+
+	for i, c := range r.RoleClaims {
+		if c.Name == "" || c.Value == "" {
+			return fmt.Errorf("role claim %d needs a name and a value", i)
+		}
+		// Exactly one bit, and never RoleGlobalAdmin: only Verify grants
+		// that, from admin on the platform account.
+		if c.Role != RoleMember && c.Role != RoleAdmin {
+			return fmt.Errorf("role claim %d must grant exactly one of member or admin, not %v", i, c.Role)
+		}
+	}
+
+	return nil
+}
+
+// ValidateIssuerURL checks an issuer URL with the rule an IssuerStore applies
+// when it loads: an https URL with a host and without user info, query, or
+// fragment. Issuers are compared as exact strings everywhere, so it doesn't
+// normalize anything.
+func ValidateIssuerURL(issuer string) error {
+	u, err := url.Parse(issuer)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("issuer %q must be an https URL without user info, query, or fragment", issuer)
+	}
+	return nil
+}
+
 // Run reloads the registrations every interval until ctx is done. A load
-// that fails, or returns any invalid registration, keeps the previous
-// registrations; the failure is logged once until it changes or clears.
+// that fails, takes longer than 30 seconds, or returns any invalid
+// registration keeps the previous registrations; the failure is logged once
+// until it changes or clears.
 func (s *IssuerStore) Run(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -236,6 +290,9 @@ func (s *IssuerStore) provider(ctx context.Context, issuer string) (*oidc.Provid
 	if err != nil {
 		return nil, fmt.Errorf("discovering OIDC issuer %q: %w", issuer, err)
 	}
+	if err := requireHTTPSKeySet(p); err != nil {
+		return nil, fmt.Errorf("discovering OIDC issuer %q: %w", issuer, err)
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -286,7 +343,10 @@ func (s *IssuerStore) pruneProviders(byIssuer map[string][]IssuerRegistration) {
 }
 
 func (s *IssuerStore) logReload(ctx context.Context, prevErr string) string {
-	changed, err := s.reload(ctx)
+	reloadCtx, cancel := context.WithTimeout(ctx, issuerReloadTimeout)
+	defer cancel()
+
+	changed, err := s.reload(reloadCtx)
 	if err != nil {
 		if ctx.Err() != nil {
 			// Shutting down; the failure is the cancellation, not the source.
@@ -341,31 +401,6 @@ func (r IssuerRegistration) roles(token *oidc.IDToken) (Role, error) {
 	return roles, nil
 }
 
-func (r IssuerRegistration) validate() error {
-	if err := validateIssuerURL(r.Issuer); err != nil {
-		return err
-	}
-	if r.Audience == "" {
-		return errors.New("audience is required")
-	}
-	if err := ValidateAccountID(r.AccountID); err != nil {
-		return err
-	}
-
-	for i, c := range r.RoleClaims {
-		if c.Name == "" || c.Value == "" {
-			return fmt.Errorf("role claim %d needs a name and a value", i)
-		}
-		// Exactly one bit, and never RoleGlobalAdmin: only Verify grants
-		// that, from admin on the platform account.
-		if c.Role != RoleMember && c.Role != RoleAdmin {
-			return fmt.Errorf("role claim %d must grant exactly one of member or admin, not %v", i, c.Role)
-		}
-	}
-
-	return nil
-}
-
 // matches reports whether token has the claim m names with m's value. An
 // unset match never matches.
 func (m claimMatch) matches(token *oidc.IDToken) (bool, error) {
@@ -410,7 +445,7 @@ func validateRegistrations(regs []IssuerRegistration) ([]IssuerRegistration, map
 
 	byIssuer := make(map[string][]IssuerRegistration)
 	for _, r := range regs {
-		if err := r.validate(); err != nil {
+		if err := ValidateIssuerRegistration(r); err != nil {
 			return nil, nil, fmt.Errorf("issuer %q audience %q account %q: %w", r.Issuer, r.Audience, r.AccountID, err)
 		}
 
@@ -423,10 +458,19 @@ func validateRegistrations(regs []IssuerRegistration) ([]IssuerRegistration, map
 	return regs, byIssuer, nil
 }
 
-func validateIssuerURL(issuer string) error {
-	u, err := url.Parse(issuer)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return fmt.Errorf("issuer %q must be an https URL without user info, query, or fragment", issuer)
+// requireHTTPSKeySet fails unless p's discovery document has an https
+// jwks_uri, so its keys are never fetched over plain HTTP.
+func requireHTTPSKeySet(p *oidc.Provider) error {
+	var doc struct {
+		JWKSURI string `json:"jwks_uri"`
+	}
+	if err := p.Claims(&doc); err != nil {
+		return fmt.Errorf("reading discovery document: %w", err)
+	}
+
+	u, err := url.Parse(doc.JWKSURI)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return errors.New("discovery document's jwks_uri must be an https URL")
 	}
 	return nil
 }
