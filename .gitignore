@@ -3,6 +3,9 @@ dist/
 # Dev certificates `dev up` exports from the kind cluster
 /hack/cluster/.certs/
 
+# Third-party charts the Tiltfile pulls (Dex's)
+/hack/cluster/.charts/
+
 # If you prefer the allow list template instead of the deny list, see community template:
 # https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
 #

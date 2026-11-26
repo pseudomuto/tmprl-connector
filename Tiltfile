@@ -1,8 +1,9 @@
 # Deploys our services into the local kind cluster and keeps them up to date as
 # the code changes: the control plane (and its database migrations), the data
-# plane, the dev OIDC issuers, and the operator. `dev up` creates the cluster
-# and its static infrastructure (cert-manager, the PKI, Temporal, Postgres)
-# first; see scripts/dev-cluster.sh.
+# plane, the dev OIDC issuers, the broker Dex (from Dex's own chart) and the
+# upstream Dex that plays a customer's IdP, and the operator. `dev up` creates
+# the cluster and its static infrastructure (cert-manager, the PKI, Temporal,
+# Postgres) first; see scripts/dev-cluster.sh.
 #
 #   dev tilt      tilt up: deploy, then rebuild and redeploy on every change
 #   tilt ci       deploy once and exit when everything is ready (or fails)
@@ -37,6 +38,22 @@ image("tmprl-dataplane", "dataplane", ["dataplane"])
 image("tmprl-devoidc", "devoidc", ["hack/devoidc"])
 image("tmprl-connector", "operator", ["operator"])
 
+# The broker Dex, from Dex's own chart (https://github.com/dexidp/helm-charts),
+# pulled once into hack/cluster/.charts (gitignored). After changing the
+# version, delete hack/cluster/.charts so it's pulled again.
+DEX_CHART_VERSION = "0.26.0"
+local(
+    "[ -d hack/cluster/.charts/dex ] || helm pull dex --repo https://charts.dexidp.io" +
+    " --version %s --untar --untardir hack/cluster/.charts" % DEX_CHART_VERSION,
+    quiet = True,
+)
+k8s_yaml(helm(
+    "hack/cluster/.charts/dex",
+    name = "dex",
+    namespace = "tmprl-system",
+    values = ["hack/cluster/dex-values.yaml"],
+))
+
 k8s_yaml(kustomize("hack/cluster/app"))
 k8s_yaml(helm(
     "charts/tmprl-connector-api",
@@ -53,6 +70,8 @@ k8s_yaml(helm(
 k8s_yaml("operator/config/samples/site.yaml")
 
 k8s_resource("devoidc", labels = ["identity"])
+k8s_resource("dex", labels = ["identity"])
+k8s_resource("upstream-dex", labels = ["identity"])
 # helm() renders the chart like `helm template`, so the migration Job's Helm
 # hook annotations do nothing here: Tilt runs it as an ordinary Job (again on
 # every control plane image rebuild), and the server, which refuses to start

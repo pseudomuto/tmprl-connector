@@ -1,0 +1,90 @@
+# The broker Dex's NetworkPolicy. It belongs with Dex's deployment, not the
+# control plane's: a policy only applies in its own namespace, and in
+# production Dex may already run in another one. This is the dev copy of the
+# policy the production playbook lists as required. dex/dex's own policy is
+# off (hack/cluster/dex-values.yaml): it opens every port, gRPC included, to
+# every source, and policies only ever add access.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dex
+spec:
+  # dex/dex's selector labels for the "dex" release. If these stop matching,
+  # the policy selects nothing and fails open, silently.
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: dex
+      app.kubernetes.io/instance: dex
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # The gRPC API (connectors and clients) only from the control plane. The
+    # namespaceSelector is redundant here but shows the cross-namespace form.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tmprl-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tmprl-connector-api
+              app.kubernetes.io/instance: tmprl-connector-api
+              app.kubernetes.io/component: controlplane
+      ports:
+        - {port: 5557, protocol: TCP}
+    # The web endpoint (discovery, keys, login, tokens) and telemetry (which
+    # kubelet probes) from anywhere. Nothing reaches the chart's plain HTTP
+    # port, 5556.
+    - ports:
+        - {port: 5554, protocol: TCP}
+        - {port: 5558, protocol: TCP}
+  egress:
+    # DNS only through cluster DNS.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # Customers' identity providers, which Dex fetches at URLs they choose:
+    # anywhere but the addresses NewOIDCHTTPClient
+    # (internal/identity/oidcclient.go) refuses, i.e. loopback, private,
+    # link-local (cloud metadata), CGNAT, unspecified, and multicast. Assumes
+    # the pod and service CIDRs are private.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+        - ipBlock:
+            cidr: ::/0
+            except:
+              - ::1/128
+              - fc00::/7
+              - fe80::/10
+              - ff00::/8
+    # Dex's database.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+      ports:
+        - {port: 5432, protocol: TCP}
+    # Dev only: the upstream Dex playing a customer's IdP has a private
+    # address, so it needs its own rule.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: upstream-dex
+      ports:
+        - {port: 5554, protocol: TCP}

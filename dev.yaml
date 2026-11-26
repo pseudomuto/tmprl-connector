@@ -70,6 +70,10 @@ commands:
     desc: Call the cluster's control plane as a global admin with a platform token (e.g. https://localhost:18443/accounts.v1.AccountsService/Create)
     run: scripts/dev-curl.sh admin "$@"
 
+  dex-api:
+    desc: Call the cluster's Dex gRPC API with buf curl and the control plane's client cert (e.g. `dev dex-api https://localhost:15557/api.Dex/ListConnectors`)
+    run: scripts/dev-dex-api.sh "$@"
+
   seed:
     desc: Create the "Dev account" and register devoidc's /devacct issuer for it, then print its ID (safe to re-run)
     run: scripts/dev-seed.sh "$@"

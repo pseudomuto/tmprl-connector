@@ -1,14 +1,25 @@
 # Throwaway PKI issued by cert-manager, in the chain shape the data plane
 # requires (leaf -> issuing CA -> root):
 #
-#   dev-root      self-signed root; signs the servers' and devoidc's certs and
-#                 the issuing CA. The data plane trusts it for client certs,
-#                 and the control plane for reaching devoidc.
+#   dev-root      self-signed root; signs the servers' certs (the planes,
+#                 devoidc, both Dexes' web endpoints) and the issuing CA. The
+#                 data plane trusts it for client certs, and the control plane
+#                 for reaching devoidc and Dex.
 #   issuing-ca    issues client leaves, both here (dev-client) and through the
 #                 control plane's ServiceAccountsService and the data plane's
 #                 CertificatesService. Carries no identity.
 #   dev-client    leaf for the "dev-client" service account in "devacct", used
 #                 by `dev curl`.
+#
+# Separately, a CA used only for Dex's gRPC API (the broker's connector and
+# client management):
+#
+#   dex-api-ca      self-signed; signs dex-api (the API's serving cert) and
+#                   dex-api-client (the control plane's client cert, also
+#                   used by `dev dex-api`). Dex checks a client cert's chain
+#                   but not its name, so every cert this CA signs can manage
+#                   every account's identity providers. That's why it isn't
+#                   dev-root, which signs plenty of other certs.
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
@@ -155,3 +166,120 @@ spec:
   issuerRef:
     kind: Issuer
     name: dev-issuing
+---
+# The broker Dex's web endpoint (issuer, discovery, keys, login), from the dex
+# release (hack/cluster/dex-values.yaml).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: dex
+spec:
+  commonName: dex
+  secretName: dex-tls
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  dnsNames:
+    - dex
+    - dex.tmprl-system.svc
+    - dex.tmprl-system.svc.cluster.local
+    - localhost
+  ipAddresses:
+    - 127.0.0.1
+  usages:
+    - digital signature
+    - server auth
+  issuerRef:
+    kind: Issuer
+    name: dev-root
+---
+# The upstream Dex's web endpoint (hack/cluster/app/upstream-dex.yaml), which
+# plays a customer's identity provider.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: upstream-dex
+spec:
+  commonName: upstream-dex
+  secretName: upstream-dex-tls
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  dnsNames:
+    - upstream-dex
+    - upstream-dex.tmprl-system.svc
+    - upstream-dex.tmprl-system.svc.cluster.local
+    - localhost
+  ipAddresses:
+    - 127.0.0.1
+  usages:
+    - digital signature
+    - server auth
+  issuerRef:
+    kind: Issuer
+    name: dev-root
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: dex-api-ca
+spec:
+  isCA: true
+  commonName: tmprl-connector dev Dex API CA
+  secretName: dex-api-ca-tls
+  duration: 87600h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    kind: Issuer
+    name: selfsigned
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: dex-api
+spec:
+  ca:
+    secretName: dex-api-ca-tls
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: dex-api
+spec:
+  commonName: dex
+  secretName: dex-api-tls
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  dnsNames:
+    - dex
+    - dex.tmprl-system.svc
+    - dex.tmprl-system.svc.cluster.local
+    - localhost
+  ipAddresses:
+    - 127.0.0.1
+  usages:
+    - digital signature
+    - server auth
+  issuerRef:
+    kind: Issuer
+    name: dex-api
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: dex-api-client
+spec:
+  commonName: tmprl-connector-api-controlplane
+  secretName: dex-api-client-tls
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  usages:
+    - digital signature
+    - client auth
+  issuerRef:
+    kind: Issuer
+    name: dex-api

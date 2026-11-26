@@ -1,6 +1,8 @@
-# A single Postgres for the control plane's records. State is in an emptyDir,
-# so it resets whenever the pod restarts (the migration Job Tilt runs puts the
-# schema back). Dev only: the credentials are throwaway.
+# A single Postgres for the control plane's records and, in its own database
+# and role, the broker Dex's storage. State is in an emptyDir, so it resets
+# whenever the pod restarts (the migration Job Tilt runs puts the control
+# plane's schema back, and Dex creates its own tables). Dev only: the
+# credentials are throwaway.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -16,6 +18,26 @@ metadata:
   name: controlplane-database
 stringData:
   url: postgres://tmprl:tmprl@postgres.tmprl-system.svc:5432/tmprl?sslmode=disable
+---
+# The broker Dex's database password, read by the dex release as
+# $DEX_DB_PASSWORD (hack/cluster/dex-values.yaml).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: dex-database
+stringData:
+  password: dex
+---
+# Runs once, when Postgres starts on an empty data directory: Dex gets its own
+# role and database, so it can't touch the control plane's tables.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+data:
+  01-dex.sql: |
+    CREATE ROLE dex LOGIN PASSWORD 'dex';
+    CREATE DATABASE dex OWNER dex;
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -59,9 +81,15 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
       volumes:
         - name: data
           emptyDir: {}
+        - name: init
+          configMap:
+            name: postgres-init
 ---
 apiVersion: v1
 kind: Service

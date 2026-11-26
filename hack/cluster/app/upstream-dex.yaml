@@ -1,0 +1,133 @@
+# A second Dex that plays a customer's identity provider, reachable in-cluster
+# at https://upstream-dex.tmprl-system.svc:5554. The broker Dex federates to
+# it through an OIDC connector the control plane creates, just as it would to
+# a customer's Okta or Entra. Dev only: the users and secrets are throwaway.
+#
+# Every user's password is "password". The password grant is on (through the
+# tmprl-broker client), so scripts can get tokens without a browser.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: upstream-dex
+data:
+  config.yaml: |
+    issuer: https://upstream-dex.tmprl-system.svc:5554
+    storage:
+      type: memory
+    web:
+      https: 0.0.0.0:5554
+      tlsCert: /etc/upstream-dex/tls/tls.crt
+      tlsKey: /etc/upstream-dex/tls/tls.key
+    telemetry:
+      http: 0.0.0.0:5558
+    oauth2:
+      skipApprovalScreen: true
+      passwordConnector: local
+    logger:
+      format: json
+    enablePasswordDB: true
+    staticPasswords:
+      # bcrypt of "password", from Dex's examples/config-dev.yaml.
+      - email: platform-admin@example.com
+        username: platform-admin
+        userID: 3f1c7a3e-6a3b-4d38-9d6e-2c1b0f1e9a01
+        hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+        emailVerified: true
+        groups: [tmprl-platform-admins]
+      - email: owner@devacct.example.com
+        username: devacct-owner
+        userID: 3f1c7a3e-6a3b-4d38-9d6e-2c1b0f1e9a02
+        hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+        emailVerified: true
+        groups: [tmprl-owners]
+      - email: member@devacct.example.com
+        username: devacct-member
+        userID: 3f1c7a3e-6a3b-4d38-9d6e-2c1b0f1e9a03
+        hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+        emailVerified: true
+        groups: []
+    staticClients:
+      # The broker Dex's OIDC connectors sign in through this client.
+      - id: tmprl-broker
+        name: tmprl-connector broker
+        secret: dev-broker-secret
+        redirectURIs:
+          - https://dex.tmprl-system.svc:5554/callback
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: upstream-dex
+  labels:
+    app.kubernetes.io/name: upstream-dex
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: upstream-dex
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: upstream-dex
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        # The image's "dex" user and group (uid and gid 1001 in Dex's
+        # Dockerfile), which it names, so runAsNonRoot needs the numbers.
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: dex
+          image: ghcr.io/dexidp/dex:v2.46.1-distroless
+          imagePullPolicy: IfNotPresent
+          # Skips the image's entrypoint (gomplate), which would need a
+          # writable /tmp.
+          command: [/usr/local/bin/dex, serve, /etc/upstream-dex/config/config.yaml]
+          ports:
+            - name: https
+              containerPort: 5554
+            - name: telemetry
+              containerPort: 5558
+          readinessProbe:
+            httpGet:
+              path: /healthz/ready
+              port: telemetry
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz/live
+              port: telemetry
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/upstream-dex/config
+              readOnly: true
+            - name: tls
+              mountPath: /etc/upstream-dex/tls
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: upstream-dex
+        - name: tls
+          secret:
+            secretName: upstream-dex-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: upstream-dex
+spec:
+  selector:
+    app.kubernetes.io/name: upstream-dex
+  ports:
+    - name: https
+      port: 5554
+      targetPort: https

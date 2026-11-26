@@ -93,7 +93,9 @@ export_secret() {
 }
 
 # met reports whether the infrastructure is up: the cluster (with the data plane's port mapping), the registry,
-# cert-manager, the PKI, the signing key, Temporal, and the exported certs. It's quiet, since dev runs it on every `dev up`.
+# cert-manager, the PKI, the signing key, Temporal, Postgres (with Dex's database Secret), and the exported certs.
+# `certificate --all` can't tell that a newly added Certificate was never applied, so new exported certs and Secrets
+# must be checked here too, or an existing cluster never picks them up. It's quiet, since dev runs it on every `dev up`.
 met() {
   # CI runs `dev up` for its tools, but never needs a cluster.
   [[ -n ${CI:-} ]] && return 0
@@ -109,7 +111,9 @@ met() {
     kc -n "$ns" get secret devoidc-signing-key >/dev/null 2>&1 &&
     kc -n "$ns" wait --for=condition=Available deployment/temporal --timeout=5s >/dev/null 2>&1 &&
     kc -n "$ns" wait --for=condition=Available deployment/postgres --timeout=5s >/dev/null 2>&1 &&
-    [[ -f $certs_dir/root.pem && -f $certs_dir/client.pem && -f $certs_dir/client-key.pem ]]
+    kc -n "$ns" get secret dex-database >/dev/null 2>&1 &&
+    [[ -f $certs_dir/root.pem && -f $certs_dir/client.pem && -f $certs_dir/client-key.pem ]] &&
+    [[ -f $certs_dir/dex-api-client.pem && -f $certs_dir/dex-api-client-key.pem && -f $certs_dir/dex-api-ca.pem ]]
 }
 
 up() {
@@ -141,6 +145,10 @@ up() {
   export_secret dev-root-ca tls.crt "$certs_dir/root.pem" 644
   export_secret dev-client-tls tls.crt "$certs_dir/client.pem" 644
   export_secret dev-client-tls tls.key "$certs_dir/client-key.pem" 600
+  # The control plane's client cert for Dex's gRPC API, used by `dev dex-api`.
+  export_secret dex-api-client-tls tls.crt "$certs_dir/dex-api-client.pem" 644
+  export_secret dex-api-client-tls tls.key "$certs_dir/dex-api-client-key.pem" 600
+  export_secret dex-api-client-tls ca.crt "$certs_dir/dex-api-ca.pem" 644
 
   cat <<EOF
 
@@ -148,6 +156,14 @@ cluster "$cluster" is up. Run \`dev tilt\` to deploy and live-update our service
   control plane   https://localhost:18443   (users: dev curl-admin ...)
   data plane      https://localhost:19443   (service accounts: dev curl ..., dev curl-sa ...)
   temporal        localhost:7233, UI at http://localhost:8233
+  dex API         dev dex-api https://localhost:15557/api.Dex/ListConnectors
+
+Postgres keeps its data in an emptyDir, so a restart (or a postgres.yaml change
+on an existing cluster, whose init script only runs on an empty database)
+wipes it. To recover, restart Postgres, then Dex, which only creates its
+tables at startup, then Tilt, so the control plane's migrations run again:
+  kubectl --context $context -n $ns rollout restart deployment/postgres
+  kubectl --context $context -n $ns rollout restart deployment/dex
 EOF
 }
 

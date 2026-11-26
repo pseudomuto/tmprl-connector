@@ -1,0 +1,127 @@
+# Values for the broker Dex, installed from Dex's own chart (dex/dex 0.26.0,
+# https://github.com/dexidp/helm-charts) as the "dex" release in tmprl-system.
+# Tilt renders it (see the Tiltfile). Dev only; part of these become the
+# documented production example once the control plane uses Dex.
+#
+# Its certificates come from cert-manager (hack/cluster/infra/pki.yaml), its
+# database from hack/cluster/infra/postgres.yaml, and its NetworkPolicy from
+# hack/cluster/app/dex-networkpolicy.yaml.
+
+image:
+  # The chart defaults to 2.46.0. v2.46.1 is the floor we support.
+  tag: v2.46.1-distroless
+
+replicaCount: 1
+
+https:
+  enabled: true
+grpc:
+  enabled: true
+
+# Storage is Postgres, so Dex needs no Kubernetes API access.
+rbac:
+  create: false
+
+# The chart's policy opens every port, gRPC included, to every source, and
+# NetworkPolicies only ever add access, so it would undo ours
+# (hack/cluster/app/dex-networkpolicy.yaml).
+networkPolicy:
+  enabled: false
+
+podSecurityContext:
+  runAsNonRoot: true
+  # The image's "dex" user and group (uid and gid 1001 in Dex's Dockerfile).
+  # It names the user, so runAsNonRoot can't verify it without the numbers.
+  runAsUser: 1001
+  runAsGroup: 1001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+envVars:
+  # Lets the control plane manage connectors through the gRPC API. Still
+  # behind a flag upstream.
+  - name: DEX_API_CONNECTORS_CRUD
+    value: "true"
+  # One connector that can't open (e.g. an unreachable customer IdP) mustn't
+  # stop Dex from starting. It's v2.46.1's default; set so it can't drift.
+  - name: DEX_CONTINUE_ON_CONNECTOR_FAILURE
+    value: "true"
+  # Expanded into storage.config.password below.
+  - name: DEX_DB_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: dex-database
+        key: password
+
+# Our files live outside /etc/dex, where the chart mounts the config Secret.
+volumes:
+  - name: web-tls
+    secret:
+      secretName: dex-tls
+  - name: api-tls
+    secret:
+      secretName: dex-api-tls
+  - name: api-ca
+    secret:
+      secretName: dex-api-ca-tls
+      items:
+        - {key: tls.crt, path: ca.pem}
+  # The image's entrypoint renders the config through gomplate into /tmp, so
+  # it needs a writable /tmp with a read-only root filesystem.
+  - name: tmp
+    emptyDir: {}
+volumeMounts:
+  - name: web-tls
+    mountPath: /etc/dex-tls
+    readOnly: true
+  - name: api-tls
+    mountPath: /etc/dex-api-tls
+    readOnly: true
+  - name: api-ca
+    mountPath: /etc/dex-api-ca
+    readOnly: true
+  - name: tmp
+    mountPath: /tmp
+
+config:
+  # Also the iss of every token Dex issues.
+  issuer: https://dex.tmprl-system.svc:5554
+  storage:
+    type: postgres
+    config:
+      host: postgres.tmprl-system.svc
+      port: 5432
+      database: dex
+      user: dex
+      password: $DEX_DB_PASSWORD
+      ssl:
+        mode: disable
+  web:
+    tlsCert: /etc/dex-tls/tls.crt
+    tlsKey: /etc/dex-tls/tls.key
+  # Only the control plane may call the API: Dex requires a client cert from
+  # dex-api-ca, a CA used for nothing else.
+  grpc:
+    tlsCert: /etc/dex-api-tls/tls.crt
+    tlsKey: /etc/dex-api-tls/tls.key
+    tlsClientCA: /etc/dex-api-ca/ca.pem
+    tlsMinVersion: "1.3"
+    # Dev only, so `dev dex-api` can call it with buf curl.
+    reflection: true
+  oauth2:
+    skipApprovalScreen: true
+  # A placeholder: v2.46.1 refuses to start without a connector, and the
+  # control plane creates every real one through the API. With no users and
+  # no oauth2.passwordConnector, this "local" connector can't sign anyone in,
+  # and no client ever allows it. Remove it once a Dex release includes
+  # dexidp/dex#5061.
+  enablePasswordDB: true
+  # No connectors or staticClients here: the control plane owns them.
+  logger:
+    format: json
