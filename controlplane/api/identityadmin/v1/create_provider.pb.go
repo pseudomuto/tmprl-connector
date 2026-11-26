@@ -29,9 +29,9 @@ type CreateProviderRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The ID of the account that owns the provider. Must be a valid account ID
 	// (see the account_id rule in accounts/v1/validate.proto).
-	AccountId string `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	AccountId string `protobuf:"bytes,1,opt,name=account_id,json=accountId" json:"account_id,omitempty"`
 	// The provider's configuration.
-	Spec          *v1.Provider_Spec `protobuf:"bytes,2,opt,name=spec,proto3" json:"spec,omitempty"`
+	Spec          *v1.Provider_Spec `protobuf:"bytes,2,opt,name=spec" json:"spec,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -84,7 +84,7 @@ func (x *CreateProviderRequest) GetSpec() *v1.Provider_Spec {
 type CreateProviderResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The newly created provider, including its server-assigned ID.
-	Provider      *v1.Provider `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	Provider      *v1.Provider `protobuf:"bytes,1,opt,name=provider" json:"provider,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -136,8 +136,8 @@ const file_identityadmin_v1_create_provider_proto_rawDesc = "" +
 	"account_id\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x80\xb5\x18\x01R\taccountId\x126\n" +
 	"\x04spec\x18\x02 \x01(\v2\x1a.identity.v1.Provider.SpecB\x06\xbaH\x03\xc8\x01\x01R\x04spec\"K\n" +
 	"\x16CreateProviderResponse\x121\n" +
-	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderB\xe3\x01\n" +
-	"\x14com.identityadmin.v1B\x13CreateProviderProtoP\x01ZUgithub.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin\xa2\x02\x03IXX\xaa\x02\x10Identityadmin.V1\xca\x02\x10Identityadmin\\V1\xe2\x02\x1cIdentityadmin\\V1\\GPBMetadata\xea\x02\x11Identityadmin::V1b\x06proto3"
+	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderB\xed\x01\n" +
+	"\x14com.identityadmin.v1B\x13CreateProviderProtoP\x01ZUgithub.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin\xa2\x02\x03IXX\xaa\x02\x10Identityadmin.V1\xca\x02\x10Identityadmin\\V1\xe2\x02\x1cIdentityadmin\\V1\\GPBMetadata\xea\x02\x11Identityadmin::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (
 	file_identityadmin_v1_create_provider_proto_rawDescOnce sync.Once

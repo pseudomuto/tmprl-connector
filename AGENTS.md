@@ -172,6 +172,11 @@ maintainer, not a drive-by fix.
 
 ## Proto conventions
 
+- Every file uses `edition = "2024"`. All but the `validate.proto` files (which only declare extensions) set
+  `features.field_presence = IMPLICIT` and `features.(pb.go).api_level = API_OPEN`, importing
+  `google/protobuf/go_features.proto` with `import option`. That keeps proto3's wire behavior and Go's open struct API.
+  Explicit presence changes what protovalidate's `required` rule accepts, and the opaque API changes every caller, so
+  moving off either is its own change.
 - Follow [1-1-1](https://protobuf.dev/best-practices/1-1-1/) where it makes sense: one top-level message, enum, service,
   or extension per file, named for it in snake_case (`provider.proto` holds `Provider`).
 - An RPC's request and response share one file named for the RPC (`create_provider.proto` holds `CreateProviderRequest`

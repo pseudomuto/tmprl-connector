@@ -27,15 +27,15 @@ const (
 type Provider struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The provider's ID, assigned by the server.
-	Id int64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Id int64 `protobuf:"varint,1,opt,name=id" json:"id,omitempty"`
 	// The ID of the account the provider belongs to.
-	AccountId string `protobuf:"bytes,2,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	AccountId string `protobuf:"bytes,2,opt,name=account_id,json=accountId" json:"account_id,omitempty"`
 	// The provider's configuration.
-	Spec *Provider_Spec `protobuf:"bytes,3,opt,name=spec,proto3" json:"spec,omitempty"`
+	Spec *Provider_Spec `protobuf:"bytes,3,opt,name=spec" json:"spec,omitempty"`
 	// When the provider was created.
-	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt" json:"created_at,omitempty"`
 	// When the provider was last changed.
-	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=updated_at,json=updatedAt" json:"updated_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -107,16 +107,18 @@ func (x *Provider) GetUpdatedAt() *timestamppb.Timestamp {
 
 // Spec is the part of an identity provider that callers choose. Create and
 // update requests take only a Spec, so they can't set the ID, account, or
-// timestamps, which the server owns.
+// timestamps, which the server owns. Exported because the request messages
+// in other files use it; edition 2024 keeps nested messages file-local by
+// default.
 type Provider_Spec struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The OIDC issuer URL. Must be an https URI with a host, at most 2048
 	// characters. It must match the "iss" claim of the account's tokens
 	// exactly.
-	Issuer string `protobuf:"bytes,1,opt,name=issuer,proto3" json:"issuer,omitempty"`
+	Issuer string `protobuf:"bytes,1,opt,name=issuer" json:"issuer,omitempty"`
 	// The audience tokens must carry, 1 to 255 characters. The pair of issuer
 	// and audience is unique across all providers.
-	Audience string `protobuf:"bytes,2,opt,name=audience,proto3" json:"audience,omitempty"`
+	Audience string `protobuf:"bytes,2,opt,name=audience" json:"audience,omitempty"`
 	// Whether a token must match at least one of role_claims to be accepted.
 	// Without it, every token from the issuer is accepted as a member and the
 	// claims only add roles.
@@ -125,10 +127,10 @@ type Provider_Spec struct {
 	// Google issues tokens to any Google user, and the "hd" (hosted domain)
 	// claim is absent for personal accounts and can't be relied on to keep
 	// them out: only a role claim check does.
-	RequireRoleClaim bool `protobuf:"varint,3,opt,name=require_role_claim,json=requireRoleClaim,proto3" json:"require_role_claim,omitempty"`
+	RequireRoleClaim bool `protobuf:"varint,3,opt,name=require_role_claim,json=requireRoleClaim" json:"require_role_claim,omitempty"`
 	// Claims that grant roles, at most 50. May be empty unless
 	// require_role_claim is set.
-	RoleClaims    []*RoleClaim `protobuf:"bytes,4,rep,name=role_claims,json=roleClaims,proto3" json:"role_claims,omitempty"`
+	RoleClaims    []*RoleClaim `protobuf:"bytes,4,rep,name=role_claims,json=roleClaims" json:"role_claims,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -195,7 +197,7 @@ var File_identity_v1_provider_proto protoreflect.FileDescriptor
 
 const file_identity_v1_provider_proto_rawDesc = "" +
 	"\n" +
-	"\x1aidentity/v1/provider.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1cidentity/v1/role_claim.proto\"\xfc\x04\n" +
+	"\x1aidentity/v1/provider.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1cidentity/v1/role_claim.proto\"\xfe\x04\n" +
 	"\bProvider\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x1d\n" +
 	"\n" +
@@ -204,7 +206,7 @@ const file_identity_v1_provider_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x1a\x9a\x03\n" +
+	"updated_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x1a\x9c\x03\n" +
 	"\x04Spec\x12\xf8\x01\n" +
 	"\x06issuer\x18\x01 \x01(\tB\xdf\x01\xbaH\xdb\x01\xba\x01N\n" +
 	"\x15provider.issuer.https\x12\x18must start with https://\x1a\x1bthis.startsWith('https://')\xba\x01|\n" +
@@ -213,8 +215,8 @@ const file_identity_v1_provider_proto_rawDesc = "" +
 	"\xbaH\ar\x05\x10\x01\x18\xff\x01R\baudience\x12,\n" +
 	"\x12require_role_claim\x18\x03 \x01(\bR\x10requireRoleClaim\x12A\n" +
 	"\vrole_claims\x18\x04 \x03(\v2\x16.identity.v1.RoleClaimB\b\xbaH\x05\x92\x01\x02\x102R\n" +
-	"roleClaimsB\xba\x01\n" +
-	"\x0fcom.identity.v1B\rProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1b\x06proto3"
+	"roleClaimsX\x02B\xc4\x01\n" +
+	"\x0fcom.identity.v1B\rProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (
 	file_identity_v1_provider_proto_rawDescOnce sync.Once

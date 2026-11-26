@@ -63,7 +63,7 @@ func (*ListProvidersRequest) Descriptor() ([]byte, []int) {
 type ListProvidersResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The account's providers.
-	Providers     []*Provider `protobuf:"bytes,1,rep,name=providers,proto3" json:"providers,omitempty"`
+	Providers     []*Provider `protobuf:"bytes,1,rep,name=providers" json:"providers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -112,8 +112,8 @@ const file_identity_v1_list_providers_proto_rawDesc = "" +
 	" identity/v1/list_providers.proto\x12\videntity.v1\x1a\x1aidentity/v1/provider.proto\"\x16\n" +
 	"\x14ListProvidersRequest\"L\n" +
 	"\x15ListProvidersResponse\x123\n" +
-	"\tproviders\x18\x01 \x03(\v2\x15.identity.v1.ProviderR\tprovidersB\xbf\x01\n" +
-	"\x0fcom.identity.v1B\x12ListProvidersProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1b\x06proto3"
+	"\tproviders\x18\x01 \x03(\v2\x15.identity.v1.ProviderR\tprovidersB\xc9\x01\n" +
+	"\x0fcom.identity.v1B\x12ListProvidersProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (
 	file_identity_v1_list_providers_proto_rawDescOnce sync.Once

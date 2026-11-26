@@ -27,10 +27,10 @@ type RegisterRequest struct {
 	// The site's ID. Must be a valid Kubernetes object name (DNS-1123 subdomain),
 	// since it maps to the Site's metadata.name: lowercase alphanumerics, '-',
 	// and '.', starting and ending with an alphanumeric, at most 253 chars.
-	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Id string `protobuf:"bytes,1,opt,name=id" json:"id,omitempty"`
 	// Arbitrary key/value metadata about the site. Keys must contain at least one
 	// non-whitespace character.
-	Metadata      map[string]string `protobuf:"bytes,2,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Metadata      map[string]string `protobuf:"bytes,2,rep,name=metadata" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -126,8 +126,8 @@ const file_sites_v1_register_proto_rawDesc = "" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x12\n" +
-	"\x10RegisterResponseB\xa2\x01\n" +
-	"\fcom.sites.v1B\rRegisterProtoP\x01ZBgithub.com/pseudomuto/tmprl-connector/dataplane/api/sites/v1;sites\xa2\x02\x03SXX\xaa\x02\bSites.V1\xca\x02\bSites\\V1\xe2\x02\x14Sites\\V1\\GPBMetadata\xea\x02\tSites::V1b\x06proto3"
+	"\x10RegisterResponseB\xac\x01\n" +
+	"\fcom.sites.v1B\rRegisterProtoP\x01ZBgithub.com/pseudomuto/tmprl-connector/dataplane/api/sites/v1;sites\xa2\x02\x03SXX\xaa\x02\bSites.V1\xca\x02\bSites\\V1\xe2\x02\x14Sites\\V1\\GPBMetadata\xea\x02\tSites::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (
 	file_sites_v1_register_proto_rawDescOnce sync.Once

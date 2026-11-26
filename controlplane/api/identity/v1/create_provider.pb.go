@@ -26,7 +26,7 @@ const (
 type CreateProviderRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The provider's configuration.
-	Spec          *Provider_Spec `protobuf:"bytes,1,opt,name=spec,proto3" json:"spec,omitempty"`
+	Spec          *Provider_Spec `protobuf:"bytes,1,opt,name=spec" json:"spec,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -72,7 +72,7 @@ func (x *CreateProviderRequest) GetSpec() *Provider_Spec {
 type CreateProviderResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The newly created provider, including its server-assigned ID.
-	Provider      *Provider `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	Provider      *Provider `protobuf:"bytes,1,opt,name=provider" json:"provider,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -122,8 +122,8 @@ const file_identity_v1_create_provider_proto_rawDesc = "" +
 	"\x15CreateProviderRequest\x126\n" +
 	"\x04spec\x18\x01 \x01(\v2\x1a.identity.v1.Provider.SpecB\x06\xbaH\x03\xc8\x01\x01R\x04spec\"K\n" +
 	"\x16CreateProviderResponse\x121\n" +
-	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderB\xc0\x01\n" +
-	"\x0fcom.identity.v1B\x13CreateProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1b\x06proto3"
+	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderB\xca\x01\n" +
+	"\x0fcom.identity.v1B\x13CreateProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (
 	file_identity_v1_create_provider_proto_rawDescOnce sync.Once

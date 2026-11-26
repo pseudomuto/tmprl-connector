@@ -1,4 +1,4 @@
-syntax = "proto3";
+edition = "2024";
 
 package identity.v1;
 
@@ -7,7 +7,10 @@ import "identity/v1/delete_provider.proto";
 import "identity/v1/get_provider.proto";
 import "identity/v1/list_providers.proto";
 import "identity/v1/update_provider.proto";
+import option "google/protobuf/go_features.proto";
 
+option features.field_presence = IMPLICIT;
+option features.(pb.go).api_level = API_OPEN;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity";
 
 // IdentityService manages OIDC identity providers, which decide who can sign in to an

@@ -28,7 +28,7 @@ type RenewRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A PEM-encoded PKCS #10 certificate signing request for the new key. Only
 	// its public key is used.
-	Csr           []byte `protobuf:"bytes,1,opt,name=csr,proto3" json:"csr,omitempty"`
+	Csr           []byte `protobuf:"bytes,1,opt,name=csr" json:"csr,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -73,7 +73,7 @@ func (x *RenewRequest) GetCsr() []byte {
 // RenewResponse is the result of CertificatesService.Renew.
 type RenewResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Certificate   *Certificate           `protobuf:"bytes,1,opt,name=certificate,proto3" json:"certificate,omitempty"`
+	Certificate   *Certificate           `protobuf:"bytes,1,opt,name=certificate" json:"certificate,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -123,9 +123,9 @@ const file_certificates_v1_renew_proto_rawDesc = "" +
 	"\fRenewRequest\x12\x1d\n" +
 	"\x03csr\x18\x01 \x01(\fB\v\xbaH\bz\x06\x10\x01\x18\x80\x80\x01R\x03csr\"O\n" +
 	"\rRenewResponse\x12>\n" +
-	"\vcertificate\x18\x01 \x01(\v2\x1c.certificates.v1.CertificateR\vcertificateB\xd0\x01\n" +
+	"\vcertificate\x18\x01 \x01(\v2\x1c.certificates.v1.CertificateR\vcertificateB\xda\x01\n" +
 	"\x13com.certificates.v1B\n" +
-	"RenewProtoP\x01ZPgithub.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1;certificates\xa2\x02\x03CXX\xaa\x02\x0fCertificates.V1\xca\x02\x0fCertificates\\V1\xe2\x02\x1bCertificates\\V1\\GPBMetadata\xea\x02\x10Certificates::V1b\x06proto3"
+	"RenewProtoP\x01ZPgithub.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1;certificates\xa2\x02\x03CXX\xaa\x02\x0fCertificates.V1\xca\x02\x0fCertificates\\V1\xe2\x02\x1bCertificates\\V1\\GPBMetadata\xea\x02\x10Certificates::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (
 	file_certificates_v1_renew_proto_rawDescOnce sync.Once

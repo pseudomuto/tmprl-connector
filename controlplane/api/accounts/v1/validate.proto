@@ -1,7 +1,5 @@
-// Predefined protovalidate rules shared by the accounts.v1 API. Extensions
-// can't be declared in proto3, so this file is proto2; proto3 files can still
-// import and use the rules.
-syntax = "proto2";
+// Predefined protovalidate rules shared by the accounts.v1 API.
+edition = "2024";
 
 package accounts.v1;
 
@@ -16,7 +14,7 @@ extend buf.validate.StringRules {
   //
   // 50000 is from the range protovalidate reserves for private schemas
   // (50000 to 99999).
-  optional bool account_id = 50000 [(buf.validate.predefined).cel = {
+  bool account_id = 50000 [(buf.validate.predefined).cel = {
     id: "string.account_id"
     message: "must be 5 to 20 lowercase letters and digits, starting with a letter"
     expression: "!rule || this.matches('^[a-z][a-z0-9]{4,19}$')"

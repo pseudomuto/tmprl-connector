@@ -27,9 +27,9 @@ type Certificate struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The PEM-encoded chain to present as the client certificate: the leaf,
 	// then the issuing CA.
-	Chain []byte `protobuf:"bytes,1,opt,name=chain,proto3" json:"chain,omitempty"`
+	Chain []byte `protobuf:"bytes,1,opt,name=chain" json:"chain,omitempty"`
 	// When the leaf expires. Renew well before then.
-	NotAfter      *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"`
+	NotAfter      *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=not_after,json=notAfter" json:"not_after,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -85,8 +85,8 @@ const file_certificates_v1_certificate_proto_rawDesc = "" +
 	"!certificates/v1/certificate.proto\x12\x0fcertificates.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\\\n" +
 	"\vCertificate\x12\x14\n" +
 	"\x05chain\x18\x01 \x01(\fR\x05chain\x127\n" +
-	"\tnot_after\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfterB\xd6\x01\n" +
-	"\x13com.certificates.v1B\x10CertificateProtoP\x01ZPgithub.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1;certificates\xa2\x02\x03CXX\xaa\x02\x0fCertificates.V1\xca\x02\x0fCertificates\\V1\xe2\x02\x1bCertificates\\V1\\GPBMetadata\xea\x02\x10Certificates::V1b\x06proto3"
+	"\tnot_after\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfterB\xe0\x01\n" +
+	"\x13com.certificates.v1B\x10CertificateProtoP\x01ZPgithub.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1;certificates\xa2\x02\x03CXX\xaa\x02\x0fCertificates.V1\xca\x02\x0fCertificates\\V1\xe2\x02\x1bCertificates\\V1\\GPBMetadata\xea\x02\x10Certificates::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (
 	file_certificates_v1_certificate_proto_rawDescOnce sync.Once

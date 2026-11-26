@@ -1,4 +1,4 @@
-syntax = "proto3";
+edition = "2024";
 
 package identityadmin.v1;
 
@@ -7,7 +7,10 @@ import "identityadmin/v1/delete_provider.proto";
 import "identityadmin/v1/get_provider.proto";
 import "identityadmin/v1/list_providers.proto";
 import "identityadmin/v1/update_provider.proto";
+import option "google/protobuf/go_features.proto";
 
+option features.field_presence = IMPLICIT;
+option features.(pb.go).api_level = API_OPEN;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin";
 
 // IdentityAdminService manages OIDC identity providers, which decide who can sign in to an

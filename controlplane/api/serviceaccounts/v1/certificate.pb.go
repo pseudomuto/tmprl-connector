@@ -27,9 +27,9 @@ type Certificate struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The PEM-encoded chain to present as the client certificate: the leaf,
 	// then the issuing CA.
-	Chain []byte `protobuf:"bytes,1,opt,name=chain,proto3" json:"chain,omitempty"`
+	Chain []byte `protobuf:"bytes,1,opt,name=chain" json:"chain,omitempty"`
 	// When the leaf expires. Renew well before then.
-	NotAfter      *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"`
+	NotAfter      *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=not_after,json=notAfter" json:"not_after,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -85,8 +85,8 @@ const file_serviceaccounts_v1_certificate_proto_rawDesc = "" +
 	"$serviceaccounts/v1/certificate.proto\x12\x12serviceaccounts.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\\\n" +
 	"\vCertificate\x12\x14\n" +
 	"\x05chain\x18\x01 \x01(\fR\x05chain\x127\n" +
-	"\tnot_after\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfterB\xee\x01\n" +
-	"\x16com.serviceaccounts.v1B\x10CertificateProtoP\x01ZYgithub.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1;serviceaccounts\xa2\x02\x03SXX\xaa\x02\x12Serviceaccounts.V1\xca\x02\x12Serviceaccounts\\V1\xe2\x02\x1eServiceaccounts\\V1\\GPBMetadata\xea\x02\x13Serviceaccounts::V1b\x06proto3"
+	"\tnot_after\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfterB\xf8\x01\n" +
+	"\x16com.serviceaccounts.v1B\x10CertificateProtoP\x01ZYgithub.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1;serviceaccounts\xa2\x02\x03SXX\xaa\x02\x12Serviceaccounts.V1\xca\x02\x12Serviceaccounts\\V1\xe2\x02\x1eServiceaccounts\\V1\\GPBMetadata\xea\x02\x13Serviceaccounts::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (
 	file_serviceaccounts_v1_certificate_proto_rawDescOnce sync.Once

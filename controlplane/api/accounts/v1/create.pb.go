@@ -27,7 +27,7 @@ type CreateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A human-readable name for the account, 2 to 100 characters. The server
 	// assigns the ID.
-	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Name          string `protobuf:"bytes,1,opt,name=name" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -73,7 +73,7 @@ func (x *CreateRequest) GetName() string {
 type CreateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The newly created account, including its server-assigned ID.
-	Account       *Account `protobuf:"bytes,1,opt,name=account,proto3" json:"account,omitempty"`
+	Account       *Account `protobuf:"bytes,1,opt,name=account" json:"account,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -123,8 +123,8 @@ const file_accounts_v1_create_proto_rawDesc = "" +
 	"\rCreateRequest\x12\x1d\n" +
 	"\x04name\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x10\x02\x18dR\x04name\"@\n" +
 	"\x0eCreateResponse\x12.\n" +
-	"\aaccount\x18\x01 \x01(\v2\x14.accounts.v1.AccountR\aaccountB\xb8\x01\n" +
-	"\x0fcom.accounts.v1B\vCreateProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1b\x06proto3"
+	"\aaccount\x18\x01 \x01(\v2\x14.accounts.v1.AccountR\aaccountB\xc2\x01\n" +
+	"\x0fcom.accounts.v1B\vCreateProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (
 	file_accounts_v1_create_proto_rawDescOnce sync.Once

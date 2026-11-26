@@ -29,11 +29,11 @@ type IssueCertificateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The service account to issue a certificate for, a DNS label such as a
 	// Kubernetes ServiceAccount name.
-	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,1,opt,name=name" json:"name,omitempty"`
 	// A PEM-encoded PKCS #10 certificate signing request. Only its public key
 	// is used; the server sets the certificate's subject and identity itself
 	// and ignores anything else the CSR asks for.
-	Csr           []byte `protobuf:"bytes,2,opt,name=csr,proto3" json:"csr,omitempty"`
+	Csr           []byte `protobuf:"bytes,2,opt,name=csr" json:"csr,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -86,7 +86,7 @@ func (x *IssueCertificateRequest) GetCsr() []byte {
 // ServiceAccountsService.IssueCertificate.
 type IssueCertificateResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Certificate   *Certificate           `protobuf:"bytes,1,opt,name=certificate,proto3" json:"certificate,omitempty"`
+	Certificate   *Certificate           `protobuf:"bytes,1,opt,name=certificate" json:"certificate,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -137,8 +137,8 @@ const file_serviceaccounts_v1_issue_certificate_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x88\xb5\x18\x01R\x04name\x12\x1d\n" +
 	"\x03csr\x18\x02 \x01(\fB\v\xbaH\bz\x06\x10\x01\x18\x80\x80\x01R\x03csr\"]\n" +
 	"\x18IssueCertificateResponse\x12A\n" +
-	"\vcertificate\x18\x01 \x01(\v2\x1f.serviceaccounts.v1.CertificateR\vcertificateB\xf3\x01\n" +
-	"\x16com.serviceaccounts.v1B\x15IssueCertificateProtoP\x01ZYgithub.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1;serviceaccounts\xa2\x02\x03SXX\xaa\x02\x12Serviceaccounts.V1\xca\x02\x12Serviceaccounts\\V1\xe2\x02\x1eServiceaccounts\\V1\\GPBMetadata\xea\x02\x13Serviceaccounts::V1b\x06proto3"
+	"\vcertificate\x18\x01 \x01(\v2\x1f.serviceaccounts.v1.CertificateR\vcertificateB\xfd\x01\n" +
+	"\x16com.serviceaccounts.v1B\x15IssueCertificateProtoP\x01ZYgithub.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1;serviceaccounts\xa2\x02\x03SXX\xaa\x02\x12Serviceaccounts.V1\xca\x02\x12Serviceaccounts\\V1\xe2\x02\x1eServiceaccounts\\V1\\GPBMetadata\xea\x02\x13Serviceaccounts::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (
 	file_serviceaccounts_v1_issue_certificate_proto_rawDescOnce sync.Once

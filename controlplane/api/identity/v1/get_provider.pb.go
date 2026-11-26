@@ -26,7 +26,7 @@ const (
 type GetProviderRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The provider's ID.
-	Id            int64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Id            int64 `protobuf:"varint,1,opt,name=id" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -72,7 +72,7 @@ func (x *GetProviderRequest) GetId() int64 {
 type GetProviderResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The requested provider.
-	Provider      *Provider `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	Provider      *Provider `protobuf:"bytes,1,opt,name=provider" json:"provider,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -122,8 +122,8 @@ const file_identity_v1_get_provider_proto_rawDesc = "" +
 	"\x12GetProviderRequest\x12\x17\n" +
 	"\x02id\x18\x01 \x01(\x03B\a\xbaH\x04\"\x02 \x00R\x02id\"H\n" +
 	"\x13GetProviderResponse\x121\n" +
-	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderB\xbd\x01\n" +
-	"\x0fcom.identity.v1B\x10GetProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1b\x06proto3"
+	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderB\xc7\x01\n" +
+	"\x0fcom.identity.v1B\x10GetProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (
 	file_identity_v1_get_provider_proto_rawDescOnce sync.Once
