@@ -175,6 +175,35 @@ func (s *Store) UpdateIdentityProvider(
 	return identityProviderFromRow(row)
 }
 
+// IssuerRegistrations returns a registration for every identity provider of
+// an active account, so the Store can be an identity.IssuerSource. A provider
+// whose stored role claims can't be decoded fails the whole call, so a bad row
+// is never half-loaded.
+func (s *Store) IssuerRegistrations(ctx context.Context) ([]identity.IssuerRegistration, error) {
+	rows, err := s.q.ListActiveIdentityProviders(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing issuer registrations: %w", err)
+	}
+
+	regs := make([]identity.IssuerRegistration, 0, len(rows))
+	for _, row := range rows {
+		p, err := identityProviderFromRow(row)
+		if err != nil {
+			return nil, fmt.Errorf("listing issuer registrations: %w", err)
+		}
+
+		regs = append(regs, identity.IssuerRegistration{
+			Issuer:           p.Issuer,
+			Audience:         p.Audience,
+			AccountID:        p.AccountID,
+			RequireRoleClaim: p.RequireRoleClaim,
+			RoleClaims:       p.RoleClaims,
+		})
+	}
+
+	return regs, nil
+}
+
 // requireActiveAccount locks the account and returns pgx.ErrNoRows if it
 // doesn't exist or ErrAccountDeleted if it's deleted.
 func requireActiveAccount(ctx context.Context, q *dbq.Queries, accountID string) error {

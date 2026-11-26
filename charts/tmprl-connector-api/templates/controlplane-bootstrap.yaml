@@ -1,0 +1,82 @@
+{{- if and .Values.controlplane.enabled .Values.controlplane.bootstrap.enabled }}
+{{- $cp := .Values.controlplane -}}
+{{- $dbSecret := required "controlplane.database.secretName is required when the control plane is enabled: it keeps its records in Postgres" $cp.database.secretName -}}
+{{- $platform := $cp.bootstrap.platform -}}
+{{- $issuer := required "controlplane.bootstrap.platform.issuer is required: the server refuses to start without the platform account, and global admins sign in through its provider" $platform.issuer -}}
+{{- $audience := required "controlplane.bootstrap.platform.audience is required: it's the aud that platform tokens must carry" $platform.audience -}}
+{{- $claims := $platform.adminClaims -}}
+{{- if not $claims }}
+{{- fail "controlplane.bootstrap.platform.adminClaims is required: list at least one name=value claim that makes a token's holder a global admin" }}
+{{- end }}
+# Creates the platform account and its identity provider before the
+# Deployment changes (the server refuses to start without them). Runs after
+# the migrations (weight 0) and is safe to repeat for the same issuer and
+# audience.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "tmprl-connector-api.componentName" (dict "ctx" . "component" "controlplane-bootstrap") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tmprl-connector-api.labels" (dict "ctx" . "component" "controlplane-bootstrap") | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "1"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ $cp.bootstrap.backoffLimit }}
+  template:
+    metadata:
+      labels:
+        {{- include "tmprl-connector-api.selectorLabels" (dict "ctx" . "component" "controlplane-bootstrap") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bootstrap
+          image: {{ include "tmprl-connector-api.image" (dict "ctx" . "image" $cp.image) | quote }}
+          imagePullPolicy: {{ $cp.image.pullPolicy }}
+          # Flags (e.g. log level from extraArgs) must come before the
+          # subcommand.
+          args:
+            {{- range $cp.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+            - bootstrap
+            - --platform-issuer
+            - {{ $issuer | quote }}
+            - --platform-audience
+            - {{ $audience | quote }}
+            {{- range $claims }}
+            - --platform-admin-claim
+            - {{ . | quote }}
+            {{- end }}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: {{ $cp.database.key }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml $cp.bootstrap.resources | nindent 12 }}
+      {{- with $cp.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $cp.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $cp.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

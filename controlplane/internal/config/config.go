@@ -43,9 +43,9 @@ type Config struct {
 	// serviceaccounts.v1.ServiceAccountsService isn't served.
 	ServiceAccounts *ServiceAccounts `yaml:"serviceAccounts"`
 
-	// TrustReloadInterval is how often the OIDC issuers and denylist files
-	// are re-read. Zero means the server's default, 10 seconds (key
-	// trustReloadInterval, e.g. 1m).
+	// TrustReloadInterval is how often the OIDC providers (from the database)
+	// and the denylist file are reloaded. Zero means the server's default, 10
+	// seconds (key trustReloadInterval, e.g. 1m).
 	TrustReloadInterval time.Duration `yaml:"trustReloadInterval"`
 
 	// ShutdownTimeout bounds the API server's graceful shutdown. Zero means
@@ -95,7 +95,7 @@ func (c *Config) Default() {
 //
 // Paths are the YAML keys, so an error names what to fix in the file: the
 // API listener's are top-level (addr, key, cert), like its keys, and the
-// rest are nested under theirs (health.addr, oidc.issuersFile,
+// rest are nested under theirs (health.addr, oidc.caFile,
 // serviceAccounts.caCert, ...). It implements serde.Validator, so a Config
 // from Load has already passed it.
 func (c *Config) Validate() error {

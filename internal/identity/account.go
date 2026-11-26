@@ -7,6 +7,12 @@ import (
 )
 
 const (
+	// PlatformAccountID is the account that owns the control plane itself.
+	// Admins of it, and only they, are global admins (RoleGlobalAdmin). It's
+	// reserved: NewAccountID makes accountIDLength-character IDs, so it can
+	// never generate this one.
+	PlatformAccountID = "platform"
+
 	// accountIDLength is the length of IDs from NewAccountID. Validation
 	// accepts the wider min..max range, so it can grow without invalidating
 	// existing IDs.

@@ -53,19 +53,32 @@
 //
 // # Users
 //
-// An IssuerStore registers the issuers whose tokens are accepted. Each
-// account registers its own issuer, and the token's account is the one its
-// issuer is registered to, never a claim in the token. Every account user
-// holds RoleMember. A registration may name a claim (e.g. groups contains
-// tmprl-owners) that also grants RoleAdmin, making the user an account admin;
-// that only reaches their own account, so the account's identity provider
-// decides it. Tenant.Is checks which roles a user holds.
+// An IssuerStore trusts the issuer registrations an IssuerSource supplies
+// (on the control plane, the identity providers stored in Postgres). Each
+// registration is an (issuer, audience) pair that belongs to one account, and
+// no pair is registered twice. A token's iss and aud must match exactly one
+// registration, which alone decides its account: claims in the token never
+// do, and a token whose aud matches two registrations is rejected as
+// ambiguous. Every accepted user holds RoleMember. A registration's role
+// claims (e.g. groups contains tmprl-owners) can add RoleMember or RoleAdmin,
+// making the user an account admin; that only reaches the registration's own
+// account, so the account's identity provider decides it.
 //
-// Global admins (RoleGlobalAdmin) manage the control plane itself. They
-// come only from the separate platform issuer registration, which isn't tied
-// to any account, so no customer's identity provider can grant global admin.
-// Global admins have no AccountID: RequireGlobalAdmin guards admin-only
-// services and RequireAccount keeps global admins out of tenant-scoped ones.
+// One issuer can be registered by several accounts with different audiences.
+// A shared issuer such as Google signs tokens for anyone with an account
+// there, so its registrations must set RequireRoleClaim with a claim that
+// only the account's users have, such as hd for a Google Workspace domain;
+// otherwise any Google user could sign in to the account. With
+// RequireRoleClaim, a token that matches none of the role claims is rejected.
+//
+// Global admins (RoleGlobalAdmin) manage the control plane itself. They are
+// the admins of the platform account (PlatformAccountID): Verify sets
+// RoleGlobalAdmin for RoleAdmin on that account, based on the registration's
+// account and never the token's, and no role claim can grant it directly, so
+// no customer's identity provider can make a global admin. Global admins
+// belong to the platform account, so RequireAccount lets them into
+// tenant-scoped services scoped to it, and RequireGlobalAdmin guards
+// admin-only services. Tenant.Is checks which roles a user holds.
 //
 // # Wiring
 //
@@ -101,7 +114,8 @@
 // anyway, along with assertions. It still loads the Denylist, so issuance can
 // refuse revoked identities:
 //
-//	issuers, err := identity.NewIssuerStore(issuersFile, nil, logger)
+//	// source is an IssuerSource, e.g. the control plane's store.
+//	issuers, err := identity.NewIssuerStore(ctx, source, nil, logger)
 //	// ...
 //	denylist, err := identity.NewDenylist(denyFile, logger)
 //	// ...

@@ -15,6 +15,19 @@
 //
 //	controlplane [flags] migrate up      apply pending migrations
 //	controlplane [flags] migrate status  exit non-zero if any are pending
+//
+// The bootstrap command creates the platform account and registers the OIDC
+// provider whose tokens can act as global admin. Run it once after the first
+// migration, and again whenever the platform provider's claims change:
+//
+//	controlplane [flags] bootstrap \
+//	    --platform-issuer https://idp.example.com \
+//	    --platform-audience tmprl \
+//	    --platform-admin-claim groups=platform-admins
+//
+// It is idempotent: the same issuer and audience update the existing
+// provider's claims. A different issuer or audience adds another platform
+// provider rather than replacing the first.
 package main
 
 import (
@@ -25,6 +38,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -38,6 +52,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/internal/build"
+	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
 // databaseConnectTimeout bounds connecting to the database for the migrate
@@ -128,6 +143,32 @@ func newCommand(log *logr.Logger) *cli.Command {
 				},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					return serve(ctx, cmd.String("config"), *log)
+				},
+			},
+			{
+				Name: "bootstrap",
+				Usage: "Create the platform account and register its OIDC provider. Idempotent for the same " +
+					"issuer and audience; a different pair adds another platform provider.",
+				Description: "Creates the platform account if needed and upserts a provider keyed by " +
+					"(issuer, audience). Re-running with the same pair updates its admin claims and keeps its ID. " +
+					"Running with a different issuer or audience ADDS another platform provider; it does not " +
+					"replace the first. Tokens must carry at least one admin claim.",
+				Flags: []cli.Flag{
+					&cli.StringFlag{Name: "platform-issuer", Usage: "Issuer URL of the platform OIDC provider.", Required: true},
+					&cli.StringFlag{Name: "platform-audience", Usage: "Audience its tokens must carry.", Required: true},
+					&cli.StringSliceFlag{
+						Name:  "platform-admin-claim",
+						Usage: "Claim that grants global admin, as name=value. Repeat for more. At least one is required.",
+					},
+				},
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					spec, err := bootstrapSpec(cmd)
+					if err != nil {
+						return err
+					}
+					return withStore(ctx, cmd, func(ctx context.Context, st *store.Store) error {
+						return bootstrap(ctx, st, spec)
+					})
 				},
 			},
 			{
@@ -242,5 +283,44 @@ func migrateStatus(ctx context.Context, st *store.Store) error {
 	}
 
 	fmt.Println("database schema is up to date")
+	return nil
+}
+
+// bootstrapSpec builds the platform provider from the bootstrap flags. Every
+// admin claim becomes a role claim for identity.RoleAdmin, and the provider
+// requires one, so a token without any is rejected.
+func bootstrapSpec(cmd *cli.Command) (store.IdentityProviderSpec, error) {
+	values := cmd.StringSlice("platform-admin-claim")
+	if len(values) == 0 {
+		return store.IdentityProviderSpec{}, errors.New("at least one --platform-admin-claim name=value is required")
+	}
+
+	claims := make([]identity.RoleClaim, 0, len(values))
+	for _, v := range values {
+		name, value, ok := strings.Cut(v, "=")
+		if !ok || name == "" || value == "" {
+			return store.IdentityProviderSpec{}, fmt.Errorf(
+				"invalid --platform-admin-claim %q: expected name=value", v)
+		}
+		claims = append(claims, identity.RoleClaim{Name: name, Value: value, Role: identity.RoleAdmin})
+	}
+
+	return store.IdentityProviderSpec{
+		Issuer:           cmd.String("platform-issuer"),
+		Audience:         cmd.String("platform-audience"),
+		RequireRoleClaim: true,
+		RoleClaims:       claims,
+	}, nil
+}
+
+// bootstrap creates the platform account and upserts its provider, printing
+// what it did.
+func bootstrap(ctx context.Context, st *store.Store, spec store.IdentityProviderSpec) error {
+	p, err := st.Bootstrap(ctx, spec)
+	if err != nil {
+		return fmt.Errorf("bootstrap failed: %w", err)
+	}
+
+	fmt.Printf("bootstrapped platform account; provider %d for %s\n", p.ID, spec.Issuer)
 	return nil
 }

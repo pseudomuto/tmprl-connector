@@ -28,6 +28,15 @@ var (
 	// ErrNotFound means the record asked for doesn't exist.
 	ErrNotFound = errors.New("not found")
 
+	// ErrNotBootstrapped means the platform account is missing, deleted, or
+	// has no identity provider, so nobody can become a global admin. Run
+	// `controlplane bootstrap`.
+	ErrNotBootstrapped = errors.New("the platform account isn't bootstrapped")
+
+	// ErrPlatformAccount means the operation isn't allowed on the platform
+	// account, which holds the global admins' identity provider.
+	ErrPlatformAccount = errors.New("the platform account can't be deleted")
+
 	// ErrProviderTaken means another identity provider already uses the
 	// issuer and audience. Tokens must match exactly one provider.
 	ErrProviderTaken = errors.New("identity provider issuer and audience are already registered")

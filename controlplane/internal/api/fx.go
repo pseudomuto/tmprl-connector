@@ -74,7 +74,7 @@ func provideServer(p serverParams) (*server.Server, error) {
 		Store:               p.Store,
 		CertFile:            p.Config.Listener.CertFile,
 		KeyFile:             p.Config.Listener.KeyFile,
-		OIDCIssuersFile:     p.Config.OIDC.IssuersFile,
+		Issuers:             p.Store,
 		DenylistFile:        p.Config.DenylistFile,
 		TrustReloadInterval: p.Config.TrustReloadInterval,
 		Logger:              p.Logger.WithName("grpc"),

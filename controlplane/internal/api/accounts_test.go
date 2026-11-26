@@ -113,3 +113,17 @@ func TestAccountsServiceHidesStoreFailures(t *testing.T) {
 	require.Equal(t, codes.Internal, status.Code(err), "err: %v", err)
 	require.Equal(t, "creating account failed", status.Convert(err).Message(), "the cause stays in the logs")
 }
+
+func TestAccountsServiceRefusesToDeleteThePlatformAccount(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	issuers := servertest.NewIssuers(t)
+	addr := startServer(t, config(t, env, issuers))
+	client := accounts.NewAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
+
+	_, err := client.Delete(servertest.TokenContext(t, issuers.GlobalAdmin(t)),
+		&accounts.DeleteRequest{Id: identity.PlatformAccountID})
+
+	require.Equal(t, codes.FailedPrecondition, status.Code(err), "err: %v", err)
+}

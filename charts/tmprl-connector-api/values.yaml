@@ -27,7 +27,7 @@ denylist:
   existingConfigMap: ""
 
 # How often the servers re-read their trust files (root CAs, denylist, OIDC
-# issuers). A failed reload keeps the last good version.
+# providers). A failed reload keeps the last good version.
 trustReloadInterval: 10s
 
 # How long a server waits for in-flight RPCs on shutdown.
@@ -106,23 +106,12 @@ controlplane:
   tls:
     secretName: ""
 
+  # Identity providers (users' OIDC issuers) live in the control plane's
+  # database, not in the chart. Only the platform account's provider is set
+  # here: it's how global admins sign in, and it bootstraps everything else
+  # (a global admin then registers each account's providers through the API).
+  # The server refuses to start until the platform account exists.
   oidc:
-    # The issuers file: an optional platform issuer for global admins and one
-    # issuer per account (see identity.IssuerStore for the format). Required
-    # when enabled, unless existingConfigMap is set. For example:
-    #
-    #   platform:
-    #     issuer: https://idp.example.com/platform
-    #     audience: tmprl-connector
-    #     requiredClaim: {name: groups, value: tmprl-platform-admins}
-    #   accounts:
-    #     - issuer: https://idp.example.com/acme
-    #       account: acmeco
-    #       audience: tmprl-connector
-    #       accountAdminClaim: {name: groups, value: tmprl-owners}
-    issuers: {}
-    # Use an existing ConfigMap (key issuers.yaml) instead.
-    existingConfigMap: ""
     # Extra root CAs to trust when fetching issuers' discovery documents and
     # keys, on top of the system roots, for identity providers behind a
     # private CA. Optional.
@@ -138,6 +127,28 @@ controlplane:
   database:
     secretName: ""
     key: url
+
+  # Creates the platform account and its provider (`controlplane bootstrap`)
+  # in a Job that Helm runs after the migrations, before every install and
+  # upgrade. It's idempotent for the same issuer and audience, but a different
+  # issuer or audience adds a second platform provider rather than replacing
+  # the first. Required unless you bootstrap another way.
+  bootstrap:
+    enabled: true
+    platform:
+      # The platform issuer's URL, and the audience its tokens must carry.
+      issuer: ""
+      audience: ""
+      # Claims that make a token's holder a global admin, as name=value (e.g.
+      # groups=tmprl-platform-admins). At least one is required.
+      adminClaims: []
+    backoffLimit: 2
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        memory: 128Mi
 
   # Applies the control plane's database migrations (`controlplane migrate
   # up`) in a Job that Helm runs before every install and upgrade. The server

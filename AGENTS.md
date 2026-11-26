@@ -38,7 +38,8 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 ## Package boundaries
 
 - `internal/identity` owns client trust and tenancy: the root CA bundle, the denylist (`Denylist`, which `TrustStore`
-  composes), the OIDC issuer registrations, reloading all three, and deriving the `Tenant` from a verified chain or
+  composes), the OIDC issuer registrations (which an `IssuerStore` loads from an `IssuerSource`, the control plane's
+  database), reloading all three, and deriving the `Tenant` from a verified chain or
   bearer token. Its `doc.go` describes the model and how each plane wires it up.
 - `internal/server` owns the gRPC server plumbing every API server shares: TLS, connection limits, the interceptor
   chain, `Policy` authorization, health and reflection, and the service account `CertificateSigner`. It hosts no
@@ -104,12 +105,15 @@ maintainer, not a drive-by fix.
 - A service is served by exactly one plane, and its protos live under that plane's directory (`controlplane/`,
   `dataplane/`). Don't serve user-facing APIs on the data plane or service-account-facing ones on the control plane,
   and don't import the other plane's messages.
-- For users, the account comes only from the issuer registration that matches the token's `iss`, never from a claim.
-  Issuers are unique across all registrations.
-- Account admin comes only from the claim the account's registration names. Global admin comes only from the platform
-  issuer registration, which has no account; no customer issuer or claim can grant it.
-- Roles live in `Tenant.Roles` and are checked with `Tenant.Is`. Global admin is its own role (`RoleGlobalAdmin`), never
-  `RoleAdmin` plus an empty account ID, so a tenant missing its account fails closed instead of becoming a global admin.
+- For users, the account comes only from the one identity provider registration that matches the token's `iss` and
+  `aud`, never from a claim. `(issuer, audience)` pairs are unique across all registrations, and a token whose `iss` and
+  `aud` match zero or several registrations is rejected.
+- Account admin comes only from the role claims the account's provider names. Global admin comes only from an admin
+  role on the platform account's providers (`identity.PlatformAccountID`); no other account's provider or claim can
+  grant it. The platform account can't be deleted and its ID is reserved.
+- Roles live in `Tenant.Roles` and are checked with `Tenant.Is`. Global admin is its own role (`RoleGlobalAdmin`), set
+  only by `IssuerStore.Verify` for `RoleAdmin` on the platform account, and never inferred from `RoleAdmin` alone, so
+  an account admin is never mistaken for a global admin. A tenant with an empty account fails closed.
 - Every account ID, whether from a certificate, an issuer registration, or a request, must pass
   `identity.ValidateAccountID`. Account ID fields in protos must use the `(accounts.v1.account_id)` rule, which is kept
   in sync with it.
@@ -121,8 +125,9 @@ maintainer, not a drive-by fix.
   only reports liveness and readiness; never add routes that reveal tenant, trust, or request data, and never serve it
   on the gRPC port.
 - Handlers get the caller's account from `identity.TenantFromContext`. Don't derive it from request fields.
-- Tenant-scoped RPCs require an account (the `policy.Tenant` rule), so a global admin can't reach a handler with an
-  empty account ID. Services are tenant-scoped unless listed otherwise in their plane's `policy`; `server.Policy`
+- Tenant-scoped RPCs require an account (the `policy.Tenant` rule), so a tenant with an empty account ID never reaches a
+  handler. A global admin's account is the platform account, so it can use tenant-scoped services, but only scoped to
+  the platform account. Services are tenant-scoped unless listed otherwise in their plane's `policy`; `server.Policy`
   documents how it's applied.
 - The one exception is `accounts.v1.AccountsService`: its RPCs act on the account ID in the request, so the control
   plane requires a global admin for every RPC on it (`policy.GlobalAdminOnly`). Global-admin-only services exist only

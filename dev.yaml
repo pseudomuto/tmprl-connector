@@ -70,6 +70,12 @@ commands:
     desc: Call the cluster's control plane as a global admin with a platform token (e.g. https://localhost:18443/accounts.v1.AccountsService/Create)
     run: scripts/dev-curl.sh admin "$@"
 
+  seed:
+    desc: Create the "Dev account" and register devoidc's /devacct issuer for it (not implemented yet)
+    run: |
+      echo "dev seed isn't implemented yet: it needs IdentityAdminService, which a later change adds." >&2
+      exit 1
+
   tilt:
     desc: Deploy our services into the kind cluster from `dev up` and redeploy them as the code changes (tilt up)
     run: exec tilt up "$@"

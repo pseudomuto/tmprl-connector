@@ -17,7 +17,9 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/api"
 	cpconfig "github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/storetest"
+	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
 )
@@ -29,7 +31,7 @@ func TestModuleServesTheAPIAndHealthChecks(t *testing.T) {
 	issuers := servertest.NewIssuers(t)
 	cfg := moduleConfig(t, env, issuers)
 
-	app := fxtest.New(t, moduleDeps(t, cfg), api.Module)
+	app := fxtest.New(t, moduleDeps(t, cfg, issuers), api.Module)
 	app.RequireStart()
 	t.Cleanup(app.RequireStop)
 
@@ -41,6 +43,42 @@ func TestModuleServesTheAPIAndHealthChecks(t *testing.T) {
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
+}
+
+func TestModuleAuthenticatesAgainstProvidersInTheStore(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	issuers := servertest.NewIssuers(t)
+	cfg := moduleConfig(t, env, issuers)
+	app := fxtest.New(t, moduleDeps(t, cfg, issuers), api.Module)
+	app.RequireStart()
+	t.Cleanup(app.RequireStop)
+	client := accounts.NewAccountsServiceClient(servertest.Dial(t, cfg.Listener.Addr, env.ClientTLS(nil)))
+	stranger := identitytest.NewIssuer(t) // registered nowhere
+
+	tests := []struct {
+		name  string
+		token string
+		want  codes.Code
+	}{
+		{name: "a global admin of the stored platform provider", token: issuers.GlobalAdmin(t), want: codes.OK},
+		{
+			name:  "a token from a provider that isn't stored",
+			token: stranger.Mint(t, map[string]any{"aud": servertest.Audience, "sub": "op", "groups": []string{"tmprl-platform-admins"}}),
+			want:  codes.Unauthenticated,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := client.Create(servertest.TokenContext(t, tt.token), &accounts.CreateRequest{Name: "Acme"})
+
+			require.Equal(t, tt.want, status.Code(err), "err: %v", err)
+		})
+	}
 }
 
 func TestModuleFailsToStartWhenAPortIsTaken(t *testing.T) {
@@ -63,12 +101,13 @@ func TestModuleFailsToStartWhenAPortIsTaken(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			cfg := moduleConfig(t, servertest.NewEnv(t), servertest.NewIssuers(t))
+			issuers := servertest.NewIssuers(t)
+			cfg := moduleConfig(t, servertest.NewEnv(t), issuers)
 			taken, err := net.Listen("tcp", tt.take(cfg))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = taken.Close() })
 
-			app := fxtest.New(t, moduleDeps(t, cfg), api.Module)
+			app := fxtest.New(t, moduleDeps(t, cfg, issuers), api.Module)
 			err = app.Start(t.Context())
 
 			require.ErrorContains(t, err, tt.wantMsg)
@@ -80,8 +119,9 @@ func TestModuleFailsToStartWhenAPortIsTaken(t *testing.T) {
 func TestModuleStopsServingWhenTheAppStops(t *testing.T) {
 	t.Parallel()
 
-	cfg := moduleConfig(t, servertest.NewEnv(t), servertest.NewIssuers(t))
-	app := fxtest.New(t, moduleDeps(t, cfg), api.Module)
+	issuers := servertest.NewIssuers(t)
+	cfg := moduleConfig(t, servertest.NewEnv(t), issuers)
+	app := fxtest.New(t, moduleDeps(t, cfg, issuers), api.Module)
 	app.RequireStart()
 	app.RequireStop()
 
@@ -118,7 +158,7 @@ func TestModuleServesServiceAccountsOnlyWithAnIssuingCA(t *testing.T) {
 				cfg.ServiceAccounts = &cpconfig.ServiceAccounts{CACert: certFile, CAKey: keyFile}
 			}
 
-			app := fxtest.New(t, moduleDeps(t, cfg), api.Module)
+			app := fxtest.New(t, moduleDeps(t, cfg, issuers), api.Module)
 			app.RequireStart()
 			t.Cleanup(app.RequireStop)
 
@@ -133,7 +173,7 @@ func TestModuleServesServiceAccountsOnlyWithAnIssuingCA(t *testing.T) {
 }
 
 // moduleConfig returns a config for api.Module serving on free local ports,
-// with env's server certificate and issuers' OIDC issuers. The issuers'
+// with env's server certificate. The issuers'
 // TLS certificates go in a CA file, the way the module trusts them.
 func moduleConfig(t *testing.T, env *servertest.Env, issuers *servertest.Issuers) *cpconfig.Config {
 	t.Helper()
@@ -141,18 +181,39 @@ func moduleConfig(t *testing.T, env *servertest.Env, issuers *servertest.Issuers
 	return &cpconfig.Config{
 		Listener: cpconfig.Listener{Addr: freeAddr(t), KeyFile: env.ServerKeyFile, CertFile: env.ServerCertFile},
 		Health:   cpconfig.Listener{Addr: freeAddr(t)},
-		OIDC:     cpconfig.OIDC{IssuersFile: issuers.File, CAFile: issuers.CAFile(t)},
+		OIDC:     cpconfig.OIDC{CAFile: issuers.CAFile(t)},
 	}
 }
 
 // moduleDeps supplies what api.Module needs from the rest of the app: cfg,
-// a store on a new migrated database, and a test logger.
-func moduleDeps(t *testing.T, cfg *cpconfig.Config) fx.Option {
+// a test logger, and a store on a new migrated database. The store holds
+// issuers' providers: the platform issuer (admins are in the
+// tmprl-platform-admins group) and one for a new account (admins are in
+// tmprl-owners), the way the module reads them.
+func moduleDeps(t *testing.T, cfg *cpconfig.Config, issuers *servertest.Issuers) fx.Option {
 	t.Helper()
+
+	s := storetest.NewStore(t)
+	ctx := t.Context()
+	_, err := s.Bootstrap(ctx, store.IdentityProviderSpec{
+		Issuer:           issuers.Platform.URL,
+		Audience:         servertest.Audience,
+		RequireRoleClaim: true,
+		RoleClaims:       []identity.RoleClaim{{Name: "groups", Value: "tmprl-platform-admins", Role: identity.RoleAdmin}},
+	})
+	require.NoError(t, err)
+	acct, err := s.CreateAccount(ctx, "Acme")
+	require.NoError(t, err)
+	_, err = s.CreateIdentityProvider(ctx, acct.ID, store.IdentityProviderSpec{
+		Issuer:     issuers.Acme.URL,
+		Audience:   servertest.Audience,
+		RoleClaims: []identity.RoleClaim{{Name: "groups", Value: "tmprl-owners", Role: identity.RoleAdmin}},
+	})
+	require.NoError(t, err)
 
 	return fx.Options(
 		fx.NopLogger,
-		fx.Supply(cfg, storetest.NewStore(t)),
+		fx.Supply(cfg, s),
 		fx.Provide(func() logr.Logger { return testr.New(t) }),
 	)
 }

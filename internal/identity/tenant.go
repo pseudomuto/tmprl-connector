@@ -35,14 +35,15 @@ const (
 	RoleMember Role = 1 << iota
 
 	// RoleAdmin makes a user an admin (owner) of Tenant.AccountID. It comes
-	// only from the claim the account's issuer registration names.
+	// only from a role claim on the issuer registration the token matched.
 	RoleAdmin
 
 	// RoleGlobalAdmin lets a user manage the control plane itself, such as
-	// calling AccountsService. It comes only from the platform issuer
-	// registration, so a global admin never has an account. It's separate
-	// from RoleAdmin so that admin of an account can never be mistaken for
-	// admin of the platform.
+	// calling AccountsService. It comes only from admin on the platform
+	// account's providers: IssuerStore.Verify sets it for a user holding
+	// RoleAdmin on PlatformAccountID, and no role claim can grant it. It's
+	// separate from RoleAdmin so that admin of a customer account can never
+	// be mistaken for admin of the platform.
 	RoleGlobalAdmin
 )
 
@@ -52,9 +53,10 @@ type (
 	Tenant struct {
 		// AccountID identifies the account. For a service account it comes
 		// from the tmprl://accounts/<account-id> URI SAN on the client's
-		// leaf certificate; for a user, from the account their token's
-		// issuer is registered to. It's empty for global admins, who don't
-		// belong to a customer account.
+		// leaf certificate; for a user, from the account the issuer
+		// registration their token matched belongs to. Global admins belong
+		// to PlatformAccountID. It's never empty for an authenticated
+		// tenant, and checks fail closed if it is.
 		AccountID string
 
 		// Roles is the set of roles the principal holds. Check it with Is.
@@ -262,9 +264,9 @@ func RequireGlobalAdmin(ctx context.Context) error {
 }
 
 // RequireAccount returns nil if the RPC's tenant belongs to an account, which
-// every tenant-scoped RPC needs. Global admins don't belong to one, so this
-// keeps them out of tenant-scoped handlers that would otherwise run with an
-// empty account ID. It fails closed the same way as RequireGlobalAdmin.
+// every tenant-scoped RPC needs, so no handler runs with an empty account ID.
+// Global admins pass, scoped to PlatformAccountID like any of its users. It
+// fails closed the same way as RequireGlobalAdmin.
 func RequireAccount(ctx context.Context) error {
 	t, ok := TenantFromContext(ctx)
 	if !ok {
@@ -279,9 +281,10 @@ func RequireAccount(ctx context.Context) error {
 }
 
 // RequireAccountAdmin returns nil if the RPC's tenant is an admin of its
-// account. Only users can be account admins, so service accounts and global
-// admins (who have no account) are denied with codes.PermissionDenied. It
-// fails closed the same way as RequireGlobalAdmin.
+// account. Only users can be account admins, so service accounts are denied
+// with codes.PermissionDenied. Global admins are admins of PlatformAccountID,
+// so they pass, scoped to that account. It fails closed the same way as
+// RequireGlobalAdmin.
 func RequireAccountAdmin(ctx context.Context) error {
 	t, ok := TenantFromContext(ctx)
 	if !ok {

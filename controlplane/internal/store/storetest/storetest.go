@@ -21,6 +21,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
+	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
 // image is the Postgres the tests run against. Keep its major version in
@@ -74,6 +75,22 @@ func NewStore(t testing.TB) *store.Store {
 	require.NoError(t, err)
 
 	return s
+}
+
+// Bootstrap bootstraps s's platform account with a placeholder provider
+// (https://platform.invalid), so store.CheckBootstrapped passes. Tests that
+// need real platform issuers supply them through an identity.IssuerSource
+// instead, or call s.Bootstrap with their own.
+func Bootstrap(t testing.TB, s *store.Store) {
+	t.Helper()
+
+	_, err := s.Bootstrap(t.Context(), store.IdentityProviderSpec{
+		Issuer:           "https://platform.invalid",
+		Audience:         "tmprl-connector",
+		RequireRoleClaim: true,
+		RoleClaims:       []identity.RoleClaim{{Name: "groups", Value: "platform-admins", Role: identity.RoleAdmin}},
+	})
+	require.NoError(t, err)
 }
 
 // OpenStore opens a store on databaseURL without migrating it. The store is

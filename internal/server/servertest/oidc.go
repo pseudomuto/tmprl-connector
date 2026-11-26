@@ -2,51 +2,30 @@ package servertest
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"testing"
 
-	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/metadata"
 
+	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 )
 
-// Audience is the audience the issuers file registers for every issuer.
+// Audience is the audience Source registers for every issuer.
 const Audience = "tmprl-connector"
 
-// Issuers is a platform issuer and an issuer for the "acmeco" account,
-// registered in an issuers file.
+// Issuers is a platform issuer and an issuer for the "acmeco" account.
 type Issuers struct {
 	Platform, Acme *identitytest.Issuer
-
-	// File is the issuers file registering both.
-	File string
 }
 
-// NewIssuers starts both issuers and writes the issuers file. The platform
-// issuer's global admins need groups tmprl-platform-admins, and acmeco's
-// account admins need groups tmprl-owners.
+// NewIssuers starts both issuers. The platform issuer's global admins need
+// groups tmprl-platform-admins, and acmeco's account admins need groups
+// tmprl-owners.
 func NewIssuers(t testing.TB) *Issuers {
 	t.Helper()
 
-	e := &Issuers{Platform: identitytest.NewIssuer(t), Acme: identitytest.NewIssuer(t)}
-	e.File = filepath.Join(t.TempDir(), "issuers.yaml")
-	config := fmt.Sprintf(`platform:
-  issuer: %[1]s
-  audience: %[3]s
-  requiredClaim: {name: groups, value: tmprl-platform-admins}
-accounts:
-  - issuer: %[2]s
-    account: acmeco
-    audience: %[3]s
-    accountAdminClaim: {name: groups, value: tmprl-owners}
-`, e.Platform.URL, e.Acme.URL, Audience)
-	require.NoError(t, os.WriteFile(e.File, []byte(config), 0o600))
-
-	return e
+	return &Issuers{Platform: identitytest.NewIssuer(t), Acme: identitytest.NewIssuer(t)}
 }
 
 // TokenContext returns a context that sends token as a bearer token.
@@ -54,6 +33,30 @@ func TokenContext(t testing.TB, token string) context.Context {
 	t.Helper()
 
 	return metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+token)
+}
+
+// Source returns an issuer source registering both issuers: the platform
+// issuer for identity.PlatformAccountID, where users in the
+// tmprl-platform-admins group are admins (so global admins), and the other
+// for "acmeco", where users in the tmprl-owners group are admins.
+func (e *Issuers) Source() *identitytest.StaticIssuerSource {
+	return identitytest.NewStaticIssuerSource(
+		identity.IssuerRegistration{
+			Issuer:           e.Platform.URL,
+			Audience:         Audience,
+			AccountID:        identity.PlatformAccountID,
+			RequireRoleClaim: true,
+			RoleClaims: []identity.RoleClaim{
+				{Name: "groups", Value: "tmprl-platform-admins", Role: identity.RoleAdmin},
+			},
+		},
+		identity.IssuerRegistration{
+			Issuer:     e.Acme.URL,
+			Audience:   Audience,
+			AccountID:  "acmeco",
+			RoleClaims: []identity.RoleClaim{{Name: "groups", Value: "tmprl-owners", Role: identity.RoleAdmin}},
+		},
+	)
 }
 
 // HTTPClient returns an HTTP client that trusts both issuers, for the server

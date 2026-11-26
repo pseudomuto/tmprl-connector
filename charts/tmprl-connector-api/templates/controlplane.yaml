@@ -3,24 +3,6 @@
 {{- $name := include "tmprl-connector-api.componentName" (dict "ctx" . "component" "controlplane") -}}
 {{- $tlsSecret := required "controlplane.tls.secretName is required when the control plane is enabled" $cp.tls.secretName -}}
 {{- $dbSecret := required "controlplane.database.secretName is required when the control plane is enabled: it keeps its records in Postgres" $cp.database.secretName -}}
-{{- if and (not $cp.oidc.issuers) (not $cp.oidc.existingConfigMap) }}
-{{- fail "controlplane.oidc.issuers (or controlplane.oidc.existingConfigMap) is required when the control plane is enabled: users are its only callers" }}
-{{- end }}
-{{- if not $cp.oidc.existingConfigMap }}
-# The OIDC issuers whose tokens the control plane accepts, re-read every
-# trustReloadInterval.
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ include "tmprl-connector-api.oidcConfigMap" . }}
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "tmprl-connector-api.labels" (dict "ctx" . "component" "controlplane") | nindent 4 }}
-data:
-  issuers.yaml: |
-    {{- toYaml $cp.oidc.issuers | nindent 4 }}
----
-{{- end }}
 # The server's settings (see controlplane/internal/config). The database URL
 # isn't here: it holds a password, so the server reads it from $DATABASE_URL,
 # which comes from controlplane.database's Secret.
@@ -107,9 +89,6 @@ spec:
             - name: server-tls
               mountPath: /etc/tmprl/server
               readOnly: true
-            - name: oidc-issuers
-              mountPath: /etc/tmprl/oidc
-              readOnly: true
             - name: denylist
               mountPath: /etc/tmprl/denylist
               readOnly: true
@@ -133,9 +112,6 @@ spec:
             items:
               - {key: tls.crt, path: tls.crt}
               - {key: tls.key, path: tls.key}
-        - name: oidc-issuers
-          configMap:
-            name: {{ include "tmprl-connector-api.oidcConfigMap" . }}
         - name: denylist
           configMap:
             name: {{ include "tmprl-connector-api.denylistConfigMap" . }}

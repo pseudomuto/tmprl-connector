@@ -14,11 +14,8 @@ func TestOIDCValidate(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	issuers := filepath.Join(dir, "issuers.yaml")
 	ca := filepath.Join(dir, "ca.pem")
-	for _, f := range []string{issuers, ca} {
-		require.NoError(t, os.WriteFile(f, []byte("x"), 0o600))
-	}
+	require.NoError(t, os.WriteFile(ca, []byte("x"), 0o600))
 	missing := filepath.Join(dir, "missing")
 
 	tests := []struct {
@@ -26,17 +23,11 @@ func TestOIDCValidate(t *testing.T) {
 		o       config.OIDC
 		wantErr string // empty when valid
 	}{
-		{name: "an issuers file alone is valid", o: config.OIDC{IssuersFile: issuers}},
-		{name: "a CA file is allowed", o: config.OIDC{IssuersFile: issuers, CAFile: ca}},
-		{name: "the issuers file is required", o: config.OIDC{}, wantErr: "issuersFile: is required"},
-		{
-			name:    "the issuers file must exist",
-			o:       config.OIDC{IssuersFile: missing},
-			wantErr: "issuersFile: file not found: " + missing,
-		},
+		{name: "no settings is valid", o: config.OIDC{}},
+		{name: "a CA file is allowed", o: config.OIDC{CAFile: ca}},
 		{
 			name:    "a CA file must exist",
-			o:       config.OIDC{IssuersFile: issuers, CAFile: missing},
+			o:       config.OIDC{CAFile: missing},
 			wantErr: "caFile: file not found: " + missing,
 		},
 	}

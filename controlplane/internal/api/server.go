@@ -48,13 +48,13 @@ type Config struct {
 	CertFile string
 	KeyFile  string
 
-	// OIDCIssuersFile registers the OpenID Connect issuers whose tokens are
-	// accepted: an optional platform issuer for global admins, and one issuer
-	// per account (see identity.IssuerStore for the format). Reloaded every
-	// TrustReloadInterval. Required: users are the only callers.
-	OIDCIssuersFile string
+	// Issuers supplies the OpenID Connect providers whose tokens are
+	// accepted. Required: users are the only callers. It's reloaded every
+	// TrustReloadInterval; in production it's Store, so providers live in the
+	// database. Admins of identity.PlatformAccountID are global admins.
+	Issuers identity.IssuerSource
 
-	// OIDCHTTPClient fetches issuers' discovery documents and keys, e.g. to go
+	// OIDCHTTPClient fetches providers' discovery documents and keys, e.g. to go
 	// through a proxy or trust a private CA. Defaults to a client with a 10
 	// second timeout when nil.
 	OIDCHTTPClient *http.Client
@@ -78,8 +78,8 @@ type Config struct {
 	// server.DefaultServiceAccountCertLifetime when zero.
 	ServiceAccountCertLifetime time.Duration
 
-	// TrustReloadInterval is how often OIDCIssuersFile and DenylistFile are
-	// re-read. Defaults to identity.DefaultTrustReloadInterval when zero.
+	// TrustReloadInterval is how often the OIDC providers and DenylistFile
+	// are reloaded. Defaults to identity.DefaultTrustReloadInterval when zero.
 	TrustReloadInterval time.Duration
 
 	// Logger receives RPC logs, failed handshakes, and recovered panics.
@@ -90,9 +90,10 @@ type Config struct {
 	ShutdownTimeout time.Duration
 }
 
-// NewServer builds the control plane server from cfg. It fails if the TLS,
-// OIDC, or denylist files are missing or invalid, or if the database hasn't
-// had every migration applied (store.ErrSchemaOutdated).
+// NewServer builds the control plane server from cfg. It fails if the TLS or
+// denylist files are missing or invalid, if the database hasn't had every
+// migration applied (store.ErrSchemaOutdated), or if it hasn't been
+// bootstrapped with a platform provider (store.ErrNotBootstrapped).
 //
 // The server never asks for client certificates (tls.NoClientCert) and its
 // authenticator rejects them anyway, so it works behind any TLS-terminating
@@ -108,13 +109,17 @@ func NewServer(cfg Config) (*server.Server, error) {
 		return nil, fmt.Errorf("checking database schema: %w", err)
 	}
 
-	if cfg.OIDCIssuersFile == "" {
-		return nil, errors.New("OIDCIssuersFile is required: the control plane only serves users with OIDC tokens")
+	if cfg.Issuers == nil {
+		return nil, errors.New("an issuer source is required: the control plane only serves users with OIDC tokens")
 	}
 
-	issuers, err := identity.NewIssuerStore(cfg.OIDCIssuersFile, cfg.OIDCHTTPClient, cfg.Logger.WithName("oidc"))
+	if err := cfg.Store.CheckBootstrapped(ctx); err != nil {
+		return nil, fmt.Errorf("checking the platform account is bootstrapped (run `controlplane bootstrap`): %w", err)
+	}
+
+	issuers, err := identity.NewIssuerStore(ctx, cfg.Issuers, cfg.OIDCHTTPClient, cfg.Logger.WithName("oidc"))
 	if err != nil {
-		return nil, fmt.Errorf("loading OIDC issuers: %w", err)
+		return nil, fmt.Errorf("loading OIDC providers: %w", err)
 	}
 
 	denylist, err := identity.NewDenylist(cfg.DenylistFile, cfg.Logger.WithName("denylist"))

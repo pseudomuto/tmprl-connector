@@ -6,15 +6,16 @@
 // plane trusts must have its own URL:
 //
 //   - https://devoidc.tmprl-system.svc:8444/platform, the platform issuer,
-//     whose users are global admins.
+//     whose users are global admins. The chart's bootstrap Job registers it
+//     (controlplane.bootstrap.platform in hack/cluster/api-values.yaml).
 //   - https://devoidc.tmprl-system.svc:8444/devacct, the issuer for the
-//     "devacct" dev account.
+//     "Dev account" dev account. `dev seed` creates the account and registers
+//     this issuer for it through the API, since account IDs are assigned by
+//     the server.
 //
 // Both sign with the same ES256 key (oidc-key.pem, from the
 // devoidc-signing-key Secret `dev up` creates) and serve TLS with devoidc's
-// cert-manager certificate (server.pem, server-key.pem). The control plane's
-// issuers (controlplane.oidc.issuers in hack/cluster/api-values.yaml) register
-// them.
+// cert-manager certificate (server.pem, server-key.pem).
 //
 // Usage, inside the pod (the defaults match it):
 //
@@ -23,11 +24,12 @@
 //
 // `dev token` runs mint in the pod, so the signing key never leaves the
 // cluster. mint prints a token valid for an hour. Platform tokens get the
-// tmprl-platform-admins group by default, which the issuers registration
-// requires; pass --groups tmprl-owners for a devacct account admin.
+// tmprl-platform-admins group by default, which the platform provider's
+// admin claim requires; pass --groups tmprl-owners for a devacct account admin.
 //
 // --base-url sets the URL the issuers are reachable at. serve and mint must
-// agree on it, and it must match the issuers the control plane registers.
+// agree on it, and it must match the providers registered with the control
+// plane.
 package main
 
 import (
@@ -52,14 +54,15 @@ import (
 
 const (
 	// defaultBaseURL must match the issuer URLs the control plane registers
-	// (controlplane.oidc.issuers in hack/cluster/api-values.yaml).
+	// (controlplane.bootstrap.platform in hack/cluster/api-values.yaml, and the
+	// providers `dev seed` registers).
 	defaultBaseURL = "https://devoidc.tmprl-system.svc:8444"
 	defaultAddr    = ":8444"
 
 	// defaultDir is where the pod mounts the signing key and TLS certificate.
 	defaultDir = "/etc/devoidc"
 
-	// audience must match the audience in issuers.yaml.
+	// audience must match the audience the control plane's providers register.
 	audience = "tmprl-connector"
 
 	platformIssuer = "platform"

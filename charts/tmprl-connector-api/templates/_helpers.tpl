@@ -34,10 +34,6 @@ helm.sh/chart: {{ printf "%s-%s" .ctx.Chart.Name .ctx.Chart.Version }}
 {{- .Values.denylist.existingConfigMap | default (printf "%s-denylist" (include "tmprl-connector-api.fullname" .)) -}}
 {{- end -}}
 
-{{- define "tmprl-connector-api.oidcConfigMap" -}}
-{{- .Values.controlplane.oidc.existingConfigMap | default (printf "%s-oidc-issuers" (include "tmprl-connector-api.fullname" .)) -}}
-{{- end -}}
-
 {{/*
 The control plane's config file (see controlplane/internal/config), with paths
 matching the controlplane Deployment's volume mounts. Shared by its ConfigMap
@@ -50,9 +46,8 @@ key: /etc/tmprl/server/tls.key
 cert: /etc/tmprl/server/tls.crt
 health:
   addr: {{ printf ":%v" $cp.healthPort | quote }}
-oidc:
-  issuersFile: /etc/tmprl/oidc/issuers.yaml
 {{- if $cp.oidc.ca.secretName }}
+oidc:
   caFile: /etc/tmprl/oidc-ca/ca.pem
 {{- end }}
 denylistFile: /etc/tmprl/denylist/denied.txt

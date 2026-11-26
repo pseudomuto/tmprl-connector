@@ -49,7 +49,9 @@ func TestServerAuthorizesCallers(t *testing.T) {
 	}{
 		{name: "an account user", token: issuers.AccountUser(t), wantAccounts: codes.PermissionDenied, wantIssue: codes.PermissionDenied},
 		{name: "an account admin", token: issuers.AccountAdmin(t), wantAccounts: codes.PermissionDenied, wantIssue: codes.OK},
-		{name: "a global admin", token: issuers.GlobalAdmin(t), wantAccounts: codes.OK, wantIssue: codes.PermissionDenied},
+		// A global admin is an admin of the platform account, so it
+		// issues for that account.
+		{name: "a global admin", token: issuers.GlobalAdmin(t), wantAccounts: codes.OK, wantIssue: codes.OK},
 		{name: "neither a certificate nor a token", wantAccounts: codes.Unauthenticated, wantIssue: codes.Unauthenticated},
 		{
 			// The server never asks for it, so the certificate isn't even sent.
@@ -157,6 +159,19 @@ func TestServerLogsTokenCallers(t *testing.T) {
 	}, 2*time.Second, 10*time.Millisecond, "no RPC log line with %v; lines: %v", want, lines)
 }
 
+func TestNewServerRequiresABootstrappedDatabase(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	cfg := config(t, env, servertest.NewIssuers(t))
+	cfg.Store = storetest.NewStore(t) // migrated, but never bootstrapped
+
+	srv, err := api.NewServer(cfg)
+
+	require.Nil(t, srv)
+	require.ErrorIs(t, err, store.ErrNotBootstrapped)
+}
+
 func TestNewServerRejectsBadConfig(t *testing.T) {
 	t.Parallel()
 
@@ -171,12 +186,12 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name: "no OIDC issuers",
+			name: "no OIDC issuer source",
 			cfg: func(c api.Config) api.Config {
-				c.OIDCIssuersFile = ""
+				c.Issuers = nil
 				return c
 			},
-			wantErr: "OIDCIssuersFile is required",
+			wantErr: "an issuer source is required",
 		},
 		{
 			name: "no TLS files",
@@ -242,15 +257,18 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 }
 
 // config returns a control plane config using env's server certificate,
-// issuers' OIDC issuers, and a store on a new migrated database.
+// issuers' OIDC issuers, and a bootstrapped store on a new migrated database.
 func config(t *testing.T, env *servertest.Env, issuers *servertest.Issuers) api.Config {
 	t.Helper()
 
+	s := storetest.NewStore(t)
+	storetest.Bootstrap(t, s)
+
 	return api.Config{
-		Store:           storetest.NewStore(t),
+		Store:           s,
 		CertFile:        env.ServerCertFile,
 		KeyFile:         env.ServerKeyFile,
-		OIDCIssuersFile: issuers.File,
+		Issuers:         issuers.Source(),
 		OIDCHTTPClient:  issuers.HTTPClient(),
 		Logger:          testr.New(t),
 		ShutdownTimeout: 5 * time.Second,

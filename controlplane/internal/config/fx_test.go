@@ -17,7 +17,7 @@ func TestFromFileProvidesTheLoadedConfig(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	doc, issuers := minimalConfigAndIssuers(t)
+	doc := minimalConfig(t)
 	require.NoError(t, os.WriteFile(path, []byte(doc), 0o600))
 
 	var got *config.Config
@@ -26,7 +26,6 @@ func TestFromFileProvidesTheLoadedConfig(t *testing.T) {
 	require.Equal(t, &config.Config{
 		Listener:    config.Listener{Addr: ":8443"},
 		DatabaseURL: "postgres://x",
-		OIDC:        config.OIDC{IssuersFile: issuers},
 		Health:      config.Listener{Addr: config.DefaultHealthAddr},
 	}, got)
 }
@@ -40,6 +39,8 @@ func TestFromFileFailsTheAppOnABadFile(t *testing.T) {
 	missing := filepath.Join(dir, "missing.yaml")
 	invalid := filepath.Join(dir, "invalid.yaml")
 	require.NoError(t, os.WriteFile(invalid, []byte("addr: :8443\n"), 0o600))
+	retired := filepath.Join(dir, "retired.yaml")
+	require.NoError(t, os.WriteFile(retired, []byte(minimalConfig(t)+"oidc:\n  issuersFile: issuers.yaml\n"), 0o600))
 
 	tests := []struct {
 		name    string
@@ -49,7 +50,8 @@ func TestFromFileFailsTheAppOnABadFile(t *testing.T) {
 	}{
 		{name: "a missing file", path: missing, wantIs: fs.ErrNotExist, wantMsg: missing},
 		{name: "an unknown key", path: typo, wantMsg: `unknown field "databaseURL"`},
-		{name: "an invalid config", path: invalid, wantMsg: "oidc.issuersFile: is required"},
+		{name: "an invalid config", path: invalid, wantMsg: "databaseUrl: is required"},
+		{name: "the retired issuersFile key", path: retired, wantMsg: `unknown field "issuersFile"`},
 	}
 
 	for _, tt := range tests {

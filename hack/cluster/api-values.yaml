@@ -28,18 +28,15 @@ controlplane:
   database:
     # From hack/cluster/infra/postgres.yaml.
     secretName: controlplane-database
+  # The platform provider, matching hack/devoidc's /platform issuer and
+  # audience (hack/cluster/app/devoidc.yaml). Accounts' providers (such as
+  # devoidc's /devacct) are registered through the API by `dev seed`.
+  bootstrap:
+    platform:
+      issuer: https://devoidc.tmprl-system.svc:8444/platform
+      audience: tmprl-connector
+      adminClaims: [groups=tmprl-platform-admins]
   oidc:
-    # Matches hack/devoidc's issuers and audience (hack/cluster/app/devoidc.yaml).
-    issuers:
-      platform:
-        issuer: https://devoidc.tmprl-system.svc:8444/platform
-        audience: tmprl-connector
-        requiredClaim: {name: groups, value: tmprl-platform-admins}
-      accounts:
-        - issuer: https://devoidc.tmprl-system.svc:8444/devacct
-          account: devacct
-          audience: tmprl-connector
-          accountAdminClaim: {name: groups, value: tmprl-owners}
     # devoidc's serving cert is issued by the dev root.
     ca:
       secretName: dev-root-ca

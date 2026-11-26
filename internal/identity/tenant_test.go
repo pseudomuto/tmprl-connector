@@ -30,7 +30,7 @@ func TestAuthenticator(t *testing.T) {
 	chains := [][]*x509.Certificate{{leaf, issuing.Cert, root.Cert}}
 
 	env := newIssuerEnv(t)
-	tokens := env.store(t, env.config())
+	tokens := env.store(t, identitytest.NewStaticIssuerSource(env.registrations()...))
 	token := env.acme.Mint(t, map[string]any{"aud": testAudience, "sub": "u1"})
 
 	rootsFile := filepath.Join(t.TempDir(), "roots.pem")
@@ -259,7 +259,7 @@ func TestRequireGlobalAdmin(t *testing.T) {
 	t.Parallel()
 
 	env := newIssuerEnv(t)
-	tokens := env.store(t, env.config())
+	tokens := env.store(t, identitytest.NewStaticIssuerSource(env.registrations()...))
 
 	tests := []struct {
 		name     string
@@ -302,7 +302,7 @@ func TestRequireAccount(t *testing.T) {
 	t.Parallel()
 
 	env := newIssuerEnv(t)
-	tokens := env.store(t, env.config())
+	tokens := env.store(t, identitytest.NewStaticIssuerSource(env.registrations()...))
 
 	tests := []struct {
 		name     string
@@ -315,9 +315,9 @@ func TestRequireAccount(t *testing.T) {
 			wantCode: codes.OK,
 		},
 		{
-			name:     "a platform user without an account is denied",
+			name:     "a global admin belongs to the platform account",
 			ctx:      func(t *testing.T) context.Context { return platformUserContext(t, env, tokens) },
-			wantCode: codes.PermissionDenied,
+			wantCode: codes.OK,
 		},
 		{
 			name:     "a service account is allowed",
@@ -345,7 +345,7 @@ func TestRequireAccountAdmin(t *testing.T) {
 	t.Parallel()
 
 	env := newIssuerEnv(t)
-	tokens := env.store(t, env.config())
+	tokens := env.store(t, identitytest.NewStaticIssuerSource(env.registrations()...))
 
 	tests := []struct {
 		name     string
@@ -363,9 +363,9 @@ func TestRequireAccountAdmin(t *testing.T) {
 			wantCode: codes.PermissionDenied,
 		},
 		{
-			name:     "a global admin is denied",
+			name:     "a global admin is an admin of the platform account",
 			ctx:      func(t *testing.T) context.Context { return platformUserContext(t, env, tokens) },
-			wantCode: codes.PermissionDenied,
+			wantCode: codes.OK,
 		},
 		{
 			name:     "a service account is denied",
@@ -393,7 +393,7 @@ func TestRequireServiceAccount(t *testing.T) {
 	t.Parallel()
 
 	env := newIssuerEnv(t)
-	tokens := env.store(t, env.config())
+	tokens := env.store(t, identitytest.NewStaticIssuerSource(env.registrations()...))
 
 	tests := []struct {
 		name     string

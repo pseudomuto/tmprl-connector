@@ -29,6 +29,7 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev curl-sa` | Like `dev curl`, but sends a service account assertion signed by the client cert's key instead of using mTLS |
 | `dev curl-admin` | Call the cluster's control plane as a global admin, for APIs such as `accounts.v1.AccountsService` |
 | `dev token` | Print a bearer token from the cluster's dev OIDC issuers, e.g. `dev token --issuer devacct --groups tmprl-owners` |
+| `dev seed` | Create the dev account and register devoidc's `/devacct` issuer for it (not implemented yet) |
 | `dev issue-sa` | Issue a cert for a `devacct` service account through the cluster's control plane as an account admin |
 | `dev test` | Run the tests, including envtest-based controller tests. Pass `./paths` to limit which packages run |
 | `dev generate` | Regenerate protobuf code, deepcopy code, CRDs, and RBAC, and sync them into the Helm chart |
@@ -59,7 +60,7 @@ controlplane/          The control plane (users), self-contained:
                          storetest/ has the test helpers
 dataplane/             The data plane (service accounts), laid out the same way as controlplane/
 internal/server/       gRPC server plumbing shared by the API servers (TLS, interceptors, authorization, health)
-internal/identity/     Client trust (root CAs, denylist, OIDC issuers) and tenant identity
+internal/identity/     Client trust (root CAs, denylist, OIDC providers) and tenant identity
 charts/                Helm charts: tmprl-connector (the operator) and tmprl-connector-api (the API planes)
 hack/devoidc/          Throwaway OIDC issuer for the kind cluster (`dev token`)
 hack/devassertion/     Mints service account assertions for local dev (`dev curl-sa`)
@@ -190,9 +191,13 @@ dev curl -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesS
 
 There are two API servers, each multi-tenant and each serving exactly one kind of caller:
 
-- **The control plane serves users.** Every RPC needs a bearer token from an OpenID Connect issuer registered in
-  the file its config's `oidc.issuersFile` names. Each account registers its own issuer, and a token's account is the one its issuer is
-  registered to, never a claim in the token. The control plane never asks for a client certificate (a client that has
+- **The control plane serves users.** Every RPC needs a bearer token from an OpenID Connect identity provider
+  registered in its database. Each account registers its own providers, and a token's account is the one its `iss` and
+  `aud` match, never a claim in the token. Providers are unique by `(issuer, audience)`. The server refuses to start
+  until `controlplane bootstrap` has created the platform account and its provider (the chart runs it as a Job;
+  see `controlplane.bootstrap`). Don't register a Google provider (`https://accounts.google.com`) for an account unless
+  you check the `hd` claim: any Google user can get a token for your audience, so without a role claim on `hd` the
+  provider admits everyone. The control plane never asks for a client certificate (a client that has
   one configured never sends it) and rejects service account assertions, so it works behind any TLS-terminating proxy.
 - **The data plane serves service accounts**, such as the operator running in a customer's cluster. They authenticate
   with a client certificate whose chain is **leaf -> issuing CA -> root**; we hold every CA key. The leaf carries the
@@ -215,9 +220,10 @@ There are two kinds of admin, and certificates grant neither:
 
 - **Account admins** own one account. An account's registration can name a claim (e.g. `groups` contains
   `tmprl-owners`) that makes a user an account admin.
-- **Global admins** manage the platform itself, e.g. `accounts.v1.AccountsService`. They come only from the separate
-  `platform` issuer registration, which isn't tied to an account, so no customer's identity provider can grant it.
-  Global admins can't call tenant-scoped APIs, since they don't belong to an account.
+- **Global admins** manage the platform itself, e.g. `accounts.v1.AccountsService`. They come only from an admin role
+  on the platform account's providers (the one `controlplane bootstrap` registers, plus any a global admin adds), so no
+  customer's identity provider can grant it. The platform account can't be deleted. Global admins belong to the
+  platform account, so they can call tenant-scoped APIs only as that account.
 
 The cluster has a throwaway PKI and OIDC setup for an account called `devacct`, and `dev up` exports its root and the
 `devacct/dev-client` client cert to `hack/cluster/.certs/` (gitignored). `dev curl` uses that client cert against the
@@ -310,8 +316,8 @@ dev down
 - **PKI:** cert-manager issues the chain shape the data plane requires (root, issuing CA, `devacct/dev-client` leaf).
   `dev up` exports the root and the client cert to `hack/cluster/.certs/` for the `dev curl` helpers. Tokens are
   minted inside the devoidc pod, so the signing key never leaves the cluster.
-- **Trust config** lives in the `tmprl-connector-api-denylist` (both planes) and `tmprl-connector-api-oidc-issuers`
-  (control plane) ConfigMaps in `tmprl-system`, rendered from `hack/cluster/api-values.yaml`. The servers pick up edits
-  within about a minute; Tilt reapplies the chart when it starts or its values change, which resets local edits.
+- **Trust config** lives in the `tmprl-connector-api-denylist` ConfigMap (both planes) in `tmprl-system`, rendered from
+  `hack/cluster/api-values.yaml`; identity providers are in the control plane's database (the platform one comes from
+  the bootstrap Job, the rest from `dev seed`). The servers pick up edits within about a minute; Tilt reapplies the chart when it starts or its values change, which resets local edits.
 - Every command pins the `kind-tmprl-connector` context, and the `Tiltfile` refuses any other, so your current
   kubeconfig context is never touched.

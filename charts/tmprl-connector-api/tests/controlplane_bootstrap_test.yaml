@@ -1,0 +1,126 @@
+suite: controlplane bootstrap
+templates:
+  - templates/controlplane-bootstrap.yaml
+release:
+  name: tmprl-connector-api
+  namespace: tmprl-system
+values:
+  - ../ci/controlplane-only-values.yaml
+tests:
+  - it: renders nothing when the control plane is disabled
+    set:
+      controlplane.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders nothing when bootstrapping is disabled
+    set:
+      controlplane.bootstrap.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: requires a database Secret
+    set:
+      controlplane.database.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: controlplane.database.secretName is required when the control plane is enabled
+
+  - it: requires the platform issuer
+    set:
+      controlplane.bootstrap.platform.issuer: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: controlplane.bootstrap.platform.issuer is required
+
+  - it: requires the platform audience
+    set:
+      controlplane.bootstrap.platform.audience: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: controlplane.bootstrap.platform.audience is required
+
+  - it: requires at least one platform admin claim
+    set:
+      controlplane.bootstrap.platform.adminClaims: []
+    asserts:
+      - failedTemplate:
+          errorPattern: controlplane.bootstrap.platform.adminClaims is required
+
+  - it: bootstraps after the migrations, before every install and upgrade
+    asserts:
+      - isKind:
+          of: Job
+      - equal:
+          path: metadata.name
+          value: tmprl-connector-api-controlplane-bootstrap
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-install,pre-upgrade
+      - equal:
+          path: metadata.annotations["helm.sh/hook-weight"]
+          value: "1"
+      - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: before-hook-creation,hook-succeeded
+      - equal:
+          path: spec.template.spec.restartPolicy
+          value: Never
+
+  - it: passes the platform provider as flags after the subcommand
+    set:
+      controlplane.bootstrap.platform.issuer: https://idp.example.com/platform
+      controlplane.bootstrap.platform.audience: tmprl-connector
+      controlplane.bootstrap.platform.adminClaims: [groups=admins]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - bootstrap
+            - --platform-issuer
+            - https://idp.example.com/platform
+            - --platform-audience
+            - tmprl-connector
+            - --platform-admin-claim
+            - groups=admins
+
+  - it: passes one flag per admin claim
+    set:
+      controlplane.bootstrap.platform.adminClaims: [groups=admins, roles=owner]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args[5]
+          value: --platform-admin-claim
+      - equal:
+          path: spec.template.spec.containers[0].args[6]
+          value: groups=admins
+      - equal:
+          path: spec.template.spec.containers[0].args[7]
+          value: --platform-admin-claim
+      - equal:
+          path: spec.template.spec.containers[0].args[8]
+          value: roles=owner
+
+  - it: passes extra flags before the subcommand
+    set:
+      controlplane.extraArgs: [--zap-log-level=debug]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args[0]
+          value: --zap-log-level=debug
+      - equal:
+          path: spec.template.spec.containers[0].args[1]
+          value: bootstrap
+
+  - it: reads the database URL from the Secret
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: controlplane-database
+                  key: url

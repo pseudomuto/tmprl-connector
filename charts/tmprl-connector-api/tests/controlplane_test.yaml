@@ -45,40 +45,17 @@ tests:
           path: spec.template.spec.containers[0].args[*]
           pattern: ^--database-url
 
-  - it: requires OIDC issuers, since users are its only callers
-    set:
-      controlplane.oidc.issuers: null
-    asserts:
-      - failedTemplate:
-          errorPattern: controlplane.oidc.issuers \(or controlplane.oidc.existingConfigMap\) is required
-
-  - it: renders the issuers into a ConfigMap
+  - it: no longer mounts or renders an issuers file
     documentSelector:
-      path: metadata.name
-      value: tmprl-connector-api-oidc-issuers
+      path: kind
+      value: Deployment
     asserts:
-      - isKind:
-          of: ConfigMap
-      - matchRegex:
-          path: data["issuers.yaml"]
-          pattern: "issuer: https://idp.example.com/acme"
-
-  - it: uses an existing issuers ConfigMap instead of rendering one
-    set:
-      controlplane.oidc.issuers: null
-      controlplane.oidc.existingConfigMap: my-issuers
-    asserts:
-      - hasDocuments:
-          count: 3
-      - contains:
+      - notContains:
           path: spec.template.spec.volumes
           content:
             name: oidc-issuers
             configMap:
-              name: my-issuers
-        documentSelector:
-          path: kind
-          value: Deployment
+              name: tmprl-connector-api-oidc-issuers
 
   - it: serves users only, never asking for client certificates
     documentSelector:
@@ -121,8 +98,6 @@ tests:
             cert: /etc/tmprl/server/tls.crt
             health:
               addr: ":8081"
-            oidc:
-              issuersFile: /etc/tmprl/oidc/issuers.yaml
             denylistFile: /etc/tmprl/denylist/denied.txt
             trustReloadInterval: 10s
             shutdownTimeout: 30s
@@ -196,3 +171,12 @@ tests:
             - name: grpc
               port: 8443
               targetPort: grpc
+
+  - it: leaves issuersFile out of the config, since providers live in the database
+    documentSelector:
+      path: metadata.name
+      value: tmprl-connector-api-controlplane-config
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: issuersFile

@@ -65,8 +65,13 @@ func (s *Store) CreateAccount(ctx context.Context, name string) (*Account, error
 
 // DeleteAccount marks the account with the given ID deleted and returns it.
 // Deleting a deleted account changes nothing and returns it as it is. It
-// returns ErrNotFound if there's no such account.
+// returns ErrNotFound if there's no such account, and ErrPlatformAccount for
+// the platform account.
 func (s *Store) DeleteAccount(ctx context.Context, id string) (*Account, error) {
+	if id == identity.PlatformAccountID {
+		return nil, fmt.Errorf("deleting account %q: %w", id, ErrPlatformAccount)
+	}
+
 	var acct dbq.Account
 	if err := s.inTx(ctx, func(q *dbq.Queries) error {
 		var err error

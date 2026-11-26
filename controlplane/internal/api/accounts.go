@@ -17,9 +17,10 @@ import (
 //
 // Only global admins (see identity.RoleGlobalAdmin) may call it, so unlike
 // tenant-scoped services its RPCs act on the account named in the request
-// rather than the caller's own account. Global admins don't belong to an
-// account at all. The Server enforces this for every RPC
-// on the service before the handler runs; handlers don't need to re-check.
+// rather than the caller's own account. Global admins are admins of the
+// platform account (identity.PlatformAccountID), which this service can't
+// delete. The Server enforces this for every RPC on the service before the
+// handler runs; handlers don't need to re-check.
 //
 // It embeds UnimplementedAccountsServiceServer (by value, as gRPC requires) so
 // RPCs added to the proto later return codes.Unimplemented until they're
@@ -30,7 +31,8 @@ import (
 // in the proto.
 //
 // Errors are gRPC status errors: NotFound for an unknown account,
-// FailedPrecondition for changing a deleted one, and Internal (logged, with
+// FailedPrecondition for changing a deleted one or deleting the platform
+// account, and Internal (logged, with
 // the cause kept out of the response) otherwise.
 type AccountsService struct {
 	accounts.UnimplementedAccountsServiceServer
@@ -95,6 +97,8 @@ func (s *AccountsService) error(err error, what, accountID string) error {
 		return status.Errorf(codes.NotFound, "account %q not found", accountID)
 	case errors.Is(err, store.ErrAccountDeleted):
 		return status.Errorf(codes.FailedPrecondition, "account %q is deleted; undelete it first", accountID)
+	case errors.Is(err, store.ErrPlatformAccount):
+		return status.Errorf(codes.FailedPrecondition, "account %q is the platform account and can't be deleted", accountID)
 	default:
 		s.logger.Error(err, what, "account", accountID)
 		return status.Error(codes.Internal, what+" failed")

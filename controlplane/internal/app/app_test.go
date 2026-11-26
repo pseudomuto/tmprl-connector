@@ -270,10 +270,8 @@ func TestRunProvidesTheConfig(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	issuers := filepath.Join(dir, "issuers.yaml")
-	require.NoError(t, os.WriteFile(issuers, []byte("x"), 0o600))
 	path := filepath.Join(dir, "config.yaml")
-	doc := "addr: :8443\ndatabaseUrl: postgres://x\noidc:\n  issuersFile: " + issuers + "\n"
+	doc := "addr: :8443\ndatabaseUrl: postgres://x\n"
 	require.NoError(t, os.WriteFile(path, []byte(doc), 0o600))
 
 	ctx, cancel := context.WithCancel(t.Context())

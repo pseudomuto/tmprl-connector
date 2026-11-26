@@ -30,7 +30,7 @@ func TestLoad(t *testing.T) {
 		return path
 	}
 	keyFile, certFile := file("tls.key"), file("tls.crt")
-	issuers, oidcCA, denylist := file("issuers.yaml"), file("oidc-ca.pem"), file("denied.txt")
+	oidcCA, denylist := file("oidc-ca.pem"), file("denied.txt")
 	saCert, saKey := file("sa.crt"), file("sa.key")
 
 	got, err := config.Load(strings.NewReader(`
@@ -41,7 +41,6 @@ databaseUrl: postgres://tmprl@db.example.com:5432/tmprl
 health:
   addr: :8081
 oidc:
-  issuersFile: ` + issuers + `
   caFile: ` + oidcCA + `
 denylistFile: ` + denylist + `
 serviceAccounts:
@@ -61,7 +60,7 @@ shutdownTimeout: 25s
 		},
 		DatabaseURL:         "postgres://tmprl@db.example.com:5432/tmprl",
 		Health:              config.Listener{Addr: ":8081"},
-		OIDC:                config.OIDC{IssuersFile: issuers, CAFile: oidcCA},
+		OIDC:                config.OIDC{CAFile: oidcCA},
 		DenylistFile:        denylist,
 		ServiceAccounts:     &config.ServiceAccounts{CACert: saCert, CAKey: saKey, CertLifetime: 12 * time.Hour},
 		TrustReloadInterval: time.Minute,
@@ -104,14 +103,12 @@ func TestLoadDefaultsTheHealthAddress(t *testing.T) {
 func TestConfigValidateChecksTheAPISettings(t *testing.T) {
 	t.Parallel()
 
-	_, issuers := minimalConfigAndIssuers(t)
 	missing := filepath.Join(t.TempDir(), "missing")
 	base := func() config.Config {
 		return config.Config{
 			Listener:    config.Listener{Addr: ":8443"},
 			DatabaseURL: "postgres://x",
 			Health:      config.Listener{Addr: ":8081"},
-			OIDC:        config.OIDC{IssuersFile: issuers},
 		}
 	}
 
@@ -194,14 +191,14 @@ func TestLoadRejectsAnInvalidConfig(t *testing.T) {
 	t.Setenv("DATABASE_URL", "")
 
 	// Decodes cleanly, but has no addr, names a key file that doesn't exist,
-	// and has no databaseUrl or oidc.issuersFile.
+	// and has no databaseUrl.
 	missing := filepath.Join(t.TempDir(), "missing.key")
 	got, err := config.Load(strings.NewReader("key: " + missing + "\n"))
 
 	require.Nil(t, got)
 	var verrs validate.Errors
 	require.True(t, errors.As(err, &verrs), "err: %v", err)
-	require.Equal(t, []string{"addr", "key", "databaseUrl", "issuersFile"}, slices.Map(verrs, validate.Error.Field))
+	require.Equal(t, []string{"addr", "key", "databaseUrl"}, slices.Map(verrs, validate.Error.Field))
 }
 
 func TestLoadRejectsANestedListener(t *testing.T) {
@@ -223,7 +220,7 @@ func TestLoadFile(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
 		return path
 	}
-	minimal, issuers := minimalConfigAndIssuers(t)
+	minimal := minimalConfig(t)
 	valid := write("valid.yaml", minimal)
 	typo := write("typo.yaml", "databaseURL: postgres://x\n")
 	missing := filepath.Join(dir, "missing.yaml")
@@ -242,7 +239,6 @@ func TestLoadFile(t *testing.T) {
 				Listener:    config.Listener{Addr: ":8443"},
 				DatabaseURL: "postgres://x",
 				Health:      config.Listener{Addr: config.DefaultHealthAddr},
-				OIDC:        config.OIDC{IssuersFile: issuers},
 			},
 		},
 		{
@@ -284,12 +280,10 @@ func TestLoadFile(t *testing.T) {
 func TestConfigValidate(t *testing.T) {
 	t.Parallel()
 
-	_, issuers := minimalConfigAndIssuers(t)
 	valid := config.Config{
 		Listener:    config.Listener{Addr: ":8443"},
 		DatabaseURL: "postgres://x",
 		Health:      config.Listener{Addr: ":8081"},
-		OIDC:        config.OIDC{IssuersFile: issuers},
 	}
 	require.NoError(t, valid.Validate())
 
@@ -302,27 +296,13 @@ func TestConfigValidate(t *testing.T) {
 		"addr: is not a valid host:port",
 		"health.addr: is not a valid host:port",
 		"databaseUrl: is required",
-		"oidc.issuersFile: is required",
 	}, slices.Map(verrs, validate.Error.Error))
 }
 
 // minimalConfig returns the smallest valid config document; tests append the
-// keys they care about. Its OIDC issuers file is a real temp file, since
-// loading checks it exists.
+// keys they care about.
 func minimalConfig(t *testing.T) string {
 	t.Helper()
 
-	doc, _ := minimalConfigAndIssuers(t)
-	return doc
-}
-
-// minimalConfigAndIssuers is minimalConfig, also returning the issuers file's
-// path for tests that compare the loaded Config.
-func minimalConfigAndIssuers(t *testing.T) (doc, issuersFile string) {
-	t.Helper()
-
-	issuersFile = filepath.Join(t.TempDir(), "issuers.yaml")
-	require.NoError(t, os.WriteFile(issuersFile, []byte("x"), 0o600))
-
-	return "addr: :8443\ndatabaseUrl: postgres://x\noidc:\n  issuersFile: " + issuersFile + "\n", issuersFile
+	return "addr: :8443\ndatabaseUrl: postgres://x\n"
 }
