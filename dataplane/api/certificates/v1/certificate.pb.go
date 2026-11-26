@@ -23,11 +23,13 @@ const (
 
 // Certificate is an issued service account certificate.
 type Certificate struct {
-	state               protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Chain    []byte                 `protobuf:"bytes,1,opt,name=chain"`
-	xxx_hidden_NotAfter *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=not_after,json=notAfter"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Chain       []byte                 `protobuf:"bytes,1,opt,name=chain"`
+	xxx_hidden_NotAfter    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=not_after,json=notAfter"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *Certificate) Reset() {
@@ -74,10 +76,18 @@ func (x *Certificate) SetChain(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_Chain = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 2)
 }
 
 func (x *Certificate) SetNotAfter(v *timestamppb.Timestamp) {
 	x.xxx_hidden_NotAfter = v
+}
+
+func (x *Certificate) HasChain() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
 }
 
 func (x *Certificate) HasNotAfter() bool {
@@ -85,6 +95,11 @@ func (x *Certificate) HasNotAfter() bool {
 		return false
 	}
 	return x.xxx_hidden_NotAfter != nil
+}
+
+func (x *Certificate) ClearChain() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_Chain = nil
 }
 
 func (x *Certificate) ClearNotAfter() {
@@ -105,7 +120,10 @@ func (b0 Certificate_builder) Build() *Certificate {
 	m0 := &Certificate{}
 	b, x := &b0, m0
 	_, _ = b, x
-	x.xxx_hidden_Chain = b.Chain
+	if b.Chain != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 2)
+		x.xxx_hidden_Chain = b.Chain
+	}
 	x.xxx_hidden_NotAfter = b.NotAfter
 	return m0
 }
@@ -117,8 +135,8 @@ const file_certificates_v1_certificate_proto_rawDesc = "" +
 	"!certificates/v1/certificate.proto\x12\x0fcertificates.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"^\n" +
 	"\vCertificate\x12\x14\n" +
 	"\x05chain\x18\x01 \x01(\fR\x05chain\x127\n" +
-	"\tnot_after\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfterX\x02B\xdb\x01\n" +
-	"\x13com.certificates.v1B\x10CertificateProtoP\x01ZPgithub.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1;certificates\xa2\x02\x03CXX\xaa\x02\x0fCertificates.V1\xca\x02\x0fCertificates\\V1\xe2\x02\x1bCertificates\\V1\\GPBMetadata\xea\x02\x10Certificates::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"\tnot_after\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfterX\x02B\xd9\x01\n" +
+	"\x13com.certificates.v1B\x10CertificateProtoP\x01ZPgithub.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1;certificates\xa2\x02\x03CXX\xaa\x02\x0fCertificates.V1\xca\x02\x0fCertificates\\V1\xe2\x02\x1bCertificates\\V1\\GPBMetadata\xea\x02\x10Certificates::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_certificates_v1_certificate_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_certificates_v1_certificate_proto_goTypes = []any{

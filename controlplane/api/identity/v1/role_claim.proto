@@ -6,28 +6,36 @@ import "buf/validate/validate.proto";
 import "identity/v1/role.proto";
 
 option features.default_symbol_visibility = STRICT;
-option features.field_presence = IMPLICIT;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity";
 
 // RoleClaim grants a role to users whose token carries a matching claim.
 export message RoleClaim {
   // The name of the token claim to inspect, 1 to 255 characters. For example,
   // "groups".
-  string name = 1 [(buf.validate.field).string = {
-    min_len: 1
-    max_len: 255
-  }];
+  string name = 1 [
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 255
+    },
+    (buf.validate.field).required = true
+  ];
 
   // The value that grants the role, 1 to 255 characters. If the claim is a
   // list, it matches when the list contains this value.
-  string value = 2 [(buf.validate.field).string = {
-    min_len: 1
-    max_len: 255
-  }];
+  string value = 2 [
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 255
+    },
+    (buf.validate.field).required = true
+  ];
 
   // The role granted on a match. Must be a defined, non-zero role.
-  Role role = 3 [(buf.validate.field).enum = {
-    defined_only: true
-    not_in: [0]
-  }];
+  Role role = 3 [
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    },
+    (buf.validate.field).required = true
+  ];
 }

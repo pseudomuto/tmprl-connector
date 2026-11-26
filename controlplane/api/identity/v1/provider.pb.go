@@ -23,14 +23,16 @@ const (
 
 // Provider is an OIDC identity provider registered for an account.
 type Provider struct {
-	state                protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Id        int64                  `protobuf:"varint,1,opt,name=id"`
-	xxx_hidden_AccountId string                 `protobuf:"bytes,2,opt,name=account_id,json=accountId"`
-	xxx_hidden_Spec      *ProviderSpec          `protobuf:"bytes,3,opt,name=spec"`
-	xxx_hidden_CreatedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt"`
-	xxx_hidden_UpdatedAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=updated_at,json=updatedAt"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Id          int64                  `protobuf:"varint,1,opt,name=id"`
+	xxx_hidden_AccountId   *string                `protobuf:"bytes,2,opt,name=account_id,json=accountId"`
+	xxx_hidden_Spec        *ProviderSpec          `protobuf:"bytes,3,opt,name=spec"`
+	xxx_hidden_CreatedAt   *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt"`
+	xxx_hidden_UpdatedAt   *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=updated_at,json=updatedAt"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *Provider) Reset() {
@@ -67,7 +69,10 @@ func (x *Provider) GetId() int64 {
 
 func (x *Provider) GetAccountId() string {
 	if x != nil {
-		return x.xxx_hidden_AccountId
+		if x.xxx_hidden_AccountId != nil {
+			return *x.xxx_hidden_AccountId
+		}
+		return ""
 	}
 	return ""
 }
@@ -95,10 +100,12 @@ func (x *Provider) GetUpdatedAt() *timestamppb.Timestamp {
 
 func (x *Provider) SetId(v int64) {
 	x.xxx_hidden_Id = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 5)
 }
 
 func (x *Provider) SetAccountId(v string) {
-	x.xxx_hidden_AccountId = v
+	x.xxx_hidden_AccountId = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 5)
 }
 
 func (x *Provider) SetSpec(v *ProviderSpec) {
@@ -111,6 +118,20 @@ func (x *Provider) SetCreatedAt(v *timestamppb.Timestamp) {
 
 func (x *Provider) SetUpdatedAt(v *timestamppb.Timestamp) {
 	x.xxx_hidden_UpdatedAt = v
+}
+
+func (x *Provider) HasId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *Provider) HasAccountId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
 }
 
 func (x *Provider) HasSpec() bool {
@@ -134,6 +155,16 @@ func (x *Provider) HasUpdatedAt() bool {
 	return x.xxx_hidden_UpdatedAt != nil
 }
 
+func (x *Provider) ClearId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_Id = 0
+}
+
+func (x *Provider) ClearAccountId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	x.xxx_hidden_AccountId = nil
+}
+
 func (x *Provider) ClearSpec() {
 	x.xxx_hidden_Spec = nil
 }
@@ -150,9 +181,9 @@ type Provider_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	// The provider's ID, assigned by the server.
-	Id int64
+	Id *int64
 	// The ID of the account the provider belongs to.
-	AccountId string
+	AccountId *string
 	// The provider's configuration.
 	Spec *ProviderSpec
 	// When the provider was created.
@@ -165,8 +196,14 @@ func (b0 Provider_builder) Build() *Provider {
 	m0 := &Provider{}
 	b, x := &b0, m0
 	_, _ = b, x
-	x.xxx_hidden_Id = b.Id
-	x.xxx_hidden_AccountId = b.AccountId
+	if b.Id != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 5)
+		x.xxx_hidden_Id = *b.Id
+	}
+	if b.AccountId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 5)
+		x.xxx_hidden_AccountId = b.AccountId
+	}
 	x.xxx_hidden_Spec = b.Spec
 	x.xxx_hidden_CreatedAt = b.CreatedAt
 	x.xxx_hidden_UpdatedAt = b.UpdatedAt
@@ -186,8 +223,8 @@ const file_identity_v1_provider_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAtX\x02B\xbf\x01\n" +
-	"\x0fcom.identity.v1B\rProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"updated_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAtX\x02B\xbd\x01\n" +
+	"\x0fcom.identity.v1B\rProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_identity_v1_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_identity_v1_provider_proto_goTypes = []any{

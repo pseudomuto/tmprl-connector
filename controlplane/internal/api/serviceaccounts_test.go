@@ -30,7 +30,7 @@ func TestServerIssuesServiceAccountCertificates(t *testing.T) {
 	csr, key := identitytest.NewCSR(t)
 	resp, err := serviceaccounts.NewServiceAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil))).
 		IssueCertificate(servertest.TokenContext(t, issuers.AccountAdmin(t)),
-			serviceaccounts.IssueCertificateRequest_builder{Name: "ci", Csr: csr}.Build())
+			serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
 	require.NoError(t, err)
 
 	cert := servertest.IssuedTLSCertificate(t, resp.GetCertificate().GetChain(), key)
@@ -65,10 +65,10 @@ func TestServerRefusesIssuanceForDeniedIdentities(t *testing.T) {
 	ctx := servertest.TokenContext(t, issuers.AccountAdmin(t))
 	csr, _ := identitytest.NewCSR(t)
 
-	_, err := client.IssueCertificate(ctx, serviceaccounts.IssueCertificateRequest_builder{Name: "ci", Csr: csr}.Build())
+	_, err := client.IssueCertificate(ctx, serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
 	require.Equal(t, codes.PermissionDenied, status.Code(err), "denied service account: %v", err)
 
-	_, err = client.IssueCertificate(ctx, serviceaccounts.IssueCertificateRequest_builder{Name: "other", Csr: csr}.Build())
+	_, err = client.IssueCertificate(ctx, serviceaccounts.IssueCertificateRequest_builder{Name: new("other"), Csr: csr}.Build())
 	require.NoError(t, err, "another service account in the same account")
 }
 
@@ -86,7 +86,7 @@ func TestServerReloadsTheDenylistForIssuance(t *testing.T) {
 	issue := func() error {
 		csr, _ := identitytest.NewCSR(t)
 		_, err := client.IssueCertificate(servertest.TokenContext(t, issuers.AccountAdmin(t)),
-			serviceaccounts.IssueCertificateRequest_builder{Name: "ci", Csr: csr}.Build())
+			serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
 		return err
 	}
 	require.NoError(t, issue())
@@ -106,7 +106,7 @@ func TestServerRejectsInvalidCSRs(t *testing.T) {
 
 	_, err := serviceaccounts.NewServiceAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil))).
 		IssueCertificate(servertest.TokenContext(t, issuers.AccountAdmin(t)),
-			serviceaccounts.IssueCertificateRequest_builder{Name: "ci", Csr: []byte("not a csr")}.Build())
+			serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: []byte("not a csr")}.Build())
 
 	require.Equal(t, codes.InvalidArgument, status.Code(err), "error: %v", err)
 }
@@ -121,7 +121,7 @@ func TestServerWithoutIssuingCADoesNotIssue(t *testing.T) {
 	csr, _ := identitytest.NewCSR(t)
 	_, err := serviceaccounts.NewServiceAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil))).
 		IssueCertificate(servertest.TokenContext(t, issuers.AccountAdmin(t)),
-			serviceaccounts.IssueCertificateRequest_builder{Name: "ci", Csr: csr}.Build())
+			serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
 
 	require.Equal(t, codes.Unimplemented, status.Code(err), "error: %v", err)
 }

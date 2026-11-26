@@ -7,14 +7,16 @@ import "buf/validate/validate.proto";
 import "identity/v1/provider.proto";
 
 option features.default_symbol_visibility = STRICT;
-option features.field_presence = IMPLICIT;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin";
 
 // ListProvidersRequest is the input to IdentityAdminService.ListProviders.
 export message ListProvidersRequest {
   // The ID of the account that owns the provider. Must be a valid account ID
   // (see the account_id rule in accounts/v1/validate.proto).
-  string account_id = 1 [(buf.validate.field).string.(accounts.v1.account_id) = true];
+  string account_id = 1 [
+    (buf.validate.field).string.(accounts.v1.account_id) = true,
+    (buf.validate.field).required = true
+  ];
 }
 
 // ListProvidersResponse is the result of IdentityAdminService.ListProviders.

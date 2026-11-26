@@ -5,7 +5,6 @@ package identity.v1;
 import "identity/v1/provider.proto";
 
 option features.default_symbol_visibility = STRICT;
-option features.field_presence = IMPLICIT;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity";
 
 // ListProvidersRequest is the input to IdentityService.ListProviders. It has

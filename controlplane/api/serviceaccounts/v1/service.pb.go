@@ -26,8 +26,8 @@ const file_serviceaccounts_v1_service_proto_rawDesc = "" +
 	"\n" +
 	" serviceaccounts/v1/service.proto\x12\x12serviceaccounts.v1\x1a*serviceaccounts/v1/issue_certificate.proto2\x89\x01\n" +
 	"\x16ServiceAccountsService\x12o\n" +
-	"\x10IssueCertificate\x12+.serviceaccounts.v1.IssueCertificateRequest\x1a,.serviceaccounts.v1.IssueCertificateResponse\"\x00B\xef\x01\n" +
-	"\x16com.serviceaccounts.v1B\fServiceProtoP\x01ZYgithub.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1;serviceaccounts\xa2\x02\x03SXX\xaa\x02\x12Serviceaccounts.V1\xca\x02\x12Serviceaccounts\\V1\xe2\x02\x1eServiceaccounts\\V1\\GPBMetadata\xea\x02\x13Serviceaccounts::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"\x10IssueCertificate\x12+.serviceaccounts.v1.IssueCertificateRequest\x1a,.serviceaccounts.v1.IssueCertificateResponse\"\x00B\xed\x01\n" +
+	"\x16com.serviceaccounts.v1B\fServiceProtoP\x01ZYgithub.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1;serviceaccounts\xa2\x02\x03SXX\xaa\x02\x12Serviceaccounts.V1\xca\x02\x12Serviceaccounts\\V1\xe2\x02\x1eServiceaccounts\\V1\\GPBMetadata\xea\x02\x13Serviceaccounts::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_serviceaccounts_v1_service_proto_goTypes = []any{
 	(*IssueCertificateRequest)(nil),  // 0: serviceaccounts.v1.IssueCertificateRequest

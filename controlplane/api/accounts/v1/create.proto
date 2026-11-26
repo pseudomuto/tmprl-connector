@@ -6,17 +6,19 @@ import "accounts/v1/account.proto";
 import "buf/validate/validate.proto";
 
 option features.default_symbol_visibility = STRICT;
-option features.field_presence = IMPLICIT;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts";
 
 // CreateRequest is the input to AccountsService.Create.
 export message CreateRequest {
   // A human-readable name for the account, 2 to 100 characters. The server
   // assigns the ID.
-  string name = 1 [(buf.validate.field).string = {
-    min_len: 2
-    max_len: 100
-  }];
+  string name = 1 [
+    (buf.validate.field).string = {
+      min_len: 2
+      max_len: 100
+    },
+    (buf.validate.field).required = true
+  ];
 }
 
 // CreateResponse is the result of AccountsService.Create.

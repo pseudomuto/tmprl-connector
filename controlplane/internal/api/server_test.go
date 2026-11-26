@@ -118,19 +118,19 @@ func TestServerAuthorizesCallers(t *testing.T) {
 				ctx = servertest.TokenContext(t, tt.token)
 			}
 
-			_, err := accounts.NewAccountsServiceClient(conn).Create(ctx, accounts.CreateRequest_builder{Name: "Acme Corp"}.Build())
+			_, err := accounts.NewAccountsServiceClient(conn).Create(ctx, accounts.CreateRequest_builder{Name: new("Acme Corp")}.Build())
 			require.Equal(t, tt.wantAccounts, status.Code(err), "AccountsService error: %v", err)
 
 			csr, _ := identitytest.NewCSR(t)
 			_, err = serviceaccounts.NewServiceAccountsServiceClient(conn).
-				IssueCertificate(ctx, serviceaccounts.IssueCertificateRequest_builder{Name: "ci", Csr: csr}.Build())
+				IssueCertificate(ctx, serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
 			require.Equal(t, tt.wantIssue, status.Code(err), "IssueCertificate error: %v", err)
 
 			_, err = identityv1.NewIdentityServiceClient(conn).ListProviders(ctx, identityv1.ListProvidersRequest_builder{}.Build())
 			require.Equal(t, tt.wantProviders, status.Code(err), "IdentityService error: %v", err)
 
 			_, err = identityadmin.NewIdentityAdminServiceClient(conn).
-				ListProviders(ctx, identityadmin.ListProvidersRequest_builder{AccountId: acmeAccountID}.Build())
+				ListProviders(ctx, identityadmin.ListProvidersRequest_builder{AccountId: new(acmeAccountID)}.Build())
 			require.Equal(t, tt.wantAdminProviders, status.Code(err), "IdentityAdminService error: %v", err)
 		})
 	}
@@ -148,7 +148,7 @@ func TestServerIgnoresAClientCertificateAlongsideAToken(t *testing.T) {
 	conn := servertest.Dial(t, addr, env.ClientTLS(env.AccountClient(t)))
 	csr, _ := identitytest.NewCSR(t)
 	_, err := serviceaccounts.NewServiceAccountsServiceClient(conn).IssueCertificate(
-		servertest.TokenContext(t, issuers.AccountAdmin(t)), serviceaccounts.IssueCertificateRequest_builder{Name: "ci", Csr: csr}.Build())
+		servertest.TokenContext(t, issuers.AccountAdmin(t)), serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
 
 	require.NoError(t, err)
 }
@@ -173,7 +173,7 @@ func TestServerLogsTokenCallers(t *testing.T) {
 
 	csr, _ := identitytest.NewCSR(t)
 	_, err := serviceaccounts.NewServiceAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil))).IssueCertificate(
-		servertest.TokenContext(t, issuers.AccountAdmin(t)), serviceaccounts.IssueCertificateRequest_builder{Name: "ci", Csr: csr}.Build())
+		servertest.TokenContext(t, issuers.AccountAdmin(t)), serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
 	require.NoError(t, err)
 
 	want := []string{

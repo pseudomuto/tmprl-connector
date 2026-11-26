@@ -3,7 +3,6 @@ edition = "2024";
 package identity.v1;
 
 option features.default_symbol_visibility = STRICT;
-option features.field_presence = IMPLICIT;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity";
 
 // Role is a permission a user holds within an account.

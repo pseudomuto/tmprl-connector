@@ -25,10 +25,12 @@ const (
 
 // ListProvidersRequest is the input to IdentityAdminService.ListProviders.
 type ListProvidersRequest struct {
-	state                protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_AccountId string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_AccountId   *string                `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *ListProvidersRequest) Reset() {
@@ -58,13 +60,29 @@ func (x *ListProvidersRequest) ProtoReflect() protoreflect.Message {
 
 func (x *ListProvidersRequest) GetAccountId() string {
 	if x != nil {
-		return x.xxx_hidden_AccountId
+		if x.xxx_hidden_AccountId != nil {
+			return *x.xxx_hidden_AccountId
+		}
+		return ""
 	}
 	return ""
 }
 
 func (x *ListProvidersRequest) SetAccountId(v string) {
-	x.xxx_hidden_AccountId = v
+	x.xxx_hidden_AccountId = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 1)
+}
+
+func (x *ListProvidersRequest) HasAccountId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *ListProvidersRequest) ClearAccountId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_AccountId = nil
 }
 
 type ListProvidersRequest_builder struct {
@@ -72,14 +90,17 @@ type ListProvidersRequest_builder struct {
 
 	// The ID of the account that owns the provider. Must be a valid account ID
 	// (see the account_id rule in accounts/v1/validate.proto).
-	AccountId string
+	AccountId *string
 }
 
 func (b0 ListProvidersRequest_builder) Build() *ListProvidersRequest {
 	m0 := &ListProvidersRequest{}
 	b, x := &b0, m0
 	_, _ = b, x
-	x.xxx_hidden_AccountId = b.AccountId
+	if b.AccountId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 1)
+		x.xxx_hidden_AccountId = b.AccountId
+	}
 	return m0
 }
 
@@ -148,13 +169,13 @@ var File_identityadmin_v1_list_providers_proto protoreflect.FileDescriptor
 
 const file_identityadmin_v1_list_providers_proto_rawDesc = "" +
 	"\n" +
-	"%identityadmin/v1/list_providers.proto\x12\x10identityadmin.v1\x1a\x1aaccounts/v1/validate.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\"B\n" +
-	"\x14ListProvidersRequest\x12(\n" +
+	"%identityadmin/v1/list_providers.proto\x12\x10identityadmin.v1\x1a\x1aaccounts/v1/validate.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\"E\n" +
+	"\x14ListProvidersRequest\x12+\n" +
 	"\n" +
-	"account_id\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x80\xb5\x18\x01R\taccountIdX\x02\"N\n" +
+	"account_id\x18\x01 \x01(\tB\f\xbaH\t\xc8\x01\x01r\x04\x80\xb5\x18\x01R\taccountIdX\x02\"N\n" +
 	"\x15ListProvidersResponse\x123\n" +
-	"\tproviders\x18\x01 \x03(\v2\x15.identity.v1.ProviderR\tprovidersX\x02B\xe7\x01\n" +
-	"\x14com.identityadmin.v1B\x12ListProvidersProtoP\x01ZUgithub.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin\xa2\x02\x03IXX\xaa\x02\x10Identityadmin.V1\xca\x02\x10Identityadmin\\V1\xe2\x02\x1cIdentityadmin\\V1\\GPBMetadata\xea\x02\x11Identityadmin::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"\tproviders\x18\x01 \x03(\v2\x15.identity.v1.ProviderR\tprovidersX\x02B\xe5\x01\n" +
+	"\x14com.identityadmin.v1B\x12ListProvidersProtoP\x01ZUgithub.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin\xa2\x02\x03IXX\xaa\x02\x10Identityadmin.V1\xca\x02\x10Identityadmin\\V1\xe2\x02\x1cIdentityadmin\\V1\\GPBMetadata\xea\x02\x11Identityadmin::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_identityadmin_v1_list_providers_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_identityadmin_v1_list_providers_proto_goTypes = []any{

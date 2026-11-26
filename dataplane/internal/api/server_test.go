@@ -110,7 +110,7 @@ func TestServerAuthorizesCallers(t *testing.T) {
 				ctx = servertest.TokenContext(t, tt.token(t))
 			}
 
-			_, err := sites.NewSitesServiceClient(conn).Register(ctx, sites.RegisterRequest_builder{Id: "gcp-us-east1-001"}.Build())
+			_, err := sites.NewSitesServiceClient(conn).Register(ctx, sites.RegisterRequest_builder{Id: new("gcp-us-east1-001")}.Build())
 			require.Equal(t, tt.wantRegister, status.Code(err), "Register error: %v", err)
 
 			csr, _ := identitytest.NewCSR(t)
@@ -127,7 +127,7 @@ func TestServerValidatesRequests(t *testing.T) {
 	addr := startServer(t, config(t, env))
 	conn := servertest.Dial(t, addr, env.ClientTLS(env.AccountClient(t)))
 
-	resp, err := sites.NewSitesServiceClient(conn).Register(t.Context(), sites.RegisterRequest_builder{Id: "Not_A_Valid_Name"}.Build())
+	resp, err := sites.NewSitesServiceClient(conn).Register(t.Context(), sites.RegisterRequest_builder{Id: new("Not_A_Valid_Name")}.Build())
 	require.Nil(t, resp)
 
 	st, ok := status.FromError(err)
@@ -177,7 +177,7 @@ func TestServerAcceptsClientsUnderRotatedRoot(t *testing.T) {
 	// affect new connections.
 	succeeds := func() bool {
 		_, err := sites.NewSitesServiceClient(servertest.Dial(t, addr, newClient)).
-			Register(t.Context(), sites.RegisterRequest_builder{Id: "gcp-us-east1-001"}.Build())
+			Register(t.Context(), sites.RegisterRequest_builder{Id: new("gcp-us-east1-001")}.Build())
 		return err == nil
 	}
 
@@ -288,7 +288,7 @@ func startServer(t *testing.T, cfg api.Config) string {
 func requireRejected(t *testing.T, conn *grpc.ClientConn) {
 	t.Helper()
 
-	_, err := sites.NewSitesServiceClient(conn).Register(t.Context(), sites.RegisterRequest_builder{Id: "gcp-us-east1-001"}.Build())
+	_, err := sites.NewSitesServiceClient(conn).Register(t.Context(), sites.RegisterRequest_builder{Id: new("gcp-us-east1-001")}.Build())
 	require.Equal(t, codes.Unavailable, status.Code(err), "want a failed handshake; error: %v", err)
 }
 
@@ -296,7 +296,7 @@ func requireRejected(t *testing.T, conn *grpc.ClientConn) {
 func requireAccepted(t *testing.T, conn *grpc.ClientConn) {
 	t.Helper()
 
-	_, err := sites.NewSitesServiceClient(conn).Register(t.Context(), sites.RegisterRequest_builder{Id: "gcp-us-east1-001"}.Build())
+	_, err := sites.NewSitesServiceClient(conn).Register(t.Context(), sites.RegisterRequest_builder{Id: new("gcp-us-east1-001")}.Build())
 	require.NoError(t, err)
 }
 

@@ -8,14 +8,16 @@ import "identity/v1/provider.proto";
 import "identity/v1/provider_spec.proto";
 
 option features.default_symbol_visibility = STRICT;
-option features.field_presence = IMPLICIT;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin";
 
 // CreateProviderRequest is the input to IdentityAdminService.CreateProvider.
 export message CreateProviderRequest {
   // The ID of the account that owns the provider. Must be a valid account ID
   // (see the account_id rule in accounts/v1/validate.proto).
-  string account_id = 1 [(buf.validate.field).string.(accounts.v1.account_id) = true];
+  string account_id = 1 [
+    (buf.validate.field).string.(accounts.v1.account_id) = true,
+    (buf.validate.field).required = true
+  ];
 
   // The provider's configuration.
   identity.v1.ProviderSpec spec = 2 [(buf.validate.field).required = true];

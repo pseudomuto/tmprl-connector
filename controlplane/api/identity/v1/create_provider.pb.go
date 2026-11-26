@@ -169,8 +169,8 @@ const file_identity_v1_create_provider_proto_rawDesc = "" +
 	"\x15CreateProviderRequest\x125\n" +
 	"\x04spec\x18\x01 \x01(\v2\x19.identity.v1.ProviderSpecB\x06\xbaH\x03\xc8\x01\x01R\x04specX\x02\"M\n" +
 	"\x16CreateProviderResponse\x121\n" +
-	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderX\x02B\xc5\x01\n" +
-	"\x0fcom.identity.v1B\x13CreateProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderX\x02B\xc3\x01\n" +
+	"\x0fcom.identity.v1B\x13CreateProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_identity_v1_create_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_identity_v1_create_provider_proto_goTypes = []any{

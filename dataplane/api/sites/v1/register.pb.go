@@ -22,11 +22,13 @@ const (
 )
 
 type RegisterRequest struct {
-	state               protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Id       string                 `protobuf:"bytes,1,opt,name=id"`
-	xxx_hidden_Metadata map[string]string      `protobuf:"bytes,2,rep,name=metadata" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Id          *string                `protobuf:"bytes,1,opt,name=id"`
+	xxx_hidden_Metadata    map[string]string      `protobuf:"bytes,2,rep,name=metadata" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *RegisterRequest) Reset() {
@@ -56,7 +58,10 @@ func (x *RegisterRequest) ProtoReflect() protoreflect.Message {
 
 func (x *RegisterRequest) GetId() string {
 	if x != nil {
-		return x.xxx_hidden_Id
+		if x.xxx_hidden_Id != nil {
+			return *x.xxx_hidden_Id
+		}
+		return ""
 	}
 	return ""
 }
@@ -69,11 +74,24 @@ func (x *RegisterRequest) GetMetadata() map[string]string {
 }
 
 func (x *RegisterRequest) SetId(v string) {
-	x.xxx_hidden_Id = v
+	x.xxx_hidden_Id = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 2)
 }
 
 func (x *RegisterRequest) SetMetadata(v map[string]string) {
 	x.xxx_hidden_Metadata = v
+}
+
+func (x *RegisterRequest) HasId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *RegisterRequest) ClearId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_Id = nil
 }
 
 type RegisterRequest_builder struct {
@@ -82,7 +100,7 @@ type RegisterRequest_builder struct {
 	// The site's ID. Must be a valid Kubernetes object name (DNS-1123 subdomain),
 	// since it maps to the Site's metadata.name: lowercase alphanumerics, '-',
 	// and '.', starting and ending with an alphanumeric, at most 253 chars.
-	Id string
+	Id *string
 	// Arbitrary key/value metadata about the site. Keys must contain at least one
 	// non-whitespace character.
 	Metadata map[string]string
@@ -92,7 +110,10 @@ func (b0 RegisterRequest_builder) Build() *RegisterRequest {
 	m0 := &RegisterRequest{}
 	b, x := &b0, m0
 	_, _ = b, x
-	x.xxx_hidden_Id = b.Id
+	if b.Id != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 2)
+		x.xxx_hidden_Id = b.Id
+	}
 	x.xxx_hidden_Metadata = b.Metadata
 	return m0
 }
@@ -144,15 +165,15 @@ var File_sites_v1_register_proto protoreflect.FileDescriptor
 
 const file_sites_v1_register_proto_rawDesc = "" +
 	"\n" +
-	"\x17sites/v1/register.proto\x12\bsites.v1\x1a\x1bbuf/validate/validate.proto\"\x84\x02\n" +
-	"\x0fRegisterRequest\x12]\n" +
-	"\x02id\x18\x01 \x01(\tBM\xbaHJrH\x10\x01\x18\xfd\x012A^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$R\x02id\x12S\n" +
+	"\x17sites/v1/register.proto\x12\bsites.v1\x1a\x1bbuf/validate/validate.proto\"\x87\x02\n" +
+	"\x0fRegisterRequest\x12`\n" +
+	"\x02id\x18\x01 \x01(\tBP\xbaHM\xc8\x01\x01rH\x10\x01\x18\xfd\x012A^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$R\x02id\x12S\n" +
 	"\bmetadata\x18\x02 \x03(\v2'.sites.v1.RegisterRequest.MetadataEntryB\x0e\xbaH\v\x9a\x01\b\"\x06r\x042\x02\\SR\bmetadata\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01X\x02\"\x14\n" +
-	"\x10RegisterResponseX\x02B\xa7\x01\n" +
-	"\fcom.sites.v1B\rRegisterProtoP\x01ZBgithub.com/pseudomuto/tmprl-connector/dataplane/api/sites/v1;sites\xa2\x02\x03SXX\xaa\x02\bSites.V1\xca\x02\bSites\\V1\xe2\x02\x14Sites\\V1\\GPBMetadata\xea\x02\tSites::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"\x10RegisterResponseX\x02B\xa5\x01\n" +
+	"\fcom.sites.v1B\rRegisterProtoP\x01ZBgithub.com/pseudomuto/tmprl-connector/dataplane/api/sites/v1;sites\xa2\x02\x03SXX\xaa\x02\bSites.V1\xca\x02\bSites\\V1\xe2\x02\x14Sites\\V1\\GPBMetadata\xea\x02\tSites::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_sites_v1_register_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_sites_v1_register_proto_goTypes = []any{

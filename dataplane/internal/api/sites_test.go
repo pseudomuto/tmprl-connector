@@ -19,7 +19,7 @@ func TestSitesServiceRegister(t *testing.T) {
 	svc := &api.SitesService{}
 
 	resp, err := svc.Register(t.Context(), sites.RegisterRequest_builder{
-		Id:       "gcp-us-east1-001",
+		Id:       new("gcp-us-east1-001"),
 		Metadata: map[string]string{"region": "us-east1"},
 	}.Build())
 

@@ -9,7 +9,6 @@ import "identityadmin/v1/list_providers.proto";
 import "identityadmin/v1/update_provider.proto";
 
 option features.default_symbol_visibility = STRICT;
-option features.field_presence = IMPLICIT;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin";
 
 // IdentityAdminService manages OIDC identity providers, which decide who can sign in to an

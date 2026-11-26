@@ -26,8 +26,8 @@ const file_sites_v1_service_proto_rawDesc = "" +
 	"\n" +
 	"\x16sites/v1/service.proto\x12\bsites.v1\x1a\x17sites/v1/register.proto2S\n" +
 	"\fSitesService\x12C\n" +
-	"\bRegister\x12\x19.sites.v1.RegisterRequest\x1a\x1a.sites.v1.RegisterResponse\"\x00B\xa6\x01\n" +
-	"\fcom.sites.v1B\fServiceProtoP\x01ZBgithub.com/pseudomuto/tmprl-connector/dataplane/api/sites/v1;sites\xa2\x02\x03SXX\xaa\x02\bSites.V1\xca\x02\bSites\\V1\xe2\x02\x14Sites\\V1\\GPBMetadata\xea\x02\tSites::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"\bRegister\x12\x19.sites.v1.RegisterRequest\x1a\x1a.sites.v1.RegisterResponse\"\x00B\xa4\x01\n" +
+	"\fcom.sites.v1B\fServiceProtoP\x01ZBgithub.com/pseudomuto/tmprl-connector/dataplane/api/sites/v1;sites\xa2\x02\x03SXX\xaa\x02\bSites.V1\xca\x02\bSites\\V1\xe2\x02\x14Sites\\V1\\GPBMetadata\xea\x02\tSites::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_sites_v1_service_proto_goTypes = []any{
 	(*RegisterRequest)(nil),  // 0: sites.v1.RegisterRequest

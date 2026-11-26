@@ -23,12 +23,14 @@ const (
 
 // RoleClaim grants a role to users whose token carries a matching claim.
 type RoleClaim struct {
-	state            protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Name  string                 `protobuf:"bytes,1,opt,name=name"`
-	xxx_hidden_Value string                 `protobuf:"bytes,2,opt,name=value"`
-	xxx_hidden_Role  Role                   `protobuf:"varint,3,opt,name=role,enum=identity.v1.Role"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Name        *string                `protobuf:"bytes,1,opt,name=name"`
+	xxx_hidden_Value       *string                `protobuf:"bytes,2,opt,name=value"`
+	xxx_hidden_Role        Role                   `protobuf:"varint,3,opt,name=role,enum=identity.v1.Role"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *RoleClaim) Reset() {
@@ -58,35 +60,82 @@ func (x *RoleClaim) ProtoReflect() protoreflect.Message {
 
 func (x *RoleClaim) GetName() string {
 	if x != nil {
-		return x.xxx_hidden_Name
+		if x.xxx_hidden_Name != nil {
+			return *x.xxx_hidden_Name
+		}
+		return ""
 	}
 	return ""
 }
 
 func (x *RoleClaim) GetValue() string {
 	if x != nil {
-		return x.xxx_hidden_Value
+		if x.xxx_hidden_Value != nil {
+			return *x.xxx_hidden_Value
+		}
+		return ""
 	}
 	return ""
 }
 
 func (x *RoleClaim) GetRole() Role {
 	if x != nil {
-		return x.xxx_hidden_Role
+		if protoimpl.X.Present(&(x.XXX_presence[0]), 2) {
+			return x.xxx_hidden_Role
+		}
 	}
 	return Role_ROLE_UNSPECIFIED
 }
 
 func (x *RoleClaim) SetName(v string) {
-	x.xxx_hidden_Name = v
+	x.xxx_hidden_Name = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 3)
 }
 
 func (x *RoleClaim) SetValue(v string) {
-	x.xxx_hidden_Value = v
+	x.xxx_hidden_Value = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 3)
 }
 
 func (x *RoleClaim) SetRole(v Role) {
 	x.xxx_hidden_Role = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 3)
+}
+
+func (x *RoleClaim) HasName() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *RoleClaim) HasValue() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
+}
+
+func (x *RoleClaim) HasRole() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
+}
+
+func (x *RoleClaim) ClearName() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_Name = nil
+}
+
+func (x *RoleClaim) ClearValue() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	x.xxx_hidden_Value = nil
+}
+
+func (x *RoleClaim) ClearRole() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
+	x.xxx_hidden_Role = Role_ROLE_UNSPECIFIED
 }
 
 type RoleClaim_builder struct {
@@ -94,21 +143,30 @@ type RoleClaim_builder struct {
 
 	// The name of the token claim to inspect, 1 to 255 characters. For example,
 	// "groups".
-	Name string
+	Name *string
 	// The value that grants the role, 1 to 255 characters. If the claim is a
 	// list, it matches when the list contains this value.
-	Value string
+	Value *string
 	// The role granted on a match. Must be a defined, non-zero role.
-	Role Role
+	Role *Role
 }
 
 func (b0 RoleClaim_builder) Build() *RoleClaim {
 	m0 := &RoleClaim{}
 	b, x := &b0, m0
 	_, _ = b, x
-	x.xxx_hidden_Name = b.Name
-	x.xxx_hidden_Value = b.Value
-	x.xxx_hidden_Role = b.Role
+	if b.Name != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 3)
+		x.xxx_hidden_Name = b.Name
+	}
+	if b.Value != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 3)
+		x.xxx_hidden_Value = b.Value
+	}
+	if b.Role != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 3)
+		x.xxx_hidden_Role = *b.Role
+	}
 	return m0
 }
 
@@ -116,15 +174,15 @@ var File_identity_v1_role_claim_proto protoreflect.FileDescriptor
 
 const file_identity_v1_role_claim_proto_rawDesc = "" +
 	"\n" +
-	"\x1cidentity/v1/role_claim.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x16identity/v1/role.proto\"\x82\x01\n" +
-	"\tRoleClaim\x12\x1e\n" +
-	"\x04name\x18\x01 \x01(\tB\n" +
-	"\xbaH\ar\x05\x10\x01\x18\xff\x01R\x04name\x12 \n" +
-	"\x05value\x18\x02 \x01(\tB\n" +
-	"\xbaH\ar\x05\x10\x01\x18\xff\x01R\x05value\x121\n" +
-	"\x04role\x18\x03 \x01(\x0e2\x11.identity.v1.RoleB\n" +
-	"\xbaH\a\x82\x01\x04\x10\x01 \x00R\x04roleX\x02B\xc0\x01\n" +
-	"\x0fcom.identity.v1B\x0eRoleClaimProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"\x1cidentity/v1/role_claim.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x16identity/v1/role.proto\"\x8b\x01\n" +
+	"\tRoleClaim\x12!\n" +
+	"\x04name\x18\x01 \x01(\tB\r\xbaH\n" +
+	"\xc8\x01\x01r\x05\x10\x01\x18\xff\x01R\x04name\x12#\n" +
+	"\x05value\x18\x02 \x01(\tB\r\xbaH\n" +
+	"\xc8\x01\x01r\x05\x10\x01\x18\xff\x01R\x05value\x124\n" +
+	"\x04role\x18\x03 \x01(\x0e2\x11.identity.v1.RoleB\r\xbaH\n" +
+	"\xc8\x01\x01\x82\x01\x04\x10\x01 \x00R\x04roleX\x02B\xbe\x01\n" +
+	"\x0fcom.identity.v1B\x0eRoleClaimProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_identity_v1_role_claim_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_identity_v1_role_claim_proto_goTypes = []any{

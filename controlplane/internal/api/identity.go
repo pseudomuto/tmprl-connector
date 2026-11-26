@@ -360,16 +360,16 @@ func (p providers) proto(sp *store.IdentityProvider, what string) (*identityv1.P
 			return nil, p.error(fmt.Errorf("reading identity provider %d: %w", sp.ID, err), what, sp.AccountID, sp.ID)
 		}
 
-		claims = append(claims, identityv1.RoleClaim_builder{Name: c.Name, Value: c.Value, Role: role}.Build())
+		claims = append(claims, identityv1.RoleClaim_builder{Name: new(c.Name), Value: new(c.Value), Role: role.Enum()}.Build())
 	}
 
 	return identityv1.Provider_builder{
-		Id:        sp.ID,
-		AccountId: sp.AccountID,
+		Id:        new(sp.ID),
+		AccountId: new(sp.AccountID),
 		Spec: identityv1.ProviderSpec_builder{
-			Issuer:           sp.Issuer,
-			Audience:         sp.Audience,
-			RequireRoleClaim: sp.RequireRoleClaim,
+			Issuer:           new(sp.Issuer),
+			Audience:         new(sp.Audience),
+			RequireRoleClaim: new(sp.RequireRoleClaim),
 			RoleClaims:       claims,
 		}.Build(),
 		CreatedAt: timestamppb.New(sp.CreatedAt),

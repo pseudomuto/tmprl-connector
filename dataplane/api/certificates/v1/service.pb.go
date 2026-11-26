@@ -26,8 +26,8 @@ const file_certificates_v1_service_proto_rawDesc = "" +
 	"\n" +
 	"\x1dcertificates/v1/service.proto\x12\x0fcertificates.v1\x1a\x1bcertificates/v1/renew.proto2_\n" +
 	"\x13CertificatesService\x12H\n" +
-	"\x05Renew\x12\x1d.certificates.v1.RenewRequest\x1a\x1e.certificates.v1.RenewResponse\"\x00B\xd7\x01\n" +
-	"\x13com.certificates.v1B\fServiceProtoP\x01ZPgithub.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1;certificates\xa2\x02\x03CXX\xaa\x02\x0fCertificates.V1\xca\x02\x0fCertificates\\V1\xe2\x02\x1bCertificates\\V1\\GPBMetadata\xea\x02\x10Certificates::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"\x05Renew\x12\x1d.certificates.v1.RenewRequest\x1a\x1e.certificates.v1.RenewResponse\"\x00B\xd5\x01\n" +
+	"\x13com.certificates.v1B\fServiceProtoP\x01ZPgithub.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1;certificates\xa2\x02\x03CXX\xaa\x02\x0fCertificates.V1\xca\x02\x0fCertificates\\V1\xe2\x02\x1bCertificates\\V1\\GPBMetadata\xea\x02\x10Certificates::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_certificates_v1_service_proto_goTypes = []any{
 	(*RenewRequest)(nil),  // 0: certificates.v1.RenewRequest

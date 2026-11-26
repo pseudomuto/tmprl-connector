@@ -26,14 +26,16 @@ const (
 // tmprl://accounts/<account-id> URI SAN on its certificate; a user, through
 // the identity provider registered for the account.
 type Account struct {
-	state                protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Id        string                 `protobuf:"bytes,1,opt,name=id"`
-	xxx_hidden_Name      string                 `protobuf:"bytes,2,opt,name=name"`
-	xxx_hidden_CreatedAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=created_at,json=createdAt"`
-	xxx_hidden_UpdatedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=updated_at,json=updatedAt"`
-	xxx_hidden_DeletedAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=deleted_at,json=deletedAt"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Id          *string                `protobuf:"bytes,1,opt,name=id"`
+	xxx_hidden_Name        *string                `protobuf:"bytes,2,opt,name=name"`
+	xxx_hidden_CreatedAt   *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=created_at,json=createdAt"`
+	xxx_hidden_UpdatedAt   *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=updated_at,json=updatedAt"`
+	xxx_hidden_DeletedAt   *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=deleted_at,json=deletedAt"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *Account) Reset() {
@@ -63,14 +65,20 @@ func (x *Account) ProtoReflect() protoreflect.Message {
 
 func (x *Account) GetId() string {
 	if x != nil {
-		return x.xxx_hidden_Id
+		if x.xxx_hidden_Id != nil {
+			return *x.xxx_hidden_Id
+		}
+		return ""
 	}
 	return ""
 }
 
 func (x *Account) GetName() string {
 	if x != nil {
-		return x.xxx_hidden_Name
+		if x.xxx_hidden_Name != nil {
+			return *x.xxx_hidden_Name
+		}
+		return ""
 	}
 	return ""
 }
@@ -97,11 +105,13 @@ func (x *Account) GetDeletedAt() *timestamppb.Timestamp {
 }
 
 func (x *Account) SetId(v string) {
-	x.xxx_hidden_Id = v
+	x.xxx_hidden_Id = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 5)
 }
 
 func (x *Account) SetName(v string) {
-	x.xxx_hidden_Name = v
+	x.xxx_hidden_Name = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 5)
 }
 
 func (x *Account) SetCreatedAt(v *timestamppb.Timestamp) {
@@ -114,6 +124,20 @@ func (x *Account) SetUpdatedAt(v *timestamppb.Timestamp) {
 
 func (x *Account) SetDeletedAt(v *timestamppb.Timestamp) {
 	x.xxx_hidden_DeletedAt = v
+}
+
+func (x *Account) HasId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *Account) HasName() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
 }
 
 func (x *Account) HasCreatedAt() bool {
@@ -137,6 +161,16 @@ func (x *Account) HasDeletedAt() bool {
 	return x.xxx_hidden_DeletedAt != nil
 }
 
+func (x *Account) ClearId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_Id = nil
+}
+
+func (x *Account) ClearName() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	x.xxx_hidden_Name = nil
+}
+
 func (x *Account) ClearCreatedAt() {
 	x.xxx_hidden_CreatedAt = nil
 }
@@ -155,9 +189,9 @@ type Account_builder struct {
 	// The account's ID, assigned by the server when the account is created. It's
 	// the same ID that appears in service account certificates, so it never
 	// changes.
-	Id string
+	Id *string
 	// A human-readable name for display. Not unique, and can be changed.
-	Name string
+	Name *string
 	// When the account was created.
 	CreatedAt *timestamppb.Timestamp
 	// When the account was last changed.
@@ -170,8 +204,14 @@ func (b0 Account_builder) Build() *Account {
 	m0 := &Account{}
 	b, x := &b0, m0
 	_, _ = b, x
-	x.xxx_hidden_Id = b.Id
-	x.xxx_hidden_Name = b.Name
+	if b.Id != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 5)
+		x.xxx_hidden_Id = b.Id
+	}
+	if b.Name != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 5)
+		x.xxx_hidden_Name = b.Name
+	}
 	x.xxx_hidden_CreatedAt = b.CreatedAt
 	x.xxx_hidden_UpdatedAt = b.UpdatedAt
 	x.xxx_hidden_DeletedAt = b.DeletedAt
@@ -191,8 +231,8 @@ const file_accounts_v1_account_proto_rawDesc = "" +
 	"\n" +
 	"updated_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x129\n" +
 	"\n" +
-	"deleted_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tdeletedAtX\x02B\xbe\x01\n" +
-	"\x0fcom.accounts.v1B\fAccountProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"deleted_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tdeletedAtX\x02B\xbc\x01\n" +
+	"\x0fcom.accounts.v1B\fAccountProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_accounts_v1_account_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_accounts_v1_account_proto_goTypes = []any{

@@ -5,18 +5,20 @@ package sites.v1;
 import "buf/validate/validate.proto";
 
 option features.default_symbol_visibility = STRICT;
-option features.field_presence = IMPLICIT;
 option go_package = "github.com/pseudomuto/tmprl-connector/dataplane/api/sites/v1;sites";
 
 export message RegisterRequest {
   // The site's ID. Must be a valid Kubernetes object name (DNS-1123 subdomain),
   // since it maps to the Site's metadata.name: lowercase alphanumerics, '-',
   // and '.', starting and ending with an alphanumeric, at most 253 chars.
-  string id = 1 [(buf.validate.field).string = {
-    min_len: 1
-    max_len: 253
-    pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
-  }];
+  string id = 1 [
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 253
+      pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+    },
+    (buf.validate.field).required = true
+  ];
 
   // Arbitrary key/value metadata about the site. Keys must contain at least one
   // non-whitespace character.

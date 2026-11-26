@@ -21,15 +21,15 @@ func TestRegisterRequestValidationAccepts(t *testing.T) {
 		{
 			name: "typical site",
 			req: sites.RegisterRequest_builder{
-				Id:       "gcp-us-east1-001",
+				Id:       new("gcp-us-east1-001"),
 				Metadata: map[string]string{"region": "us-east1"},
 			}.Build(),
 		},
-		{name: "single character id", req: sites.RegisterRequest_builder{Id: "a"}.Build()},
-		{name: "dotted id", req: sites.RegisterRequest_builder{Id: "gcp.us-east1.001"}.Build()},
-		{name: "id at 253 chars", req: sites.RegisterRequest_builder{Id: strings.Repeat("a", 253)}.Build()},
-		{name: "no metadata", req: sites.RegisterRequest_builder{Id: "gcp", Metadata: nil}.Build()},
-		{name: "empty metadata value", req: sites.RegisterRequest_builder{Id: "gcp", Metadata: map[string]string{"k": ""}}.Build()},
+		{name: "single character id", req: sites.RegisterRequest_builder{Id: new("a")}.Build()},
+		{name: "dotted id", req: sites.RegisterRequest_builder{Id: new("gcp.us-east1.001")}.Build()},
+		{name: "id at 253 chars", req: sites.RegisterRequest_builder{Id: new(strings.Repeat("a", 253))}.Build()},
+		{name: "no metadata", req: sites.RegisterRequest_builder{Id: new("gcp"), Metadata: nil}.Build()},
+		{name: "empty metadata value", req: sites.RegisterRequest_builder{Id: new("gcp"), Metadata: map[string]string{"k": ""}}.Build()},
 	}
 
 	for _, tt := range tests {
@@ -50,21 +50,22 @@ func TestRegisterRequestValidationRejects(t *testing.T) {
 		wantField  string // top-level field every violation should be on
 		wantForKey bool   // whether the violation is on a map key rather than a value
 	}{
-		{name: "empty id", req: sites.RegisterRequest_builder{Id: ""}.Build(), wantField: "id"},
-		{name: "uppercase id", req: sites.RegisterRequest_builder{Id: "GCP-us-east1"}.Build(), wantField: "id"},
-		{name: "underscore in id", req: sites.RegisterRequest_builder{Id: "gcp_us_east1"}.Build(), wantField: "id"},
-		{name: "id starts with hyphen", req: sites.RegisterRequest_builder{Id: "-gcp"}.Build(), wantField: "id"},
-		{name: "id ends with dot", req: sites.RegisterRequest_builder{Id: "gcp."}.Build(), wantField: "id"},
-		{name: "id over 253 chars", req: sites.RegisterRequest_builder{Id: strings.Repeat("a", 254)}.Build(), wantField: "id"},
+		{name: "unset id", req: sites.RegisterRequest_builder{}.Build(), wantField: "id"},
+		{name: "empty id", req: sites.RegisterRequest_builder{Id: new("")}.Build(), wantField: "id"},
+		{name: "uppercase id", req: sites.RegisterRequest_builder{Id: new("GCP-us-east1")}.Build(), wantField: "id"},
+		{name: "underscore in id", req: sites.RegisterRequest_builder{Id: new("gcp_us_east1")}.Build(), wantField: "id"},
+		{name: "id starts with hyphen", req: sites.RegisterRequest_builder{Id: new("-gcp")}.Build(), wantField: "id"},
+		{name: "id ends with dot", req: sites.RegisterRequest_builder{Id: new("gcp.")}.Build(), wantField: "id"},
+		{name: "id over 253 chars", req: sites.RegisterRequest_builder{Id: new(strings.Repeat("a", 254))}.Build(), wantField: "id"},
 		{
 			name:       "empty metadata key",
-			req:        sites.RegisterRequest_builder{Id: "gcp", Metadata: map[string]string{"": "v"}}.Build(),
+			req:        sites.RegisterRequest_builder{Id: new("gcp"), Metadata: map[string]string{"": "v"}}.Build(),
 			wantField:  "metadata",
 			wantForKey: true,
 		},
 		{
 			name:       "whitespace metadata key",
-			req:        sites.RegisterRequest_builder{Id: "gcp", Metadata: map[string]string{" \t ": "v"}}.Build(),
+			req:        sites.RegisterRequest_builder{Id: new("gcp"), Metadata: map[string]string{" \t ": "v"}}.Build(),
 			wantField:  "metadata",
 			wantForKey: true,
 		},

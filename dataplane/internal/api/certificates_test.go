@@ -55,7 +55,7 @@ func TestServerRenewsTheAssertingServiceAccountsIdentity(t *testing.T) {
 
 	// The renewed certificate works in an assertion of its own.
 	ctx = servertest.TokenContext(t, identitytest.SignAssertion(t, renewed, assertionAudience, nil, nil))
-	_, err = sites.NewSitesServiceClient(conn).Register(ctx, sites.RegisterRequest_builder{Id: "gcp-us-east1-001"}.Build())
+	_, err = sites.NewSitesServiceClient(conn).Register(ctx, sites.RegisterRequest_builder{Id: new("gcp-us-east1-001")}.Build())
 	require.NoError(t, err)
 }
 

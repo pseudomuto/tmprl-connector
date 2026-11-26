@@ -26,10 +26,12 @@ const (
 // account, or timestamps, which the server owns.
 type ProviderSpec struct {
 	state                       protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Issuer           string                 `protobuf:"bytes,1,opt,name=issuer"`
-	xxx_hidden_Audience         string                 `protobuf:"bytes,2,opt,name=audience"`
+	xxx_hidden_Issuer           *string                `protobuf:"bytes,1,opt,name=issuer"`
+	xxx_hidden_Audience         *string                `protobuf:"bytes,2,opt,name=audience"`
 	xxx_hidden_RequireRoleClaim bool                   `protobuf:"varint,3,opt,name=require_role_claim,json=requireRoleClaim"`
 	xxx_hidden_RoleClaims       *[]*RoleClaim          `protobuf:"bytes,4,rep,name=role_claims,json=roleClaims"`
+	XXX_raceDetectHookData      protoimpl.RaceDetectHookData
+	XXX_presence                [1]uint32
 	unknownFields               protoimpl.UnknownFields
 	sizeCache                   protoimpl.SizeCache
 }
@@ -61,14 +63,20 @@ func (x *ProviderSpec) ProtoReflect() protoreflect.Message {
 
 func (x *ProviderSpec) GetIssuer() string {
 	if x != nil {
-		return x.xxx_hidden_Issuer
+		if x.xxx_hidden_Issuer != nil {
+			return *x.xxx_hidden_Issuer
+		}
+		return ""
 	}
 	return ""
 }
 
 func (x *ProviderSpec) GetAudience() string {
 	if x != nil {
-		return x.xxx_hidden_Audience
+		if x.xxx_hidden_Audience != nil {
+			return *x.xxx_hidden_Audience
+		}
+		return ""
 	}
 	return ""
 }
@@ -90,19 +98,58 @@ func (x *ProviderSpec) GetRoleClaims() []*RoleClaim {
 }
 
 func (x *ProviderSpec) SetIssuer(v string) {
-	x.xxx_hidden_Issuer = v
+	x.xxx_hidden_Issuer = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 4)
 }
 
 func (x *ProviderSpec) SetAudience(v string) {
-	x.xxx_hidden_Audience = v
+	x.xxx_hidden_Audience = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 4)
 }
 
 func (x *ProviderSpec) SetRequireRoleClaim(v bool) {
 	x.xxx_hidden_RequireRoleClaim = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 4)
 }
 
 func (x *ProviderSpec) SetRoleClaims(v []*RoleClaim) {
 	x.xxx_hidden_RoleClaims = &v
+}
+
+func (x *ProviderSpec) HasIssuer() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *ProviderSpec) HasAudience() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
+}
+
+func (x *ProviderSpec) HasRequireRoleClaim() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
+}
+
+func (x *ProviderSpec) ClearIssuer() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_Issuer = nil
+}
+
+func (x *ProviderSpec) ClearAudience() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	x.xxx_hidden_Audience = nil
+}
+
+func (x *ProviderSpec) ClearRequireRoleClaim() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
+	x.xxx_hidden_RequireRoleClaim = false
 }
 
 type ProviderSpec_builder struct {
@@ -111,10 +158,10 @@ type ProviderSpec_builder struct {
 	// The OIDC issuer URL. Must be an https URI with a host, at most 2048
 	// characters. It must match the "iss" claim of the account's tokens
 	// exactly.
-	Issuer string
+	Issuer *string
 	// The audience tokens must carry, 1 to 255 characters. The pair of issuer
 	// and audience is unique across all providers.
-	Audience string
+	Audience *string
 	// Whether a token must match at least one of role_claims to be accepted.
 	// Without it, every token from the issuer is accepted as a member and the
 	// claims only add roles.
@@ -123,7 +170,7 @@ type ProviderSpec_builder struct {
 	// Google issues tokens to any Google user, and the "hd" (hosted domain)
 	// claim is absent for personal accounts and can't be relied on to keep
 	// them out: only a role claim check does.
-	RequireRoleClaim bool
+	RequireRoleClaim *bool
 	// Claims that grant roles, at most 50. May be empty unless
 	// require_role_claim is set.
 	RoleClaims []*RoleClaim
@@ -133,9 +180,18 @@ func (b0 ProviderSpec_builder) Build() *ProviderSpec {
 	m0 := &ProviderSpec{}
 	b, x := &b0, m0
 	_, _ = b, x
-	x.xxx_hidden_Issuer = b.Issuer
-	x.xxx_hidden_Audience = b.Audience
-	x.xxx_hidden_RequireRoleClaim = b.RequireRoleClaim
+	if b.Issuer != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 4)
+		x.xxx_hidden_Issuer = b.Issuer
+	}
+	if b.Audience != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 4)
+		x.xxx_hidden_Audience = b.Audience
+	}
+	if b.RequireRoleClaim != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 4)
+		x.xxx_hidden_RequireRoleClaim = *b.RequireRoleClaim
+	}
 	x.xxx_hidden_RoleClaims = &b.RoleClaims
 	return m0
 }
@@ -144,17 +200,17 @@ var File_identity_v1_provider_spec_proto protoreflect.FileDescriptor
 
 const file_identity_v1_provider_spec_proto_rawDesc = "" +
 	"\n" +
-	"\x1fidentity/v1/provider_spec.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cidentity/v1/role_claim.proto\"\xa4\x03\n" +
+	"\x1fidentity/v1/provider_spec.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cidentity/v1/role_claim.proto\"\xa7\x03\n" +
 	"\fProviderSpec\x12\xf8\x01\n" +
 	"\x06issuer\x18\x01 \x01(\tB\xdf\x01\xbaH\xdb\x01\xba\x01N\n" +
 	"\x15provider.issuer.https\x12\x18must start with https://\x1a\x1bthis.startsWith('https://')\xba\x01|\n" +
-	"\x15provider.issuer.shape\x125must have a host and no user info, query, or fragment\x1a,this.matches('^https://[^/?#@]+(/[^?#]*)?$')\xc8\x01\x01r\x06\x18\x80\x10\x88\x01\x01R\x06issuer\x12&\n" +
-	"\baudience\x18\x02 \x01(\tB\n" +
-	"\xbaH\ar\x05\x10\x01\x18\xff\x01R\baudience\x12,\n" +
+	"\x15provider.issuer.shape\x125must have a host and no user info, query, or fragment\x1a,this.matches('^https://[^/?#@]+(/[^?#]*)?$')\xc8\x01\x01r\x06\x18\x80\x10\x88\x01\x01R\x06issuer\x12)\n" +
+	"\baudience\x18\x02 \x01(\tB\r\xbaH\n" +
+	"\xc8\x01\x01r\x05\x10\x01\x18\xff\x01R\baudience\x12,\n" +
 	"\x12require_role_claim\x18\x03 \x01(\bR\x10requireRoleClaim\x12A\n" +
 	"\vrole_claims\x18\x04 \x03(\v2\x16.identity.v1.RoleClaimB\b\xbaH\x05\x92\x01\x02\x102R\n" +
-	"roleClaimsX\x02B\xc3\x01\n" +
-	"\x0fcom.identity.v1B\x11ProviderSpecProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"roleClaimsX\x02B\xc1\x01\n" +
+	"\x0fcom.identity.v1B\x11ProviderSpecProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_identity_v1_provider_spec_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_identity_v1_provider_spec_proto_goTypes = []any{

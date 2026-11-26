@@ -6,7 +6,6 @@ import "google/protobuf/timestamp.proto";
 import "identity/v1/provider_spec.proto";
 
 option features.default_symbol_visibility = STRICT;
-option features.field_presence = IMPLICIT;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity";
 
 // Provider is an OIDC identity provider registered for an account.

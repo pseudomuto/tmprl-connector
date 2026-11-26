@@ -23,11 +23,13 @@ const (
 
 // UpdateRequest is the input to AccountsService.Update.
 type UpdateRequest struct {
-	state           protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Id   string                 `protobuf:"bytes,1,opt,name=id"`
-	xxx_hidden_Name string                 `protobuf:"bytes,2,opt,name=name"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Id          *string                `protobuf:"bytes,1,opt,name=id"`
+	xxx_hidden_Name        *string                `protobuf:"bytes,2,opt,name=name"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *UpdateRequest) Reset() {
@@ -57,24 +59,56 @@ func (x *UpdateRequest) ProtoReflect() protoreflect.Message {
 
 func (x *UpdateRequest) GetId() string {
 	if x != nil {
-		return x.xxx_hidden_Id
+		if x.xxx_hidden_Id != nil {
+			return *x.xxx_hidden_Id
+		}
+		return ""
 	}
 	return ""
 }
 
 func (x *UpdateRequest) GetName() string {
 	if x != nil {
-		return x.xxx_hidden_Name
+		if x.xxx_hidden_Name != nil {
+			return *x.xxx_hidden_Name
+		}
+		return ""
 	}
 	return ""
 }
 
 func (x *UpdateRequest) SetId(v string) {
-	x.xxx_hidden_Id = v
+	x.xxx_hidden_Id = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 2)
 }
 
 func (x *UpdateRequest) SetName(v string) {
-	x.xxx_hidden_Name = v
+	x.xxx_hidden_Name = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 2)
+}
+
+func (x *UpdateRequest) HasId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *UpdateRequest) HasName() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
+}
+
+func (x *UpdateRequest) ClearId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_Id = nil
+}
+
+func (x *UpdateRequest) ClearName() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	x.xxx_hidden_Name = nil
 }
 
 type UpdateRequest_builder struct {
@@ -82,17 +116,23 @@ type UpdateRequest_builder struct {
 
 	// The ID of the account to update. Must be a valid account ID (see the
 	// account_id rule in validate.proto).
-	Id string
+	Id *string
 	// The account's new name, 2 to 100 characters.
-	Name string
+	Name *string
 }
 
 func (b0 UpdateRequest_builder) Build() *UpdateRequest {
 	m0 := &UpdateRequest{}
 	b, x := &b0, m0
 	_, _ = b, x
-	x.xxx_hidden_Id = b.Id
-	x.xxx_hidden_Name = b.Name
+	if b.Id != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 2)
+		x.xxx_hidden_Id = b.Id
+	}
+	if b.Name != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 2)
+		x.xxx_hidden_Name = b.Name
+	}
 	return m0
 }
 
@@ -170,13 +210,13 @@ var File_accounts_v1_update_proto protoreflect.FileDescriptor
 
 const file_accounts_v1_update_proto_rawDesc = "" +
 	"\n" +
-	"\x18accounts/v1/update.proto\x12\vaccounts.v1\x1a\x19accounts/v1/account.proto\x1a\x1aaccounts/v1/validate.proto\x1a\x1bbuf/validate/validate.proto\"K\n" +
-	"\rUpdateRequest\x12\x19\n" +
-	"\x02id\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x80\xb5\x18\x01R\x02id\x12\x1d\n" +
-	"\x04name\x18\x02 \x01(\tB\t\xbaH\x06r\x04\x10\x02\x18dR\x04nameX\x02\"B\n" +
+	"\x18accounts/v1/update.proto\x12\vaccounts.v1\x1a\x19accounts/v1/account.proto\x1a\x1aaccounts/v1/validate.proto\x1a\x1bbuf/validate/validate.proto\"Q\n" +
+	"\rUpdateRequest\x12\x1c\n" +
+	"\x02id\x18\x01 \x01(\tB\f\xbaH\t\xc8\x01\x01r\x04\x80\xb5\x18\x01R\x02id\x12 \n" +
+	"\x04name\x18\x02 \x01(\tB\f\xbaH\t\xc8\x01\x01r\x04\x10\x02\x18dR\x04nameX\x02\"B\n" +
 	"\x0eUpdateResponse\x12.\n" +
-	"\aaccount\x18\x01 \x01(\v2\x14.accounts.v1.AccountR\aaccountX\x02B\xbd\x01\n" +
-	"\x0fcom.accounts.v1B\vUpdateProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"\aaccount\x18\x01 \x01(\v2\x14.accounts.v1.AccountR\aaccountX\x02B\xbb\x01\n" +
+	"\x0fcom.accounts.v1B\vUpdateProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_accounts_v1_update_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_accounts_v1_update_proto_goTypes = []any{

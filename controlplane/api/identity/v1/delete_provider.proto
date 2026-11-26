@@ -6,13 +6,15 @@ import "buf/validate/validate.proto";
 import "identity/v1/provider.proto";
 
 option features.default_symbol_visibility = STRICT;
-option features.field_presence = IMPLICIT;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity";
 
 // DeleteProviderRequest is the input to IdentityService.DeleteProvider.
 export message DeleteProviderRequest {
   // The provider's ID.
-  int64 id = 1 [(buf.validate.field).int64.gt = 0];
+  int64 id = 1 [
+    (buf.validate.field).int64.gt = 0,
+    (buf.validate.field).required = true
+  ];
 }
 
 // DeleteProviderResponse is the result of IdentityService.DeleteProvider.

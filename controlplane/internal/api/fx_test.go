@@ -36,7 +36,7 @@ func TestModuleServesTheAPIAndHealthChecks(t *testing.T) {
 	t.Cleanup(app.RequireStop)
 
 	client := accounts.NewAccountsServiceClient(servertest.Dial(t, cfg.Listener.Addr, env.ClientTLS(nil)))
-	_, err := client.Create(servertest.TokenContext(t, issuers.GlobalAdmin(t)), accounts.CreateRequest_builder{Name: "Acme"}.Build())
+	_, err := client.Create(servertest.TokenContext(t, issuers.GlobalAdmin(t)), accounts.CreateRequest_builder{Name: new("Acme")}.Build())
 	require.NoError(t, err)
 
 	resp, err := http.Get("http://" + cfg.Health.Addr + "/readyz")
@@ -74,7 +74,7 @@ func TestModuleAuthenticatesAgainstProvidersInTheStore(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := client.Create(servertest.TokenContext(t, tt.token), accounts.CreateRequest_builder{Name: "Acme"}.Build())
+			_, err := client.Create(servertest.TokenContext(t, tt.token), accounts.CreateRequest_builder{Name: new("Acme")}.Build())
 
 			require.Equal(t, tt.want, status.Code(err), "err: %v", err)
 		})
@@ -106,7 +106,7 @@ func TestModuleOnlyFetchesFromPrivateHostsItAllows(t *testing.T) {
 			t.Cleanup(app.RequireStop)
 			client := accounts.NewAccountsServiceClient(servertest.Dial(t, cfg.Listener.Addr, env.ClientTLS(nil)))
 
-			_, err := client.Create(servertest.TokenContext(t, issuers.GlobalAdmin(t)), accounts.CreateRequest_builder{Name: "Acme"}.Build())
+			_, err := client.Create(servertest.TokenContext(t, issuers.GlobalAdmin(t)), accounts.CreateRequest_builder{Name: new("Acme")}.Build())
 
 			require.Equal(t, tt.want, status.Code(err), "err: %v", err)
 		})
@@ -197,7 +197,7 @@ func TestModuleServesServiceAccountsOnlyWithAnIssuingCA(t *testing.T) {
 			csr, _ := identitytest.NewCSR(t)
 			_, err := serviceaccounts.NewServiceAccountsServiceClient(servertest.Dial(t, cfg.Listener.Addr, env.ClientTLS(nil))).
 				IssueCertificate(servertest.TokenContext(t, issuers.AccountAdmin(t)),
-					serviceaccounts.IssueCertificateRequest_builder{Name: "ci", Csr: csr}.Build())
+					serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
 
 			require.Equal(t, tt.wantCode, status.Code(err), "err: %v", err)
 		})

@@ -23,10 +23,12 @@ const (
 
 // CreateRequest is the input to AccountsService.Create.
 type CreateRequest struct {
-	state           protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Name string                 `protobuf:"bytes,1,opt,name=name"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Name        *string                `protobuf:"bytes,1,opt,name=name"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *CreateRequest) Reset() {
@@ -56,13 +58,29 @@ func (x *CreateRequest) ProtoReflect() protoreflect.Message {
 
 func (x *CreateRequest) GetName() string {
 	if x != nil {
-		return x.xxx_hidden_Name
+		if x.xxx_hidden_Name != nil {
+			return *x.xxx_hidden_Name
+		}
+		return ""
 	}
 	return ""
 }
 
 func (x *CreateRequest) SetName(v string) {
-	x.xxx_hidden_Name = v
+	x.xxx_hidden_Name = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 1)
+}
+
+func (x *CreateRequest) HasName() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *CreateRequest) ClearName() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_Name = nil
 }
 
 type CreateRequest_builder struct {
@@ -70,14 +88,17 @@ type CreateRequest_builder struct {
 
 	// A human-readable name for the account, 2 to 100 characters. The server
 	// assigns the ID.
-	Name string
+	Name *string
 }
 
 func (b0 CreateRequest_builder) Build() *CreateRequest {
 	m0 := &CreateRequest{}
 	b, x := &b0, m0
 	_, _ = b, x
-	x.xxx_hidden_Name = b.Name
+	if b.Name != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 1)
+		x.xxx_hidden_Name = b.Name
+	}
 	return m0
 }
 
@@ -155,12 +176,12 @@ var File_accounts_v1_create_proto protoreflect.FileDescriptor
 
 const file_accounts_v1_create_proto_rawDesc = "" +
 	"\n" +
-	"\x18accounts/v1/create.proto\x12\vaccounts.v1\x1a\x19accounts/v1/account.proto\x1a\x1bbuf/validate/validate.proto\"0\n" +
-	"\rCreateRequest\x12\x1d\n" +
-	"\x04name\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x10\x02\x18dR\x04nameX\x02\"B\n" +
+	"\x18accounts/v1/create.proto\x12\vaccounts.v1\x1a\x19accounts/v1/account.proto\x1a\x1bbuf/validate/validate.proto\"3\n" +
+	"\rCreateRequest\x12 \n" +
+	"\x04name\x18\x01 \x01(\tB\f\xbaH\t\xc8\x01\x01r\x04\x10\x02\x18dR\x04nameX\x02\"B\n" +
 	"\x0eCreateResponse\x12.\n" +
-	"\aaccount\x18\x01 \x01(\v2\x14.accounts.v1.AccountR\aaccountX\x02B\xbd\x01\n" +
-	"\x0fcom.accounts.v1B\vCreateProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"\aaccount\x18\x01 \x01(\v2\x14.accounts.v1.AccountR\aaccountX\x02B\xbb\x01\n" +
+	"\x0fcom.accounts.v1B\vCreateProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_accounts_v1_create_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_accounts_v1_create_proto_goTypes = []any{

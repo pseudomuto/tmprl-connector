@@ -24,10 +24,12 @@ const (
 // RenewRequest is the input to CertificatesService.Renew. The identity is
 // always the caller's own, taken from its current certificate.
 type RenewRequest struct {
-	state          protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Csr []byte                 `protobuf:"bytes,1,opt,name=csr"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Csr         []byte                 `protobuf:"bytes,1,opt,name=csr"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *RenewRequest) Reset() {
@@ -67,6 +69,19 @@ func (x *RenewRequest) SetCsr(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_Csr = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 1)
+}
+
+func (x *RenewRequest) HasCsr() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *RenewRequest) ClearCsr() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_Csr = nil
 }
 
 type RenewRequest_builder struct {
@@ -81,7 +96,10 @@ func (b0 RenewRequest_builder) Build() *RenewRequest {
 	m0 := &RenewRequest{}
 	b, x := &b0, m0
 	_, _ = b, x
-	x.xxx_hidden_Csr = b.Csr
+	if b.Csr != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 1)
+		x.xxx_hidden_Csr = b.Csr
+	}
 	return m0
 }
 
@@ -158,13 +176,13 @@ var File_certificates_v1_renew_proto protoreflect.FileDescriptor
 
 const file_certificates_v1_renew_proto_rawDesc = "" +
 	"\n" +
-	"\x1bcertificates/v1/renew.proto\x12\x0fcertificates.v1\x1a\x1bbuf/validate/validate.proto\x1a!certificates/v1/certificate.proto\"/\n" +
-	"\fRenewRequest\x12\x1d\n" +
-	"\x03csr\x18\x01 \x01(\fB\v\xbaH\bz\x06\x10\x01\x18\x80\x80\x01R\x03csrX\x02\"Q\n" +
+	"\x1bcertificates/v1/renew.proto\x12\x0fcertificates.v1\x1a\x1bbuf/validate/validate.proto\x1a!certificates/v1/certificate.proto\"2\n" +
+	"\fRenewRequest\x12 \n" +
+	"\x03csr\x18\x01 \x01(\fB\x0e\xbaH\v\xc8\x01\x01z\x06\x10\x01\x18\x80\x80\x01R\x03csrX\x02\"Q\n" +
 	"\rRenewResponse\x12>\n" +
-	"\vcertificate\x18\x01 \x01(\v2\x1c.certificates.v1.CertificateR\vcertificateX\x02B\xd5\x01\n" +
+	"\vcertificate\x18\x01 \x01(\v2\x1c.certificates.v1.CertificateR\vcertificateX\x02B\xd3\x01\n" +
 	"\x13com.certificates.v1B\n" +
-	"RenewProtoP\x01ZPgithub.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1;certificates\xa2\x02\x03CXX\xaa\x02\x0fCertificates.V1\xca\x02\x0fCertificates\\V1\xe2\x02\x1bCertificates\\V1\\GPBMetadata\xea\x02\x10Certificates::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"RenewProtoP\x01ZPgithub.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1;certificates\xa2\x02\x03CXX\xaa\x02\x0fCertificates.V1\xca\x02\x0fCertificates\\V1\xe2\x02\x1bCertificates\\V1\\GPBMetadata\xea\x02\x10Certificates::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_certificates_v1_renew_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_certificates_v1_renew_proto_goTypes = []any{

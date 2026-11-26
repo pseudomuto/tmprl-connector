@@ -30,7 +30,7 @@ func FuzzAccountIDRuleMatchesIdentity(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, id string) {
-		protoErr := protovalidate.Validate(accounts.DeleteRequest_builder{Id: id}.Build())
+		protoErr := protovalidate.Validate(accounts.DeleteRequest_builder{Id: new(id)}.Build())
 		identityErr := identity.ValidateAccountID(id)
 
 		require.Equal(t, identityErr == nil, protoErr == nil,
@@ -57,7 +57,7 @@ func requireViolationsOn(t *testing.T, err error, field string) {
 func TestAccountIDRuleViolation(t *testing.T) {
 	t.Parallel()
 
-	err := protovalidate.Validate(accounts.DeleteRequest_builder{Id: "acct-123"}.Build())
+	err := protovalidate.Validate(accounts.DeleteRequest_builder{Id: new("acct-123")}.Build())
 
 	valErr, ok := errors.AsType[*protovalidate.ValidationError](err)
 	require.True(t, ok, "expected a *protovalidate.ValidationError, got: %v", err)

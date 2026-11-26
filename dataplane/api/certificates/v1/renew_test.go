@@ -20,6 +20,7 @@ func TestRenewRequestValidation(t *testing.T) {
 	}{
 		{name: "a valid request", req: certificates.RenewRequest_builder{Csr: []byte("-----BEGIN CERTIFICATE REQUEST-----")}.Build()},
 		{name: "no CSR", req: certificates.RenewRequest_builder{}.Build(), wantField: "csr"},
+		{name: "an empty CSR", req: certificates.RenewRequest_builder{Csr: []byte{}}.Build(), wantField: "csr"},
 		{name: "a CSR over 16 KiB", req: certificates.RenewRequest_builder{Csr: make([]byte, 16385)}.Build(), wantField: "csr"},
 	}
 

@@ -25,11 +25,13 @@ const (
 
 // DeleteProviderRequest is the input to IdentityAdminService.DeleteProvider.
 type DeleteProviderRequest struct {
-	state                protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_AccountId string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
-	xxx_hidden_Id        int64                  `protobuf:"varint,2,opt,name=id"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_AccountId   *string                `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
+	xxx_hidden_Id          int64                  `protobuf:"varint,2,opt,name=id"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *DeleteProviderRequest) Reset() {
@@ -59,7 +61,10 @@ func (x *DeleteProviderRequest) ProtoReflect() protoreflect.Message {
 
 func (x *DeleteProviderRequest) GetAccountId() string {
 	if x != nil {
-		return x.xxx_hidden_AccountId
+		if x.xxx_hidden_AccountId != nil {
+			return *x.xxx_hidden_AccountId
+		}
+		return ""
 	}
 	return ""
 }
@@ -72,11 +77,37 @@ func (x *DeleteProviderRequest) GetId() int64 {
 }
 
 func (x *DeleteProviderRequest) SetAccountId(v string) {
-	x.xxx_hidden_AccountId = v
+	x.xxx_hidden_AccountId = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 2)
 }
 
 func (x *DeleteProviderRequest) SetId(v int64) {
 	x.xxx_hidden_Id = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 2)
+}
+
+func (x *DeleteProviderRequest) HasAccountId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *DeleteProviderRequest) HasId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
+}
+
+func (x *DeleteProviderRequest) ClearAccountId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_AccountId = nil
+}
+
+func (x *DeleteProviderRequest) ClearId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	x.xxx_hidden_Id = 0
 }
 
 type DeleteProviderRequest_builder struct {
@@ -84,17 +115,23 @@ type DeleteProviderRequest_builder struct {
 
 	// The ID of the account that owns the provider. Must be a valid account ID
 	// (see the account_id rule in accounts/v1/validate.proto).
-	AccountId string
+	AccountId *string
 	// The provider's ID.
-	Id int64
+	Id *int64
 }
 
 func (b0 DeleteProviderRequest_builder) Build() *DeleteProviderRequest {
 	m0 := &DeleteProviderRequest{}
 	b, x := &b0, m0
 	_, _ = b, x
-	x.xxx_hidden_AccountId = b.AccountId
-	x.xxx_hidden_Id = b.Id
+	if b.AccountId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 2)
+		x.xxx_hidden_AccountId = b.AccountId
+	}
+	if b.Id != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 2)
+		x.xxx_hidden_Id = *b.Id
+	}
 	return m0
 }
 
@@ -172,14 +209,15 @@ var File_identityadmin_v1_delete_provider_proto protoreflect.FileDescriptor
 
 const file_identityadmin_v1_delete_provider_proto_rawDesc = "" +
 	"\n" +
-	"&identityadmin/v1/delete_provider.proto\x12\x10identityadmin.v1\x1a\x1aaccounts/v1/validate.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\"\\\n" +
-	"\x15DeleteProviderRequest\x12(\n" +
+	"&identityadmin/v1/delete_provider.proto\x12\x10identityadmin.v1\x1a\x1aaccounts/v1/validate.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\"b\n" +
+	"\x15DeleteProviderRequest\x12+\n" +
 	"\n" +
-	"account_id\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x80\xb5\x18\x01R\taccountId\x12\x17\n" +
-	"\x02id\x18\x02 \x01(\x03B\a\xbaH\x04\"\x02 \x00R\x02idX\x02\"M\n" +
+	"account_id\x18\x01 \x01(\tB\f\xbaH\t\xc8\x01\x01r\x04\x80\xb5\x18\x01R\taccountId\x12\x1a\n" +
+	"\x02id\x18\x02 \x01(\x03B\n" +
+	"\xbaH\a\xc8\x01\x01\"\x02 \x00R\x02idX\x02\"M\n" +
 	"\x16DeleteProviderResponse\x121\n" +
-	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderX\x02B\xe8\x01\n" +
-	"\x14com.identityadmin.v1B\x13DeleteProviderProtoP\x01ZUgithub.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin\xa2\x02\x03IXX\xaa\x02\x10Identityadmin.V1\xca\x02\x10Identityadmin\\V1\xe2\x02\x1cIdentityadmin\\V1\\GPBMetadata\xea\x02\x11Identityadmin::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderX\x02B\xe6\x01\n" +
+	"\x14com.identityadmin.v1B\x13DeleteProviderProtoP\x01ZUgithub.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin\xa2\x02\x03IXX\xaa\x02\x10Identityadmin.V1\xca\x02\x10Identityadmin\\V1\xe2\x02\x1cIdentityadmin\\V1\\GPBMetadata\xea\x02\x11Identityadmin::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_identityadmin_v1_delete_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_identityadmin_v1_delete_provider_proto_goTypes = []any{

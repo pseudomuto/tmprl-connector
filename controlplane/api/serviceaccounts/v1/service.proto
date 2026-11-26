@@ -5,7 +5,6 @@ package serviceaccounts.v1;
 import "serviceaccounts/v1/issue_certificate.proto";
 
 option features.default_symbol_visibility = STRICT;
-option features.field_presence = IMPLICIT;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1;serviceaccounts";
 
 // ServiceAccountsService issues the client certificates service accounts,

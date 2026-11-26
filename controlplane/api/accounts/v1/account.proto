@@ -5,7 +5,6 @@ package accounts.v1;
 import "google/protobuf/timestamp.proto";
 
 option features.default_symbol_visibility = STRICT;
-option features.field_presence = IMPLICIT;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts";
 
 // An Account is a tenant of the control plane. Every site and client belongs to

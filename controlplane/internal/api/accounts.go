@@ -108,8 +108,8 @@ func (s *AccountsService) error(err error, what, accountID string) error {
 // accountProto converts a stored account to its API form.
 func accountProto(a *store.Account) *accounts.Account {
 	b := accounts.Account_builder{
-		Id:        a.ID,
-		Name:      a.Name,
+		Id:        new(a.ID),
+		Name:      new(a.Name),
 		CreatedAt: timestamppb.New(a.CreatedAt),
 		UpdatedAt: timestamppb.New(a.UpdatedAt),
 	}

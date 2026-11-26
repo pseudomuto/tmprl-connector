@@ -13,8 +13,8 @@ import (
 
 func validSpec() *identity.ProviderSpec {
 	return identity.ProviderSpec_builder{
-		Issuer:   "https://idp.example.com",
-		Audience: "tmprl",
+		Issuer:   new("https://idp.example.com"),
+		Audience: new("tmprl"),
 	}.Build()
 }
 
@@ -39,7 +39,7 @@ func TestProviderSpecValidationAccepts(t *testing.T) {
 		{name: "50 role claims", mut: func(s *identity.ProviderSpec) {
 			for range 50 {
 				s.SetRoleClaims(append(s.GetRoleClaims(), identity.RoleClaim_builder{
-					Name: "groups", Value: "admins", Role: identity.Role_ROLE_ADMIN,
+					Name: new("groups"), Value: new("admins"), Role: identity.Role_ROLE_ADMIN.Enum(),
 				}.Build()))
 			}
 		}},
@@ -60,7 +60,7 @@ func TestProviderSpecValidationRejects(t *testing.T) {
 	t.Parallel()
 
 	claim := func(name, value string, role identity.Role) *identity.RoleClaim {
-		return identity.RoleClaim_builder{Name: name, Value: value, Role: role}.Build()
+		return identity.RoleClaim_builder{Name: new(name), Value: new(value), Role: role.Enum()}.Build()
 	}
 
 	tests := []struct {
@@ -80,6 +80,7 @@ func TestProviderSpecValidationRejects(t *testing.T) {
 		{name: "issuer with a query after a slash", mut: func(s *identity.ProviderSpec) { s.SetIssuer("https://idp.example.com/?q=1") }, wantField: "issuer"},
 		{name: "issuer with a query and no path", mut: func(s *identity.ProviderSpec) { s.SetIssuer("https://idp.example.com?x=1") }, wantField: "issuer"},
 		{name: "issuer with a fragment", mut: func(s *identity.ProviderSpec) { s.SetIssuer("https://idp.example.com/#f") }, wantField: "issuer"},
+		{name: "unset audience", mut: func(s *identity.ProviderSpec) { s.ClearAudience() }, wantField: "audience"},
 		{name: "empty audience", mut: func(s *identity.ProviderSpec) { s.SetAudience("") }, wantField: "audience"},
 		{name: "audience over 255 chars", mut: func(s *identity.ProviderSpec) {
 			s.SetAudience(strings.Repeat("a", 256))
@@ -89,8 +90,14 @@ func TestProviderSpecValidationRejects(t *testing.T) {
 				s.SetRoleClaims(append(s.GetRoleClaims(), claim("groups", "admins", identity.Role_ROLE_ADMIN)))
 			}
 		}, wantField: "role_claims"},
+		{name: "claim with unset name", mut: func(s *identity.ProviderSpec) {
+			s.SetRoleClaims([]*identity.RoleClaim{identity.RoleClaim_builder{Value: new("v"), Role: identity.Role_ROLE_ADMIN.Enum()}.Build()})
+		}, wantField: "role_claims"},
 		{name: "claim with empty name", mut: func(s *identity.ProviderSpec) {
 			s.SetRoleClaims([]*identity.RoleClaim{claim("", "v", identity.Role_ROLE_ADMIN)})
+		}, wantField: "role_claims"},
+		{name: "claim with unset value", mut: func(s *identity.ProviderSpec) {
+			s.SetRoleClaims([]*identity.RoleClaim{identity.RoleClaim_builder{Name: new("n"), Role: identity.Role_ROLE_ADMIN.Enum()}.Build()})
 		}, wantField: "role_claims"},
 		{name: "claim with empty value", mut: func(s *identity.ProviderSpec) {
 			s.SetRoleClaims([]*identity.RoleClaim{claim("n", "", identity.Role_ROLE_ADMIN)})
@@ -100,6 +107,9 @@ func TestProviderSpecValidationRejects(t *testing.T) {
 		}, wantField: "role_claims"},
 		{name: "claim value over 255 chars", mut: func(s *identity.ProviderSpec) {
 			s.SetRoleClaims([]*identity.RoleClaim{claim("n", strings.Repeat("a", 256), identity.Role_ROLE_ADMIN)})
+		}, wantField: "role_claims"},
+		{name: "claim with unset role", mut: func(s *identity.ProviderSpec) {
+			s.SetRoleClaims([]*identity.RoleClaim{identity.RoleClaim_builder{Name: new("n"), Value: new("v")}.Build()})
 		}, wantField: "role_claims"},
 		{name: "unspecified claim role", mut: func(s *identity.ProviderSpec) {
 			s.SetRoleClaims([]*identity.RoleClaim{claim("n", "v", identity.Role_ROLE_UNSPECIFIED)})

@@ -6,7 +6,6 @@ import "buf/validate/validate.proto";
 import "identity/v1/role_claim.proto";
 
 option features.default_symbol_visibility = STRICT;
-option features.field_presence = IMPLICIT;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity";
 
 // ProviderSpec is the part of an identity provider that callers choose. Create
@@ -36,10 +35,13 @@ export message ProviderSpec {
 
   // The audience tokens must carry, 1 to 255 characters. The pair of issuer
   // and audience is unique across all providers.
-  string audience = 2 [(buf.validate.field).string = {
-    min_len: 1
-    max_len: 255
-  }];
+  string audience = 2 [
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 255
+    },
+    (buf.validate.field).required = true
+  ];
 
   // Whether a token must match at least one of role_claims to be accepted.
   // Without it, every token from the issuer is accepted as a member and the

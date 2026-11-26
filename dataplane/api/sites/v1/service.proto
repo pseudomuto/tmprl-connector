@@ -5,7 +5,6 @@ package sites.v1;
 import "sites/v1/register.proto";
 
 option features.default_symbol_visibility = STRICT;
-option features.field_presence = IMPLICIT;
 option go_package = "github.com/pseudomuto/tmprl-connector/dataplane/api/sites/v1;sites";
 
 service SitesService {

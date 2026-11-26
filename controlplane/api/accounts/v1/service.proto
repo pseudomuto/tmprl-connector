@@ -8,7 +8,6 @@ import "accounts/v1/undelete.proto";
 import "accounts/v1/update.proto";
 
 option features.default_symbol_visibility = STRICT;
-option features.field_presence = IMPLICIT;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts";
 
 // AccountsService manages the accounts (tenants) that sites and clients belong

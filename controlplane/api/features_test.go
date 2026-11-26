@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
-	"google.golang.org/protobuf/types/descriptorpb"
 
 	_ "github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1"
 	_ "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
@@ -21,13 +21,13 @@ import (
 // out copy doesn't count.
 var strictVisibility = regexp.MustCompile(`(?m)^option features\.default_symbol_visibility = STRICT;$`)
 
-// TestProtoFilesDeclareFeatures enforces the per-file edition features from
-// AGENTS.md. buf can't set feature defaults for a module, so a file that
-// leaves one out silently gets the edition's default instead.
+// TestProtoFilesDeclareFeatures enforces the edition features from AGENTS.md.
+// buf can't set feature defaults for a module, so a file that leaves out
+// STRICT silently gets the edition's default instead.
 //
-// Field presence is checked on the descriptor compiled into the Go code,
-// since that's what ships. Symbol visibility is a source-retention feature,
-// stripped before code generation, so it's checked in the .proto source.
+// Symbol visibility is a source-retention feature, stripped before code
+// generation, so it's checked in the .proto source. Field presence is checked
+// on the descriptors compiled into the Go code, since that's what ships.
 func TestProtoFilesDeclareFeatures(t *testing.T) {
 	t.Parallel()
 
@@ -54,17 +54,30 @@ func TestProtoFilesDeclareFeatures(t *testing.T) {
 			fd, err := protoregistry.GlobalFiles.FindFileByPath(path)
 			require.NoError(t, err, "add a blank import of %s's Go package to this test", path)
 
-			// Files that only declare extensions (validate.proto) have no
-			// fields of their own, so presence doesn't apply to them.
-			if fd.Messages().Len()+fd.Enums().Len()+fd.Services().Len() == 0 {
-				return
-			}
-			features := fd.Options().(*descriptorpb.FileOptions).GetFeatures()
-			require.Equal(t,
-				descriptorpb.FeatureSet_IMPLICIT,
-				features.GetFieldPresence(),
-				"declare option features.field_presence = IMPLICIT;",
-			)
+			requireExplicitPresence(t, fd.Messages())
 		})
+	}
+}
+
+// requireExplicitPresence fails if any singular field in msgs, or in messages
+// nested in them, has implicit presence. The protos' required rules are
+// written for explicit presence, the edition default; an IMPLICIT override,
+// at any level, would change what they accept.
+func requireExplicitPresence(t *testing.T, msgs protoreflect.MessageDescriptors) {
+	t.Helper()
+
+	for i := range msgs.Len() {
+		md := msgs.Get(i)
+		fields := md.Fields()
+		for j := range fields.Len() {
+			f := fields.Get(j)
+			if f.Cardinality() == protoreflect.Repeated {
+				continue
+			}
+			require.True(t, f.HasPresence(),
+				"%s has implicit presence; don't override features.field_presence", f.FullName(),
+			)
+		}
+		requireExplicitPresence(t, md.Messages())
 	}
 }
