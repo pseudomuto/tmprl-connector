@@ -82,10 +82,10 @@ var File_certificates_v1_certificate_proto protoreflect.FileDescriptor
 
 const file_certificates_v1_certificate_proto_rawDesc = "" +
 	"\n" +
-	"!certificates/v1/certificate.proto\x12\x0fcertificates.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\\\n" +
+	"!certificates/v1/certificate.proto\x12\x0fcertificates.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"^\n" +
 	"\vCertificate\x12\x14\n" +
 	"\x05chain\x18\x01 \x01(\fR\x05chain\x127\n" +
-	"\tnot_after\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfterB\xe0\x01\n" +
+	"\tnot_after\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfterX\x02B\xe0\x01\n" +
 	"\x13com.certificates.v1B\x10CertificateProtoP\x01ZPgithub.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1;certificates\xa2\x02\x03CXX\xaa\x02\x0fCertificates.V1\xca\x02\x0fCertificates\\V1\xe2\x02\x1bCertificates\\V1\\GPBMetadata\xea\x02\x10Certificates::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (

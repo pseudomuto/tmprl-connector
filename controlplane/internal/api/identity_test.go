@@ -58,7 +58,7 @@ func TestIdentityServiceManagesOwnProviders(t *testing.T) {
 	require.Equal(t, p.GetId(), listed.GetProviders()[0].GetId())
 	require.Equal(t, acmeAccountID, listed.GetProviders()[0].GetAccountId())
 
-	changed := &identityv1.Provider_Spec{
+	changed := &identityv1.ProviderSpec{
 		Issuer:   "https://new.acme.example.com",
 		Audience: "new-aud",
 		RoleClaims: []*identityv1.RoleClaim{
@@ -206,7 +206,7 @@ func TestOnlyGlobalAdminsShareAnIssuerAcrossAccounts(t *testing.T) {
 	own, err := client.CreateProvider(ctx, &identityv1.CreateProviderRequest{Spec: providerSpec("https://own.example.com")})
 	require.NoError(t, err)
 
-	withAudience := func(issuer, audience string) *identityv1.Provider_Spec {
+	withAudience := func(issuer, audience string) *identityv1.ProviderSpec {
 		spec := providerSpec(issuer)
 		spec.Audience = audience
 		return spec
@@ -307,7 +307,7 @@ func TestAccountAdminsShareConfiguredSharedIssuers(t *testing.T) {
 	ctx := servertest.TokenContext(t, issuers.AccountAdmin(t))
 	adminCtx := servertest.TokenContext(t, issuers.GlobalAdmin(t))
 
-	withAudience := func(issuer, audience string) *identityv1.Provider_Spec {
+	withAudience := func(issuer, audience string) *identityv1.ProviderSpec {
 		spec := providerSpec(issuer)
 		spec.Audience = audience
 		return spec
@@ -540,8 +540,8 @@ func createAccount(t *testing.T, conn *grpc.ClientConn, adminCtx context.Context
 }
 
 // providerSpec returns a valid spec for issuer.
-func providerSpec(issuer string) *identityv1.Provider_Spec {
-	return &identityv1.Provider_Spec{
+func providerSpec(issuer string) *identityv1.ProviderSpec {
+	return &identityv1.ProviderSpec{
 		Issuer:           issuer,
 		Audience:         "tmprl-connector",
 		RequireRoleClaim: true,
@@ -553,7 +553,7 @@ func providerSpec(issuer string) *identityv1.Provider_Spec {
 }
 
 // requireSpec fails t unless got equals want.
-func requireSpec(t *testing.T, want, got *identityv1.Provider_Spec) {
+func requireSpec(t *testing.T, want, got *identityv1.ProviderSpec) {
 	t.Helper()
 
 	require.True(t, proto.Equal(want, got), "want spec %v, got %v", want, got)

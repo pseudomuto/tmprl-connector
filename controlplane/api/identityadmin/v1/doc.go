@@ -2,7 +2,7 @@
 // which global admins use to manage any account's OIDC identity providers on
 // the control plane. Requests name the target account.
 //
-// It mirrors identity.v1 and reuses its Provider and Provider.Spec messages. It
+// It mirrors identity.v1 and reuses its Provider and ProviderSpec messages. It
 // is a separate package so both services can have CreateProviderRequest and
 // friends.
 //

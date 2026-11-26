@@ -92,14 +92,14 @@ var File_identity_v1_role_claim_proto protoreflect.FileDescriptor
 
 const file_identity_v1_role_claim_proto_rawDesc = "" +
 	"\n" +
-	"\x1cidentity/v1/role_claim.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x16identity/v1/role.proto\"\x80\x01\n" +
+	"\x1cidentity/v1/role_claim.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x16identity/v1/role.proto\"\x82\x01\n" +
 	"\tRoleClaim\x12\x1e\n" +
 	"\x04name\x18\x01 \x01(\tB\n" +
 	"\xbaH\ar\x05\x10\x01\x18\xff\x01R\x04name\x12 \n" +
 	"\x05value\x18\x02 \x01(\tB\n" +
 	"\xbaH\ar\x05\x10\x01\x18\xff\x01R\x05value\x121\n" +
 	"\x04role\x18\x03 \x01(\x0e2\x11.identity.v1.RoleB\n" +
-	"\xbaH\a\x82\x01\x04\x10\x01 \x00R\x04roleB\xc5\x01\n" +
+	"\xbaH\a\x82\x01\x04\x10\x01 \x00R\x04roleX\x02B\xc5\x01\n" +
 	"\x0fcom.identity.v1B\x0eRoleClaimProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (

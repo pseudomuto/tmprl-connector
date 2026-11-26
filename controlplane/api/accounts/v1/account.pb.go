@@ -113,7 +113,7 @@ var File_accounts_v1_account_proto protoreflect.FileDescriptor
 
 const file_accounts_v1_account_proto_rawDesc = "" +
 	"\n" +
-	"\x19accounts/v1/account.proto\x12\vaccounts.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xde\x01\n" +
+	"\x19accounts/v1/account.proto\x12\vaccounts.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe0\x01\n" +
 	"\aAccount\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x129\n" +
@@ -122,7 +122,7 @@ const file_accounts_v1_account_proto_rawDesc = "" +
 	"\n" +
 	"updated_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x129\n" +
 	"\n" +
-	"deleted_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tdeletedAtB\xc3\x01\n" +
+	"deleted_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tdeletedAtX\x02B\xc3\x01\n" +
 	"\x0fcom.accounts.v1B\fAccountProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (

@@ -177,12 +177,17 @@ maintainer, not a drive-by fix.
   `google/protobuf/go_features.proto` with `import option`. That keeps proto3's wire behavior and Go's open struct API.
   Explicit presence changes what protovalidate's `required` rule accepts, and the opaque API changes every caller, so
   moving off either is its own change.
+- Every file sets `features.default_symbol_visibility = STRICT`: messages and enums are local to their file unless
+  declared `export`, and nested types can't be exported. Mark a top-level type `export` when another file uses it.
+- buf can't set these features for a whole module, so `features_test.go` in each plane's `api/` checks that every
+  `.proto` declares them. A new proto package needs a blank import there.
 - Follow [1-1-1](https://protobuf.dev/best-practices/1-1-1/) where it makes sense: one top-level message, enum, service,
   or extension per file, named for it in snake_case (`provider.proto` holds `Provider`).
 - An RPC's request and response share one file named for the RPC (`create_provider.proto` holds `CreateProviderRequest`
   and `CreateProviderResponse`). A message used by more than one RPC gets its own file.
 - Each package's service lives in `service.proto`, and its predefined validation rules (extensions) in `validate.proto`.
-- Nest a message inside the one message that uses it (`Provider.Spec`) rather than giving it a file.
+- Nest a message inside the one message that uses it rather than giving it a file, as long as no other file needs it.
+  A type other files use must be top-level (`ProviderSpec`, which the create and update requests share).
 - It's a guideline: when types are tightly coupled enough to read better together, or splitting would create an import
   cycle, keep them in one file and say why in a comment.
 

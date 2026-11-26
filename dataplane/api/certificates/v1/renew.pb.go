@@ -119,11 +119,11 @@ var File_certificates_v1_renew_proto protoreflect.FileDescriptor
 
 const file_certificates_v1_renew_proto_rawDesc = "" +
 	"\n" +
-	"\x1bcertificates/v1/renew.proto\x12\x0fcertificates.v1\x1a\x1bbuf/validate/validate.proto\x1a!certificates/v1/certificate.proto\"-\n" +
+	"\x1bcertificates/v1/renew.proto\x12\x0fcertificates.v1\x1a\x1bbuf/validate/validate.proto\x1a!certificates/v1/certificate.proto\"/\n" +
 	"\fRenewRequest\x12\x1d\n" +
-	"\x03csr\x18\x01 \x01(\fB\v\xbaH\bz\x06\x10\x01\x18\x80\x80\x01R\x03csr\"O\n" +
+	"\x03csr\x18\x01 \x01(\fB\v\xbaH\bz\x06\x10\x01\x18\x80\x80\x01R\x03csrX\x02\"Q\n" +
 	"\rRenewResponse\x12>\n" +
-	"\vcertificate\x18\x01 \x01(\v2\x1c.certificates.v1.CertificateR\vcertificateB\xda\x01\n" +
+	"\vcertificate\x18\x01 \x01(\v2\x1c.certificates.v1.CertificateR\vcertificateX\x02B\xda\x01\n" +
 	"\x13com.certificates.v1B\n" +
 	"RenewProtoP\x01ZPgithub.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1;certificates\xa2\x02\x03CXX\xaa\x02\x0fCertificates.V1\xca\x02\x0fCertificates\\V1\xe2\x02\x1bCertificates\\V1\\GPBMetadata\xea\x02\x10Certificates::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 

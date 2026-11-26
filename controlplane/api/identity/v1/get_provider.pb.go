@@ -118,11 +118,11 @@ var File_identity_v1_get_provider_proto protoreflect.FileDescriptor
 
 const file_identity_v1_get_provider_proto_rawDesc = "" +
 	"\n" +
-	"\x1eidentity/v1/get_provider.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\"-\n" +
+	"\x1eidentity/v1/get_provider.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\"/\n" +
 	"\x12GetProviderRequest\x12\x17\n" +
-	"\x02id\x18\x01 \x01(\x03B\a\xbaH\x04\"\x02 \x00R\x02id\"H\n" +
+	"\x02id\x18\x01 \x01(\x03B\a\xbaH\x04\"\x02 \x00R\x02idX\x02\"J\n" +
 	"\x13GetProviderResponse\x121\n" +
-	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderB\xc7\x01\n" +
+	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderX\x02B\xc7\x01\n" +
 	"\x0fcom.identity.v1B\x10GetProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (

@@ -28,7 +28,7 @@ type UpdateProviderRequest struct {
 	// The provider's ID.
 	Id int64 `protobuf:"varint,1,opt,name=id" json:"id,omitempty"`
 	// The provider's configuration.
-	Spec          *Provider_Spec `protobuf:"bytes,2,opt,name=spec" json:"spec,omitempty"`
+	Spec          *ProviderSpec `protobuf:"bytes,2,opt,name=spec" json:"spec,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -70,7 +70,7 @@ func (x *UpdateProviderRequest) GetId() int64 {
 	return 0
 }
 
-func (x *UpdateProviderRequest) GetSpec() *Provider_Spec {
+func (x *UpdateProviderRequest) GetSpec() *ProviderSpec {
 	if x != nil {
 		return x.Spec
 	}
@@ -127,12 +127,12 @@ var File_identity_v1_update_provider_proto protoreflect.FileDescriptor
 
 const file_identity_v1_update_provider_proto_rawDesc = "" +
 	"\n" +
-	"!identity/v1/update_provider.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\"h\n" +
+	"!identity/v1/update_provider.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\x1a\x1fidentity/v1/provider_spec.proto\"i\n" +
 	"\x15UpdateProviderRequest\x12\x17\n" +
-	"\x02id\x18\x01 \x01(\x03B\a\xbaH\x04\"\x02 \x00R\x02id\x126\n" +
-	"\x04spec\x18\x02 \x01(\v2\x1a.identity.v1.Provider.SpecB\x06\xbaH\x03\xc8\x01\x01R\x04spec\"K\n" +
+	"\x02id\x18\x01 \x01(\x03B\a\xbaH\x04\"\x02 \x00R\x02id\x125\n" +
+	"\x04spec\x18\x02 \x01(\v2\x19.identity.v1.ProviderSpecB\x06\xbaH\x03\xc8\x01\x01R\x04specX\x02\"M\n" +
 	"\x16UpdateProviderResponse\x121\n" +
-	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderB\xca\x01\n" +
+	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderX\x02B\xca\x01\n" +
 	"\x0fcom.identity.v1B\x13UpdateProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (
@@ -151,11 +151,11 @@ var file_identity_v1_update_provider_proto_msgTypes = make([]protoimpl.MessageIn
 var file_identity_v1_update_provider_proto_goTypes = []any{
 	(*UpdateProviderRequest)(nil),  // 0: identity.v1.UpdateProviderRequest
 	(*UpdateProviderResponse)(nil), // 1: identity.v1.UpdateProviderResponse
-	(*Provider_Spec)(nil),          // 2: identity.v1.Provider.Spec
+	(*ProviderSpec)(nil),           // 2: identity.v1.ProviderSpec
 	(*Provider)(nil),               // 3: identity.v1.Provider
 }
 var file_identity_v1_update_provider_proto_depIdxs = []int32{
-	2, // 0: identity.v1.UpdateProviderRequest.spec:type_name -> identity.v1.Provider.Spec
+	2, // 0: identity.v1.UpdateProviderRequest.spec:type_name -> identity.v1.ProviderSpec
 	3, // 1: identity.v1.UpdateProviderResponse.provider:type_name -> identity.v1.Provider
 	2, // [2:2] is the sub-list for method output_type
 	2, // [2:2] is the sub-list for method input_type
@@ -170,6 +170,7 @@ func file_identity_v1_update_provider_proto_init() {
 		return
 	}
 	file_identity_v1_provider_proto_init()
+	file_identity_v1_provider_spec_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

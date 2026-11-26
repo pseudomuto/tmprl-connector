@@ -5,12 +5,13 @@ package serviceaccounts.v1;
 import "google/protobuf/timestamp.proto";
 import option "google/protobuf/go_features.proto";
 
+option features.default_symbol_visibility = STRICT;
 option features.field_presence = IMPLICIT;
 option features.(pb.go).api_level = API_OPEN;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1;serviceaccounts";
 
 // Certificate is an issued service account certificate.
-message Certificate {
+export message Certificate {
   // The PEM-encoded chain to present as the client certificate: the leaf,
   // then the issuing CA.
   bytes chain = 1;

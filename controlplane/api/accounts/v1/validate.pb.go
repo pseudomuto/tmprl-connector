@@ -55,8 +55,8 @@ const file_accounts_v1_validate_proto_rawDesc = "" +
 	"\n" +
 	"account_id\x12\x19.buf.validate.StringRules\x18І\x03 \x01(\bB\x90\x01\xc2H\x8c\x01\n" +
 	"\x89\x01\n" +
-	"\x11string.account_id\x12Dmust be 5 to 20 lowercase letters and digits, starting with a letter\x1a.!rule || this.matches('^[a-z][a-z0-9]{4,19}$')R\taccountIdB\xba\x01\n" +
-	"\x0fcom.accounts.v1B\rValidateProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1b\beditionsp\xe9\a"
+	"\x11string.account_id\x12Dmust be 5 to 20 lowercase letters and digits, starting with a letter\x1a.!rule || this.matches('^[a-z][a-z0-9]{4,19}$')R\taccountIdB\xbd\x01\n" +
+	"\x0fcom.accounts.v1B\rValidateProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_accounts_v1_validate_proto_goTypes = []any{
 	(*validate.StringRules)(nil), // 0: buf.validate.StringRules

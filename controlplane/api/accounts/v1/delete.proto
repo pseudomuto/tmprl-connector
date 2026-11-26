@@ -7,19 +7,20 @@ import "accounts/v1/validate.proto";
 import "buf/validate/validate.proto";
 import option "google/protobuf/go_features.proto";
 
+option features.default_symbol_visibility = STRICT;
 option features.field_presence = IMPLICIT;
 option features.(pb.go).api_level = API_OPEN;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts";
 
 // DeleteRequest is the input to AccountsService.Delete.
-message DeleteRequest {
+export message DeleteRequest {
   // The ID of the account to delete. Must be a valid account ID (see the
   // account_id rule in validate.proto).
   string id = 1 [(buf.validate.field).string.(accounts.v1.account_id) = true];
 }
 
 // DeleteResponse is the result of AccountsService.Delete.
-message DeleteResponse {
+export message DeleteResponse {
   // The deleted account, with deleted_at set.
   Account account = 1;
 }

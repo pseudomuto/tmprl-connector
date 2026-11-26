@@ -7,6 +7,7 @@ import "serviceaccounts/v1/certificate.proto";
 import "serviceaccounts/v1/validate.proto";
 import option "google/protobuf/go_features.proto";
 
+option features.default_symbol_visibility = STRICT;
 option features.field_presence = IMPLICIT;
 option features.(pb.go).api_level = API_OPEN;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1;serviceaccounts";
@@ -14,7 +15,7 @@ option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/serv
 // IssueCertificateRequest is the input to
 // ServiceAccountsService.IssueCertificate. The account is always the caller's
 // own, so it isn't part of the request.
-message IssueCertificateRequest {
+export message IssueCertificateRequest {
   // The service account to issue a certificate for, a DNS label such as a
   // Kubernetes ServiceAccount name.
   string name = 1 [(buf.validate.field).string.(serviceaccounts.v1.service_account_name) = true];
@@ -30,6 +31,6 @@ message IssueCertificateRequest {
 
 // IssueCertificateResponse is the result of
 // ServiceAccountsService.IssueCertificate.
-message IssueCertificateResponse {
+export message IssueCertificateResponse {
   Certificate certificate = 1;
 }

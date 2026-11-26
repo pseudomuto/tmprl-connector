@@ -6,12 +6,13 @@ import "buf/validate/validate.proto";
 import "identity/v1/role.proto";
 import option "google/protobuf/go_features.proto";
 
+option features.default_symbol_visibility = STRICT;
 option features.field_presence = IMPLICIT;
 option features.(pb.go).api_level = API_OPEN;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity";
 
 // RoleClaim grants a role to users whose token carries a matching claim.
-message RoleClaim {
+export message RoleClaim {
   // The name of the token claim to inspect, 1 to 255 characters. For example,
   // "groups".
   string name = 1 [(buf.validate.field).string = {

@@ -5,11 +5,12 @@ package sites.v1;
 import "buf/validate/validate.proto";
 import option "google/protobuf/go_features.proto";
 
+option features.default_symbol_visibility = STRICT;
 option features.field_presence = IMPLICIT;
 option features.(pb.go).api_level = API_OPEN;
 option go_package = "github.com/pseudomuto/tmprl-connector/dataplane/api/sites/v1;sites";
 
-message RegisterRequest {
+export message RegisterRequest {
   // The site's ID. Must be a valid Kubernetes object name (DNS-1123 subdomain),
   // since it maps to the Site's metadata.name: lowercase alphanumerics, '-',
   // and '.', starting and ending with an alphanumeric, at most 253 chars.
@@ -24,4 +25,4 @@ message RegisterRequest {
   map<string, string> metadata = 2 [(buf.validate.field).map.keys.string.pattern = "\\S"];
 }
 
-message RegisterResponse {}
+export message RegisterResponse {}

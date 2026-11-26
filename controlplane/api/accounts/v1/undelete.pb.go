@@ -119,11 +119,11 @@ var File_accounts_v1_undelete_proto protoreflect.FileDescriptor
 
 const file_accounts_v1_undelete_proto_rawDesc = "" +
 	"\n" +
-	"\x1aaccounts/v1/undelete.proto\x12\vaccounts.v1\x1a\x19accounts/v1/account.proto\x1a\x1aaccounts/v1/validate.proto\x1a\x1bbuf/validate/validate.proto\",\n" +
+	"\x1aaccounts/v1/undelete.proto\x12\vaccounts.v1\x1a\x19accounts/v1/account.proto\x1a\x1aaccounts/v1/validate.proto\x1a\x1bbuf/validate/validate.proto\".\n" +
 	"\x0fUndeleteRequest\x12\x19\n" +
-	"\x02id\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x80\xb5\x18\x01R\x02id\"B\n" +
+	"\x02id\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x80\xb5\x18\x01R\x02idX\x02\"D\n" +
 	"\x10UndeleteResponse\x12.\n" +
-	"\aaccount\x18\x01 \x01(\v2\x14.accounts.v1.AccountR\aaccountB\xc4\x01\n" +
+	"\aaccount\x18\x01 \x01(\v2\x14.accounts.v1.AccountR\aaccountX\x02B\xc4\x01\n" +
 	"\x0fcom.accounts.v1B\rUndeleteProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (

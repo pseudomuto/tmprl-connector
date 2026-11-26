@@ -5,6 +5,7 @@ package serviceaccounts.v1;
 
 import "buf/validate/validate.proto";
 
+option features.default_symbol_visibility = STRICT;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1;serviceaccounts";
 
 extend buf.validate.StringRules {

@@ -132,12 +132,12 @@ var File_serviceaccounts_v1_issue_certificate_proto protoreflect.FileDescriptor
 
 const file_serviceaccounts_v1_issue_certificate_proto_rawDesc = "" +
 	"\n" +
-	"*serviceaccounts/v1/issue_certificate.proto\x12\x12serviceaccounts.v1\x1a\x1bbuf/validate/validate.proto\x1a$serviceaccounts/v1/certificate.proto\x1a!serviceaccounts/v1/validate.proto\"W\n" +
+	"*serviceaccounts/v1/issue_certificate.proto\x12\x12serviceaccounts.v1\x1a\x1bbuf/validate/validate.proto\x1a$serviceaccounts/v1/certificate.proto\x1a!serviceaccounts/v1/validate.proto\"Y\n" +
 	"\x17IssueCertificateRequest\x12\x1d\n" +
 	"\x04name\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x88\xb5\x18\x01R\x04name\x12\x1d\n" +
-	"\x03csr\x18\x02 \x01(\fB\v\xbaH\bz\x06\x10\x01\x18\x80\x80\x01R\x03csr\"]\n" +
+	"\x03csr\x18\x02 \x01(\fB\v\xbaH\bz\x06\x10\x01\x18\x80\x80\x01R\x03csrX\x02\"_\n" +
 	"\x18IssueCertificateResponse\x12A\n" +
-	"\vcertificate\x18\x01 \x01(\v2\x1f.serviceaccounts.v1.CertificateR\vcertificateB\xfd\x01\n" +
+	"\vcertificate\x18\x01 \x01(\v2\x1f.serviceaccounts.v1.CertificateR\vcertificateX\x02B\xfd\x01\n" +
 	"\x16com.serviceaccounts.v1B\x15IssueCertificateProtoP\x01ZYgithub.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1;serviceaccounts\xa2\x02\x03SXX\xaa\x02\x12Serviceaccounts.V1\xca\x02\x12Serviceaccounts\\V1\xe2\x02\x1eServiceaccounts\\V1\\GPBMetadata\xea\x02\x13Serviceaccounts::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (

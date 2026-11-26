@@ -109,10 +109,10 @@ var File_identity_v1_list_providers_proto protoreflect.FileDescriptor
 
 const file_identity_v1_list_providers_proto_rawDesc = "" +
 	"\n" +
-	" identity/v1/list_providers.proto\x12\videntity.v1\x1a\x1aidentity/v1/provider.proto\"\x16\n" +
-	"\x14ListProvidersRequest\"L\n" +
+	" identity/v1/list_providers.proto\x12\videntity.v1\x1a\x1aidentity/v1/provider.proto\"\x18\n" +
+	"\x14ListProvidersRequestX\x02\"N\n" +
 	"\x15ListProvidersResponse\x123\n" +
-	"\tproviders\x18\x01 \x03(\v2\x15.identity.v1.ProviderR\tprovidersB\xc9\x01\n" +
+	"\tproviders\x18\x01 \x03(\v2\x15.identity.v1.ProviderR\tprovidersX\x02B\xc9\x01\n" +
 	"\x0fcom.identity.v1B\x12ListProvidersProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (

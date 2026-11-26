@@ -33,7 +33,7 @@ type UpdateProviderRequest struct {
 	// The provider's ID.
 	Id int64 `protobuf:"varint,2,opt,name=id" json:"id,omitempty"`
 	// The provider's configuration.
-	Spec          *v1.Provider_Spec `protobuf:"bytes,3,opt,name=spec" json:"spec,omitempty"`
+	Spec          *v1.ProviderSpec `protobuf:"bytes,3,opt,name=spec" json:"spec,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -82,7 +82,7 @@ func (x *UpdateProviderRequest) GetId() int64 {
 	return 0
 }
 
-func (x *UpdateProviderRequest) GetSpec() *v1.Provider_Spec {
+func (x *UpdateProviderRequest) GetSpec() *v1.ProviderSpec {
 	if x != nil {
 		return x.Spec
 	}
@@ -139,14 +139,14 @@ var File_identityadmin_v1_update_provider_proto protoreflect.FileDescriptor
 
 const file_identityadmin_v1_update_provider_proto_rawDesc = "" +
 	"\n" +
-	"&identityadmin/v1/update_provider.proto\x12\x10identityadmin.v1\x1a\x1aaccounts/v1/validate.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\"\x92\x01\n" +
+	"&identityadmin/v1/update_provider.proto\x12\x10identityadmin.v1\x1a\x1aaccounts/v1/validate.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\x1a\x1fidentity/v1/provider_spec.proto\"\x93\x01\n" +
 	"\x15UpdateProviderRequest\x12(\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x80\xb5\x18\x01R\taccountId\x12\x17\n" +
-	"\x02id\x18\x02 \x01(\x03B\a\xbaH\x04\"\x02 \x00R\x02id\x126\n" +
-	"\x04spec\x18\x03 \x01(\v2\x1a.identity.v1.Provider.SpecB\x06\xbaH\x03\xc8\x01\x01R\x04spec\"K\n" +
+	"\x02id\x18\x02 \x01(\x03B\a\xbaH\x04\"\x02 \x00R\x02id\x125\n" +
+	"\x04spec\x18\x03 \x01(\v2\x19.identity.v1.ProviderSpecB\x06\xbaH\x03\xc8\x01\x01R\x04specX\x02\"M\n" +
 	"\x16UpdateProviderResponse\x121\n" +
-	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderB\xed\x01\n" +
+	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderX\x02B\xed\x01\n" +
 	"\x14com.identityadmin.v1B\x13UpdateProviderProtoP\x01ZUgithub.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin\xa2\x02\x03IXX\xaa\x02\x10Identityadmin.V1\xca\x02\x10Identityadmin\\V1\xe2\x02\x1cIdentityadmin\\V1\\GPBMetadata\xea\x02\x11Identityadmin::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (
@@ -165,11 +165,11 @@ var file_identityadmin_v1_update_provider_proto_msgTypes = make([]protoimpl.Mess
 var file_identityadmin_v1_update_provider_proto_goTypes = []any{
 	(*UpdateProviderRequest)(nil),  // 0: identityadmin.v1.UpdateProviderRequest
 	(*UpdateProviderResponse)(nil), // 1: identityadmin.v1.UpdateProviderResponse
-	(*v1.Provider_Spec)(nil),       // 2: identity.v1.Provider.Spec
+	(*v1.ProviderSpec)(nil),        // 2: identity.v1.ProviderSpec
 	(*v1.Provider)(nil),            // 3: identity.v1.Provider
 }
 var file_identityadmin_v1_update_provider_proto_depIdxs = []int32{
-	2, // 0: identityadmin.v1.UpdateProviderRequest.spec:type_name -> identity.v1.Provider.Spec
+	2, // 0: identityadmin.v1.UpdateProviderRequest.spec:type_name -> identity.v1.ProviderSpec
 	3, // 1: identityadmin.v1.UpdateProviderResponse.provider:type_name -> identity.v1.Provider
 	2, // [2:2] is the sub-list for method output_type
 	2, // [2:2] is the sub-list for method input_type

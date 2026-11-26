@@ -7,12 +7,13 @@ import "accounts/v1/validate.proto";
 import "buf/validate/validate.proto";
 import option "google/protobuf/go_features.proto";
 
+option features.default_symbol_visibility = STRICT;
 option features.field_presence = IMPLICIT;
 option features.(pb.go).api_level = API_OPEN;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts";
 
 // UpdateRequest is the input to AccountsService.Update.
-message UpdateRequest {
+export message UpdateRequest {
   // The ID of the account to update. Must be a valid account ID (see the
   // account_id rule in validate.proto).
   string id = 1 [(buf.validate.field).string.(accounts.v1.account_id) = true];
@@ -25,7 +26,7 @@ message UpdateRequest {
 }
 
 // UpdateResponse is the result of AccountsService.Update.
-message UpdateResponse {
+export message UpdateResponse {
   // The account after the update.
   Account account = 1;
 }

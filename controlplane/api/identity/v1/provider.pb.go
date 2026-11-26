@@ -7,7 +7,6 @@
 package identity
 
 import (
-	_ "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -31,7 +30,7 @@ type Provider struct {
 	// The ID of the account the provider belongs to.
 	AccountId string `protobuf:"bytes,2,opt,name=account_id,json=accountId" json:"account_id,omitempty"`
 	// The provider's configuration.
-	Spec *Provider_Spec `protobuf:"bytes,3,opt,name=spec" json:"spec,omitempty"`
+	Spec *ProviderSpec `protobuf:"bytes,3,opt,name=spec" json:"spec,omitempty"`
 	// When the provider was created.
 	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt" json:"created_at,omitempty"`
 	// When the provider was last changed.
@@ -84,7 +83,7 @@ func (x *Provider) GetAccountId() string {
 	return ""
 }
 
-func (x *Provider) GetSpec() *Provider_Spec {
+func (x *Provider) GetSpec() *ProviderSpec {
 	if x != nil {
 		return x.Spec
 	}
@@ -105,117 +104,20 @@ func (x *Provider) GetUpdatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
-// Spec is the part of an identity provider that callers choose. Create and
-// update requests take only a Spec, so they can't set the ID, account, or
-// timestamps, which the server owns. Exported because the request messages
-// in other files use it; edition 2024 keeps nested messages file-local by
-// default.
-type Provider_Spec struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The OIDC issuer URL. Must be an https URI with a host, at most 2048
-	// characters. It must match the "iss" claim of the account's tokens
-	// exactly.
-	Issuer string `protobuf:"bytes,1,opt,name=issuer" json:"issuer,omitempty"`
-	// The audience tokens must carry, 1 to 255 characters. The pair of issuer
-	// and audience is unique across all providers.
-	Audience string `protobuf:"bytes,2,opt,name=audience" json:"audience,omitempty"`
-	// Whether a token must match at least one of role_claims to be accepted.
-	// Without it, every token from the issuer is accepted as a member and the
-	// claims only add roles.
-	//
-	// Set this when the issuer serves users outside the account. For example,
-	// Google issues tokens to any Google user, and the "hd" (hosted domain)
-	// claim is absent for personal accounts and can't be relied on to keep
-	// them out: only a role claim check does.
-	RequireRoleClaim bool `protobuf:"varint,3,opt,name=require_role_claim,json=requireRoleClaim" json:"require_role_claim,omitempty"`
-	// Claims that grant roles, at most 50. May be empty unless
-	// require_role_claim is set.
-	RoleClaims    []*RoleClaim `protobuf:"bytes,4,rep,name=role_claims,json=roleClaims" json:"role_claims,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *Provider_Spec) Reset() {
-	*x = Provider_Spec{}
-	mi := &file_identity_v1_provider_proto_msgTypes[1]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Provider_Spec) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Provider_Spec) ProtoMessage() {}
-
-func (x *Provider_Spec) ProtoReflect() protoreflect.Message {
-	mi := &file_identity_v1_provider_proto_msgTypes[1]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Provider_Spec.ProtoReflect.Descriptor instead.
-func (*Provider_Spec) Descriptor() ([]byte, []int) {
-	return file_identity_v1_provider_proto_rawDescGZIP(), []int{0, 0}
-}
-
-func (x *Provider_Spec) GetIssuer() string {
-	if x != nil {
-		return x.Issuer
-	}
-	return ""
-}
-
-func (x *Provider_Spec) GetAudience() string {
-	if x != nil {
-		return x.Audience
-	}
-	return ""
-}
-
-func (x *Provider_Spec) GetRequireRoleClaim() bool {
-	if x != nil {
-		return x.RequireRoleClaim
-	}
-	return false
-}
-
-func (x *Provider_Spec) GetRoleClaims() []*RoleClaim {
-	if x != nil {
-		return x.RoleClaims
-	}
-	return nil
-}
-
 var File_identity_v1_provider_proto protoreflect.FileDescriptor
 
 const file_identity_v1_provider_proto_rawDesc = "" +
 	"\n" +
-	"\x1aidentity/v1/provider.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1cidentity/v1/role_claim.proto\"\xfe\x04\n" +
+	"\x1aidentity/v1/provider.proto\x12\videntity.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1fidentity/v1/provider_spec.proto\"\xe0\x01\n" +
 	"\bProvider\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x1d\n" +
 	"\n" +
-	"account_id\x18\x02 \x01(\tR\taccountId\x12.\n" +
-	"\x04spec\x18\x03 \x01(\v2\x1a.identity.v1.Provider.SpecR\x04spec\x129\n" +
+	"account_id\x18\x02 \x01(\tR\taccountId\x12-\n" +
+	"\x04spec\x18\x03 \x01(\v2\x19.identity.v1.ProviderSpecR\x04spec\x129\n" +
 	"\n" +
 	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x1a\x9c\x03\n" +
-	"\x04Spec\x12\xf8\x01\n" +
-	"\x06issuer\x18\x01 \x01(\tB\xdf\x01\xbaH\xdb\x01\xba\x01N\n" +
-	"\x15provider.issuer.https\x12\x18must start with https://\x1a\x1bthis.startsWith('https://')\xba\x01|\n" +
-	"\x15provider.issuer.shape\x125must have a host and no user info, query, or fragment\x1a,this.matches('^https://[^/?#@]+(/[^?#]*)?$')\xc8\x01\x01r\x06\x18\x80\x10\x88\x01\x01R\x06issuer\x12&\n" +
-	"\baudience\x18\x02 \x01(\tB\n" +
-	"\xbaH\ar\x05\x10\x01\x18\xff\x01R\baudience\x12,\n" +
-	"\x12require_role_claim\x18\x03 \x01(\bR\x10requireRoleClaim\x12A\n" +
-	"\vrole_claims\x18\x04 \x03(\v2\x16.identity.v1.RoleClaimB\b\xbaH\x05\x92\x01\x02\x102R\n" +
-	"roleClaimsX\x02B\xc4\x01\n" +
+	"updated_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAtX\x02B\xc4\x01\n" +
 	"\x0fcom.identity.v1B\rProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (
@@ -230,23 +132,21 @@ func file_identity_v1_provider_proto_rawDescGZIP() []byte {
 	return file_identity_v1_provider_proto_rawDescData
 }
 
-var file_identity_v1_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_identity_v1_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_identity_v1_provider_proto_goTypes = []any{
 	(*Provider)(nil),              // 0: identity.v1.Provider
-	(*Provider_Spec)(nil),         // 1: identity.v1.Provider.Spec
+	(*ProviderSpec)(nil),          // 1: identity.v1.ProviderSpec
 	(*timestamppb.Timestamp)(nil), // 2: google.protobuf.Timestamp
-	(*RoleClaim)(nil),             // 3: identity.v1.RoleClaim
 }
 var file_identity_v1_provider_proto_depIdxs = []int32{
-	1, // 0: identity.v1.Provider.spec:type_name -> identity.v1.Provider.Spec
+	1, // 0: identity.v1.Provider.spec:type_name -> identity.v1.ProviderSpec
 	2, // 1: identity.v1.Provider.created_at:type_name -> google.protobuf.Timestamp
 	2, // 2: identity.v1.Provider.updated_at:type_name -> google.protobuf.Timestamp
-	3, // 3: identity.v1.Provider.Spec.role_claims:type_name -> identity.v1.RoleClaim
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	3, // [3:3] is the sub-list for method output_type
+	3, // [3:3] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_identity_v1_provider_proto_init() }
@@ -254,14 +154,14 @@ func file_identity_v1_provider_proto_init() {
 	if File_identity_v1_provider_proto != nil {
 		return
 	}
-	file_identity_v1_role_claim_proto_init()
+	file_identity_v1_provider_spec_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_identity_v1_provider_proto_rawDesc), len(file_identity_v1_provider_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   1,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

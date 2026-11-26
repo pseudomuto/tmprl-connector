@@ -57,8 +57,8 @@ const file_serviceaccounts_v1_validate_proto_rawDesc = "" +
 	"!serviceaccounts/v1/validate.proto\x12\x12serviceaccounts.v1\x1a\x1bbuf/validate/validate.proto:\x8c\x02\n" +
 	"\x14service_account_name\x12\x19.buf.validate.StringRules\x18ц\x03 \x01(\bB\xbc\x01\xc2H\xb8\x01\n" +
 	"\xb5\x01\n" +
-	"\x1bstring.service_account_name\x12Emust be a DNS label of 1 to 63 lowercase letters, digits, and hyphens\x1aO!rule || (this.size() <= 63 && this.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'))R\x12serviceAccountNameB\xeb\x01\n" +
-	"\x16com.serviceaccounts.v1B\rValidateProtoP\x01ZYgithub.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1;serviceaccounts\xa2\x02\x03SXX\xaa\x02\x12Serviceaccounts.V1\xca\x02\x12Serviceaccounts\\V1\xe2\x02\x1eServiceaccounts\\V1\\GPBMetadata\xea\x02\x13Serviceaccounts::V1b\beditionsp\xe9\a"
+	"\x1bstring.service_account_name\x12Emust be a DNS label of 1 to 63 lowercase letters, digits, and hyphens\x1aO!rule || (this.size() <= 63 && this.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'))R\x12serviceAccountNameB\xee\x01\n" +
+	"\x16com.serviceaccounts.v1B\rValidateProtoP\x01ZYgithub.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1;serviceaccounts\xa2\x02\x03SXX\xaa\x02\x12Serviceaccounts.V1\xca\x02\x12Serviceaccounts\\V1\xe2\x02\x1eServiceaccounts\\V1\\GPBMetadata\xea\x02\x13Serviceaccounts::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_serviceaccounts_v1_validate_proto_goTypes = []any{
 	(*validate.StringRules)(nil), // 0: buf.validate.StringRules

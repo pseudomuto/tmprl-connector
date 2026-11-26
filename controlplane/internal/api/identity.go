@@ -243,7 +243,7 @@ func (s *IdentityAdminService) UpdateProvider(
 }
 
 func (p providers) create(
-	ctx context.Context, accountID string, spec *identityv1.Provider_Spec, opts ...store.ProviderOption,
+	ctx context.Context, accountID string, spec *identityv1.ProviderSpec, opts ...store.ProviderOption,
 ) (*identityv1.Provider, error) {
 	const what = "creating identity provider"
 
@@ -304,7 +304,7 @@ func (p providers) list(ctx context.Context, accountID string) ([]*identityv1.Pr
 }
 
 func (p providers) update(
-	ctx context.Context, accountID string, id int64, spec *identityv1.Provider_Spec, opts ...store.ProviderOption,
+	ctx context.Context, accountID string, id int64, spec *identityv1.ProviderSpec, opts ...store.ProviderOption,
 ) (*identityv1.Provider, error) {
 	const what = "updating identity provider"
 
@@ -366,7 +366,7 @@ func (p providers) proto(sp *store.IdentityProvider, what string) (*identityv1.P
 	return &identityv1.Provider{
 		Id:        sp.ID,
 		AccountId: sp.AccountID,
-		Spec: &identityv1.Provider_Spec{
+		Spec: &identityv1.ProviderSpec{
 			Issuer:           sp.Issuer,
 			Audience:         sp.Audience,
 			RequireRoleClaim: sp.RequireRoleClaim,
@@ -396,7 +396,7 @@ func callerAccountID(ctx context.Context) (string, error) {
 
 // specFromProto converts an API spec to the store's form. Validation rejects
 // unknown roles, so one here is a bug and fails rather than guessing.
-func specFromProto(spec *identityv1.Provider_Spec) (store.IdentityProviderSpec, error) {
+func specFromProto(spec *identityv1.ProviderSpec) (store.IdentityProviderSpec, error) {
 	claims := make([]identity.RoleClaim, 0, len(spec.GetRoleClaims()))
 	for _, c := range spec.GetRoleClaims() {
 		role, err := roleFromProto(c.GetRole())

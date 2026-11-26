@@ -119,14 +119,14 @@ var File_sites_v1_register_proto protoreflect.FileDescriptor
 
 const file_sites_v1_register_proto_rawDesc = "" +
 	"\n" +
-	"\x17sites/v1/register.proto\x12\bsites.v1\x1a\x1bbuf/validate/validate.proto\"\x82\x02\n" +
+	"\x17sites/v1/register.proto\x12\bsites.v1\x1a\x1bbuf/validate/validate.proto\"\x84\x02\n" +
 	"\x0fRegisterRequest\x12]\n" +
 	"\x02id\x18\x01 \x01(\tBM\xbaHJrH\x10\x01\x18\xfd\x012A^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$R\x02id\x12S\n" +
 	"\bmetadata\x18\x02 \x03(\v2'.sites.v1.RegisterRequest.MetadataEntryB\x0e\xbaH\v\x9a\x01\b\"\x06r\x042\x02\\SR\bmetadata\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x12\n" +
-	"\x10RegisterResponseB\xac\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01X\x02\"\x14\n" +
+	"\x10RegisterResponseX\x02B\xac\x01\n" +
 	"\fcom.sites.v1B\rRegisterProtoP\x01ZBgithub.com/pseudomuto/tmprl-connector/dataplane/api/sites/v1;sites\xa2\x02\x03SXX\xaa\x02\bSites.V1\xca\x02\bSites\\V1\xe2\x02\x14Sites\\V1\\GPBMetadata\xea\x02\tSites::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (

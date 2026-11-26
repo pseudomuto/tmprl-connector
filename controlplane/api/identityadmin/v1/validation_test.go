@@ -17,8 +17,8 @@ const (
 	testID      = 1
 )
 
-func spec() *identity.Provider_Spec {
-	return &identity.Provider_Spec{Issuer: "https://idp.example.com", Audience: "tmprl"}
+func spec() *identity.ProviderSpec {
+	return &identity.ProviderSpec{Issuer: "https://idp.example.com", Audience: "tmprl"}
 }
 
 func TestRequestsValidateAccountID(t *testing.T) {

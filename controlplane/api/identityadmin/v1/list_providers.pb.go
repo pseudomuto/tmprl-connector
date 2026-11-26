@@ -121,12 +121,12 @@ var File_identityadmin_v1_list_providers_proto protoreflect.FileDescriptor
 
 const file_identityadmin_v1_list_providers_proto_rawDesc = "" +
 	"\n" +
-	"%identityadmin/v1/list_providers.proto\x12\x10identityadmin.v1\x1a\x1aaccounts/v1/validate.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\"@\n" +
+	"%identityadmin/v1/list_providers.proto\x12\x10identityadmin.v1\x1a\x1aaccounts/v1/validate.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\"B\n" +
 	"\x14ListProvidersRequest\x12(\n" +
 	"\n" +
-	"account_id\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x80\xb5\x18\x01R\taccountId\"L\n" +
+	"account_id\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x80\xb5\x18\x01R\taccountIdX\x02\"N\n" +
 	"\x15ListProvidersResponse\x123\n" +
-	"\tproviders\x18\x01 \x03(\v2\x15.identity.v1.ProviderR\tprovidersB\xec\x01\n" +
+	"\tproviders\x18\x01 \x03(\v2\x15.identity.v1.ProviderR\tprovidersX\x02B\xec\x01\n" +
 	"\x14com.identityadmin.v1B\x12ListProvidersProtoP\x01ZUgithub.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin\xa2\x02\x03IXX\xaa\x02\x10Identityadmin.V1\xca\x02\x10Identityadmin\\V1\xe2\x02\x1cIdentityadmin\\V1\\GPBMetadata\xea\x02\x11Identityadmin::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
 
 var (

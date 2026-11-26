@@ -6,12 +6,13 @@ import "accounts/v1/account.proto";
 import "buf/validate/validate.proto";
 import option "google/protobuf/go_features.proto";
 
+option features.default_symbol_visibility = STRICT;
 option features.field_presence = IMPLICIT;
 option features.(pb.go).api_level = API_OPEN;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts";
 
 // CreateRequest is the input to AccountsService.Create.
-message CreateRequest {
+export message CreateRequest {
   // A human-readable name for the account, 2 to 100 characters. The server
   // assigns the ID.
   string name = 1 [(buf.validate.field).string = {
@@ -21,7 +22,7 @@ message CreateRequest {
 }
 
 // CreateResponse is the result of AccountsService.Create.
-message CreateResponse {
+export message CreateResponse {
   // The newly created account, including its server-assigned ID.
   Account account = 1;
 }

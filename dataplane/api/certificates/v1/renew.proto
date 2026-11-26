@@ -6,13 +6,14 @@ import "buf/validate/validate.proto";
 import "certificates/v1/certificate.proto";
 import option "google/protobuf/go_features.proto";
 
+option features.default_symbol_visibility = STRICT;
 option features.field_presence = IMPLICIT;
 option features.(pb.go).api_level = API_OPEN;
 option go_package = "github.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1;certificates";
 
 // RenewRequest is the input to CertificatesService.Renew. The identity is
 // always the caller's own, taken from its current certificate.
-message RenewRequest {
+export message RenewRequest {
   // A PEM-encoded PKCS #10 certificate signing request for the new key. Only
   // its public key is used.
   bytes csr = 1 [(buf.validate.field).bytes = {
@@ -22,6 +23,6 @@ message RenewRequest {
 }
 
 // RenewResponse is the result of CertificatesService.Renew.
-message RenewResponse {
+export message RenewResponse {
   Certificate certificate = 1;
 }
