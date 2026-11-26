@@ -81,6 +81,15 @@ type (
 		adminClaim claimMatch
 	}
 
+	// RoleClaim grants Role to a user whose token has a claim called Name
+	// that is Value, or is a list that contains Value. Role is RoleMember or
+	// RoleAdmin; nothing here can grant RoleGlobalAdmin.
+	RoleClaim struct {
+		Name  string
+		Value string
+		Role  Role
+	}
+
 	// claimMatch matches a token whose Name claim is Value, or is a list
 	// that contains Value.
 	claimMatch struct {

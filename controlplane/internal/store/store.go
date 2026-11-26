@@ -28,6 +28,10 @@ var (
 	// ErrNotFound means the record asked for doesn't exist.
 	ErrNotFound = errors.New("not found")
 
+	// ErrProviderTaken means another identity provider already uses the
+	// issuer and audience. Tokens must match exactly one provider.
+	ErrProviderTaken = errors.New("identity provider issuer and audience are already registered")
+
 	// ErrSchemaOutdated means the database hasn't had every migration this
 	// binary embeds applied. Run `controlplane migrate up`.
 	ErrSchemaOutdated = errors.New("database schema is out of date")

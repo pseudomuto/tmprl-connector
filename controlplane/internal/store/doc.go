@@ -10,6 +10,10 @@
 // Open a Store directly, or add one to an fx app with Module, which takes
 // its URL from the app's config and closes it when the app stops.
 //
+// Identity providers (the OIDC issuers whose tokens identify an account's
+// users) are stored per account; an issuer and audience pair is unique across
+// all of them.
+//
 // Store methods return ErrNotFound and the other sentinel errors here so
 // callers can map them to API errors; everything else is an internal failure.
 package store

@@ -23,3 +23,8 @@ UPDATE accounts SET deleted_at = now(), updated_at = now() WHERE id = $1 RETURNI
 
 -- name: MarkAccountRestored :one
 UPDATE accounts SET deleted_at = NULL, updated_at = now() WHERE id = $1 RETURNING *;
+
+-- name: CreatePlatformAccount :exec
+-- Ensures the platform account exists; it owns the platform issuer's provider.
+INSERT INTO accounts (id, name) VALUES ('platform', 'Platform')
+ON CONFLICT (id) DO NOTHING;

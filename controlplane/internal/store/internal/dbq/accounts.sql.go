@@ -38,6 +38,17 @@ func (q *Queries) CreateAccount(ctx context.Context, arg CreateAccountParams) (A
 	return i, err
 }
 
+const createPlatformAccount = `-- name: CreatePlatformAccount :exec
+INSERT INTO accounts (id, name) VALUES ('platform', 'Platform')
+ON CONFLICT (id) DO NOTHING
+`
+
+// Ensures the platform account exists; it owns the platform issuer's provider.
+func (q *Queries) CreatePlatformAccount(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, createPlatformAccount)
+	return err
+}
+
 const getAccountForUpdate = `-- name: GetAccountForUpdate :one
 SELECT id, name, created_at, updated_at, deleted_at FROM accounts WHERE id = $1 FOR UPDATE
 `
