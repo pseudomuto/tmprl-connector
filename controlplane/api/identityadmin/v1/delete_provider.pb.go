@@ -13,7 +13,6 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
-	sync "sync"
 	unsafe "unsafe"
 )
 
@@ -26,14 +25,11 @@ const (
 
 // DeleteProviderRequest is the input to IdentityAdminService.DeleteProvider.
 type DeleteProviderRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The ID of the account that owns the provider. Must be a valid account ID
-	// (see the account_id rule in accounts/v1/validate.proto).
-	AccountId string `protobuf:"bytes,1,opt,name=account_id,json=accountId" json:"account_id,omitempty"`
-	// The provider's ID.
-	Id            int64 `protobuf:"varint,2,opt,name=id" json:"id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_AccountId string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
+	xxx_hidden_Id        int64                  `protobuf:"varint,2,opt,name=id"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *DeleteProviderRequest) Reset() {
@@ -61,32 +57,53 @@ func (x *DeleteProviderRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use DeleteProviderRequest.ProtoReflect.Descriptor instead.
-func (*DeleteProviderRequest) Descriptor() ([]byte, []int) {
-	return file_identityadmin_v1_delete_provider_proto_rawDescGZIP(), []int{0}
-}
-
 func (x *DeleteProviderRequest) GetAccountId() string {
 	if x != nil {
-		return x.AccountId
+		return x.xxx_hidden_AccountId
 	}
 	return ""
 }
 
 func (x *DeleteProviderRequest) GetId() int64 {
 	if x != nil {
-		return x.Id
+		return x.xxx_hidden_Id
 	}
 	return 0
 }
 
+func (x *DeleteProviderRequest) SetAccountId(v string) {
+	x.xxx_hidden_AccountId = v
+}
+
+func (x *DeleteProviderRequest) SetId(v int64) {
+	x.xxx_hidden_Id = v
+}
+
+type DeleteProviderRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The ID of the account that owns the provider. Must be a valid account ID
+	// (see the account_id rule in accounts/v1/validate.proto).
+	AccountId string
+	// The provider's ID.
+	Id int64
+}
+
+func (b0 DeleteProviderRequest_builder) Build() *DeleteProviderRequest {
+	m0 := &DeleteProviderRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_AccountId = b.AccountId
+	x.xxx_hidden_Id = b.Id
+	return m0
+}
+
 // DeleteProviderResponse is the result of IdentityAdminService.DeleteProvider.
 type DeleteProviderResponse struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The deleted provider, as it was before deletion.
-	Provider      *v1.Provider `protobuf:"bytes,1,opt,name=provider" json:"provider,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Provider *v1.Provider           `protobuf:"bytes,1,opt,name=provider"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *DeleteProviderResponse) Reset() {
@@ -114,16 +131,41 @@ func (x *DeleteProviderResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use DeleteProviderResponse.ProtoReflect.Descriptor instead.
-func (*DeleteProviderResponse) Descriptor() ([]byte, []int) {
-	return file_identityadmin_v1_delete_provider_proto_rawDescGZIP(), []int{1}
-}
-
 func (x *DeleteProviderResponse) GetProvider() *v1.Provider {
 	if x != nil {
-		return x.Provider
+		return x.xxx_hidden_Provider
 	}
 	return nil
+}
+
+func (x *DeleteProviderResponse) SetProvider(v *v1.Provider) {
+	x.xxx_hidden_Provider = v
+}
+
+func (x *DeleteProviderResponse) HasProvider() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Provider != nil
+}
+
+func (x *DeleteProviderResponse) ClearProvider() {
+	x.xxx_hidden_Provider = nil
+}
+
+type DeleteProviderResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The deleted provider, as it was before deletion.
+	Provider *v1.Provider
+}
+
+func (b0 DeleteProviderResponse_builder) Build() *DeleteProviderResponse {
+	m0 := &DeleteProviderResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Provider = b.Provider
+	return m0
 }
 
 var File_identityadmin_v1_delete_provider_proto protoreflect.FileDescriptor
@@ -136,20 +178,8 @@ const file_identityadmin_v1_delete_provider_proto_rawDesc = "" +
 	"account_id\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x80\xb5\x18\x01R\taccountId\x12\x17\n" +
 	"\x02id\x18\x02 \x01(\x03B\a\xbaH\x04\"\x02 \x00R\x02idX\x02\"M\n" +
 	"\x16DeleteProviderResponse\x121\n" +
-	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderX\x02B\xed\x01\n" +
-	"\x14com.identityadmin.v1B\x13DeleteProviderProtoP\x01ZUgithub.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin\xa2\x02\x03IXX\xaa\x02\x10Identityadmin.V1\xca\x02\x10Identityadmin\\V1\xe2\x02\x1cIdentityadmin\\V1\\GPBMetadata\xea\x02\x11Identityadmin::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
-
-var (
-	file_identityadmin_v1_delete_provider_proto_rawDescOnce sync.Once
-	file_identityadmin_v1_delete_provider_proto_rawDescData []byte
-)
-
-func file_identityadmin_v1_delete_provider_proto_rawDescGZIP() []byte {
-	file_identityadmin_v1_delete_provider_proto_rawDescOnce.Do(func() {
-		file_identityadmin_v1_delete_provider_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_identityadmin_v1_delete_provider_proto_rawDesc), len(file_identityadmin_v1_delete_provider_proto_rawDesc)))
-	})
-	return file_identityadmin_v1_delete_provider_proto_rawDescData
-}
+	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderX\x02B\xe8\x01\n" +
+	"\x14com.identityadmin.v1B\x13DeleteProviderProtoP\x01ZUgithub.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin\xa2\x02\x03IXX\xaa\x02\x10Identityadmin.V1\xca\x02\x10Identityadmin\\V1\xe2\x02\x1cIdentityadmin\\V1\\GPBMetadata\xea\x02\x11Identityadmin::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_identityadmin_v1_delete_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_identityadmin_v1_delete_provider_proto_goTypes = []any{

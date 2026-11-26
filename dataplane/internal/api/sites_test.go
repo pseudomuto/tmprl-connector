@@ -18,10 +18,10 @@ func TestSitesServiceRegister(t *testing.T) {
 
 	svc := &api.SitesService{}
 
-	resp, err := svc.Register(t.Context(), &sites.RegisterRequest{
+	resp, err := svc.Register(t.Context(), sites.RegisterRequest_builder{
 		Id:       "gcp-us-east1-001",
 		Metadata: map[string]string{"region": "us-east1"},
-	})
+	}.Build())
 
 	require.NoError(t, err)
 	require.NotNil(t, resp)

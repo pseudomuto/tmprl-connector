@@ -11,7 +11,6 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
-	sync "sync"
 	unsafe "unsafe"
 )
 
@@ -26,28 +25,13 @@ const (
 // and update requests take only a ProviderSpec, so they can't set the ID,
 // account, or timestamps, which the server owns.
 type ProviderSpec struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The OIDC issuer URL. Must be an https URI with a host, at most 2048
-	// characters. It must match the "iss" claim of the account's tokens
-	// exactly.
-	Issuer string `protobuf:"bytes,1,opt,name=issuer" json:"issuer,omitempty"`
-	// The audience tokens must carry, 1 to 255 characters. The pair of issuer
-	// and audience is unique across all providers.
-	Audience string `protobuf:"bytes,2,opt,name=audience" json:"audience,omitempty"`
-	// Whether a token must match at least one of role_claims to be accepted.
-	// Without it, every token from the issuer is accepted as a member and the
-	// claims only add roles.
-	//
-	// Set this when the issuer serves users outside the account. For example,
-	// Google issues tokens to any Google user, and the "hd" (hosted domain)
-	// claim is absent for personal accounts and can't be relied on to keep
-	// them out: only a role claim check does.
-	RequireRoleClaim bool `protobuf:"varint,3,opt,name=require_role_claim,json=requireRoleClaim" json:"require_role_claim,omitempty"`
-	// Claims that grant roles, at most 50. May be empty unless
-	// require_role_claim is set.
-	RoleClaims    []*RoleClaim `protobuf:"bytes,4,rep,name=role_claims,json=roleClaims" json:"role_claims,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                       protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Issuer           string                 `protobuf:"bytes,1,opt,name=issuer"`
+	xxx_hidden_Audience         string                 `protobuf:"bytes,2,opt,name=audience"`
+	xxx_hidden_RequireRoleClaim bool                   `protobuf:"varint,3,opt,name=require_role_claim,json=requireRoleClaim"`
+	xxx_hidden_RoleClaims       *[]*RoleClaim          `protobuf:"bytes,4,rep,name=role_claims,json=roleClaims"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *ProviderSpec) Reset() {
@@ -75,37 +59,85 @@ func (x *ProviderSpec) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ProviderSpec.ProtoReflect.Descriptor instead.
-func (*ProviderSpec) Descriptor() ([]byte, []int) {
-	return file_identity_v1_provider_spec_proto_rawDescGZIP(), []int{0}
-}
-
 func (x *ProviderSpec) GetIssuer() string {
 	if x != nil {
-		return x.Issuer
+		return x.xxx_hidden_Issuer
 	}
 	return ""
 }
 
 func (x *ProviderSpec) GetAudience() string {
 	if x != nil {
-		return x.Audience
+		return x.xxx_hidden_Audience
 	}
 	return ""
 }
 
 func (x *ProviderSpec) GetRequireRoleClaim() bool {
 	if x != nil {
-		return x.RequireRoleClaim
+		return x.xxx_hidden_RequireRoleClaim
 	}
 	return false
 }
 
 func (x *ProviderSpec) GetRoleClaims() []*RoleClaim {
 	if x != nil {
-		return x.RoleClaims
+		if x.xxx_hidden_RoleClaims != nil {
+			return *x.xxx_hidden_RoleClaims
+		}
 	}
 	return nil
+}
+
+func (x *ProviderSpec) SetIssuer(v string) {
+	x.xxx_hidden_Issuer = v
+}
+
+func (x *ProviderSpec) SetAudience(v string) {
+	x.xxx_hidden_Audience = v
+}
+
+func (x *ProviderSpec) SetRequireRoleClaim(v bool) {
+	x.xxx_hidden_RequireRoleClaim = v
+}
+
+func (x *ProviderSpec) SetRoleClaims(v []*RoleClaim) {
+	x.xxx_hidden_RoleClaims = &v
+}
+
+type ProviderSpec_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The OIDC issuer URL. Must be an https URI with a host, at most 2048
+	// characters. It must match the "iss" claim of the account's tokens
+	// exactly.
+	Issuer string
+	// The audience tokens must carry, 1 to 255 characters. The pair of issuer
+	// and audience is unique across all providers.
+	Audience string
+	// Whether a token must match at least one of role_claims to be accepted.
+	// Without it, every token from the issuer is accepted as a member and the
+	// claims only add roles.
+	//
+	// Set this when the issuer serves users outside the account. For example,
+	// Google issues tokens to any Google user, and the "hd" (hosted domain)
+	// claim is absent for personal accounts and can't be relied on to keep
+	// them out: only a role claim check does.
+	RequireRoleClaim bool
+	// Claims that grant roles, at most 50. May be empty unless
+	// require_role_claim is set.
+	RoleClaims []*RoleClaim
+}
+
+func (b0 ProviderSpec_builder) Build() *ProviderSpec {
+	m0 := &ProviderSpec{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Issuer = b.Issuer
+	x.xxx_hidden_Audience = b.Audience
+	x.xxx_hidden_RequireRoleClaim = b.RequireRoleClaim
+	x.xxx_hidden_RoleClaims = &b.RoleClaims
+	return m0
 }
 
 var File_identity_v1_provider_spec_proto protoreflect.FileDescriptor
@@ -121,20 +153,8 @@ const file_identity_v1_provider_spec_proto_rawDesc = "" +
 	"\xbaH\ar\x05\x10\x01\x18\xff\x01R\baudience\x12,\n" +
 	"\x12require_role_claim\x18\x03 \x01(\bR\x10requireRoleClaim\x12A\n" +
 	"\vrole_claims\x18\x04 \x03(\v2\x16.identity.v1.RoleClaimB\b\xbaH\x05\x92\x01\x02\x102R\n" +
-	"roleClaimsX\x02B\xc8\x01\n" +
-	"\x0fcom.identity.v1B\x11ProviderSpecProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
-
-var (
-	file_identity_v1_provider_spec_proto_rawDescOnce sync.Once
-	file_identity_v1_provider_spec_proto_rawDescData []byte
-)
-
-func file_identity_v1_provider_spec_proto_rawDescGZIP() []byte {
-	file_identity_v1_provider_spec_proto_rawDescOnce.Do(func() {
-		file_identity_v1_provider_spec_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_identity_v1_provider_spec_proto_rawDesc), len(file_identity_v1_provider_spec_proto_rawDesc)))
-	})
-	return file_identity_v1_provider_spec_proto_rawDescData
-}
+	"roleClaimsX\x02B\xc3\x01\n" +
+	"\x0fcom.identity.v1B\x11ProviderSpecProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_identity_v1_provider_spec_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_identity_v1_provider_spec_proto_goTypes = []any{

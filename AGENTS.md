@@ -173,10 +173,10 @@ maintainer, not a drive-by fix.
 ## Proto conventions
 
 - Every file uses `edition = "2024"`. All but the `validate.proto` files (which only declare extensions) set
-  `features.field_presence = IMPLICIT` and `features.(pb.go).api_level = API_OPEN`, importing
-  `google/protobuf/go_features.proto` with `import option`. That keeps proto3's wire behavior and Go's open struct API.
-  Explicit presence changes what protovalidate's `required` rule accepts, and the opaque API changes every caller, so
-  moving off either is its own change.
+  `features.field_presence = IMPLICIT`, which keeps proto3's wire behavior. Explicit presence changes what
+  protovalidate's `required` rule accepts, so moving off it is its own change.
+- Go code uses the opaque API, edition 2024's default: build messages with `T_builder{...}.Build()`, read them with
+  getters, and change them with setters. Generated structs have no exported fields.
 - Every file sets `features.default_symbol_visibility = STRICT`: messages and enums are local to their file unless
   declared `export`, and nested types can't be exported. Mark a top-level type `export` when another file uses it.
 - buf can't set these features for a whole module, so `features_test.go` in each plane's `api/` checks that every

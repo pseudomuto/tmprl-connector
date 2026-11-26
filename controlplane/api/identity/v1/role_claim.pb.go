@@ -11,7 +11,6 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
-	sync "sync"
 	unsafe "unsafe"
 )
 
@@ -24,17 +23,12 @@ const (
 
 // RoleClaim grants a role to users whose token carries a matching claim.
 type RoleClaim struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The name of the token claim to inspect, 1 to 255 characters. For example,
-	// "groups".
-	Name string `protobuf:"bytes,1,opt,name=name" json:"name,omitempty"`
-	// The value that grants the role, 1 to 255 characters. If the claim is a
-	// list, it matches when the list contains this value.
-	Value string `protobuf:"bytes,2,opt,name=value" json:"value,omitempty"`
-	// The role granted on a match. Must be a defined, non-zero role.
-	Role          Role `protobuf:"varint,3,opt,name=role,enum=identity.v1.Role" json:"role,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Name  string                 `protobuf:"bytes,1,opt,name=name"`
+	xxx_hidden_Value string                 `protobuf:"bytes,2,opt,name=value"`
+	xxx_hidden_Role  Role                   `protobuf:"varint,3,opt,name=role,enum=identity.v1.Role"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *RoleClaim) Reset() {
@@ -62,30 +56,60 @@ func (x *RoleClaim) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RoleClaim.ProtoReflect.Descriptor instead.
-func (*RoleClaim) Descriptor() ([]byte, []int) {
-	return file_identity_v1_role_claim_proto_rawDescGZIP(), []int{0}
-}
-
 func (x *RoleClaim) GetName() string {
 	if x != nil {
-		return x.Name
+		return x.xxx_hidden_Name
 	}
 	return ""
 }
 
 func (x *RoleClaim) GetValue() string {
 	if x != nil {
-		return x.Value
+		return x.xxx_hidden_Value
 	}
 	return ""
 }
 
 func (x *RoleClaim) GetRole() Role {
 	if x != nil {
-		return x.Role
+		return x.xxx_hidden_Role
 	}
 	return Role_ROLE_UNSPECIFIED
+}
+
+func (x *RoleClaim) SetName(v string) {
+	x.xxx_hidden_Name = v
+}
+
+func (x *RoleClaim) SetValue(v string) {
+	x.xxx_hidden_Value = v
+}
+
+func (x *RoleClaim) SetRole(v Role) {
+	x.xxx_hidden_Role = v
+}
+
+type RoleClaim_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The name of the token claim to inspect, 1 to 255 characters. For example,
+	// "groups".
+	Name string
+	// The value that grants the role, 1 to 255 characters. If the claim is a
+	// list, it matches when the list contains this value.
+	Value string
+	// The role granted on a match. Must be a defined, non-zero role.
+	Role Role
+}
+
+func (b0 RoleClaim_builder) Build() *RoleClaim {
+	m0 := &RoleClaim{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Name = b.Name
+	x.xxx_hidden_Value = b.Value
+	x.xxx_hidden_Role = b.Role
+	return m0
 }
 
 var File_identity_v1_role_claim_proto protoreflect.FileDescriptor
@@ -99,20 +123,8 @@ const file_identity_v1_role_claim_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tB\n" +
 	"\xbaH\ar\x05\x10\x01\x18\xff\x01R\x05value\x121\n" +
 	"\x04role\x18\x03 \x01(\x0e2\x11.identity.v1.RoleB\n" +
-	"\xbaH\a\x82\x01\x04\x10\x01 \x00R\x04roleX\x02B\xc5\x01\n" +
-	"\x0fcom.identity.v1B\x0eRoleClaimProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
-
-var (
-	file_identity_v1_role_claim_proto_rawDescOnce sync.Once
-	file_identity_v1_role_claim_proto_rawDescData []byte
-)
-
-func file_identity_v1_role_claim_proto_rawDescGZIP() []byte {
-	file_identity_v1_role_claim_proto_rawDescOnce.Do(func() {
-		file_identity_v1_role_claim_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_identity_v1_role_claim_proto_rawDesc), len(file_identity_v1_role_claim_proto_rawDesc)))
-	})
-	return file_identity_v1_role_claim_proto_rawDescData
-}
+	"\xbaH\a\x82\x01\x04\x10\x01 \x00R\x04roleX\x02B\xc0\x01\n" +
+	"\x0fcom.identity.v1B\x0eRoleClaimProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_identity_v1_role_claim_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_identity_v1_role_claim_proto_goTypes = []any{

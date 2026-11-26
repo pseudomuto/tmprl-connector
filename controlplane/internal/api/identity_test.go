@@ -38,7 +38,7 @@ func TestIdentityServiceManagesOwnProviders(t *testing.T) {
 	ctx := servertest.TokenContext(t, issuers.AccountAdmin(t))
 
 	spec := providerSpec("https://idp.acme.example.com")
-	created, err := client.CreateProvider(ctx, &identityv1.CreateProviderRequest{Spec: spec})
+	created, err := client.CreateProvider(ctx, identityv1.CreateProviderRequest_builder{Spec: spec}.Build())
 	require.NoError(t, err)
 	p := created.GetProvider()
 	require.NotEmpty(t, p.GetId())
@@ -47,36 +47,36 @@ func TestIdentityServiceManagesOwnProviders(t *testing.T) {
 	require.NotNil(t, p.GetCreatedAt())
 	require.NotNil(t, p.GetUpdatedAt())
 
-	got, err := client.GetProvider(ctx, &identityv1.GetProviderRequest{Id: p.GetId()})
+	got, err := client.GetProvider(ctx, identityv1.GetProviderRequest_builder{Id: p.GetId()}.Build())
 	require.NoError(t, err)
 	require.Equal(t, acmeAccountID, got.GetProvider().GetAccountId())
 	requireSpec(t, spec, got.GetProvider().GetSpec())
 
-	listed, err := client.ListProviders(ctx, &identityv1.ListProvidersRequest{})
+	listed, err := client.ListProviders(ctx, identityv1.ListProvidersRequest_builder{}.Build())
 	require.NoError(t, err)
 	require.Len(t, listed.GetProviders(), 1)
 	require.Equal(t, p.GetId(), listed.GetProviders()[0].GetId())
 	require.Equal(t, acmeAccountID, listed.GetProviders()[0].GetAccountId())
 
-	changed := &identityv1.ProviderSpec{
+	changed := identityv1.ProviderSpec_builder{
 		Issuer:   "https://new.acme.example.com",
 		Audience: "new-aud",
 		RoleClaims: []*identityv1.RoleClaim{
-			{Name: "roles", Value: "root", Role: identityv1.Role_ROLE_ADMIN},
+			identityv1.RoleClaim_builder{Name: "roles", Value: "root", Role: identityv1.Role_ROLE_ADMIN}.Build(),
 		},
-	}
-	updated, err := client.UpdateProvider(ctx, &identityv1.UpdateProviderRequest{Id: p.GetId(), Spec: changed})
+	}.Build()
+	updated, err := client.UpdateProvider(ctx, identityv1.UpdateProviderRequest_builder{Id: p.GetId(), Spec: changed}.Build())
 	require.NoError(t, err)
 	require.Equal(t, p.GetId(), updated.GetProvider().GetId())
 	require.Equal(t, acmeAccountID, updated.GetProvider().GetAccountId())
 	requireSpec(t, changed, updated.GetProvider().GetSpec())
 
-	deleted, err := client.DeleteProvider(ctx, &identityv1.DeleteProviderRequest{Id: p.GetId()})
+	deleted, err := client.DeleteProvider(ctx, identityv1.DeleteProviderRequest_builder{Id: p.GetId()}.Build())
 	require.NoError(t, err)
 	require.Equal(t, acmeAccountID, deleted.GetProvider().GetAccountId())
 	requireSpec(t, changed, deleted.GetProvider().GetSpec())
 
-	_, err = client.GetProvider(ctx, &identityv1.GetProviderRequest{Id: p.GetId()})
+	_, err = client.GetProvider(ctx, identityv1.GetProviderRequest_builder{Id: p.GetId()}.Build())
 	require.Equal(t, codes.NotFound, status.Code(err), "getting a deleted provider: %v", err)
 }
 
@@ -91,7 +91,7 @@ func TestIdentityServiceIsScopedToTheCallersAccount(t *testing.T) {
 
 	other := createAccount(t, conn, adminCtx, "Globex")
 	theirs, err := identityadmin.NewIdentityAdminServiceClient(conn).CreateProvider(adminCtx,
-		&identityadmin.CreateProviderRequest{AccountId: other, Spec: providerSpec("https://idp.globex.example.com")})
+		identityadmin.CreateProviderRequest_builder{AccountId: other, Spec: providerSpec("https://idp.globex.example.com")}.Build())
 	require.NoError(t, err)
 	id := theirs.GetProvider().GetId()
 
@@ -105,21 +105,21 @@ func TestIdentityServiceIsScopedToTheCallersAccount(t *testing.T) {
 		{
 			name: "get",
 			call: func() (proto.Message, error) {
-				return client.GetProvider(ctx, &identityv1.GetProviderRequest{Id: id})
+				return client.GetProvider(ctx, identityv1.GetProviderRequest_builder{Id: id}.Build())
 			},
 		},
 		{
 			name: "update",
 			call: func() (proto.Message, error) {
-				return client.UpdateProvider(ctx, &identityv1.UpdateProviderRequest{
+				return client.UpdateProvider(ctx, identityv1.UpdateProviderRequest_builder{
 					Id: id, Spec: providerSpec("https://hijacked.example.com"),
-				})
+				}.Build())
 			},
 		},
 		{
 			name: "delete",
 			call: func() (proto.Message, error) {
-				return client.DeleteProvider(ctx, &identityv1.DeleteProviderRequest{Id: id})
+				return client.DeleteProvider(ctx, identityv1.DeleteProviderRequest_builder{Id: id}.Build())
 			},
 		},
 	}
@@ -133,14 +133,14 @@ func TestIdentityServiceIsScopedToTheCallersAccount(t *testing.T) {
 	}
 
 	t.Run("list leaves out another account's provider", func(t *testing.T) {
-		listed, err := client.ListProviders(ctx, &identityv1.ListProvidersRequest{})
+		listed, err := client.ListProviders(ctx, identityv1.ListProvidersRequest_builder{}.Build())
 		require.NoError(t, err)
 		require.Empty(t, listed.GetProviders())
 	})
 
 	t.Run("the other account's provider is unchanged", func(t *testing.T) {
 		got, err := identityadmin.NewIdentityAdminServiceClient(conn).GetProvider(adminCtx,
-			&identityadmin.GetProviderRequest{AccountId: other, Id: id})
+			identityadmin.GetProviderRequest_builder{AccountId: other, Id: id}.Build())
 		require.NoError(t, err)
 		require.True(t, proto.Equal(theirs.GetProvider(), got.GetProvider()), "got %v", got.GetProvider())
 	})
@@ -158,29 +158,29 @@ func TestIdentityAdminServiceManagesAnyAccount(t *testing.T) {
 
 	acct := createAccount(t, conn, ctx, "Initech")
 	spec := providerSpec("https://idp.initech.example.com")
-	created, err := client.CreateProvider(ctx, &identityadmin.CreateProviderRequest{AccountId: acct, Spec: spec})
+	created, err := client.CreateProvider(ctx, identityadmin.CreateProviderRequest_builder{AccountId: acct, Spec: spec}.Build())
 	require.NoError(t, err)
 	require.Equal(t, acct, created.GetProvider().GetAccountId())
 	requireSpec(t, spec, created.GetProvider().GetSpec())
 
-	listed, err := client.ListProviders(ctx, &identityadmin.ListProvidersRequest{AccountId: acct})
+	listed, err := client.ListProviders(ctx, identityadmin.ListProvidersRequest_builder{AccountId: acct}.Build())
 	require.NoError(t, err)
 	require.Len(t, listed.GetProviders(), 1)
 	require.True(t, proto.Equal(created.GetProvider(), listed.GetProviders()[0]), "got %v", listed.GetProviders()[0])
 
 	changed := providerSpec("https://new.initech.example.com")
-	updated, err := client.UpdateProvider(ctx, &identityadmin.UpdateProviderRequest{
+	updated, err := client.UpdateProvider(ctx, identityadmin.UpdateProviderRequest_builder{
 		AccountId: acct, Id: created.GetProvider().GetId(), Spec: changed,
-	})
+	}.Build())
 	require.NoError(t, err)
 	requireSpec(t, changed, updated.GetProvider().GetSpec())
 
-	_, err = client.DeleteProvider(ctx, &identityadmin.DeleteProviderRequest{
+	_, err = client.DeleteProvider(ctx, identityadmin.DeleteProviderRequest_builder{
 		AccountId: acct, Id: created.GetProvider().GetId(),
-	})
+	}.Build())
 	require.NoError(t, err)
 
-	listed, err = client.ListProviders(ctx, &identityadmin.ListProvidersRequest{AccountId: acct})
+	listed, err = client.ListProviders(ctx, identityadmin.ListProvidersRequest_builder{AccountId: acct}.Build())
 	require.NoError(t, err)
 	require.Empty(t, listed.GetProviders())
 }
@@ -199,16 +199,16 @@ func TestOnlyGlobalAdminsShareAnIssuerAcrossAccounts(t *testing.T) {
 	adminCtx := servertest.TokenContext(t, issuers.GlobalAdmin(t))
 
 	globex := createAccount(t, conn, adminCtx, "Globex")
-	_, err := admin.CreateProvider(adminCtx, &identityadmin.CreateProviderRequest{
+	_, err := admin.CreateProvider(adminCtx, identityadmin.CreateProviderRequest_builder{
 		AccountId: globex, Spec: providerSpec(shared),
-	})
+	}.Build())
 	require.NoError(t, err)
-	own, err := client.CreateProvider(ctx, &identityv1.CreateProviderRequest{Spec: providerSpec("https://own.example.com")})
+	own, err := client.CreateProvider(ctx, identityv1.CreateProviderRequest_builder{Spec: providerSpec("https://own.example.com")}.Build())
 	require.NoError(t, err)
 
 	withAudience := func(issuer, audience string) *identityv1.ProviderSpec {
 		spec := providerSpec(issuer)
-		spec.Audience = audience
+		spec.SetAudience(audience)
 		return spec
 	}
 
@@ -220,7 +220,7 @@ func TestOnlyGlobalAdminsShareAnIssuerAcrossAccounts(t *testing.T) {
 		{
 			name: "an account admin can't register another account's issuer",
 			call: func() error {
-				_, err := client.CreateProvider(ctx, &identityv1.CreateProviderRequest{Spec: withAudience(shared, "acme")})
+				_, err := client.CreateProvider(ctx, identityv1.CreateProviderRequest_builder{Spec: withAudience(shared, "acme")}.Build())
 				return err
 			},
 			want: codes.FailedPrecondition,
@@ -228,9 +228,9 @@ func TestOnlyGlobalAdminsShareAnIssuerAcrossAccounts(t *testing.T) {
 		{
 			name: "an account admin can't move a provider to another account's issuer",
 			call: func() error {
-				_, err := client.UpdateProvider(ctx, &identityv1.UpdateProviderRequest{
+				_, err := client.UpdateProvider(ctx, identityv1.UpdateProviderRequest_builder{
 					Id: own.GetProvider().GetId(), Spec: withAudience(shared, "acme"),
-				})
+				}.Build())
 				return err
 			},
 			want: codes.FailedPrecondition,
@@ -238,9 +238,9 @@ func TestOnlyGlobalAdminsShareAnIssuerAcrossAccounts(t *testing.T) {
 		{
 			name: "a global admin can share it through the admin service",
 			call: func() error {
-				_, err := admin.CreateProvider(adminCtx, &identityadmin.CreateProviderRequest{
+				_, err := admin.CreateProvider(adminCtx, identityadmin.CreateProviderRequest_builder{
 					AccountId: acmeAccountID, Spec: withAudience(shared, "acme-shared"),
-				})
+				}.Build())
 				return err
 			},
 			want: codes.OK,
@@ -248,9 +248,9 @@ func TestOnlyGlobalAdminsShareAnIssuerAcrossAccounts(t *testing.T) {
 		{
 			name: "a global admin can share an account's own issuer with another account",
 			call: func() error {
-				_, err := admin.CreateProvider(adminCtx, &identityadmin.CreateProviderRequest{
+				_, err := admin.CreateProvider(adminCtx, identityadmin.CreateProviderRequest_builder{
 					AccountId: globex, Spec: withAudience("https://own.example.com", "globex"),
-				})
+				}.Build())
 				return err
 			},
 			want: codes.OK,
@@ -259,8 +259,8 @@ func TestOnlyGlobalAdminsShareAnIssuerAcrossAccounts(t *testing.T) {
 			name: "the owning account's admin can still edit its provider's claims on that issuer",
 			call: func() error {
 				spec := providerSpec("https://own.example.com")
-				spec.RoleClaims = []*identityv1.RoleClaim{{Name: "groups", Value: "admins", Role: identityv1.Role_ROLE_ADMIN}}
-				_, err := client.UpdateProvider(ctx, &identityv1.UpdateProviderRequest{Id: own.GetProvider().GetId(), Spec: spec})
+				spec.SetRoleClaims([]*identityv1.RoleClaim{identityv1.RoleClaim_builder{Name: "groups", Value: "admins", Role: identityv1.Role_ROLE_ADMIN}.Build()})
+				_, err := client.UpdateProvider(ctx, identityv1.UpdateProviderRequest_builder{Id: own.GetProvider().GetId(), Spec: spec}.Build())
 				return err
 			},
 			want: codes.OK,
@@ -268,9 +268,9 @@ func TestOnlyGlobalAdminsShareAnIssuerAcrossAccounts(t *testing.T) {
 		{
 			name: "moving that provider to another account's issuer is still refused",
 			call: func() error {
-				_, err := client.UpdateProvider(ctx, &identityv1.UpdateProviderRequest{
+				_, err := client.UpdateProvider(ctx, identityv1.UpdateProviderRequest_builder{
 					Id: own.GetProvider().GetId(), Spec: withAudience(shared, "acme-moved"),
-				})
+				}.Build())
 				return err
 			},
 			want: codes.FailedPrecondition,
@@ -309,18 +309,18 @@ func TestAccountAdminsShareConfiguredSharedIssuers(t *testing.T) {
 
 	withAudience := func(issuer, audience string) *identityv1.ProviderSpec {
 		spec := providerSpec(issuer)
-		spec.Audience = audience
+		spec.SetAudience(audience)
 		return spec
 	}
 
 	globex := createAccount(t, conn, adminCtx, "Globex")
 	for _, issuer := range []string{shared, exclusive} {
-		_, err := admin.CreateProvider(adminCtx, &identityadmin.CreateProviderRequest{
+		_, err := admin.CreateProvider(adminCtx, identityadmin.CreateProviderRequest_builder{
 			AccountId: globex, Spec: withAudience(issuer, "globex"),
-		})
+		}.Build())
 		require.NoError(t, err)
 	}
-	own, err := client.CreateProvider(ctx, &identityv1.CreateProviderRequest{Spec: providerSpec("https://own.example.com")})
+	own, err := client.CreateProvider(ctx, identityv1.CreateProviderRequest_builder{Spec: providerSpec("https://own.example.com")}.Build())
 	require.NoError(t, err)
 
 	tests := []struct {
@@ -331,7 +331,7 @@ func TestAccountAdminsShareConfiguredSharedIssuers(t *testing.T) {
 		{
 			name: "an account admin can register a shared issuer another account uses",
 			call: func() error {
-				_, err := client.CreateProvider(ctx, &identityv1.CreateProviderRequest{Spec: withAudience(shared, "acme")})
+				_, err := client.CreateProvider(ctx, identityv1.CreateProviderRequest_builder{Spec: withAudience(shared, "acme")}.Build())
 				return err
 			},
 			want: codes.OK,
@@ -339,9 +339,9 @@ func TestAccountAdminsShareConfiguredSharedIssuers(t *testing.T) {
 		{
 			name: "an account admin can move a provider to a shared issuer another account uses",
 			call: func() error {
-				_, err := client.UpdateProvider(ctx, &identityv1.UpdateProviderRequest{
+				_, err := client.UpdateProvider(ctx, identityv1.UpdateProviderRequest_builder{
 					Id: own.GetProvider().GetId(), Spec: withAudience(shared, "acme-moved"),
-				})
+				}.Build())
 				return err
 			},
 			want: codes.OK,
@@ -349,7 +349,7 @@ func TestAccountAdminsShareConfiguredSharedIssuers(t *testing.T) {
 		{
 			name: "an issuer that isn't shared stays exclusive",
 			call: func() error {
-				_, err := client.CreateProvider(ctx, &identityv1.CreateProviderRequest{Spec: withAudience(exclusive, "acme")})
+				_, err := client.CreateProvider(ctx, identityv1.CreateProviderRequest_builder{Spec: withAudience(exclusive, "acme")}.Build())
 				return err
 			},
 			want: codes.FailedPrecondition,
@@ -357,7 +357,7 @@ func TestAccountAdminsShareConfiguredSharedIssuers(t *testing.T) {
 		{
 			name: "a shared issuer's audience another account holds is taken",
 			call: func() error {
-				_, err := client.CreateProvider(ctx, &identityv1.CreateProviderRequest{Spec: withAudience(shared, "globex")})
+				_, err := client.CreateProvider(ctx, identityv1.CreateProviderRequest_builder{Spec: withAudience(shared, "globex")}.Build())
 				return err
 			},
 			want: codes.AlreadyExists,
@@ -365,9 +365,9 @@ func TestAccountAdminsShareConfiguredSharedIssuers(t *testing.T) {
 		{
 			name: "a provider on a shared issuer can't move to an issuer that isn't shared",
 			call: func() error {
-				_, err := client.UpdateProvider(ctx, &identityv1.UpdateProviderRequest{
+				_, err := client.UpdateProvider(ctx, identityv1.UpdateProviderRequest_builder{
 					Id: own.GetProvider().GetId(), Spec: withAudience(exclusive, "acme-moved"),
-				})
+				}.Build())
 				return err
 			},
 			want: codes.FailedPrecondition,
@@ -397,12 +397,12 @@ func TestIdentityServicesKeepThePlatformsLastAdminProvider(t *testing.T) {
 	admin := identityadmin.NewIdentityAdminServiceClient(conn)
 	adminCtx := servertest.TokenContext(t, issuers.GlobalAdmin(t))
 
-	listed, err := admin.ListProviders(adminCtx, &identityadmin.ListProvidersRequest{AccountId: identity.PlatformAccountID})
+	listed, err := admin.ListProviders(adminCtx, identityadmin.ListProvidersRequest_builder{AccountId: identity.PlatformAccountID}.Build())
 	require.NoError(t, err)
 	require.Len(t, listed.GetProviders(), 1)
 	last := listed.GetProviders()[0]
 	memberOnly := proto.CloneOf(last.GetSpec())
-	memberOnly.RoleClaims = []*identityv1.RoleClaim{{Name: "groups", Value: "ops", Role: identityv1.Role_ROLE_MEMBER}}
+	memberOnly.SetRoleClaims([]*identityv1.RoleClaim{identityv1.RoleClaim_builder{Name: "groups", Value: "ops", Role: identityv1.Role_ROLE_MEMBER}.Build()})
 
 	tests := []struct {
 		name string
@@ -411,32 +411,32 @@ func TestIdentityServicesKeepThePlatformsLastAdminProvider(t *testing.T) {
 		{
 			name: "the admin service can't delete it",
 			call: func() error {
-				_, err := admin.DeleteProvider(adminCtx, &identityadmin.DeleteProviderRequest{
+				_, err := admin.DeleteProvider(adminCtx, identityadmin.DeleteProviderRequest_builder{
 					AccountId: identity.PlatformAccountID, Id: last.GetId(),
-				})
+				}.Build())
 				return err
 			},
 		},
 		{
 			name: "the admin service can't strip its admin claim",
 			call: func() error {
-				_, err := admin.UpdateProvider(adminCtx, &identityadmin.UpdateProviderRequest{
+				_, err := admin.UpdateProvider(adminCtx, identityadmin.UpdateProviderRequest_builder{
 					AccountId: identity.PlatformAccountID, Id: last.GetId(), Spec: memberOnly,
-				})
+				}.Build())
 				return err
 			},
 		},
 		{
 			name: "a global admin can't delete it as the platform's account admin",
 			call: func() error {
-				_, err := client.DeleteProvider(adminCtx, &identityv1.DeleteProviderRequest{Id: last.GetId()})
+				_, err := client.DeleteProvider(adminCtx, identityv1.DeleteProviderRequest_builder{Id: last.GetId()}.Build())
 				return err
 			},
 		},
 		{
 			name: "a global admin can't strip its admin claim as the platform's account admin",
 			call: func() error {
-				_, err := client.UpdateProvider(adminCtx, &identityv1.UpdateProviderRequest{Id: last.GetId(), Spec: memberOnly})
+				_, err := client.UpdateProvider(adminCtx, identityv1.UpdateProviderRequest_builder{Id: last.GetId(), Spec: memberOnly}.Build())
 				return err
 			},
 		},
@@ -464,11 +464,11 @@ func TestIdentityServicesMapStoreErrors(t *testing.T) {
 	ctx := servertest.TokenContext(t, issuers.AccountAdmin(t))
 	adminCtx := servertest.TokenContext(t, issuers.GlobalAdmin(t))
 
-	_, err := client.CreateProvider(ctx, &identityv1.CreateProviderRequest{Spec: providerSpec("https://taken.example.com")})
+	_, err := client.CreateProvider(ctx, identityv1.CreateProviderRequest_builder{Spec: providerSpec("https://taken.example.com")}.Build())
 	require.NoError(t, err)
 
 	gone := createAccount(t, conn, adminCtx, "Gone")
-	_, err = accounts.NewAccountsServiceClient(conn).Delete(adminCtx, &accounts.DeleteRequest{Id: gone})
+	_, err = accounts.NewAccountsServiceClient(conn).Delete(adminCtx, accounts.DeleteRequest_builder{Id: gone}.Build())
 	require.NoError(t, err)
 
 	tests := []struct {
@@ -481,7 +481,7 @@ func TestIdentityServicesMapStoreErrors(t *testing.T) {
 			name: "a duplicate issuer and audience already exists",
 			call: func() error {
 				_, err := client.CreateProvider(ctx,
-					&identityv1.CreateProviderRequest{Spec: providerSpec("https://taken.example.com")})
+					identityv1.CreateProviderRequest_builder{Spec: providerSpec("https://taken.example.com")}.Build())
 				return err
 			},
 			want: codes.AlreadyExists,
@@ -489,9 +489,9 @@ func TestIdentityServicesMapStoreErrors(t *testing.T) {
 		{
 			name: "an unknown account isn't found",
 			call: func() error {
-				_, err := admin.CreateProvider(adminCtx, &identityadmin.CreateProviderRequest{
+				_, err := admin.CreateProvider(adminCtx, identityadmin.CreateProviderRequest_builder{
 					AccountId: "nosuchacct", Spec: providerSpec("https://unknown.example.com"),
-				})
+				}.Build())
 				return err
 			},
 			want: codes.NotFound,
@@ -499,9 +499,9 @@ func TestIdentityServicesMapStoreErrors(t *testing.T) {
 		{
 			name: "a deleted account fails its precondition",
 			call: func() error {
-				_, err := admin.CreateProvider(adminCtx, &identityadmin.CreateProviderRequest{
+				_, err := admin.CreateProvider(adminCtx, identityadmin.CreateProviderRequest_builder{
 					AccountId: gone, Spec: providerSpec("https://gone.example.com"),
-				})
+				}.Build())
 				return err
 			},
 			want: codes.FailedPrecondition,
@@ -512,7 +512,7 @@ func TestIdentityServicesMapStoreErrors(t *testing.T) {
 			name: "an issuer the issuer store can't load is invalid",
 			call: func() error {
 				_, err := client.CreateProvider(ctx,
-					&identityv1.CreateProviderRequest{Spec: providerSpec("https://%41")})
+					identityv1.CreateProviderRequest_builder{Spec: providerSpec("https://%41")}.Build())
 				return err
 			},
 			want:    codes.InvalidArgument,
@@ -534,22 +534,22 @@ func TestIdentityServicesMapStoreErrors(t *testing.T) {
 func createAccount(t *testing.T, conn *grpc.ClientConn, adminCtx context.Context, name string) string {
 	t.Helper()
 
-	resp, err := accounts.NewAccountsServiceClient(conn).Create(adminCtx, &accounts.CreateRequest{Name: name})
+	resp, err := accounts.NewAccountsServiceClient(conn).Create(adminCtx, accounts.CreateRequest_builder{Name: name}.Build())
 	require.NoError(t, err)
 	return resp.GetAccount().GetId()
 }
 
 // providerSpec returns a valid spec for issuer.
 func providerSpec(issuer string) *identityv1.ProviderSpec {
-	return &identityv1.ProviderSpec{
+	return identityv1.ProviderSpec_builder{
 		Issuer:           issuer,
 		Audience:         "tmprl-connector",
 		RequireRoleClaim: true,
 		RoleClaims: []*identityv1.RoleClaim{
-			{Name: "groups", Value: "staff", Role: identityv1.Role_ROLE_MEMBER},
-			{Name: "groups", Value: "owners", Role: identityv1.Role_ROLE_ADMIN},
+			identityv1.RoleClaim_builder{Name: "groups", Value: "staff", Role: identityv1.Role_ROLE_MEMBER}.Build(),
+			identityv1.RoleClaim_builder{Name: "groups", Value: "owners", Role: identityv1.Role_ROLE_ADMIN}.Build(),
 		},
-	}
+	}.Build()
 }
 
 // requireSpec fails t unless got equals want.
@@ -589,19 +589,19 @@ func TestAProviderCreatedThroughTheAPISignsUsersIn(t *testing.T) {
 	}))
 	client := identityv1.NewIdentityServiceClient(conn)
 
-	_, err = client.ListProviders(userCtx, &identityv1.ListProvidersRequest{})
+	_, err = client.ListProviders(userCtx, identityv1.ListProvidersRequest_builder{}.Build())
 	require.Equal(t, codes.Unauthenticated, status.Code(err), "before it's registered: %v", err)
 
 	spec := providerSpec(initech.URL)
-	spec.Audience = servertest.Audience
-	spec.RequireRoleClaim = false
+	spec.SetAudience(servertest.Audience)
+	spec.SetRequireRoleClaim(false)
 	_, err = identityadmin.NewIdentityAdminServiceClient(conn).CreateProvider(adminCtx,
-		&identityadmin.CreateProviderRequest{AccountId: acct, Spec: spec})
+		identityadmin.CreateProviderRequest_builder{AccountId: acct, Spec: spec}.Build())
 	require.NoError(t, err)
 
 	var listed *identityv1.ListProvidersResponse
 	require.Eventually(t, func() bool {
-		listed, err = client.ListProviders(userCtx, &identityv1.ListProvidersRequest{})
+		listed, err = client.ListProviders(userCtx, identityv1.ListProvidersRequest_builder{}.Build())
 		return err == nil
 	}, 5*time.Second, 20*time.Millisecond, "the new provider's users never got in")
 	require.Len(t, listed.GetProviders(), 1)

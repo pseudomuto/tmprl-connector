@@ -11,7 +11,6 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
-	sync "sync"
 	unsafe "unsafe"
 )
 
@@ -24,14 +23,11 @@ const (
 
 // UpdateRequest is the input to AccountsService.Update.
 type UpdateRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The ID of the account to update. Must be a valid account ID (see the
-	// account_id rule in validate.proto).
-	Id string `protobuf:"bytes,1,opt,name=id" json:"id,omitempty"`
-	// The account's new name, 2 to 100 characters.
-	Name          string `protobuf:"bytes,2,opt,name=name" json:"name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Id   string                 `protobuf:"bytes,1,opt,name=id"`
+	xxx_hidden_Name string                 `protobuf:"bytes,2,opt,name=name"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *UpdateRequest) Reset() {
@@ -59,32 +55,53 @@ func (x *UpdateRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use UpdateRequest.ProtoReflect.Descriptor instead.
-func (*UpdateRequest) Descriptor() ([]byte, []int) {
-	return file_accounts_v1_update_proto_rawDescGZIP(), []int{0}
-}
-
 func (x *UpdateRequest) GetId() string {
 	if x != nil {
-		return x.Id
+		return x.xxx_hidden_Id
 	}
 	return ""
 }
 
 func (x *UpdateRequest) GetName() string {
 	if x != nil {
-		return x.Name
+		return x.xxx_hidden_Name
 	}
 	return ""
 }
 
+func (x *UpdateRequest) SetId(v string) {
+	x.xxx_hidden_Id = v
+}
+
+func (x *UpdateRequest) SetName(v string) {
+	x.xxx_hidden_Name = v
+}
+
+type UpdateRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The ID of the account to update. Must be a valid account ID (see the
+	// account_id rule in validate.proto).
+	Id string
+	// The account's new name, 2 to 100 characters.
+	Name string
+}
+
+func (b0 UpdateRequest_builder) Build() *UpdateRequest {
+	m0 := &UpdateRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Id = b.Id
+	x.xxx_hidden_Name = b.Name
+	return m0
+}
+
 // UpdateResponse is the result of AccountsService.Update.
 type UpdateResponse struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The account after the update.
-	Account       *Account `protobuf:"bytes,1,opt,name=account" json:"account,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state              protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Account *Account               `protobuf:"bytes,1,opt,name=account"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *UpdateResponse) Reset() {
@@ -112,16 +129,41 @@ func (x *UpdateResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use UpdateResponse.ProtoReflect.Descriptor instead.
-func (*UpdateResponse) Descriptor() ([]byte, []int) {
-	return file_accounts_v1_update_proto_rawDescGZIP(), []int{1}
-}
-
 func (x *UpdateResponse) GetAccount() *Account {
 	if x != nil {
-		return x.Account
+		return x.xxx_hidden_Account
 	}
 	return nil
+}
+
+func (x *UpdateResponse) SetAccount(v *Account) {
+	x.xxx_hidden_Account = v
+}
+
+func (x *UpdateResponse) HasAccount() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Account != nil
+}
+
+func (x *UpdateResponse) ClearAccount() {
+	x.xxx_hidden_Account = nil
+}
+
+type UpdateResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The account after the update.
+	Account *Account
+}
+
+func (b0 UpdateResponse_builder) Build() *UpdateResponse {
+	m0 := &UpdateResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Account = b.Account
+	return m0
 }
 
 var File_accounts_v1_update_proto protoreflect.FileDescriptor
@@ -133,20 +175,8 @@ const file_accounts_v1_update_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x80\xb5\x18\x01R\x02id\x12\x1d\n" +
 	"\x04name\x18\x02 \x01(\tB\t\xbaH\x06r\x04\x10\x02\x18dR\x04nameX\x02\"B\n" +
 	"\x0eUpdateResponse\x12.\n" +
-	"\aaccount\x18\x01 \x01(\v2\x14.accounts.v1.AccountR\aaccountX\x02B\xc2\x01\n" +
-	"\x0fcom.accounts.v1B\vUpdateProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
-
-var (
-	file_accounts_v1_update_proto_rawDescOnce sync.Once
-	file_accounts_v1_update_proto_rawDescData []byte
-)
-
-func file_accounts_v1_update_proto_rawDescGZIP() []byte {
-	file_accounts_v1_update_proto_rawDescOnce.Do(func() {
-		file_accounts_v1_update_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_accounts_v1_update_proto_rawDesc), len(file_accounts_v1_update_proto_rawDesc)))
-	})
-	return file_accounts_v1_update_proto_rawDescData
-}
+	"\aaccount\x18\x01 \x01(\v2\x14.accounts.v1.AccountR\aaccountX\x02B\xbd\x01\n" +
+	"\x0fcom.accounts.v1B\vUpdateProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_accounts_v1_update_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_accounts_v1_update_proto_goTypes = []any{

@@ -18,9 +18,9 @@ func TestRenewRequestValidation(t *testing.T) {
 		req       *certificates.RenewRequest
 		wantField string // empty when the request is valid
 	}{
-		{name: "a valid request", req: &certificates.RenewRequest{Csr: []byte("-----BEGIN CERTIFICATE REQUEST-----")}},
-		{name: "no CSR", req: &certificates.RenewRequest{}, wantField: "csr"},
-		{name: "a CSR over 16 KiB", req: &certificates.RenewRequest{Csr: make([]byte, 16385)}, wantField: "csr"},
+		{name: "a valid request", req: certificates.RenewRequest_builder{Csr: []byte("-----BEGIN CERTIFICATE REQUEST-----")}.Build()},
+		{name: "no CSR", req: certificates.RenewRequest_builder{}.Build(), wantField: "csr"},
+		{name: "a CSR over 16 KiB", req: certificates.RenewRequest_builder{Csr: make([]byte, 16385)}.Build(), wantField: "csr"},
 	}
 
 	for _, tt := range tests {

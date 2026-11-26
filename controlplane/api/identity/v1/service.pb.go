@@ -30,8 +30,8 @@ const file_identity_v1_service_proto_rawDesc = "" +
 	"\vGetProvider\x12\x1f.identity.v1.GetProviderRequest\x1a .identity.v1.GetProviderResponse\"\x00\x12X\n" +
 	"\rListProviders\x12!.identity.v1.ListProvidersRequest\x1a\".identity.v1.ListProvidersResponse\"\x00\x12[\n" +
 	"\x0eUpdateProvider\x12\".identity.v1.UpdateProviderRequest\x1a#.identity.v1.UpdateProviderResponse\"\x00\x12[\n" +
-	"\x0eDeleteProvider\x12\".identity.v1.DeleteProviderRequest\x1a#.identity.v1.DeleteProviderResponse\"\x00B\xc3\x01\n" +
-	"\x0fcom.identity.v1B\fServiceProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
+	"\x0eDeleteProvider\x12\".identity.v1.DeleteProviderRequest\x1a#.identity.v1.DeleteProviderResponse\"\x00B\xbe\x01\n" +
+	"\x0fcom.identity.v1B\fServiceProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_identity_v1_service_proto_goTypes = []any{
 	(*CreateProviderRequest)(nil),  // 0: identity.v1.CreateProviderRequest

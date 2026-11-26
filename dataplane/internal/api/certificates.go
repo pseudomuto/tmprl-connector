@@ -40,8 +40,10 @@ func (s *CertificatesService) Renew(ctx context.Context, req *certificates.Renew
 		return nil, err
 	}
 
-	return &certificates.RenewResponse{Certificate: &certificates.Certificate{
-		Chain:    issued.ChainPEM,
-		NotAfter: timestamppb.New(issued.NotAfter),
-	}}, nil
+	return certificates.RenewResponse_builder{
+		Certificate: certificates.Certificate_builder{
+			Chain:    issued.ChainPEM,
+			NotAfter: timestamppb.New(issued.NotAfter),
+		}.Build(),
+	}.Build(), nil
 }

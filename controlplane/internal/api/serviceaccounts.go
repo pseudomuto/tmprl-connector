@@ -36,8 +36,10 @@ func (s *ServiceAccountsService) IssueCertificate(
 		return nil, err
 	}
 
-	return &serviceaccounts.IssueCertificateResponse{Certificate: &serviceaccounts.Certificate{
-		Chain:    issued.ChainPEM,
-		NotAfter: timestamppb.New(issued.NotAfter),
-	}}, nil
+	return serviceaccounts.IssueCertificateResponse_builder{
+		Certificate: serviceaccounts.Certificate_builder{
+			Chain:    issued.ChainPEM,
+			NotAfter: timestamppb.New(issued.NotAfter),
+		}.Build(),
+	}.Build(), nil
 }

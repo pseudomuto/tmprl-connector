@@ -10,7 +10,6 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
-	sync "sync"
 	unsafe "unsafe"
 )
 
@@ -71,11 +70,6 @@ func (x Role) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// Deprecated: Use Role.Descriptor instead.
-func (Role) EnumDescriptor() ([]byte, []int) {
-	return file_identity_v1_role_proto_rawDescGZIP(), []int{0}
-}
-
 var File_identity_v1_role_proto protoreflect.FileDescriptor
 
 const file_identity_v1_role_proto_rawDesc = "" +
@@ -85,20 +79,8 @@ const file_identity_v1_role_proto_rawDesc = "" +
 	"\x10ROLE_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vROLE_MEMBER\x10\x01\x12\x0e\n" +
 	"\n" +
-	"ROLE_ADMIN\x10\x020\x02B\xc0\x01\n" +
-	"\x0fcom.identity.v1B\tRoleProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
-
-var (
-	file_identity_v1_role_proto_rawDescOnce sync.Once
-	file_identity_v1_role_proto_rawDescData []byte
-)
-
-func file_identity_v1_role_proto_rawDescGZIP() []byte {
-	file_identity_v1_role_proto_rawDescOnce.Do(func() {
-		file_identity_v1_role_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_identity_v1_role_proto_rawDesc), len(file_identity_v1_role_proto_rawDesc)))
-	})
-	return file_identity_v1_role_proto_rawDescData
-}
+	"ROLE_ADMIN\x10\x020\x02B\xbb\x01\n" +
+	"\x0fcom.identity.v1B\tRoleProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_identity_v1_role_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_identity_v1_role_proto_goTypes = []any{

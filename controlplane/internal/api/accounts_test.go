@@ -25,7 +25,7 @@ func TestAccountsServiceManagesAccounts(t *testing.T) {
 	client := accounts.NewAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
 	ctx := servertest.TokenContext(t, issuers.GlobalAdmin(t))
 
-	created, err := client.Create(ctx, &accounts.CreateRequest{Name: "Acme"})
+	created, err := client.Create(ctx, accounts.CreateRequest_builder{Name: "Acme"}.Build())
 	require.NoError(t, err)
 	acct := created.GetAccount()
 	require.NoError(t, identity.ValidateAccountID(acct.GetId()))
@@ -34,18 +34,18 @@ func TestAccountsServiceManagesAccounts(t *testing.T) {
 	require.NotNil(t, acct.GetUpdatedAt())
 	require.Nil(t, acct.GetDeletedAt())
 
-	updated, err := client.Update(ctx, &accounts.UpdateRequest{Id: acct.GetId(), Name: "Acme Corp"})
+	updated, err := client.Update(ctx, accounts.UpdateRequest_builder{Id: acct.GetId(), Name: "Acme Corp"}.Build())
 	require.NoError(t, err)
 	require.Equal(t, "Acme Corp", updated.GetAccount().GetName())
 
-	deleted, err := client.Delete(ctx, &accounts.DeleteRequest{Id: acct.GetId()})
+	deleted, err := client.Delete(ctx, accounts.DeleteRequest_builder{Id: acct.GetId()}.Build())
 	require.NoError(t, err)
 	require.NotNil(t, deleted.GetAccount().GetDeletedAt())
 
-	_, err = client.Update(ctx, &accounts.UpdateRequest{Id: acct.GetId(), Name: "Too Late"})
+	_, err = client.Update(ctx, accounts.UpdateRequest_builder{Id: acct.GetId(), Name: "Too Late"}.Build())
 	require.Equal(t, codes.FailedPrecondition, status.Code(err), "updating a deleted account: %v", err)
 
-	restored, err := client.Undelete(ctx, &accounts.UndeleteRequest{Id: acct.GetId()})
+	restored, err := client.Undelete(ctx, accounts.UndeleteRequest_builder{Id: acct.GetId()}.Build())
 	require.NoError(t, err)
 	require.Nil(t, restored.GetAccount().GetDeletedAt())
 	require.Equal(t, "Acme Corp", restored.GetAccount().GetName())
@@ -68,21 +68,21 @@ func TestAccountsServiceReportsUnknownAccounts(t *testing.T) {
 		{
 			name: "update",
 			call: func() error {
-				_, err := client.Update(ctx, &accounts.UpdateRequest{Id: unknown, Name: "Nope"})
+				_, err := client.Update(ctx, accounts.UpdateRequest_builder{Id: unknown, Name: "Nope"}.Build())
 				return err
 			},
 		},
 		{
 			name: "delete",
 			call: func() error {
-				_, err := client.Delete(ctx, &accounts.DeleteRequest{Id: unknown})
+				_, err := client.Delete(ctx, accounts.DeleteRequest_builder{Id: unknown}.Build())
 				return err
 			},
 		},
 		{
 			name: "undelete",
 			call: func() error {
-				_, err := client.Undelete(ctx, &accounts.UndeleteRequest{Id: unknown})
+				_, err := client.Undelete(ctx, accounts.UndeleteRequest_builder{Id: unknown}.Build())
 				return err
 			},
 		},
@@ -109,7 +109,7 @@ func TestAccountsServiceHidesStoreFailures(t *testing.T) {
 
 	cfg.Store.Close() // every query now fails
 
-	_, err := client.Create(servertest.TokenContext(t, issuers.GlobalAdmin(t)), &accounts.CreateRequest{Name: "Acme"})
+	_, err := client.Create(servertest.TokenContext(t, issuers.GlobalAdmin(t)), accounts.CreateRequest_builder{Name: "Acme"}.Build())
 	require.Equal(t, codes.Internal, status.Code(err), "err: %v", err)
 	require.Equal(t, "creating account failed", status.Convert(err).Message(), "the cause stays in the logs")
 }
@@ -123,7 +123,7 @@ func TestAccountsServiceRefusesToDeleteThePlatformAccount(t *testing.T) {
 	client := accounts.NewAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
 
 	_, err := client.Delete(servertest.TokenContext(t, issuers.GlobalAdmin(t)),
-		&accounts.DeleteRequest{Id: identity.PlatformAccountID})
+		accounts.DeleteRequest_builder{Id: identity.PlatformAccountID}.Build())
 
 	require.Equal(t, codes.FailedPrecondition, status.Code(err), "err: %v", err)
 }

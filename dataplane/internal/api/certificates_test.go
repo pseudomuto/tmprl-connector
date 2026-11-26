@@ -25,7 +25,7 @@ func TestServerRenewsTheCallersIdentity(t *testing.T) {
 
 	csr, key := identitytest.NewCSR(t)
 	resp, err := certificates.NewCertificatesServiceClient(servertest.Dial(t, addr, env.ClientTLS(env.AccountClient(t)))).
-		Renew(t.Context(), &certificates.RenewRequest{Csr: csr})
+		Renew(t.Context(), certificates.RenewRequest_builder{Csr: csr}.Build())
 	require.NoError(t, err)
 
 	renewed := servertest.IssuedTLSCertificate(t, resp.GetCertificate().GetChain(), key)
@@ -47,7 +47,7 @@ func TestServerRenewsTheAssertingServiceAccountsIdentity(t *testing.T) {
 
 	csr, key := identitytest.NewCSR(t)
 	ctx := servertest.TokenContext(t, identitytest.SignAssertion(t, *env.AccountClient(t), assertionAudience, nil, nil))
-	resp, err := certificates.NewCertificatesServiceClient(conn).Renew(ctx, &certificates.RenewRequest{Csr: csr})
+	resp, err := certificates.NewCertificatesServiceClient(conn).Renew(ctx, certificates.RenewRequest_builder{Csr: csr}.Build())
 	require.NoError(t, err)
 
 	renewed := servertest.IssuedTLSCertificate(t, resp.GetCertificate().GetChain(), key)
@@ -55,7 +55,7 @@ func TestServerRenewsTheAssertingServiceAccountsIdentity(t *testing.T) {
 
 	// The renewed certificate works in an assertion of its own.
 	ctx = servertest.TokenContext(t, identitytest.SignAssertion(t, renewed, assertionAudience, nil, nil))
-	_, err = sites.NewSitesServiceClient(conn).Register(ctx, &sites.RegisterRequest{Id: "gcp-us-east1-001"})
+	_, err = sites.NewSitesServiceClient(conn).Register(ctx, sites.RegisterRequest_builder{Id: "gcp-us-east1-001"}.Build())
 	require.NoError(t, err)
 }
 
@@ -66,7 +66,7 @@ func TestServerRejectsInvalidCSRs(t *testing.T) {
 	addr := startServer(t, withIssuance(t, env, config(t, env)))
 
 	_, err := certificates.NewCertificatesServiceClient(servertest.Dial(t, addr, env.ClientTLS(env.AccountClient(t)))).
-		Renew(t.Context(), &certificates.RenewRequest{Csr: []byte("not a csr")})
+		Renew(t.Context(), certificates.RenewRequest_builder{Csr: []byte("not a csr")}.Build())
 
 	require.Equal(t, codes.InvalidArgument, status.Code(err), "error: %v", err)
 }
@@ -79,7 +79,7 @@ func TestServerWithoutIssuingCADoesNotRenew(t *testing.T) {
 
 	csr, _ := identitytest.NewCSR(t)
 	_, err := certificates.NewCertificatesServiceClient(servertest.Dial(t, addr, env.ClientTLS(env.AccountClient(t)))).
-		Renew(t.Context(), &certificates.RenewRequest{Csr: csr})
+		Renew(t.Context(), certificates.RenewRequest_builder{Csr: csr}.Build())
 
 	require.Equal(t, codes.Unimplemented, status.Code(err), "error: %v", err)
 }

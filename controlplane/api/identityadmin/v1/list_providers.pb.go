@@ -13,7 +13,6 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
-	sync "sync"
 	unsafe "unsafe"
 )
 
@@ -26,12 +25,10 @@ const (
 
 // ListProvidersRequest is the input to IdentityAdminService.ListProviders.
 type ListProvidersRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The ID of the account that owns the provider. Must be a valid account ID
-	// (see the account_id rule in accounts/v1/validate.proto).
-	AccountId     string `protobuf:"bytes,1,opt,name=account_id,json=accountId" json:"account_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_AccountId string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *ListProvidersRequest) Reset() {
@@ -59,25 +56,39 @@ func (x *ListProvidersRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ListProvidersRequest.ProtoReflect.Descriptor instead.
-func (*ListProvidersRequest) Descriptor() ([]byte, []int) {
-	return file_identityadmin_v1_list_providers_proto_rawDescGZIP(), []int{0}
-}
-
 func (x *ListProvidersRequest) GetAccountId() string {
 	if x != nil {
-		return x.AccountId
+		return x.xxx_hidden_AccountId
 	}
 	return ""
 }
 
+func (x *ListProvidersRequest) SetAccountId(v string) {
+	x.xxx_hidden_AccountId = v
+}
+
+type ListProvidersRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The ID of the account that owns the provider. Must be a valid account ID
+	// (see the account_id rule in accounts/v1/validate.proto).
+	AccountId string
+}
+
+func (b0 ListProvidersRequest_builder) Build() *ListProvidersRequest {
+	m0 := &ListProvidersRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_AccountId = b.AccountId
+	return m0
+}
+
 // ListProvidersResponse is the result of IdentityAdminService.ListProviders.
 type ListProvidersResponse struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The account's providers.
-	Providers     []*v1.Provider `protobuf:"bytes,1,rep,name=providers" json:"providers,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Providers *[]*v1.Provider        `protobuf:"bytes,1,rep,name=providers"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *ListProvidersResponse) Reset() {
@@ -105,16 +116,32 @@ func (x *ListProvidersResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ListProvidersResponse.ProtoReflect.Descriptor instead.
-func (*ListProvidersResponse) Descriptor() ([]byte, []int) {
-	return file_identityadmin_v1_list_providers_proto_rawDescGZIP(), []int{1}
-}
-
 func (x *ListProvidersResponse) GetProviders() []*v1.Provider {
 	if x != nil {
-		return x.Providers
+		if x.xxx_hidden_Providers != nil {
+			return *x.xxx_hidden_Providers
+		}
 	}
 	return nil
+}
+
+func (x *ListProvidersResponse) SetProviders(v []*v1.Provider) {
+	x.xxx_hidden_Providers = &v
+}
+
+type ListProvidersResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The account's providers.
+	Providers []*v1.Provider
+}
+
+func (b0 ListProvidersResponse_builder) Build() *ListProvidersResponse {
+	m0 := &ListProvidersResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Providers = &b.Providers
+	return m0
 }
 
 var File_identityadmin_v1_list_providers_proto protoreflect.FileDescriptor
@@ -126,20 +153,8 @@ const file_identityadmin_v1_list_providers_proto_rawDesc = "" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x80\xb5\x18\x01R\taccountIdX\x02\"N\n" +
 	"\x15ListProvidersResponse\x123\n" +
-	"\tproviders\x18\x01 \x03(\v2\x15.identity.v1.ProviderR\tprovidersX\x02B\xec\x01\n" +
-	"\x14com.identityadmin.v1B\x12ListProvidersProtoP\x01ZUgithub.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin\xa2\x02\x03IXX\xaa\x02\x10Identityadmin.V1\xca\x02\x10Identityadmin\\V1\xe2\x02\x1cIdentityadmin\\V1\\GPBMetadata\xea\x02\x11Identityadmin::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
-
-var (
-	file_identityadmin_v1_list_providers_proto_rawDescOnce sync.Once
-	file_identityadmin_v1_list_providers_proto_rawDescData []byte
-)
-
-func file_identityadmin_v1_list_providers_proto_rawDescGZIP() []byte {
-	file_identityadmin_v1_list_providers_proto_rawDescOnce.Do(func() {
-		file_identityadmin_v1_list_providers_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_identityadmin_v1_list_providers_proto_rawDesc), len(file_identityadmin_v1_list_providers_proto_rawDesc)))
-	})
-	return file_identityadmin_v1_list_providers_proto_rawDescData
-}
+	"\tproviders\x18\x01 \x03(\v2\x15.identity.v1.ProviderR\tprovidersX\x02B\xe7\x01\n" +
+	"\x14com.identityadmin.v1B\x12ListProvidersProtoP\x01ZUgithub.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin\xa2\x02\x03IXX\xaa\x02\x10Identityadmin.V1\xca\x02\x10Identityadmin\\V1\xe2\x02\x1cIdentityadmin\\V1\\GPBMetadata\xea\x02\x11Identityadmin::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_identityadmin_v1_list_providers_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_identityadmin_v1_list_providers_proto_goTypes = []any{

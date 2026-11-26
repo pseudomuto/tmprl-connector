@@ -13,7 +13,6 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
-	sync "sync"
 	unsafe "unsafe"
 )
 
@@ -26,16 +25,12 @@ const (
 
 // UpdateProviderRequest is the input to IdentityAdminService.UpdateProvider.
 type UpdateProviderRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The ID of the account that owns the provider. Must be a valid account ID
-	// (see the account_id rule in accounts/v1/validate.proto).
-	AccountId string `protobuf:"bytes,1,opt,name=account_id,json=accountId" json:"account_id,omitempty"`
-	// The provider's ID.
-	Id int64 `protobuf:"varint,2,opt,name=id" json:"id,omitempty"`
-	// The provider's configuration.
-	Spec          *v1.ProviderSpec `protobuf:"bytes,3,opt,name=spec" json:"spec,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_AccountId string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
+	xxx_hidden_Id        int64                  `protobuf:"varint,2,opt,name=id"`
+	xxx_hidden_Spec      *v1.ProviderSpec       `protobuf:"bytes,3,opt,name=spec"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *UpdateProviderRequest) Reset() {
@@ -63,39 +58,78 @@ func (x *UpdateProviderRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use UpdateProviderRequest.ProtoReflect.Descriptor instead.
-func (*UpdateProviderRequest) Descriptor() ([]byte, []int) {
-	return file_identityadmin_v1_update_provider_proto_rawDescGZIP(), []int{0}
-}
-
 func (x *UpdateProviderRequest) GetAccountId() string {
 	if x != nil {
-		return x.AccountId
+		return x.xxx_hidden_AccountId
 	}
 	return ""
 }
 
 func (x *UpdateProviderRequest) GetId() int64 {
 	if x != nil {
-		return x.Id
+		return x.xxx_hidden_Id
 	}
 	return 0
 }
 
 func (x *UpdateProviderRequest) GetSpec() *v1.ProviderSpec {
 	if x != nil {
-		return x.Spec
+		return x.xxx_hidden_Spec
 	}
 	return nil
 }
 
+func (x *UpdateProviderRequest) SetAccountId(v string) {
+	x.xxx_hidden_AccountId = v
+}
+
+func (x *UpdateProviderRequest) SetId(v int64) {
+	x.xxx_hidden_Id = v
+}
+
+func (x *UpdateProviderRequest) SetSpec(v *v1.ProviderSpec) {
+	x.xxx_hidden_Spec = v
+}
+
+func (x *UpdateProviderRequest) HasSpec() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Spec != nil
+}
+
+func (x *UpdateProviderRequest) ClearSpec() {
+	x.xxx_hidden_Spec = nil
+}
+
+type UpdateProviderRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The ID of the account that owns the provider. Must be a valid account ID
+	// (see the account_id rule in accounts/v1/validate.proto).
+	AccountId string
+	// The provider's ID.
+	Id int64
+	// The provider's configuration.
+	Spec *v1.ProviderSpec
+}
+
+func (b0 UpdateProviderRequest_builder) Build() *UpdateProviderRequest {
+	m0 := &UpdateProviderRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_AccountId = b.AccountId
+	x.xxx_hidden_Id = b.Id
+	x.xxx_hidden_Spec = b.Spec
+	return m0
+}
+
 // UpdateProviderResponse is the result of IdentityAdminService.UpdateProvider.
 type UpdateProviderResponse struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The updated provider.
-	Provider      *v1.Provider `protobuf:"bytes,1,opt,name=provider" json:"provider,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Provider *v1.Provider           `protobuf:"bytes,1,opt,name=provider"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *UpdateProviderResponse) Reset() {
@@ -123,16 +157,41 @@ func (x *UpdateProviderResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use UpdateProviderResponse.ProtoReflect.Descriptor instead.
-func (*UpdateProviderResponse) Descriptor() ([]byte, []int) {
-	return file_identityadmin_v1_update_provider_proto_rawDescGZIP(), []int{1}
-}
-
 func (x *UpdateProviderResponse) GetProvider() *v1.Provider {
 	if x != nil {
-		return x.Provider
+		return x.xxx_hidden_Provider
 	}
 	return nil
+}
+
+func (x *UpdateProviderResponse) SetProvider(v *v1.Provider) {
+	x.xxx_hidden_Provider = v
+}
+
+func (x *UpdateProviderResponse) HasProvider() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Provider != nil
+}
+
+func (x *UpdateProviderResponse) ClearProvider() {
+	x.xxx_hidden_Provider = nil
+}
+
+type UpdateProviderResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The updated provider.
+	Provider *v1.Provider
+}
+
+func (b0 UpdateProviderResponse_builder) Build() *UpdateProviderResponse {
+	m0 := &UpdateProviderResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Provider = b.Provider
+	return m0
 }
 
 var File_identityadmin_v1_update_provider_proto protoreflect.FileDescriptor
@@ -146,20 +205,8 @@ const file_identityadmin_v1_update_provider_proto_rawDesc = "" +
 	"\x02id\x18\x02 \x01(\x03B\a\xbaH\x04\"\x02 \x00R\x02id\x125\n" +
 	"\x04spec\x18\x03 \x01(\v2\x19.identity.v1.ProviderSpecB\x06\xbaH\x03\xc8\x01\x01R\x04specX\x02\"M\n" +
 	"\x16UpdateProviderResponse\x121\n" +
-	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderX\x02B\xed\x01\n" +
-	"\x14com.identityadmin.v1B\x13UpdateProviderProtoP\x01ZUgithub.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin\xa2\x02\x03IXX\xaa\x02\x10Identityadmin.V1\xca\x02\x10Identityadmin\\V1\xe2\x02\x1cIdentityadmin\\V1\\GPBMetadata\xea\x02\x11Identityadmin::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
-
-var (
-	file_identityadmin_v1_update_provider_proto_rawDescOnce sync.Once
-	file_identityadmin_v1_update_provider_proto_rawDescData []byte
-)
-
-func file_identityadmin_v1_update_provider_proto_rawDescGZIP() []byte {
-	file_identityadmin_v1_update_provider_proto_rawDescOnce.Do(func() {
-		file_identityadmin_v1_update_provider_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_identityadmin_v1_update_provider_proto_rawDesc), len(file_identityadmin_v1_update_provider_proto_rawDesc)))
-	})
-	return file_identityadmin_v1_update_provider_proto_rawDescData
-}
+	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderX\x02B\xe8\x01\n" +
+	"\x14com.identityadmin.v1B\x13UpdateProviderProtoP\x01ZUgithub.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin\xa2\x02\x03IXX\xaa\x02\x10Identityadmin.V1\xca\x02\x10Identityadmin\\V1\xe2\x02\x1cIdentityadmin\\V1\\GPBMetadata\xea\x02\x11Identityadmin::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_identityadmin_v1_update_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_identityadmin_v1_update_provider_proto_goTypes = []any{

@@ -17,10 +17,10 @@ func TestUndeleteRequestValidationAccepts(t *testing.T) {
 		name string
 		req  *accounts.UndeleteRequest
 	}{
-		{name: "letters only", req: &accounts.UndeleteRequest{Id: "acmeco"}},
-		{name: "letters and digits", req: &accounts.UndeleteRequest{Id: "acct123"}},
-		{name: "id at 5 chars", req: &accounts.UndeleteRequest{Id: "abcde"}},
-		{name: "id at 20 chars", req: &accounts.UndeleteRequest{Id: strings.Repeat("a", 20)}},
+		{name: "letters only", req: accounts.UndeleteRequest_builder{Id: "acmeco"}.Build()},
+		{name: "letters and digits", req: accounts.UndeleteRequest_builder{Id: "acct123"}.Build()},
+		{name: "id at 5 chars", req: accounts.UndeleteRequest_builder{Id: "abcde"}.Build()},
+		{name: "id at 20 chars", req: accounts.UndeleteRequest_builder{Id: strings.Repeat("a", 20)}.Build()},
 	}
 
 	for _, tt := range tests {
@@ -39,12 +39,12 @@ func TestUndeleteRequestValidationRejects(t *testing.T) {
 		name string
 		req  *accounts.UndeleteRequest
 	}{
-		{name: "empty id", req: &accounts.UndeleteRequest{Id: ""}},
-		{name: "id under 5 chars", req: &accounts.UndeleteRequest{Id: "abcd"}},
-		{name: "id over 20 chars", req: &accounts.UndeleteRequest{Id: strings.Repeat("a", 21)}},
-		{name: "id starts with a digit", req: &accounts.UndeleteRequest{Id: "1acct"}},
-		{name: "uppercase id", req: &accounts.UndeleteRequest{Id: "Acct123"}},
-		{name: "hyphen in id", req: &accounts.UndeleteRequest{Id: "acct-123"}},
+		{name: "empty id", req: accounts.UndeleteRequest_builder{Id: ""}.Build()},
+		{name: "id under 5 chars", req: accounts.UndeleteRequest_builder{Id: "abcd"}.Build()},
+		{name: "id over 20 chars", req: accounts.UndeleteRequest_builder{Id: strings.Repeat("a", 21)}.Build()},
+		{name: "id starts with a digit", req: accounts.UndeleteRequest_builder{Id: "1acct"}.Build()},
+		{name: "uppercase id", req: accounts.UndeleteRequest_builder{Id: "Acct123"}.Build()},
+		{name: "hyphen in id", req: accounts.UndeleteRequest_builder{Id: "acct-123"}.Build()},
 	}
 
 	for _, tt := range tests {

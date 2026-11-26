@@ -11,7 +11,6 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
-	sync "sync"
 	unsafe "unsafe"
 )
 
@@ -24,10 +23,8 @@ const (
 
 // DeleteRequest is the input to AccountsService.Delete.
 type DeleteRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The ID of the account to delete. Must be a valid account ID (see the
-	// account_id rule in validate.proto).
-	Id            string `protobuf:"bytes,1,opt,name=id" json:"id,omitempty"`
+	state         protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Id string                 `protobuf:"bytes,1,opt,name=id"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -57,25 +54,39 @@ func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use DeleteRequest.ProtoReflect.Descriptor instead.
-func (*DeleteRequest) Descriptor() ([]byte, []int) {
-	return file_accounts_v1_delete_proto_rawDescGZIP(), []int{0}
-}
-
 func (x *DeleteRequest) GetId() string {
 	if x != nil {
-		return x.Id
+		return x.xxx_hidden_Id
 	}
 	return ""
 }
 
+func (x *DeleteRequest) SetId(v string) {
+	x.xxx_hidden_Id = v
+}
+
+type DeleteRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The ID of the account to delete. Must be a valid account ID (see the
+	// account_id rule in validate.proto).
+	Id string
+}
+
+func (b0 DeleteRequest_builder) Build() *DeleteRequest {
+	m0 := &DeleteRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Id = b.Id
+	return m0
+}
+
 // DeleteResponse is the result of AccountsService.Delete.
 type DeleteResponse struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The deleted account, with deleted_at set.
-	Account       *Account `protobuf:"bytes,1,opt,name=account" json:"account,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state              protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Account *Account               `protobuf:"bytes,1,opt,name=account"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *DeleteResponse) Reset() {
@@ -103,16 +114,41 @@ func (x *DeleteResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use DeleteResponse.ProtoReflect.Descriptor instead.
-func (*DeleteResponse) Descriptor() ([]byte, []int) {
-	return file_accounts_v1_delete_proto_rawDescGZIP(), []int{1}
-}
-
 func (x *DeleteResponse) GetAccount() *Account {
 	if x != nil {
-		return x.Account
+		return x.xxx_hidden_Account
 	}
 	return nil
+}
+
+func (x *DeleteResponse) SetAccount(v *Account) {
+	x.xxx_hidden_Account = v
+}
+
+func (x *DeleteResponse) HasAccount() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Account != nil
+}
+
+func (x *DeleteResponse) ClearAccount() {
+	x.xxx_hidden_Account = nil
+}
+
+type DeleteResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The deleted account, with deleted_at set.
+	Account *Account
+}
+
+func (b0 DeleteResponse_builder) Build() *DeleteResponse {
+	m0 := &DeleteResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Account = b.Account
+	return m0
 }
 
 var File_accounts_v1_delete_proto protoreflect.FileDescriptor
@@ -123,20 +159,8 @@ const file_accounts_v1_delete_proto_rawDesc = "" +
 	"\rDeleteRequest\x12\x19\n" +
 	"\x02id\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x80\xb5\x18\x01R\x02idX\x02\"B\n" +
 	"\x0eDeleteResponse\x12.\n" +
-	"\aaccount\x18\x01 \x01(\v2\x14.accounts.v1.AccountR\aaccountX\x02B\xc2\x01\n" +
-	"\x0fcom.accounts.v1B\vDeleteProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
-
-var (
-	file_accounts_v1_delete_proto_rawDescOnce sync.Once
-	file_accounts_v1_delete_proto_rawDescData []byte
-)
-
-func file_accounts_v1_delete_proto_rawDescGZIP() []byte {
-	file_accounts_v1_delete_proto_rawDescOnce.Do(func() {
-		file_accounts_v1_delete_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_accounts_v1_delete_proto_rawDesc), len(file_accounts_v1_delete_proto_rawDesc)))
-	})
-	return file_accounts_v1_delete_proto_rawDescData
-}
+	"\aaccount\x18\x01 \x01(\v2\x14.accounts.v1.AccountR\aaccountX\x02B\xbd\x01\n" +
+	"\x0fcom.accounts.v1B\vDeleteProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_accounts_v1_delete_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_accounts_v1_delete_proto_goTypes = []any{

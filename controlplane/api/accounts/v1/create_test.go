@@ -17,12 +17,12 @@ func TestCreateRequestValidationAccepts(t *testing.T) {
 		name string
 		req  *accounts.CreateRequest
 	}{
-		{name: "typical name", req: &accounts.CreateRequest{Name: "Acme Corp"}},
-		{name: "name at 2 chars", req: &accounts.CreateRequest{Name: "ab"}},
-		{name: "name at 100 chars", req: &accounts.CreateRequest{Name: strings.Repeat("a", 100)}},
+		{name: "typical name", req: accounts.CreateRequest_builder{Name: "Acme Corp"}.Build()},
+		{name: "name at 2 chars", req: accounts.CreateRequest_builder{Name: "ab"}.Build()},
+		{name: "name at 100 chars", req: accounts.CreateRequest_builder{Name: strings.Repeat("a", 100)}.Build()},
 		{
 			name: "name length counts characters, not bytes",
-			req:  &accounts.CreateRequest{Name: strings.Repeat("é", 100)},
+			req:  accounts.CreateRequest_builder{Name: strings.Repeat("é", 100)}.Build(),
 		},
 	}
 
@@ -43,16 +43,16 @@ func TestCreateRequestValidationRejects(t *testing.T) {
 		req       *accounts.CreateRequest
 		wantField string // top-level field every violation should be on
 	}{
-		{name: "empty name", req: &accounts.CreateRequest{Name: ""}, wantField: "name"},
-		{name: "name under 2 chars", req: &accounts.CreateRequest{Name: "a"}, wantField: "name"},
+		{name: "empty name", req: accounts.CreateRequest_builder{Name: ""}.Build(), wantField: "name"},
+		{name: "name under 2 chars", req: accounts.CreateRequest_builder{Name: "a"}.Build(), wantField: "name"},
 		{
 			name:      "name over 100 chars",
-			req:       &accounts.CreateRequest{Name: strings.Repeat("a", 101)},
+			req:       accounts.CreateRequest_builder{Name: strings.Repeat("a", 101)}.Build(),
 			wantField: "name",
 		},
 		{
 			name:      "multibyte name under 2 chars",
-			req:       &accounts.CreateRequest{Name: "é"},
+			req:       accounts.CreateRequest_builder{Name: "é"}.Build(),
 			wantField: "name",
 		},
 	}

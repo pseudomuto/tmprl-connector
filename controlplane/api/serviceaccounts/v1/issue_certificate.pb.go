@@ -11,7 +11,6 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
-	sync "sync"
 	unsafe "unsafe"
 )
 
@@ -26,16 +25,11 @@ const (
 // ServiceAccountsService.IssueCertificate. The account is always the caller's
 // own, so it isn't part of the request.
 type IssueCertificateRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The service account to issue a certificate for, a DNS label such as a
-	// Kubernetes ServiceAccount name.
-	Name string `protobuf:"bytes,1,opt,name=name" json:"name,omitempty"`
-	// A PEM-encoded PKCS #10 certificate signing request. Only its public key
-	// is used; the server sets the certificate's subject and identity itself
-	// and ignores anything else the CSR asks for.
-	Csr           []byte `protobuf:"bytes,2,opt,name=csr" json:"csr,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Name string                 `protobuf:"bytes,1,opt,name=name"`
+	xxx_hidden_Csr  []byte                 `protobuf:"bytes,2,opt,name=csr"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *IssueCertificateRequest) Reset() {
@@ -63,32 +57,59 @@ func (x *IssueCertificateRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use IssueCertificateRequest.ProtoReflect.Descriptor instead.
-func (*IssueCertificateRequest) Descriptor() ([]byte, []int) {
-	return file_serviceaccounts_v1_issue_certificate_proto_rawDescGZIP(), []int{0}
-}
-
 func (x *IssueCertificateRequest) GetName() string {
 	if x != nil {
-		return x.Name
+		return x.xxx_hidden_Name
 	}
 	return ""
 }
 
 func (x *IssueCertificateRequest) GetCsr() []byte {
 	if x != nil {
-		return x.Csr
+		return x.xxx_hidden_Csr
 	}
 	return nil
+}
+
+func (x *IssueCertificateRequest) SetName(v string) {
+	x.xxx_hidden_Name = v
+}
+
+func (x *IssueCertificateRequest) SetCsr(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_Csr = v
+}
+
+type IssueCertificateRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The service account to issue a certificate for, a DNS label such as a
+	// Kubernetes ServiceAccount name.
+	Name string
+	// A PEM-encoded PKCS #10 certificate signing request. Only its public key
+	// is used; the server sets the certificate's subject and identity itself
+	// and ignores anything else the CSR asks for.
+	Csr []byte
+}
+
+func (b0 IssueCertificateRequest_builder) Build() *IssueCertificateRequest {
+	m0 := &IssueCertificateRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Name = b.Name
+	x.xxx_hidden_Csr = b.Csr
+	return m0
 }
 
 // IssueCertificateResponse is the result of
 // ServiceAccountsService.IssueCertificate.
 type IssueCertificateResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Certificate   *Certificate           `protobuf:"bytes,1,opt,name=certificate" json:"certificate,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Certificate *Certificate           `protobuf:"bytes,1,opt,name=certificate"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *IssueCertificateResponse) Reset() {
@@ -116,16 +137,40 @@ func (x *IssueCertificateResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use IssueCertificateResponse.ProtoReflect.Descriptor instead.
-func (*IssueCertificateResponse) Descriptor() ([]byte, []int) {
-	return file_serviceaccounts_v1_issue_certificate_proto_rawDescGZIP(), []int{1}
-}
-
 func (x *IssueCertificateResponse) GetCertificate() *Certificate {
 	if x != nil {
-		return x.Certificate
+		return x.xxx_hidden_Certificate
 	}
 	return nil
+}
+
+func (x *IssueCertificateResponse) SetCertificate(v *Certificate) {
+	x.xxx_hidden_Certificate = v
+}
+
+func (x *IssueCertificateResponse) HasCertificate() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Certificate != nil
+}
+
+func (x *IssueCertificateResponse) ClearCertificate() {
+	x.xxx_hidden_Certificate = nil
+}
+
+type IssueCertificateResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Certificate *Certificate
+}
+
+func (b0 IssueCertificateResponse_builder) Build() *IssueCertificateResponse {
+	m0 := &IssueCertificateResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Certificate = b.Certificate
+	return m0
 }
 
 var File_serviceaccounts_v1_issue_certificate_proto protoreflect.FileDescriptor
@@ -137,20 +182,8 @@ const file_serviceaccounts_v1_issue_certificate_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x88\xb5\x18\x01R\x04name\x12\x1d\n" +
 	"\x03csr\x18\x02 \x01(\fB\v\xbaH\bz\x06\x10\x01\x18\x80\x80\x01R\x03csrX\x02\"_\n" +
 	"\x18IssueCertificateResponse\x12A\n" +
-	"\vcertificate\x18\x01 \x01(\v2\x1f.serviceaccounts.v1.CertificateR\vcertificateX\x02B\xfd\x01\n" +
-	"\x16com.serviceaccounts.v1B\x15IssueCertificateProtoP\x01ZYgithub.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1;serviceaccounts\xa2\x02\x03SXX\xaa\x02\x12Serviceaccounts.V1\xca\x02\x12Serviceaccounts\\V1\xe2\x02\x1eServiceaccounts\\V1\\GPBMetadata\xea\x02\x13Serviceaccounts::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
-
-var (
-	file_serviceaccounts_v1_issue_certificate_proto_rawDescOnce sync.Once
-	file_serviceaccounts_v1_issue_certificate_proto_rawDescData []byte
-)
-
-func file_serviceaccounts_v1_issue_certificate_proto_rawDescGZIP() []byte {
-	file_serviceaccounts_v1_issue_certificate_proto_rawDescOnce.Do(func() {
-		file_serviceaccounts_v1_issue_certificate_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_serviceaccounts_v1_issue_certificate_proto_rawDesc), len(file_serviceaccounts_v1_issue_certificate_proto_rawDesc)))
-	})
-	return file_serviceaccounts_v1_issue_certificate_proto_rawDescData
-}
+	"\vcertificate\x18\x01 \x01(\v2\x1f.serviceaccounts.v1.CertificateR\vcertificateX\x02B\xf8\x01\n" +
+	"\x16com.serviceaccounts.v1B\x15IssueCertificateProtoP\x01ZYgithub.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1;serviceaccounts\xa2\x02\x03SXX\xaa\x02\x12Serviceaccounts.V1\xca\x02\x12Serviceaccounts\\V1\xe2\x02\x1eServiceaccounts\\V1\\GPBMetadata\xea\x02\x13Serviceaccounts::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_serviceaccounts_v1_issue_certificate_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_serviceaccounts_v1_issue_certificate_proto_goTypes = []any{

@@ -11,7 +11,6 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
-	sync "sync"
 	unsafe "unsafe"
 )
 
@@ -23,16 +22,11 @@ const (
 )
 
 type RegisterRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The site's ID. Must be a valid Kubernetes object name (DNS-1123 subdomain),
-	// since it maps to the Site's metadata.name: lowercase alphanumerics, '-',
-	// and '.', starting and ending with an alphanumeric, at most 253 chars.
-	Id string `protobuf:"bytes,1,opt,name=id" json:"id,omitempty"`
-	// Arbitrary key/value metadata about the site. Keys must contain at least one
-	// non-whitespace character.
-	Metadata      map[string]string `protobuf:"bytes,2,rep,name=metadata" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Id       string                 `protobuf:"bytes,1,opt,name=id"`
+	xxx_hidden_Metadata map[string]string      `protobuf:"bytes,2,rep,name=metadata" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *RegisterRequest) Reset() {
@@ -60,27 +54,51 @@ func (x *RegisterRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RegisterRequest.ProtoReflect.Descriptor instead.
-func (*RegisterRequest) Descriptor() ([]byte, []int) {
-	return file_sites_v1_register_proto_rawDescGZIP(), []int{0}
-}
-
 func (x *RegisterRequest) GetId() string {
 	if x != nil {
-		return x.Id
+		return x.xxx_hidden_Id
 	}
 	return ""
 }
 
 func (x *RegisterRequest) GetMetadata() map[string]string {
 	if x != nil {
-		return x.Metadata
+		return x.xxx_hidden_Metadata
 	}
 	return nil
 }
 
+func (x *RegisterRequest) SetId(v string) {
+	x.xxx_hidden_Id = v
+}
+
+func (x *RegisterRequest) SetMetadata(v map[string]string) {
+	x.xxx_hidden_Metadata = v
+}
+
+type RegisterRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The site's ID. Must be a valid Kubernetes object name (DNS-1123 subdomain),
+	// since it maps to the Site's metadata.name: lowercase alphanumerics, '-',
+	// and '.', starting and ending with an alphanumeric, at most 253 chars.
+	Id string
+	// Arbitrary key/value metadata about the site. Keys must contain at least one
+	// non-whitespace character.
+	Metadata map[string]string
+}
+
+func (b0 RegisterRequest_builder) Build() *RegisterRequest {
+	m0 := &RegisterRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Id = b.Id
+	x.xxx_hidden_Metadata = b.Metadata
+	return m0
+}
+
 type RegisterResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state         protoimpl.MessageState `protogen:"opaque.v1"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -110,9 +128,16 @@ func (x *RegisterResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RegisterResponse.ProtoReflect.Descriptor instead.
-func (*RegisterResponse) Descriptor() ([]byte, []int) {
-	return file_sites_v1_register_proto_rawDescGZIP(), []int{1}
+type RegisterResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+}
+
+func (b0 RegisterResponse_builder) Build() *RegisterResponse {
+	m0 := &RegisterResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	return m0
 }
 
 var File_sites_v1_register_proto protoreflect.FileDescriptor
@@ -126,20 +151,8 @@ const file_sites_v1_register_proto_rawDesc = "" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01X\x02\"\x14\n" +
-	"\x10RegisterResponseX\x02B\xac\x01\n" +
-	"\fcom.sites.v1B\rRegisterProtoP\x01ZBgithub.com/pseudomuto/tmprl-connector/dataplane/api/sites/v1;sites\xa2\x02\x03SXX\xaa\x02\bSites.V1\xca\x02\bSites\\V1\xe2\x02\x14Sites\\V1\\GPBMetadata\xea\x02\tSites::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
-
-var (
-	file_sites_v1_register_proto_rawDescOnce sync.Once
-	file_sites_v1_register_proto_rawDescData []byte
-)
-
-func file_sites_v1_register_proto_rawDescGZIP() []byte {
-	file_sites_v1_register_proto_rawDescOnce.Do(func() {
-		file_sites_v1_register_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_sites_v1_register_proto_rawDesc), len(file_sites_v1_register_proto_rawDesc)))
-	})
-	return file_sites_v1_register_proto_rawDescData
-}
+	"\x10RegisterResponseX\x02B\xa7\x01\n" +
+	"\fcom.sites.v1B\rRegisterProtoP\x01ZBgithub.com/pseudomuto/tmprl-connector/dataplane/api/sites/v1;sites\xa2\x02\x03SXX\xaa\x02\bSites.V1\xca\x02\bSites\\V1\xe2\x02\x14Sites\\V1\\GPBMetadata\xea\x02\tSites::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_sites_v1_register_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_sites_v1_register_proto_goTypes = []any{

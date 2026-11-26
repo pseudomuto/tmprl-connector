@@ -11,7 +11,6 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
-	sync "sync"
 	unsafe "unsafe"
 )
 
@@ -24,11 +23,10 @@ const (
 
 // CreateProviderRequest is the input to IdentityService.CreateProvider.
 type CreateProviderRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The provider's configuration.
-	Spec          *ProviderSpec `protobuf:"bytes,1,opt,name=spec" json:"spec,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Spec *ProviderSpec          `protobuf:"bytes,1,opt,name=spec"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *CreateProviderRequest) Reset() {
@@ -56,25 +54,49 @@ func (x *CreateProviderRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use CreateProviderRequest.ProtoReflect.Descriptor instead.
-func (*CreateProviderRequest) Descriptor() ([]byte, []int) {
-	return file_identity_v1_create_provider_proto_rawDescGZIP(), []int{0}
-}
-
 func (x *CreateProviderRequest) GetSpec() *ProviderSpec {
 	if x != nil {
-		return x.Spec
+		return x.xxx_hidden_Spec
 	}
 	return nil
 }
 
+func (x *CreateProviderRequest) SetSpec(v *ProviderSpec) {
+	x.xxx_hidden_Spec = v
+}
+
+func (x *CreateProviderRequest) HasSpec() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Spec != nil
+}
+
+func (x *CreateProviderRequest) ClearSpec() {
+	x.xxx_hidden_Spec = nil
+}
+
+type CreateProviderRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The provider's configuration.
+	Spec *ProviderSpec
+}
+
+func (b0 CreateProviderRequest_builder) Build() *CreateProviderRequest {
+	m0 := &CreateProviderRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Spec = b.Spec
+	return m0
+}
+
 // CreateProviderResponse is the result of IdentityService.CreateProvider.
 type CreateProviderResponse struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The newly created provider, including its server-assigned ID.
-	Provider      *Provider `protobuf:"bytes,1,opt,name=provider" json:"provider,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Provider *Provider              `protobuf:"bytes,1,opt,name=provider"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *CreateProviderResponse) Reset() {
@@ -102,16 +124,41 @@ func (x *CreateProviderResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use CreateProviderResponse.ProtoReflect.Descriptor instead.
-func (*CreateProviderResponse) Descriptor() ([]byte, []int) {
-	return file_identity_v1_create_provider_proto_rawDescGZIP(), []int{1}
-}
-
 func (x *CreateProviderResponse) GetProvider() *Provider {
 	if x != nil {
-		return x.Provider
+		return x.xxx_hidden_Provider
 	}
 	return nil
+}
+
+func (x *CreateProviderResponse) SetProvider(v *Provider) {
+	x.xxx_hidden_Provider = v
+}
+
+func (x *CreateProviderResponse) HasProvider() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Provider != nil
+}
+
+func (x *CreateProviderResponse) ClearProvider() {
+	x.xxx_hidden_Provider = nil
+}
+
+type CreateProviderResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The newly created provider, including its server-assigned ID.
+	Provider *Provider
+}
+
+func (b0 CreateProviderResponse_builder) Build() *CreateProviderResponse {
+	m0 := &CreateProviderResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Provider = b.Provider
+	return m0
 }
 
 var File_identity_v1_create_provider_proto protoreflect.FileDescriptor
@@ -122,20 +169,8 @@ const file_identity_v1_create_provider_proto_rawDesc = "" +
 	"\x15CreateProviderRequest\x125\n" +
 	"\x04spec\x18\x01 \x01(\v2\x19.identity.v1.ProviderSpecB\x06\xbaH\x03\xc8\x01\x01R\x04specX\x02\"M\n" +
 	"\x16CreateProviderResponse\x121\n" +
-	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderX\x02B\xca\x01\n" +
-	"\x0fcom.identity.v1B\x13CreateProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
-
-var (
-	file_identity_v1_create_provider_proto_rawDescOnce sync.Once
-	file_identity_v1_create_provider_proto_rawDescData []byte
-)
-
-func file_identity_v1_create_provider_proto_rawDescGZIP() []byte {
-	file_identity_v1_create_provider_proto_rawDescOnce.Do(func() {
-		file_identity_v1_create_provider_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_identity_v1_create_provider_proto_rawDesc), len(file_identity_v1_create_provider_proto_rawDesc)))
-	})
-	return file_identity_v1_create_provider_proto_rawDescData
-}
+	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderX\x02B\xc5\x01\n" +
+	"\x0fcom.identity.v1B\x13CreateProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_identity_v1_create_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_identity_v1_create_provider_proto_goTypes = []any{

@@ -11,7 +11,6 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
-	sync "sync"
 	unsafe "unsafe"
 )
 
@@ -24,12 +23,10 @@ const (
 
 // CreateRequest is the input to AccountsService.Create.
 type CreateRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// A human-readable name for the account, 2 to 100 characters. The server
-	// assigns the ID.
-	Name          string `protobuf:"bytes,1,opt,name=name" json:"name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Name string                 `protobuf:"bytes,1,opt,name=name"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *CreateRequest) Reset() {
@@ -57,25 +54,39 @@ func (x *CreateRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use CreateRequest.ProtoReflect.Descriptor instead.
-func (*CreateRequest) Descriptor() ([]byte, []int) {
-	return file_accounts_v1_create_proto_rawDescGZIP(), []int{0}
-}
-
 func (x *CreateRequest) GetName() string {
 	if x != nil {
-		return x.Name
+		return x.xxx_hidden_Name
 	}
 	return ""
 }
 
+func (x *CreateRequest) SetName(v string) {
+	x.xxx_hidden_Name = v
+}
+
+type CreateRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// A human-readable name for the account, 2 to 100 characters. The server
+	// assigns the ID.
+	Name string
+}
+
+func (b0 CreateRequest_builder) Build() *CreateRequest {
+	m0 := &CreateRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Name = b.Name
+	return m0
+}
+
 // CreateResponse is the result of AccountsService.Create.
 type CreateResponse struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The newly created account, including its server-assigned ID.
-	Account       *Account `protobuf:"bytes,1,opt,name=account" json:"account,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state              protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Account *Account               `protobuf:"bytes,1,opt,name=account"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *CreateResponse) Reset() {
@@ -103,16 +114,41 @@ func (x *CreateResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use CreateResponse.ProtoReflect.Descriptor instead.
-func (*CreateResponse) Descriptor() ([]byte, []int) {
-	return file_accounts_v1_create_proto_rawDescGZIP(), []int{1}
-}
-
 func (x *CreateResponse) GetAccount() *Account {
 	if x != nil {
-		return x.Account
+		return x.xxx_hidden_Account
 	}
 	return nil
+}
+
+func (x *CreateResponse) SetAccount(v *Account) {
+	x.xxx_hidden_Account = v
+}
+
+func (x *CreateResponse) HasAccount() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Account != nil
+}
+
+func (x *CreateResponse) ClearAccount() {
+	x.xxx_hidden_Account = nil
+}
+
+type CreateResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The newly created account, including its server-assigned ID.
+	Account *Account
+}
+
+func (b0 CreateResponse_builder) Build() *CreateResponse {
+	m0 := &CreateResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Account = b.Account
+	return m0
 }
 
 var File_accounts_v1_create_proto protoreflect.FileDescriptor
@@ -123,20 +159,8 @@ const file_accounts_v1_create_proto_rawDesc = "" +
 	"\rCreateRequest\x12\x1d\n" +
 	"\x04name\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x10\x02\x18dR\x04nameX\x02\"B\n" +
 	"\x0eCreateResponse\x12.\n" +
-	"\aaccount\x18\x01 \x01(\v2\x14.accounts.v1.AccountR\aaccountX\x02B\xc2\x01\n" +
-	"\x0fcom.accounts.v1B\vCreateProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
-
-var (
-	file_accounts_v1_create_proto_rawDescOnce sync.Once
-	file_accounts_v1_create_proto_rawDescData []byte
-)
-
-func file_accounts_v1_create_proto_rawDescGZIP() []byte {
-	file_accounts_v1_create_proto_rawDescOnce.Do(func() {
-		file_accounts_v1_create_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_accounts_v1_create_proto_rawDesc), len(file_accounts_v1_create_proto_rawDesc)))
-	})
-	return file_accounts_v1_create_proto_rawDescData
-}
+	"\aaccount\x18\x01 \x01(\v2\x14.accounts.v1.AccountR\aaccountX\x02B\xbd\x01\n" +
+	"\x0fcom.accounts.v1B\vCreateProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts\xa2\x02\x03AXX\xaa\x02\vAccounts.V1\xca\x02\vAccounts\\V1\xe2\x02\x17Accounts\\V1\\GPBMetadata\xea\x02\fAccounts::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_accounts_v1_create_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_accounts_v1_create_proto_goTypes = []any{

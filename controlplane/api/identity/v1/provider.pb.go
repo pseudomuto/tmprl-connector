@@ -11,7 +11,6 @@ import (
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
-	sync "sync"
 	unsafe "unsafe"
 )
 
@@ -24,19 +23,14 @@ const (
 
 // Provider is an OIDC identity provider registered for an account.
 type Provider struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The provider's ID, assigned by the server.
-	Id int64 `protobuf:"varint,1,opt,name=id" json:"id,omitempty"`
-	// The ID of the account the provider belongs to.
-	AccountId string `protobuf:"bytes,2,opt,name=account_id,json=accountId" json:"account_id,omitempty"`
-	// The provider's configuration.
-	Spec *ProviderSpec `protobuf:"bytes,3,opt,name=spec" json:"spec,omitempty"`
-	// When the provider was created.
-	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt" json:"created_at,omitempty"`
-	// When the provider was last changed.
-	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=updated_at,json=updatedAt" json:"updated_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Id        int64                  `protobuf:"varint,1,opt,name=id"`
+	xxx_hidden_AccountId string                 `protobuf:"bytes,2,opt,name=account_id,json=accountId"`
+	xxx_hidden_Spec      *ProviderSpec          `protobuf:"bytes,3,opt,name=spec"`
+	xxx_hidden_CreatedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt"`
+	xxx_hidden_UpdatedAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=updated_at,json=updatedAt"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *Provider) Reset() {
@@ -64,44 +58,119 @@ func (x *Provider) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use Provider.ProtoReflect.Descriptor instead.
-func (*Provider) Descriptor() ([]byte, []int) {
-	return file_identity_v1_provider_proto_rawDescGZIP(), []int{0}
-}
-
 func (x *Provider) GetId() int64 {
 	if x != nil {
-		return x.Id
+		return x.xxx_hidden_Id
 	}
 	return 0
 }
 
 func (x *Provider) GetAccountId() string {
 	if x != nil {
-		return x.AccountId
+		return x.xxx_hidden_AccountId
 	}
 	return ""
 }
 
 func (x *Provider) GetSpec() *ProviderSpec {
 	if x != nil {
-		return x.Spec
+		return x.xxx_hidden_Spec
 	}
 	return nil
 }
 
 func (x *Provider) GetCreatedAt() *timestamppb.Timestamp {
 	if x != nil {
-		return x.CreatedAt
+		return x.xxx_hidden_CreatedAt
 	}
 	return nil
 }
 
 func (x *Provider) GetUpdatedAt() *timestamppb.Timestamp {
 	if x != nil {
-		return x.UpdatedAt
+		return x.xxx_hidden_UpdatedAt
 	}
 	return nil
+}
+
+func (x *Provider) SetId(v int64) {
+	x.xxx_hidden_Id = v
+}
+
+func (x *Provider) SetAccountId(v string) {
+	x.xxx_hidden_AccountId = v
+}
+
+func (x *Provider) SetSpec(v *ProviderSpec) {
+	x.xxx_hidden_Spec = v
+}
+
+func (x *Provider) SetCreatedAt(v *timestamppb.Timestamp) {
+	x.xxx_hidden_CreatedAt = v
+}
+
+func (x *Provider) SetUpdatedAt(v *timestamppb.Timestamp) {
+	x.xxx_hidden_UpdatedAt = v
+}
+
+func (x *Provider) HasSpec() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Spec != nil
+}
+
+func (x *Provider) HasCreatedAt() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_CreatedAt != nil
+}
+
+func (x *Provider) HasUpdatedAt() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_UpdatedAt != nil
+}
+
+func (x *Provider) ClearSpec() {
+	x.xxx_hidden_Spec = nil
+}
+
+func (x *Provider) ClearCreatedAt() {
+	x.xxx_hidden_CreatedAt = nil
+}
+
+func (x *Provider) ClearUpdatedAt() {
+	x.xxx_hidden_UpdatedAt = nil
+}
+
+type Provider_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The provider's ID, assigned by the server.
+	Id int64
+	// The ID of the account the provider belongs to.
+	AccountId string
+	// The provider's configuration.
+	Spec *ProviderSpec
+	// When the provider was created.
+	CreatedAt *timestamppb.Timestamp
+	// When the provider was last changed.
+	UpdatedAt *timestamppb.Timestamp
+}
+
+func (b0 Provider_builder) Build() *Provider {
+	m0 := &Provider{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Id = b.Id
+	x.xxx_hidden_AccountId = b.AccountId
+	x.xxx_hidden_Spec = b.Spec
+	x.xxx_hidden_CreatedAt = b.CreatedAt
+	x.xxx_hidden_UpdatedAt = b.UpdatedAt
+	return m0
 }
 
 var File_identity_v1_provider_proto protoreflect.FileDescriptor
@@ -117,20 +186,8 @@ const file_identity_v1_provider_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAtX\x02B\xc4\x01\n" +
-	"\x0fcom.identity.v1B\rProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
-
-var (
-	file_identity_v1_provider_proto_rawDescOnce sync.Once
-	file_identity_v1_provider_proto_rawDescData []byte
-)
-
-func file_identity_v1_provider_proto_rawDescGZIP() []byte {
-	file_identity_v1_provider_proto_rawDescOnce.Do(func() {
-		file_identity_v1_provider_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_identity_v1_provider_proto_rawDesc), len(file_identity_v1_provider_proto_rawDesc)))
-	})
-	return file_identity_v1_provider_proto_rawDescData
-}
+	"updated_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAtX\x02B\xbf\x01\n" +
+	"\x0fcom.identity.v1B\rProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_identity_v1_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_identity_v1_provider_proto_goTypes = []any{

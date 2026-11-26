@@ -6,11 +6,9 @@ import "accounts/v1/validate.proto";
 import "buf/validate/validate.proto";
 import "identity/v1/provider.proto";
 import "identity/v1/provider_spec.proto";
-import option "google/protobuf/go_features.proto";
 
 option features.default_symbol_visibility = STRICT;
 option features.field_presence = IMPLICIT;
-option features.(pb.go).api_level = API_OPEN;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin";
 
 // CreateProviderRequest is the input to IdentityAdminService.CreateProvider.

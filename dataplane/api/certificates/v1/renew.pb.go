@@ -11,7 +11,6 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
-	sync "sync"
 	unsafe "unsafe"
 )
 
@@ -25,12 +24,10 @@ const (
 // RenewRequest is the input to CertificatesService.Renew. The identity is
 // always the caller's own, taken from its current certificate.
 type RenewRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// A PEM-encoded PKCS #10 certificate signing request for the new key. Only
-	// its public key is used.
-	Csr           []byte `protobuf:"bytes,1,opt,name=csr" json:"csr,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Csr []byte                 `protobuf:"bytes,1,opt,name=csr"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *RenewRequest) Reset() {
@@ -58,24 +55,42 @@ func (x *RenewRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RenewRequest.ProtoReflect.Descriptor instead.
-func (*RenewRequest) Descriptor() ([]byte, []int) {
-	return file_certificates_v1_renew_proto_rawDescGZIP(), []int{0}
-}
-
 func (x *RenewRequest) GetCsr() []byte {
 	if x != nil {
-		return x.Csr
+		return x.xxx_hidden_Csr
 	}
 	return nil
 }
 
+func (x *RenewRequest) SetCsr(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_Csr = v
+}
+
+type RenewRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// A PEM-encoded PKCS #10 certificate signing request for the new key. Only
+	// its public key is used.
+	Csr []byte
+}
+
+func (b0 RenewRequest_builder) Build() *RenewRequest {
+	m0 := &RenewRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Csr = b.Csr
+	return m0
+}
+
 // RenewResponse is the result of CertificatesService.Renew.
 type RenewResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Certificate   *Certificate           `protobuf:"bytes,1,opt,name=certificate" json:"certificate,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Certificate *Certificate           `protobuf:"bytes,1,opt,name=certificate"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *RenewResponse) Reset() {
@@ -103,16 +118,40 @@ func (x *RenewResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RenewResponse.ProtoReflect.Descriptor instead.
-func (*RenewResponse) Descriptor() ([]byte, []int) {
-	return file_certificates_v1_renew_proto_rawDescGZIP(), []int{1}
-}
-
 func (x *RenewResponse) GetCertificate() *Certificate {
 	if x != nil {
-		return x.Certificate
+		return x.xxx_hidden_Certificate
 	}
 	return nil
+}
+
+func (x *RenewResponse) SetCertificate(v *Certificate) {
+	x.xxx_hidden_Certificate = v
+}
+
+func (x *RenewResponse) HasCertificate() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Certificate != nil
+}
+
+func (x *RenewResponse) ClearCertificate() {
+	x.xxx_hidden_Certificate = nil
+}
+
+type RenewResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Certificate *Certificate
+}
+
+func (b0 RenewResponse_builder) Build() *RenewResponse {
+	m0 := &RenewResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Certificate = b.Certificate
+	return m0
 }
 
 var File_certificates_v1_renew_proto protoreflect.FileDescriptor
@@ -123,21 +162,9 @@ const file_certificates_v1_renew_proto_rawDesc = "" +
 	"\fRenewRequest\x12\x1d\n" +
 	"\x03csr\x18\x01 \x01(\fB\v\xbaH\bz\x06\x10\x01\x18\x80\x80\x01R\x03csrX\x02\"Q\n" +
 	"\rRenewResponse\x12>\n" +
-	"\vcertificate\x18\x01 \x01(\v2\x1c.certificates.v1.CertificateR\vcertificateX\x02B\xda\x01\n" +
+	"\vcertificate\x18\x01 \x01(\v2\x1c.certificates.v1.CertificateR\vcertificateX\x02B\xd5\x01\n" +
 	"\x13com.certificates.v1B\n" +
-	"RenewProtoP\x01ZPgithub.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1;certificates\xa2\x02\x03CXX\xaa\x02\x0fCertificates.V1\xca\x02\x0fCertificates\\V1\xe2\x02\x1bCertificates\\V1\\GPBMetadata\xea\x02\x10Certificates::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
-
-var (
-	file_certificates_v1_renew_proto_rawDescOnce sync.Once
-	file_certificates_v1_renew_proto_rawDescData []byte
-)
-
-func file_certificates_v1_renew_proto_rawDescGZIP() []byte {
-	file_certificates_v1_renew_proto_rawDescOnce.Do(func() {
-		file_certificates_v1_renew_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_certificates_v1_renew_proto_rawDesc), len(file_certificates_v1_renew_proto_rawDesc)))
-	})
-	return file_certificates_v1_renew_proto_rawDescData
-}
+	"RenewProtoP\x01ZPgithub.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1;certificates\xa2\x02\x03CXX\xaa\x02\x0fCertificates.V1\xca\x02\x0fCertificates\\V1\xe2\x02\x1bCertificates\\V1\\GPBMetadata\xea\x02\x10Certificates::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_certificates_v1_renew_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_certificates_v1_renew_proto_goTypes = []any{

@@ -98,7 +98,7 @@ func (s *IdentityService) CreateProvider(
 		return nil, err
 	}
 
-	return &identityv1.CreateProviderResponse{Provider: p}, nil
+	return identityv1.CreateProviderResponse_builder{Provider: p}.Build(), nil
 }
 
 // DeleteProvider removes one of the caller's account's providers.
@@ -115,7 +115,7 @@ func (s *IdentityService) DeleteProvider(
 		return nil, err
 	}
 
-	return &identityv1.DeleteProviderResponse{Provider: p}, nil
+	return identityv1.DeleteProviderResponse_builder{Provider: p}.Build(), nil
 }
 
 // GetProvider returns one of the caller's account's providers.
@@ -132,7 +132,7 @@ func (s *IdentityService) GetProvider(
 		return nil, err
 	}
 
-	return &identityv1.GetProviderResponse{Provider: p}, nil
+	return identityv1.GetProviderResponse_builder{Provider: p}.Build(), nil
 }
 
 // ListProviders returns the caller's account's providers.
@@ -149,7 +149,7 @@ func (s *IdentityService) ListProviders(
 		return nil, err
 	}
 
-	return &identityv1.ListProvidersResponse{Providers: ps}, nil
+	return identityv1.ListProvidersResponse_builder{Providers: ps}.Build(), nil
 }
 
 // UpdateProvider replaces the spec of one of the caller's account's
@@ -167,7 +167,7 @@ func (s *IdentityService) UpdateProvider(
 		return nil, err
 	}
 
-	return &identityv1.UpdateProviderResponse{Provider: p}, nil
+	return identityv1.UpdateProviderResponse_builder{Provider: p}.Build(), nil
 }
 
 // issuerOptions returns the store options for an account admin's write
@@ -190,7 +190,7 @@ func (s *IdentityAdminService) CreateProvider(
 		return nil, err
 	}
 
-	return &identityadmin.CreateProviderResponse{Provider: p}, nil
+	return identityadmin.CreateProviderResponse_builder{Provider: p}.Build(), nil
 }
 
 // DeleteProvider removes one of the requested account's providers.
@@ -202,7 +202,7 @@ func (s *IdentityAdminService) DeleteProvider(
 		return nil, err
 	}
 
-	return &identityadmin.DeleteProviderResponse{Provider: p}, nil
+	return identityadmin.DeleteProviderResponse_builder{Provider: p}.Build(), nil
 }
 
 // GetProvider returns one of the requested account's providers.
@@ -214,7 +214,7 @@ func (s *IdentityAdminService) GetProvider(
 		return nil, err
 	}
 
-	return &identityadmin.GetProviderResponse{Provider: p}, nil
+	return identityadmin.GetProviderResponse_builder{Provider: p}.Build(), nil
 }
 
 // ListProviders returns the requested account's providers.
@@ -226,7 +226,7 @@ func (s *IdentityAdminService) ListProviders(
 		return nil, err
 	}
 
-	return &identityadmin.ListProvidersResponse{Providers: ps}, nil
+	return identityadmin.ListProvidersResponse_builder{Providers: ps}.Build(), nil
 }
 
 // UpdateProvider replaces the spec of one of the requested account's
@@ -239,7 +239,7 @@ func (s *IdentityAdminService) UpdateProvider(
 		return nil, err
 	}
 
-	return &identityadmin.UpdateProviderResponse{Provider: p}, nil
+	return identityadmin.UpdateProviderResponse_builder{Provider: p}.Build(), nil
 }
 
 func (p providers) create(
@@ -360,21 +360,21 @@ func (p providers) proto(sp *store.IdentityProvider, what string) (*identityv1.P
 			return nil, p.error(fmt.Errorf("reading identity provider %d: %w", sp.ID, err), what, sp.AccountID, sp.ID)
 		}
 
-		claims = append(claims, &identityv1.RoleClaim{Name: c.Name, Value: c.Value, Role: role})
+		claims = append(claims, identityv1.RoleClaim_builder{Name: c.Name, Value: c.Value, Role: role}.Build())
 	}
 
-	return &identityv1.Provider{
+	return identityv1.Provider_builder{
 		Id:        sp.ID,
 		AccountId: sp.AccountID,
-		Spec: &identityv1.ProviderSpec{
+		Spec: identityv1.ProviderSpec_builder{
 			Issuer:           sp.Issuer,
 			Audience:         sp.Audience,
 			RequireRoleClaim: sp.RequireRoleClaim,
 			RoleClaims:       claims,
-		},
+		}.Build(),
 		CreatedAt: timestamppb.New(sp.CreatedAt),
 		UpdatedAt: timestamppb.New(sp.UpdatedAt),
-	}, nil
+	}.Build(), nil
 }
 
 // callerAccountID returns the account of the authenticated caller. It fails

@@ -48,7 +48,7 @@ func (s *AccountsService) Create(ctx context.Context, req *accounts.CreateReques
 		return nil, s.error(err, "creating account", "")
 	}
 
-	return &accounts.CreateResponse{Account: accountProto(acct)}, nil
+	return accounts.CreateResponse_builder{Account: accountProto(acct)}.Build(), nil
 }
 
 // Update changes an existing account's name and returns the updated account.
@@ -59,7 +59,7 @@ func (s *AccountsService) Update(ctx context.Context, req *accounts.UpdateReques
 		return nil, s.error(err, "updating account", req.GetId())
 	}
 
-	return &accounts.UpdateResponse{Account: accountProto(acct)}, nil
+	return accounts.UpdateResponse_builder{Account: accountProto(acct)}.Build(), nil
 }
 
 // Delete marks an account as deleted by setting its deleted_at, and returns
@@ -72,7 +72,7 @@ func (s *AccountsService) Delete(ctx context.Context, req *accounts.DeleteReques
 		return nil, s.error(err, "deleting account", req.GetId())
 	}
 
-	return &accounts.DeleteResponse{Account: accountProto(acct)}, nil
+	return accounts.DeleteResponse_builder{Account: accountProto(acct)}.Build(), nil
 }
 
 // Undelete restores a deleted account by clearing its deleted_at, and returns
@@ -86,7 +86,7 @@ func (s *AccountsService) Undelete(
 		return nil, s.error(err, "undeleting account", req.GetId())
 	}
 
-	return &accounts.UndeleteResponse{Account: accountProto(acct)}, nil
+	return accounts.UndeleteResponse_builder{Account: accountProto(acct)}.Build(), nil
 }
 
 // error converts a store error from doing what to accountID into a status
@@ -107,15 +107,15 @@ func (s *AccountsService) error(err error, what, accountID string) error {
 
 // accountProto converts a stored account to its API form.
 func accountProto(a *store.Account) *accounts.Account {
-	pb := &accounts.Account{
+	b := accounts.Account_builder{
 		Id:        a.ID,
 		Name:      a.Name,
 		CreatedAt: timestamppb.New(a.CreatedAt),
 		UpdatedAt: timestamppb.New(a.UpdatedAt),
 	}
 	if a.DeletedAt != nil {
-		pb.DeletedAt = timestamppb.New(*a.DeletedAt)
+		b.DeletedAt = timestamppb.New(*a.DeletedAt)
 	}
 
-	return pb
+	return b.Build()
 }

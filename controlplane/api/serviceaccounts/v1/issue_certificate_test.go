@@ -21,12 +21,12 @@ func TestIssueCertificateValidation(t *testing.T) {
 		req       proto.Message
 		wantField string // empty when the request is valid
 	}{
-		{name: "issue: a valid request", req: &serviceaccounts.IssueCertificateRequest{Name: "ci", Csr: csr}},
-		{name: "issue: a CSR at 16 KiB", req: &serviceaccounts.IssueCertificateRequest{Name: "ci", Csr: big[:16384]}},
-		{name: "issue: an invalid name", req: &serviceaccounts.IssueCertificateRequest{Name: "CI_1", Csr: csr}, wantField: "name"},
-		{name: "issue: an empty name", req: &serviceaccounts.IssueCertificateRequest{Csr: csr}, wantField: "name"},
-		{name: "issue: no CSR", req: &serviceaccounts.IssueCertificateRequest{Name: "ci"}, wantField: "csr"},
-		{name: "issue: a CSR over 16 KiB", req: &serviceaccounts.IssueCertificateRequest{Name: "ci", Csr: big}, wantField: "csr"},
+		{name: "issue: a valid request", req: serviceaccounts.IssueCertificateRequest_builder{Name: "ci", Csr: csr}.Build()},
+		{name: "issue: a CSR at 16 KiB", req: serviceaccounts.IssueCertificateRequest_builder{Name: "ci", Csr: big[:16384]}.Build()},
+		{name: "issue: an invalid name", req: serviceaccounts.IssueCertificateRequest_builder{Name: "CI_1", Csr: csr}.Build(), wantField: "name"},
+		{name: "issue: an empty name", req: serviceaccounts.IssueCertificateRequest_builder{Csr: csr}.Build(), wantField: "name"},
+		{name: "issue: no CSR", req: serviceaccounts.IssueCertificateRequest_builder{Name: "ci"}.Build(), wantField: "csr"},
+		{name: "issue: a CSR over 16 KiB", req: serviceaccounts.IssueCertificateRequest_builder{Name: "ci", Csr: big}.Build(), wantField: "csr"},
 	}
 
 	for _, tt := range tests {

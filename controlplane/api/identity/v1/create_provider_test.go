@@ -15,20 +15,20 @@ func TestCreateProviderRequestValidation(t *testing.T) {
 	t.Run("a valid spec is accepted", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, protovalidate.Validate(&identity.CreateProviderRequest{Spec: validSpec()}))
+		require.NoError(t, protovalidate.Validate(identity.CreateProviderRequest_builder{Spec: validSpec()}.Build()))
 	})
 
 	t.Run("a missing spec is rejected", func(t *testing.T) {
 		t.Parallel()
 
-		requireViolationsOn(t, protovalidate.Validate(&identity.CreateProviderRequest{}), "spec")
+		requireViolationsOn(t, protovalidate.Validate(identity.CreateProviderRequest_builder{}.Build()), "spec")
 	})
 
 	t.Run("an invalid spec is rejected", func(t *testing.T) {
 		t.Parallel()
 
 		spec := validSpec()
-		spec.Issuer = "http://idp.example.com"
-		requireViolationsOn(t, protovalidate.Validate(&identity.CreateProviderRequest{Spec: spec}), "spec")
+		spec.SetIssuer("http://idp.example.com")
+		requireViolationsOn(t, protovalidate.Validate(identity.CreateProviderRequest_builder{Spec: spec}.Build()), "spec")
 	})
 }

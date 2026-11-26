@@ -11,7 +11,6 @@ import (
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
-	sync "sync"
 	unsafe "unsafe"
 )
 
@@ -24,14 +23,11 @@ const (
 
 // Certificate is an issued service account certificate.
 type Certificate struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The PEM-encoded chain to present as the client certificate: the leaf,
-	// then the issuing CA.
-	Chain []byte `protobuf:"bytes,1,opt,name=chain" json:"chain,omitempty"`
-	// When the leaf expires. Renew well before then.
-	NotAfter      *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=not_after,json=notAfter" json:"not_after,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Chain    []byte                 `protobuf:"bytes,1,opt,name=chain"`
+	xxx_hidden_NotAfter *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=not_after,json=notAfter"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *Certificate) Reset() {
@@ -59,23 +55,59 @@ func (x *Certificate) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use Certificate.ProtoReflect.Descriptor instead.
-func (*Certificate) Descriptor() ([]byte, []int) {
-	return file_serviceaccounts_v1_certificate_proto_rawDescGZIP(), []int{0}
-}
-
 func (x *Certificate) GetChain() []byte {
 	if x != nil {
-		return x.Chain
+		return x.xxx_hidden_Chain
 	}
 	return nil
 }
 
 func (x *Certificate) GetNotAfter() *timestamppb.Timestamp {
 	if x != nil {
-		return x.NotAfter
+		return x.xxx_hidden_NotAfter
 	}
 	return nil
+}
+
+func (x *Certificate) SetChain(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_Chain = v
+}
+
+func (x *Certificate) SetNotAfter(v *timestamppb.Timestamp) {
+	x.xxx_hidden_NotAfter = v
+}
+
+func (x *Certificate) HasNotAfter() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_NotAfter != nil
+}
+
+func (x *Certificate) ClearNotAfter() {
+	x.xxx_hidden_NotAfter = nil
+}
+
+type Certificate_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The PEM-encoded chain to present as the client certificate: the leaf,
+	// then the issuing CA.
+	Chain []byte
+	// When the leaf expires. Renew well before then.
+	NotAfter *timestamppb.Timestamp
+}
+
+func (b0 Certificate_builder) Build() *Certificate {
+	m0 := &Certificate{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Chain = b.Chain
+	x.xxx_hidden_NotAfter = b.NotAfter
+	return m0
 }
 
 var File_serviceaccounts_v1_certificate_proto protoreflect.FileDescriptor
@@ -85,20 +117,8 @@ const file_serviceaccounts_v1_certificate_proto_rawDesc = "" +
 	"$serviceaccounts/v1/certificate.proto\x12\x12serviceaccounts.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"^\n" +
 	"\vCertificate\x12\x14\n" +
 	"\x05chain\x18\x01 \x01(\fR\x05chain\x127\n" +
-	"\tnot_after\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfterX\x02B\xf8\x01\n" +
-	"\x16com.serviceaccounts.v1B\x10CertificateProtoP\x01ZYgithub.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1;serviceaccounts\xa2\x02\x03SXX\xaa\x02\x12Serviceaccounts.V1\xca\x02\x12Serviceaccounts\\V1\xe2\x02\x1eServiceaccounts\\V1\\GPBMetadata\xea\x02\x13Serviceaccounts::V1\x92\x03\a\xd2>\x02\x10\x01\b\x02b\beditionsp\xe9\a"
-
-var (
-	file_serviceaccounts_v1_certificate_proto_rawDescOnce sync.Once
-	file_serviceaccounts_v1_certificate_proto_rawDescData []byte
-)
-
-func file_serviceaccounts_v1_certificate_proto_rawDescGZIP() []byte {
-	file_serviceaccounts_v1_certificate_proto_rawDescOnce.Do(func() {
-		file_serviceaccounts_v1_certificate_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_serviceaccounts_v1_certificate_proto_rawDesc), len(file_serviceaccounts_v1_certificate_proto_rawDesc)))
-	})
-	return file_serviceaccounts_v1_certificate_proto_rawDescData
-}
+	"\tnot_after\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfterX\x02B\xf3\x01\n" +
+	"\x16com.serviceaccounts.v1B\x10CertificateProtoP\x01ZYgithub.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1;serviceaccounts\xa2\x02\x03SXX\xaa\x02\x12Serviceaccounts.V1\xca\x02\x12Serviceaccounts\\V1\xe2\x02\x1eServiceaccounts\\V1\\GPBMetadata\xea\x02\x13Serviceaccounts::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_serviceaccounts_v1_certificate_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_serviceaccounts_v1_certificate_proto_goTypes = []any{

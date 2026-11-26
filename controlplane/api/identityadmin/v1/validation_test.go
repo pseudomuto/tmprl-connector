@@ -18,7 +18,7 @@ const (
 )
 
 func spec() *identity.ProviderSpec {
-	return &identity.ProviderSpec{Issuer: "https://idp.example.com", Audience: "tmprl"}
+	return identity.ProviderSpec_builder{Issuer: "https://idp.example.com", Audience: "tmprl"}.Build()
 }
 
 func TestRequestsValidateAccountID(t *testing.T) {
@@ -29,19 +29,19 @@ func TestRequestsValidateAccountID(t *testing.T) {
 		req  func(accountID string) proto.Message
 	}{
 		{"create", func(a string) proto.Message {
-			return &identityadmin.CreateProviderRequest{AccountId: a, Spec: spec()}
+			return identityadmin.CreateProviderRequest_builder{AccountId: a, Spec: spec()}.Build()
 		}},
 		{"get", func(a string) proto.Message {
-			return &identityadmin.GetProviderRequest{AccountId: a, Id: testID}
+			return identityadmin.GetProviderRequest_builder{AccountId: a, Id: testID}.Build()
 		}},
 		{"list", func(a string) proto.Message {
-			return &identityadmin.ListProvidersRequest{AccountId: a}
+			return identityadmin.ListProvidersRequest_builder{AccountId: a}.Build()
 		}},
 		{"update", func(a string) proto.Message {
-			return &identityadmin.UpdateProviderRequest{AccountId: a, Id: testID, Spec: spec()}
+			return identityadmin.UpdateProviderRequest_builder{AccountId: a, Id: testID, Spec: spec()}.Build()
 		}},
 		{"delete", func(a string) proto.Message {
-			return &identityadmin.DeleteProviderRequest{AccountId: a, Id: testID}
+			return identityadmin.DeleteProviderRequest_builder{AccountId: a, Id: testID}.Build()
 		}},
 	}
 
@@ -66,22 +66,22 @@ func TestRequestsValidateProviderFields(t *testing.T) {
 	t.Parallel()
 
 	badSpec := spec()
-	badSpec.Issuer = "http://idp.example.com"
+	badSpec.SetIssuer("http://idp.example.com")
 
 	tests := []struct {
 		name      string
 		req       proto.Message
 		wantField string
 	}{
-		{"create without a spec", &identityadmin.CreateProviderRequest{AccountId: goodAccount}, "spec"},
-		{"create with an invalid spec", &identityadmin.CreateProviderRequest{AccountId: goodAccount, Spec: badSpec}, "spec"},
-		{"get with id 0", &identityadmin.GetProviderRequest{AccountId: goodAccount}, "id"},
-		{"get with id -1", &identityadmin.GetProviderRequest{AccountId: goodAccount, Id: -1}, "id"},
-		{"update with id 0", &identityadmin.UpdateProviderRequest{AccountId: goodAccount, Spec: spec()}, "id"},
-		{"update with id -1", &identityadmin.UpdateProviderRequest{AccountId: goodAccount, Id: -1, Spec: spec()}, "id"},
-		{"update without a spec", &identityadmin.UpdateProviderRequest{AccountId: goodAccount, Id: testID}, "spec"},
-		{"delete with id 0", &identityadmin.DeleteProviderRequest{AccountId: goodAccount}, "id"},
-		{"delete with id -1", &identityadmin.DeleteProviderRequest{AccountId: goodAccount, Id: -1}, "id"},
+		{"create without a spec", identityadmin.CreateProviderRequest_builder{AccountId: goodAccount}.Build(), "spec"},
+		{"create with an invalid spec", identityadmin.CreateProviderRequest_builder{AccountId: goodAccount, Spec: badSpec}.Build(), "spec"},
+		{"get with id 0", identityadmin.GetProviderRequest_builder{AccountId: goodAccount}.Build(), "id"},
+		{"get with id -1", identityadmin.GetProviderRequest_builder{AccountId: goodAccount, Id: -1}.Build(), "id"},
+		{"update with id 0", identityadmin.UpdateProviderRequest_builder{AccountId: goodAccount, Spec: spec()}.Build(), "id"},
+		{"update with id -1", identityadmin.UpdateProviderRequest_builder{AccountId: goodAccount, Id: -1, Spec: spec()}.Build(), "id"},
+		{"update without a spec", identityadmin.UpdateProviderRequest_builder{AccountId: goodAccount, Id: testID}.Build(), "spec"},
+		{"delete with id 0", identityadmin.DeleteProviderRequest_builder{AccountId: goodAccount}.Build(), "id"},
+		{"delete with id -1", identityadmin.DeleteProviderRequest_builder{AccountId: goodAccount, Id: -1}.Build(), "id"},
 	}
 
 	for _, tt := range tests {
