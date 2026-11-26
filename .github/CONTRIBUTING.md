@@ -51,7 +51,7 @@ operator/              The Kubernetes operator, self-contained:
   internal/reconciler/   Reconcilers, one subpackage per kind (sites/, ...), with their envtest tests
 controlplane/          The control plane (users), self-contained:
   api/                   Protobuf definitions plus generated Go code (a buf module)
-  cmd/server/            gRPC server entrypoint, plus the `migrate` subcommand
+  cmd/server/            gRPC server entrypoint: the `serve` and `migrate` commands
   db/                    Desired database schema (schema.sql), the migrations generated from it, and the
                          store's queries (queries/)
   internal/api/          Server wiring (Config, NewServer, policy) and service implementations

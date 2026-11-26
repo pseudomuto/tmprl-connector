@@ -3,14 +3,15 @@
 // first certificates. It never asks for client certificates, so it works
 // behind any TLS-terminating proxy.
 //
-// The server reads its settings from a YAML file (see the config package for
-// the keys), and stops gracefully on SIGINT or SIGTERM:
+// The serve command reads its settings from a YAML file (see the config
+// package for the keys), and stops gracefully on SIGINT or SIGTERM:
 //
-//	controlplane --config /etc/tmprl/config.yaml
+//	controlplane serve --config /etc/tmprl/config.yaml
 //
 // It keeps its records in Postgres and refuses to start until the database
-// has every migration it embeds. Apply them with the migrate subcommand, which
-// only needs the database URL, not the config file (flags go before it):
+// has every migration it embeds. Apply them with the migrate command, which
+// only needs the database URL, not the config file. Flags that apply to every
+// command (logging, --database-url) go before the command name:
 //
 //	controlplane [flags] migrate up      apply pending migrations
 //	controlplane [flags] migrate status  exit non-zero if any are pending
@@ -23,10 +24,12 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/urfave/cli/v3"
 	crlog "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
@@ -38,8 +41,12 @@ import (
 )
 
 // databaseConnectTimeout bounds connecting to the database for the migrate
-// subcommand.
+// commands.
 const databaseConnectTimeout = 30 * time.Second
+
+// zapFlagNames are the controller-runtime zap flags the root command accepts.
+// zap-devel is the only boolean.
+var zapFlagNames = []string{"zap-log-level", "zap-encoder", "zap-stacktrace-level"}
 
 func main() {
 	os.Exit(run())
@@ -48,53 +55,138 @@ func main() {
 // run is main without os.Exit, so deferred cleanup runs on every path. It
 // returns the process exit code.
 func run() int {
-	var (
-		configFile   string
-		databaseURL  string
-		printVersion bool
-	)
-
-	flag.StringVar(&configFile, "config", "",
-		"YAML file of the server's settings (listeners, TLS, OIDC issuers, denylist, service account CA, ...). "+
-			"Required to serve.")
-	flag.StringVar(&databaseURL, "database-url", os.Getenv("DATABASE_URL"),
-		"Postgres connection URL for the migrate subcommand. Defaults to $DATABASE_URL; prefer the environment "+
-			"variable, since flags show up in process listings. The server reads databaseUrl from --config instead, "+
-			"falling back to $DATABASE_URL.")
-	flag.BoolVar(&printVersion, "version", false, "Print build information and exit.")
-
-	zapOpts := zap.Options{}
-	zapOpts.BindFlags(flag.CommandLine)
-	flag.Parse()
-
-	if printVersion {
-		fmt.Printf("tmprl-connector controlplane %s (commit %s, built %s)\n", build.Version, build.Commit, build.BuildTime)
-		return 0
-	}
-
-	log := zap.New(zap.UseFlagOptions(&zapOpts))
-	// The TLS and issuing CA certwatchers log through controller-runtime's
-	// global logger. Unset, it drops their output (including failed reloads)
-	// and prints a "SetLogger was never called" stack trace after 30s.
-	crlog.SetLogger(log)
+	var log logr.Logger
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if flag.NArg() > 0 {
-		return runMigrate(ctx, databaseURL, flag.Args(), log)
-	}
-
-	if configFile == "" {
-		log.Error(errors.New("no config file"), "set --config")
+	if err := newCommand(&log).Run(ctx, os.Args); err != nil {
+		if log.GetSink() == nil {
+			// The error came before the logger was built (a bad flag, say).
+			fmt.Fprintln(os.Stderr, "error:", err)
+		} else {
+			log.Error(err, "command failed")
+		}
 		return 1
 	}
 
+	return 0
+}
+
+// newCommand builds the controlplane command tree. Its Before hook builds the
+// logger from the zap flags and stores it in log, so every subcommand shares
+// it, and so run can report errors through it.
+func newCommand(log *logr.Logger) *cli.Command {
+	databaseURL := &cli.StringFlag{
+		Name:    "database-url",
+		Sources: cli.EnvVars("DATABASE_URL"),
+		Usage: "Postgres connection URL for the migrate commands. Defaults to $DATABASE_URL; prefer the " +
+			"environment variable, since flags show up in process listings. The server reads databaseUrl " +
+			"from --config instead, falling back to $DATABASE_URL.",
+	}
+
+	flags := []cli.Flag{
+		databaseURL,
+		&cli.BoolFlag{Name: "zap-devel", Usage: "Development mode defaults (zap)."},
+	}
+	for _, name := range zapFlagNames {
+		flags = append(flags, &cli.StringFlag{Name: name, Usage: "Passed through to the controller-runtime zap logger."})
+	}
+
+	return &cli.Command{
+		Name:    "controlplane",
+		Usage:   "Run the tmprl-connector control plane API server.",
+		Version: fmt.Sprintf("%s (commit %s, built %s)", build.Version, build.Commit, build.BuildTime),
+		Flags:   flags,
+		// Return exit errors instead of exiting, so run owns the exit code.
+		ExitErrHandler: func(context.Context, *cli.Command, error) {},
+		Before: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+			l, err := newLogger(cmd)
+			if err != nil {
+				return ctx, err
+			}
+			*log = l
+
+			// The TLS and issuing CA certwatchers log through controller-runtime's
+			// global logger. Unset, it drops their output (including failed
+			// reloads) and prints a "SetLogger was never called" stack trace
+			// after 30s.
+			crlog.SetLogger(l)
+			return ctx, nil
+		},
+		Commands: []*cli.Command{
+			{
+				Name:  "serve",
+				Usage: "Run the API server until interrupted.",
+				Flags: []cli.Flag{
+					&cli.StringFlag{
+						Name: "config",
+						Usage: "YAML file of the server's settings (listeners, TLS, OIDC issuers, denylist, " +
+							"service account CA, ...).",
+						Required: true,
+					},
+				},
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					return serve(ctx, cmd.String("config"), *log)
+				},
+			},
+			{
+				Name:  "migrate",
+				Usage: "Manage the database schema.",
+				Commands: []*cli.Command{
+					{
+						Name:  "up",
+						Usage: "Apply pending migrations.",
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							return withStore(ctx, cmd, migrateUp)
+						},
+					},
+					{
+						Name:  "status",
+						Usage: "Exit non-zero if any migrations are pending.",
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							return withStore(ctx, cmd, migrateStatus)
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+// newLogger builds the logger from the zap flags the user set. The flags are
+// handed to zap's own flag bindings, so their parsing stays zap's.
+func newLogger(cmd *cli.Command) (logr.Logger, error) {
+	var opts zap.Options
+	fs := flag.NewFlagSet("zap", flag.ContinueOnError)
+	opts.BindFlags(fs)
+
+	for _, name := range zapFlagNames {
+		if !cmd.IsSet(name) {
+			continue
+		}
+		if err := fs.Set(name, cmd.String(name)); err != nil {
+			return logr.Logger{}, fmt.Errorf("invalid --%s: %w", name, err)
+		}
+	}
+	if cmd.IsSet("zap-devel") {
+		if err := fs.Set("zap-devel", strconv.FormatBool(cmd.Bool("zap-devel"))); err != nil {
+			return logr.Logger{}, fmt.Errorf("invalid --zap-devel: %w", err)
+		}
+	}
+
+	return zap.New(zap.UseFlagOptions(&opts)), nil
+}
+
+// serve runs the API server with the settings in configFile until ctx is
+// cancelled.
+func serve(ctx context.Context, configFile string, log logr.Logger) error {
 	log.Info("starting server",
 		"version", build.Version,
 		"commit", build.Commit,
 		"buildTime", build.BuildTime,
 	)
+
 	err := app.Run(app.Options{
 		Context: ctx,
 		Config:  config.FromFile(configFile),
@@ -102,66 +194,53 @@ func run() int {
 		Store:   store.Module,
 	}, api.Module)
 	if err != nil {
-		log.Error(err, "server exited with error")
-		return 1
+		return fmt.Errorf("server exited with error: %w", err)
 	}
 
 	log.Info("server stopped")
-	return 0
+	return nil
 }
 
-// runMigrate opens the database at databaseURL and runs the migrate
-// subcommand in args, returning the process exit code.
-func runMigrate(ctx context.Context, databaseURL string, args []string, log logr.Logger) int {
+// withStore opens the database named by --database-url and calls fn with it.
+func withStore(ctx context.Context, cmd *cli.Command, fn func(context.Context, *store.Store) error) error {
+	databaseURL := cmd.String("database-url")
 	if databaseURL == "" {
-		log.Error(errors.New("no database configured"), "set --database-url or $DATABASE_URL")
-		return 1
+		return errors.New("no database configured: set --database-url or $DATABASE_URL")
 	}
 
 	connectCtx, cancel := context.WithTimeout(ctx, databaseConnectTimeout)
 	st, err := store.Open(connectCtx, databaseURL)
 	cancel()
 	if err != nil {
-		log.Error(err, "unable to open database")
-		return 1
+		return fmt.Errorf("unable to open database: %w", err)
 	}
 	defer st.Close()
 
-	if err := migrate(ctx, st, args); err != nil {
-		log.Error(err, "migrate failed")
-		return 1
-	}
-
-	return 0
+	return fn(ctx, st)
 }
 
-// migrate runs the migrate subcommand in args ("migrate up" or "migrate
-// status") against st, printing what it did.
-func migrate(ctx context.Context, st *store.Store, args []string) error {
-	if len(args) != 2 || args[0] != "migrate" {
-		return fmt.Errorf("unknown command %q: want `migrate up` or `migrate status`", args)
+// migrateUp applies pending migrations, printing what it did.
+func migrateUp(ctx context.Context, st *store.Store) error {
+	applied, err := st.Migrate(ctx)
+	if err != nil {
+		return fmt.Errorf("migrate failed: %w", err)
 	}
 
-	switch args[1] {
-	case "up":
-		applied, err := st.Migrate(ctx)
-		if err != nil {
-			return err
-		}
-		for _, v := range applied {
-			fmt.Printf("applied migration %d\n", v)
-		}
-		if len(applied) == 0 {
-			fmt.Println("database schema is up to date")
-		}
-		return nil
-	case "status":
-		if err := st.CheckSchema(ctx); err != nil {
-			return err
-		}
-		fmt.Println("database schema is up to date")
-		return nil
-	default:
-		return fmt.Errorf("unknown migrate command %q: want `up` or `status`", args[1])
+	for _, v := range applied {
+		fmt.Printf("applied migration %d\n", v)
 	}
+	if len(applied) == 0 {
+		fmt.Println("database schema is up to date")
+	}
+	return nil
+}
+
+// migrateStatus fails if any migration is pending.
+func migrateStatus(ctx context.Context, st *store.Store) error {
+	if err := st.CheckSchema(ctx); err != nil {
+		return fmt.Errorf("migrate failed: %w", err)
+	}
+
+	fmt.Println("database schema is up to date")
+	return nil
 }

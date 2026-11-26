@@ -64,10 +64,11 @@ spec:
           image: {{ include "tmprl-connector-api.image" (dict "ctx" . "image" $cp.image) | quote }}
           imagePullPolicy: {{ $cp.image.pullPolicy }}
           args:
-            - --config=/etc/tmprl/config/config.yaml
             {{- range $cp.extraArgs }}
             - {{ . | quote }}
             {{- end }}
+            - serve
+            - --config=/etc/tmprl/config/config.yaml
           env:
             - name: DATABASE_URL
               valueFrom:
