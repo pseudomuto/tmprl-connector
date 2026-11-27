@@ -23,6 +23,10 @@ const (
 	// discoveryRetryDelay is how long a failed discovery is reported to
 	// every request before the next one tries again.
 	discoveryRetryDelay = 2 * time.Second
+
+	// issuerReloadTimeout bounds each reload Run does, so a hung source
+	// fails that reload instead of stopping every later one.
+	issuerReloadTimeout = 30 * time.Second
 )
 
 type (

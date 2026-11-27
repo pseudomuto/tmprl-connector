@@ -36,12 +36,12 @@ const (
 	RoleMember Role = 1 << iota
 
 	// RoleAdmin makes a user an admin (owner) of Tenant.AccountID. It comes
-	// only from a role claim on the issuer registration the token matched.
+	// only from a role claim on the connector the user signed in through.
 	RoleAdmin
 
 	// RoleGlobalAdmin lets a user manage the control plane itself, such as
 	// calling AccountsService. It comes only from admin on the platform
-	// account's providers: IssuerStore.Verify sets it for a user holding
+	// account's providers: BrokerVerifier.Verify sets it for a user holding
 	// RoleAdmin on PlatformAccountID, and no role claim can grant it. It's
 	// separate from RoleAdmin so that admin of a customer account can never
 	// be mistaken for admin of the platform.
@@ -54,9 +54,9 @@ type (
 	Tenant struct {
 		// AccountID identifies the account. For a service account it comes
 		// from the tmprl://accounts/<account-id> URI SAN on the client's
-		// leaf certificate; for a user, from the account the issuer
-		// registration their token matched belongs to. Global admins belong
-		// to PlatformAccountID. It's never empty for an authenticated
+		// leaf certificate; for a user, from the account of the broker
+		// client their token was issued to. Global admins belong to
+		// PlatformAccountID. It's never empty for an authenticated
 		// tenant, and checks fail closed if it is.
 		AccountID string
 
@@ -91,7 +91,7 @@ type (
 	Role uint8
 
 	// UserTokenVerifier verifies a user's bearer token and returns the
-	// tenant it identifies. IssuerStore and BrokerVerifier implement it.
+	// tenant it identifies. BrokerVerifier implements it.
 	UserTokenVerifier interface {
 		Verify(ctx context.Context, rawToken string) (Tenant, error)
 	}
@@ -201,9 +201,9 @@ func (r Role) String() string {
 //     typ header alone decides how it's verified: a token whose typ is
 //     ServiceAccountAssertionType is a service account assertion, verified by
 //     the AssertionVerifier, and any other token is a user's, verified by the
-//     IssuerStore. Either way the token must then pass that verifier in full,
-//     so an IdP can't mint a service account and a certificate can't become a
-//     user.
+//     UserTokenVerifier. Either way the token must then pass that verifier in
+//     full, so an IdP can't mint a service account and a certificate can't
+//     become a user.
 //
 // A request with a client certificate and a bearer token is rejected, so it's
 // never ambiguous which identity applies, as is one with neither. Every

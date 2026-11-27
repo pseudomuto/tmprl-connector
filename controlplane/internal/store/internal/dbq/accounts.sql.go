@@ -43,7 +43,7 @@ INSERT INTO accounts (id, name) VALUES ('platform', 'Platform')
 ON CONFLICT (id) DO NOTHING
 `
 
-// Ensures the platform account exists; it owns the platform issuer's provider.
+// Ensures the platform account exists.
 func (q *Queries) CreatePlatformAccount(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, createPlatformAccount)
 	return err

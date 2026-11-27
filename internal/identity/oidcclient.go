@@ -15,6 +15,10 @@ import (
 )
 
 const (
+	// defaultOIDCHTTPTimeout bounds each discovery and JWKS fetch, so a slow
+	// identity provider can't hold up RPCs indefinitely.
+	defaultOIDCHTTPTimeout = 10 * time.Second
+
 	// oidcDialTimeout and oidcDialKeepAlive match http.DefaultTransport's
 	// dialer.
 	oidcDialTimeout   = 30 * time.Second

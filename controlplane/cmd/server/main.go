@@ -16,24 +16,23 @@
 //	controlplane [flags] migrate up      apply pending migrations
 //	controlplane [flags] migrate status  exit non-zero if any are pending
 //
-// The bootstrap command creates the platform account and registers the OIDC
-// provider whose tokens can act as global admin. Run it once after the first
-// migration, and again whenever the platform provider's claims change:
+// The bootstrap command creates the platform account and puts the connector
+// whose users can act as global admin, platform.bootstrap, in Dex. Run it once
+// after the first migration, and again whenever the platform connector's
+// settings change. It reads the client secret from $PLATFORM_CLIENT_SECRET:
 //
 //	controlplane [flags] bootstrap \
 //	    --platform-issuer https://idp.example.com \
-//	    --platform-audience tmprl \
-//	    --platform-admin-claim groups=platform-admins
+//	    --platform-client-id tmprl \
+//	    --platform-admin-claim groups=platform-admins \
+//	    --dex-grpc-addr dex:5557 --dex-issuer https://dex.example.com \
+//	    --dex-ca-file ca.pem --dex-cert-file tls.crt --dex-key-file tls.key
 //
-// It is idempotent: the same issuer and audience update the existing
-// provider's claims. A different issuer or audience adds another platform
-// provider rather than replacing the first.
-//
-// Whatever runs it owns that provider: each run resets its role claims and
-// require_role_claim to the flags, discarding changes made through the API.
-// The Helm chart runs it on every install and upgrade, so change the
-// provider's claims through the chart's values (controlplane.bootstrap), and
-// manage any other platform provider through the API.
+// It is idempotent: each run replaces platform.bootstrap with the flags, so
+// whatever runs it owns that connector, and changes made through the API are
+// discarded. The Helm chart runs it on every install and upgrade, so change
+// the connector through the chart's values (controlplane.bootstrap), and
+// manage any other platform connector through the API.
 package main
 
 import (
@@ -56,14 +55,24 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/api"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/app"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/internal/build"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
-// databaseConnectTimeout bounds connecting to the database for the migrate
-// commands.
-const databaseConnectTimeout = 30 * time.Second
+const (
+	// databaseConnectTimeout bounds connecting to the database for the
+	// migrate and bootstrap commands.
+	databaseConnectTimeout = 30 * time.Second
+
+	// platformConnectorID is the Dex connector bootstrap owns.
+	platformConnectorID = "platform.bootstrap"
+
+	// platformConnectorName is the platform connector's name on Dex's login
+	// page.
+	platformConnectorName = "Platform"
+)
 
 // zapFlagNames are the controller-runtime zap flags the root command accepts.
 // zap-devel is the only boolean.
@@ -153,21 +162,44 @@ func newCommand(log *logr.Logger) *cli.Command {
 			},
 			{
 				Name: "bootstrap",
-				Usage: "Create the platform account and register its OIDC provider. Idempotent for the same " +
-					"issuer and audience; a different pair adds another platform provider.",
-				Description: "Creates the platform account if needed and upserts a provider keyed by " +
-					"(issuer, audience). Re-running with the same pair updates its admin claims and keeps its ID. " +
-					"Running with a different issuer or audience ADDS another platform provider; it does not " +
-					"replace the first. Tokens must carry at least one admin claim. Each run resets that provider's " +
-					"role claims and require_role_claim to these flags, discarding API changes, so whatever runs " +
-					"it (the Helm chart, on every install and upgrade) owns that provider; manage other platform " +
-					"providers through the API.",
+				Usage: "Create the platform account and put its connector, platform.bootstrap, in Dex. " +
+					"Idempotent.",
+				Description: "Creates the platform account if needed and creates or replaces the Dex " +
+					"connector platform.bootstrap, allowing it on the platform account's Dex client. Users " +
+					"must carry at least one admin claim. Each run resets the connector to these flags, " +
+					"discarding API changes, so whatever runs it (the Helm chart, on every install and " +
+					"upgrade) owns that connector; manage other platform connectors through the API.",
 				Flags: []cli.Flag{
-					&cli.StringFlag{Name: "platform-issuer", Usage: "Issuer URL of the platform OIDC provider.", Required: true},
-					&cli.StringFlag{Name: "platform-audience", Usage: "Audience its tokens must carry.", Required: true},
+					&cli.StringFlag{Name: "platform-issuer", Usage: "Issuer URL of the platform's upstream OIDC provider.", Required: true},
+					&cli.StringFlag{Name: "platform-client-id", Usage: "OAuth client ID Dex signs in with at the upstream.", Required: true},
+					&cli.StringFlag{
+						Name:    "platform-client-secret",
+						Sources: cli.EnvVars("PLATFORM_CLIENT_SECRET"),
+						Usage: "OAuth client secret for --platform-client-id. Defaults to $PLATFORM_CLIENT_SECRET; " +
+							"prefer the environment variable, since flags show up in process listings.",
+					},
 					&cli.StringSliceFlag{
 						Name:  "platform-admin-claim",
 						Usage: "Claim that grants global admin, as name=value. Repeat for more. At least one is required.",
+					},
+					&cli.StringSliceFlag{
+						Name:  "platform-scopes",
+						Usage: "Scopes Dex requests from the upstream.",
+						Value: []string{"openid", "email", "groups"},
+					},
+					&cli.BoolFlag{
+						Name:  "platform-insecure-enable-groups",
+						Usage: "Pass the upstream's groups claim through Dex.",
+						Value: true,
+					},
+					&cli.StringFlag{Name: "dex-grpc-addr", Usage: "host:port of Dex's gRPC API.", Required: true},
+					&cli.StringFlag{Name: "dex-issuer", Usage: "Dex's issuer URL.", Required: true},
+					&cli.StringFlag{Name: "dex-ca-file", Usage: "PEM roots that sign Dex's gRPC server certificate.", Required: true},
+					&cli.StringFlag{Name: "dex-cert-file", Usage: "PEM client certificate for Dex's gRPC API.", Required: true},
+					&cli.StringFlag{Name: "dex-key-file", Usage: "PEM private key for --dex-cert-file.", Required: true},
+					&cli.StringSliceFlag{
+						Name:  "dex-allowed-private-host",
+						Usage: "Issuer host that may resolve to an internal address. Repeat for more.",
 					},
 				},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -176,7 +208,7 @@ func newCommand(log *logr.Logger) *cli.Command {
 						return err
 					}
 					return withStore(ctx, cmd, func(ctx context.Context, st *store.Store) error {
-						return bootstrap(ctx, st, spec)
+						return bootstrap(ctx, st, dexConfig(cmd), spec)
 					})
 				},
 			},
@@ -295,41 +327,79 @@ func migrateStatus(ctx context.Context, st *store.Store) error {
 	return nil
 }
 
-// bootstrapSpec builds the platform provider from the bootstrap flags. Every
-// admin claim becomes a role claim for identity.RoleAdmin, and the provider
-// requires one, so a token without any is rejected.
-func bootstrapSpec(cmd *cli.Command) (store.IdentityProviderSpec, error) {
+// bootstrapSpec builds the platform connector from the bootstrap flags. Every
+// admin claim becomes a role claim for identity.RoleAdmin, and the connector
+// requires one, so a user without any is rejected.
+func bootstrapSpec(cmd *cli.Command) (dex.ConnectorSpec, error) {
+	secret := cmd.String("platform-client-secret")
+	if secret == "" {
+		return dex.ConnectorSpec{}, errors.New(
+			"no platform client secret: set --platform-client-secret or $PLATFORM_CLIENT_SECRET")
+	}
+
 	values := cmd.StringSlice("platform-admin-claim")
 	if len(values) == 0 {
-		return store.IdentityProviderSpec{}, errors.New("at least one --platform-admin-claim name=value is required")
+		return dex.ConnectorSpec{}, errors.New("at least one --platform-admin-claim name=value is required")
 	}
 
 	claims := make([]identity.RoleClaim, 0, len(values))
 	for _, v := range values {
 		name, value, ok := strings.Cut(v, "=")
 		if !ok || name == "" || value == "" {
-			return store.IdentityProviderSpec{}, fmt.Errorf(
-				"invalid --platform-admin-claim %q: expected name=value", v)
+			return dex.ConnectorSpec{}, fmt.Errorf("invalid --platform-admin-claim %q: expected name=value", v)
 		}
 		claims = append(claims, identity.RoleClaim{Name: name, Value: value, Role: identity.RoleAdmin})
 	}
 
-	return store.IdentityProviderSpec{
-		Issuer:           cmd.String("platform-issuer"),
-		Audience:         cmd.String("platform-audience"),
+	return dex.ConnectorSpec{
+		Name: platformConnectorName,
+		OIDC: dex.OIDCConnector{
+			Issuer:               cmd.String("platform-issuer"),
+			ClientID:             cmd.String("platform-client-id"),
+			ClientSecret:         secret,
+			Scopes:               cmd.StringSlice("platform-scopes"),
+			InsecureEnableGroups: cmd.Bool("platform-insecure-enable-groups"),
+		},
 		RequireRoleClaim: true,
 		RoleClaims:       claims,
 	}, nil
 }
 
-// bootstrap creates the platform account and upserts its provider, printing
-// what it did.
-func bootstrap(ctx context.Context, st *store.Store, spec store.IdentityProviderSpec) error {
-	p, err := st.Bootstrap(ctx, spec)
+// dexConfig builds the Dex client's config from the bootstrap command's
+// --dex-* flags.
+func dexConfig(cmd *cli.Command) dex.Config {
+	return dex.Config{
+		Addr:                cmd.String("dex-grpc-addr"),
+		Issuer:              cmd.String("dex-issuer"),
+		CAFile:              cmd.String("dex-ca-file"),
+		CertFile:            cmd.String("dex-cert-file"),
+		KeyFile:             cmd.String("dex-key-file"),
+		AllowedPrivateHosts: cmd.StringSlice("dex-allowed-private-host"),
+	}
+}
+
+// bootstrap creates the platform account and puts its connector in Dex,
+// printing what it did. The connector is written while holding the platform
+// account's row lock, like the API's writes to it, so a bootstrap racing an
+// admin's change can't lose an update to the client's allowed connectors.
+func bootstrap(ctx context.Context, st *store.Store, cfg dex.Config, spec dex.ConnectorSpec) error {
+	dexClient, err := dex.Dial(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("bootstrap failed: %w", err)
 	}
+	defer func() { _ = dexClient.Close() }()
 
-	fmt.Printf("bootstrapped platform account; provider %d for %s\n", p.ID, spec.Issuer)
+	if err := st.Bootstrap(ctx); err != nil {
+		return fmt.Errorf("bootstrap failed: %w", err)
+	}
+
+	if err := st.WithAccount(ctx, identity.PlatformAccountID, true, func(ctx context.Context) error {
+		_, err := dexClient.PutConnector(ctx, platformConnectorID, spec)
+		return err
+	}); err != nil {
+		return fmt.Errorf("bootstrap failed: putting connector %s in Dex: %w", platformConnectorID, err)
+	}
+
+	fmt.Printf("bootstrapped platform account; connector %s for %s\n", platformConnectorID, spec.OIDC.Issuer)
 	return nil
 }

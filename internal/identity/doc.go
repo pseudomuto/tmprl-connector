@@ -53,27 +53,19 @@
 //
 // # Users
 //
-// An IssuerStore trusts the issuer registrations an IssuerSource supplies
-// (on the control plane, the identity providers stored in Postgres). Each
-// registration is an (issuer, audience) pair that belongs to one account, and
-// no pair is registered twice. A token's iss and aud must match exactly one
-// registration, which alone decides its account: claims in the token never
-// do, and a token whose aud matches two registrations is rejected as
-// ambiguous. Every accepted user holds RoleMember. A registration's role
-// claims (e.g. groups contains tmprl-owners) can add RoleMember or RoleAdmin,
-// making the user an account admin; that only reaches the registration's own
-// account, so the account's identity provider decides it.
-//
-// One issuer can be registered by several accounts with different audiences.
-// A shared issuer such as Google signs tokens for anyone with an account
-// there, so its registrations must set RequireRoleClaim with a claim that
-// only the account's users have, such as hd for a Google Workspace domain;
-// otherwise any Google user could sign in to the account. With
+// A BrokerVerifier trusts the registrations a BrokerSource supplies (on the
+// control plane, each account's client and connectors in the Dex broker). A
+// token's aud must be exactly one known client's ID, which alone decides its
+// account: claims in the token never do. The connector the user signed in
+// through must be one that client allows and the account's own. Every
+// accepted user holds RoleMember. A connector's role claims (e.g. groups
+// contains tmprl-owners) can add RoleMember or RoleAdmin, making the user an
+// account admin; that only reaches the connector's own account. With
 // RequireRoleClaim, a token that matches none of the role claims is rejected.
 //
 // Global admins (RoleGlobalAdmin) manage the control plane itself. They are
 // the admins of the platform account (PlatformAccountID): Verify sets
-// RoleGlobalAdmin for RoleAdmin on that account, based on the registration's
+// RoleGlobalAdmin for RoleAdmin on that account, based on the client's
 // account and never the token's, and no role claim can grant it directly, so
 // no customer's identity provider can make a global admin. Global admins
 // belong to the platform account, so RequireAccount lets them into
@@ -123,8 +115,8 @@
 // anyway, along with assertions. It still loads the Denylist, so issuance can
 // refuse revoked identities:
 //
-//	// source is an IssuerSource, e.g. the control plane's store.
-//	issuers, err := identity.NewIssuerStore(ctx, source, nil, logger)
+//	// source is a BrokerSource, e.g. the control plane's view of Dex.
+//	issuers, err := identity.NewBrokerVerifier(ctx, dexIssuer, source, nil, logger)
 //	// ...
 //	denylist, err := identity.NewDenylist(denyFile, logger)
 //	// ...

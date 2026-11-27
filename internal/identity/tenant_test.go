@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -25,8 +26,17 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 )
 
-// verifierFunc adapts a function to identity.UserTokenVerifier.
-type verifierFunc func(ctx context.Context, rawToken string) (identity.Tenant, error)
+type (
+	// verifierFunc adapts a function to identity.UserTokenVerifier.
+	verifierFunc func(ctx context.Context, rawToken string) (identity.Tenant, error)
+
+	// brokerEnv is a broker and a verifier that trusts it with
+	// brokerRegistrations: acmeco, globex, and the platform account.
+	brokerEnv struct {
+		broker *identitytest.Issuer
+		tokens *identity.BrokerVerifier
+	}
+)
 
 func TestAuthenticator(t *testing.T) {
 	t.Parallel()
@@ -37,9 +47,9 @@ func TestAuthenticator(t *testing.T) {
 	leaf := svc.Leaf
 	chains := [][]*x509.Certificate{{leaf, issuing.Cert, root.Cert}}
 
-	env := newIssuerEnv(t)
-	tokens := env.store(t, identitytest.NewStaticIssuerSource(env.registrations()...))
-	token := env.acme.Mint(t, map[string]any{"aud": testAudience, "sub": "u1"})
+	env := newBrokerEnv(t)
+	tokens := env.tokens
+	token := env.broker.Mint(t, brokerClaims("acmeco", "acmeco.okta", "u1", nil))
 
 	rootsFile := filepath.Join(t.TempDir(), "roots.pem")
 	identitytest.WriteCAs(t, rootsFile, root)
@@ -49,13 +59,13 @@ func TestAuthenticator(t *testing.T) {
 	require.NoError(t, err)
 	assertion := identitytest.SignAssertion(t, svc, assertionAudience, nil, nil)
 
-	// IdP-signed tokens that look like assertions in one way or another.
-	idpTyped := env.acme.MintWithHeader(t, map[string]any{"typ": identity.ServiceAccountAssertionType},
-		map[string]any{"aud": testAudience, "sub": "u1"})
-	idpWithX5C := env.acme.MintWithHeader(t, map[string]any{"x5c": []string{
+	// Broker-signed tokens that look like assertions in one way or another.
+	idpTyped := env.broker.MintWithHeader(t, map[string]any{"typ": identity.ServiceAccountAssertionType},
+		brokerClaims("acmeco", "acmeco.okta", "u1", nil))
+	idpWithX5C := env.broker.MintWithHeader(t, map[string]any{"x5c": []string{
 		base64.StdEncoding.EncodeToString(svc.Certificate[0]),
 		base64.StdEncoding.EncodeToString(svc.Certificate[1]),
-	}}, map[string]any{"aud": testAudience, "sub": "u1"})
+	}}, brokerClaims("acmeco", "acmeco.okta", "u1", nil))
 
 	wantSvc := identity.Tenant{
 		AccountID: "acmeco",
@@ -266,8 +276,7 @@ func TestRoleString(t *testing.T) {
 func TestRequireGlobalAdmin(t *testing.T) {
 	t.Parallel()
 
-	env := newIssuerEnv(t)
-	tokens := env.store(t, identitytest.NewStaticIssuerSource(env.registrations()...))
+	env := newBrokerEnv(t)
 
 	tests := []struct {
 		name     string
@@ -276,12 +285,12 @@ func TestRequireGlobalAdmin(t *testing.T) {
 	}{
 		{
 			name:     "a platform user is allowed",
-			ctx:      func(t *testing.T) context.Context { return platformUserContext(t, env, tokens) },
+			ctx:      func(t *testing.T) context.Context { return platformUserContext(t, env) },
 			wantCode: codes.OK,
 		},
 		{
 			name:     "an account admin is denied",
-			ctx:      func(t *testing.T) context.Context { return accountAdminContext(t, env, tokens) },
+			ctx:      func(t *testing.T) context.Context { return accountAdminContext(t, env) },
 			wantCode: codes.PermissionDenied,
 		},
 		{
@@ -309,8 +318,7 @@ func TestRequireGlobalAdmin(t *testing.T) {
 func TestRequireAccount(t *testing.T) {
 	t.Parallel()
 
-	env := newIssuerEnv(t)
-	tokens := env.store(t, identitytest.NewStaticIssuerSource(env.registrations()...))
+	env := newBrokerEnv(t)
 
 	tests := []struct {
 		name     string
@@ -319,12 +327,12 @@ func TestRequireAccount(t *testing.T) {
 	}{
 		{
 			name:     "an account user is allowed",
-			ctx:      func(t *testing.T) context.Context { return accountAdminContext(t, env, tokens) },
+			ctx:      func(t *testing.T) context.Context { return accountAdminContext(t, env) },
 			wantCode: codes.OK,
 		},
 		{
 			name:     "a global admin belongs to the platform account",
-			ctx:      func(t *testing.T) context.Context { return platformUserContext(t, env, tokens) },
+			ctx:      func(t *testing.T) context.Context { return platformUserContext(t, env) },
 			wantCode: codes.OK,
 		},
 		{
@@ -352,8 +360,7 @@ func TestRequireAccount(t *testing.T) {
 func TestRequireAccountAdmin(t *testing.T) {
 	t.Parallel()
 
-	env := newIssuerEnv(t)
-	tokens := env.store(t, identitytest.NewStaticIssuerSource(env.registrations()...))
+	env := newBrokerEnv(t)
 
 	tests := []struct {
 		name     string
@@ -362,17 +369,17 @@ func TestRequireAccountAdmin(t *testing.T) {
 	}{
 		{
 			name:     "an account admin is allowed",
-			ctx:      func(t *testing.T) context.Context { return accountAdminContext(t, env, tokens) },
+			ctx:      func(t *testing.T) context.Context { return accountAdminContext(t, env) },
 			wantCode: codes.OK,
 		},
 		{
 			name:     "an account user is denied",
-			ctx:      func(t *testing.T) context.Context { return accountUserContext(t, env, tokens) },
+			ctx:      func(t *testing.T) context.Context { return accountUserContext(t, env) },
 			wantCode: codes.PermissionDenied,
 		},
 		{
 			name:     "a global admin is an admin of the platform account",
-			ctx:      func(t *testing.T) context.Context { return platformUserContext(t, env, tokens) },
+			ctx:      func(t *testing.T) context.Context { return platformUserContext(t, env) },
 			wantCode: codes.OK,
 		},
 		{
@@ -400,8 +407,7 @@ func TestRequireAccountAdmin(t *testing.T) {
 func TestRequireServiceAccount(t *testing.T) {
 	t.Parallel()
 
-	env := newIssuerEnv(t)
-	tokens := env.store(t, identitytest.NewStaticIssuerSource(env.registrations()...))
+	env := newBrokerEnv(t)
 
 	tests := []struct {
 		name     string
@@ -415,12 +421,12 @@ func TestRequireServiceAccount(t *testing.T) {
 		},
 		{
 			name:     "an account admin is denied",
-			ctx:      func(t *testing.T) context.Context { return accountAdminContext(t, env, tokens) },
+			ctx:      func(t *testing.T) context.Context { return accountAdminContext(t, env) },
 			wantCode: codes.PermissionDenied,
 		},
 		{
 			name:     "a global admin is denied",
-			ctx:      func(t *testing.T) context.Context { return platformUserContext(t, env, tokens) },
+			ctx:      func(t *testing.T) context.Context { return platformUserContext(t, env) },
 			wantCode: codes.PermissionDenied,
 		},
 		{
@@ -455,27 +461,33 @@ func serviceAccountContext(t *testing.T) context.Context {
 	return ctx
 }
 
-// platformUserContext returns a context authenticated as a global admin from
-// env's platform issuer.
-func platformUserContext(t *testing.T, env *issuerEnv, tokens *identity.IssuerStore) context.Context {
+// platformUserContext returns a context authenticated as a global admin, an
+// admin of the platform account.
+func platformUserContext(t *testing.T, env *brokerEnv) context.Context {
 	t.Helper()
 
-	return userContext(t, tokens, env.platform.Mint(t, map[string]any{
-		"aud": testAudience, "sub": "op1", "groups": []string{"tmprl-platform-admins"},
-	}))
+	return userContext(t, env.tokens, env.broker.Mint(t, brokerClaims(identity.PlatformAccountID,
+		identity.PlatformAccountID+".sso", "op1", map[string]any{"groups": []string{"tmprl-platform-admins"}})))
 }
 
 // accountAdminContext returns a context authenticated as an account admin of
 // acmeco.
-func accountAdminContext(t *testing.T, env *issuerEnv, tokens *identity.IssuerStore) context.Context {
+func accountAdminContext(t *testing.T, env *brokerEnv) context.Context {
 	t.Helper()
 
-	return userContext(t, tokens, env.acme.Mint(t, map[string]any{
-		"aud": testAudience, "sub": "u1", "groups": []string{"tmprl-owners"},
-	}))
+	return userContext(t, env.tokens, env.broker.Mint(t, brokerClaims("acmeco", "acmeco.okta", "u1",
+		map[string]any{"groups": []string{"tmprl-owners"}})))
 }
 
-func userContext(t *testing.T, tokens *identity.IssuerStore, token string) context.Context {
+// accountUserContext returns a context authenticated as an acmeco user who
+// isn't an account admin.
+func accountUserContext(t *testing.T, env *brokerEnv) context.Context {
+	t.Helper()
+
+	return userContext(t, env.tokens, env.broker.Mint(t, brokerClaims("acmeco", "acmeco.okta", "u2", nil)))
+}
+
+func userContext(t *testing.T, tokens identity.UserTokenVerifier, token string) context.Context {
 	t.Helper()
 
 	ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{}})
@@ -483,14 +495,6 @@ func userContext(t *testing.T, tokens *identity.IssuerStore, token string) conte
 	ctx, err := identity.NewUserAuthenticator(tokens, logr.Discard()).Authenticate(ctx)
 	require.NoError(t, err)
 	return ctx
-}
-
-// accountUserContext returns a context authenticated as an acmeco user who
-// isn't an account admin.
-func accountUserContext(t *testing.T, env *issuerEnv, tokens *identity.IssuerStore) context.Context {
-	t.Helper()
-
-	return userContext(t, tokens, env.acme.Mint(t, map[string]any{"aud": testAudience, "sub": "u2"}))
 }
 
 func TestNewUserAuthenticatorAcceptsAnyVerifier(t *testing.T) {
@@ -579,16 +583,15 @@ func TestAuthenticatorKeepsVerificationErrorsFromCallers(t *testing.T) {
 
 			pool := x509.NewCertPool()
 			pool.AddCert(srv.Certificate())
-			tokens, err := identity.NewIssuerStore(t.Context(),
-				identitytest.NewStaticIssuerSource(identity.IssuerRegistration{
-					Issuer: base, Audience: testAudience, AccountID: "acmeco",
-				}),
+			tokens, err := identity.NewBrokerVerifier(t.Context(), base,
+				identitytest.NewStaticBrokerSource(brokerRegistrations()),
 				identity.NewOIDCHTTPClient(identity.OIDCClientConfig{
 					RootCAs: pool, AllowedPrivateHosts: []string{hostOf(t, base)},
 				}),
 				testr.New(t))
 			require.NoError(t, err)
-			token := signer.Mint(t, map[string]any{"iss": base, "aud": testAudience, "sub": "u1"})
+			claims := brokerClaims("acmeco", "acmeco.okta", "u1", map[string]any{"iss": base})
+			token := signer.Mint(t, claims)
 
 			ctx := metadata.NewIncomingContext(
 				peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{}}),
@@ -606,4 +609,30 @@ func TestAuthenticatorKeepsVerificationErrorsFromCallers(t *testing.T) {
 
 func (f verifierFunc) Verify(ctx context.Context, rawToken string) (identity.Tenant, error) {
 	return f(ctx, rawToken)
+}
+
+// newBrokerEnv starts a broker and returns a verifier that trusts it with
+// brokerRegistrations.
+func newBrokerEnv(t *testing.T) *brokerEnv {
+	t.Helper()
+
+	broker := identitytest.NewIssuer(t)
+	tokens, err := identity.NewBrokerVerifier(t.Context(), broker.URL,
+		identitytest.NewStaticBrokerSource(brokerRegistrations()), identitytest.HTTPClient(broker), logr.Discard())
+	require.NoError(t, err)
+
+	return &brokerEnv{broker: broker, tokens: tokens}
+}
+
+// brokerClaims returns the claims of a token the broker issues to
+// accountID's client for subject, who signed in through connectorID, with
+// extra claims on top.
+func brokerClaims(accountID, connectorID, subject string, extra map[string]any) map[string]any {
+	claims := map[string]any{
+		"aud": "acct-" + accountID, "sub": subject,
+		"federated_claims": map[string]any{"connector_id": connectorID},
+	}
+	maps.Copy(claims, extra)
+
+	return claims
 }

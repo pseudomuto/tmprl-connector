@@ -15,14 +15,3 @@ type Account struct {
 	UpdatedAt time.Time
 	DeletedAt *time.Time
 }
-
-type IdentityProvider struct {
-	ID               int64
-	AccountID        string
-	Issuer           string
-	Audience         string
-	RequireRoleClaim bool
-	RoleClaims       []byte
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-}

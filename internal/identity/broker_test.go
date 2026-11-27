@@ -3,6 +3,7 @@ package identity_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -519,6 +520,25 @@ func TestBrokerVerifierDiscovery(t *testing.T) {
 			require.ErrorContains(t, err, "discovering the broker")
 		}
 		require.Equal(t, int32(1), hits.Load())
+	})
+
+	t.Run("a plain HTTP key set is refused", func(t *testing.T) {
+		t.Parallel()
+
+		broker := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"issuer":%q,"jwks_uri":%q,"id_token_signing_alg_values_supported":["ES256"]}`,
+				"https://"+r.Host, "http://"+r.Host+"/keys")
+		}))
+		t.Cleanup(broker.Close)
+		// A plain client, so only the verifier's own check can refuse the
+		// key set.
+		v, err := identity.NewBrokerVerifier(t.Context(), broker.URL,
+			identitytest.NewStaticBrokerSource(brokerRegistrations()), broker.Client(), logr.Discard())
+		require.NoError(t, err)
+
+		_, err = v.Verify(t.Context(), token(t, broker.URL))
+		require.ErrorContains(t, err, "jwks_uri")
 	})
 }
 

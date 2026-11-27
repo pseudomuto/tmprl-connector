@@ -22,7 +22,6 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/internal/dbq"
-	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
 // image is the Postgres the tests run against. Keep its major version in
@@ -93,20 +92,12 @@ func NewStore(t testing.TB) *store.Store {
 	return s
 }
 
-// Bootstrap bootstraps s's platform account with a placeholder provider
-// (https://platform.invalid), so store.CheckBootstrapped passes. Tests that
-// need real platform issuers supply them through an identity.IssuerSource
-// instead, or call s.Bootstrap with their own.
+// Bootstrap creates s's platform account, so store.CheckBootstrapped
+// passes. The platform's connector lives in Dex, which this doesn't touch.
 func Bootstrap(t testing.TB, s *store.Store) {
 	t.Helper()
 
-	_, err := s.Bootstrap(t.Context(), store.IdentityProviderSpec{
-		Issuer:           "https://platform.invalid",
-		Audience:         "tmprl-connector",
-		RequireRoleClaim: true,
-		RoleClaims:       []identity.RoleClaim{{Name: "groups", Value: "platform-admins", Role: identity.RoleAdmin}},
-	})
-	require.NoError(t, err)
+	require.NoError(t, s.Bootstrap(t.Context()))
 }
 
 // OpenStore opens a store on databaseURL without migrating it. The store is
