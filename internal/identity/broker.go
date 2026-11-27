@@ -16,6 +16,15 @@ import (
 	"github.com/go-logr/logr"
 )
 
+const (
+	// discoveryTimeout bounds fetching the broker's discovery document.
+	discoveryTimeout = 10 * time.Second
+
+	// discoveryRetryDelay is how long a failed discovery is reported to
+	// every request before the next one tries again.
+	discoveryRetryDelay = 2 * time.Second
+)
+
 type (
 	// BrokerSource supplies what a BrokerVerifier trusts, e.g. the control
 	// plane's view of the Dex broker. An error keeps the verifier's previous
@@ -83,8 +92,18 @@ type (
 		snapshot atomic.Pointer[brokerSnapshot]
 		err      string // last reload error, so a persistent one is logged once. Only touched by Run.
 
-		mu       sync.Mutex
-		provider *oidc.Provider // the broker's discovery and keys, once discovered
+		// discovering lets one request at a time discover the broker; a
+		// waiting request gives up when its context ends. retryAt and
+		// discoverErr, which hold back retries after a failure, are only
+		// touched while holding it.
+		discovering chan struct{}
+		retryAt     time.Time
+		discoverErr error
+		provider    atomic.Pointer[oidc.Provider] // the broker's discovery and keys, once discovered
+
+		// reloadMu serializes loads, so a slow load that started earlier
+		// can't store its older registrations over a newer one's.
+		reloadMu sync.Mutex
 	}
 
 	// brokerSnapshot is one load's registrations, indexed for Verify. It's
@@ -132,7 +151,13 @@ func NewBrokerVerifier(
 		client = NewOIDCHTTPClient(OIDCClientConfig{})
 	}
 
-	v := &BrokerVerifier{issuer: issuer, source: source, client: client, logger: logger}
+	v := &BrokerVerifier{
+		issuer:      issuer,
+		source:      source,
+		client:      client,
+		logger:      logger,
+		discovering: make(chan struct{}, 1),
+	}
 	if _, err := v.reload(ctx); err != nil {
 		return nil, err
 	}
@@ -238,31 +263,56 @@ func (v *BrokerVerifier) Verify(ctx context.Context, rawToken string) (Tenant, e
 }
 
 // discover returns the broker's provider, fetching its discovery document on
-// first use. A failure isn't cached, so the next token retries. The provider
-// is never rebuilt once it's cached: its key set refetches the broker's keys
-// when a token names one it hasn't seen, which is how rotated keys arrive.
+// first use. One request discovers at a time, on a deadline of its own, and
+// others wait only as long as their own context allows. A failure is
+// remembered for discoveryRetryDelay, so a broker that's down isn't asked
+// again by every request. The provider is never rebuilt once it's cached:
+// its key set refetches the broker's keys when a token names one it hasn't
+// seen, which is how rotated keys arrive.
 func (v *BrokerVerifier) discover(ctx context.Context) (*oidc.Provider, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if v.provider != nil {
-		return v.provider, nil
+	if p := v.provider.Load(); p != nil {
+		return p, nil
 	}
 
-	p, err := oidc.NewProvider(oidc.ClientContext(ctx, v.client), v.issuer)
+	select {
+	case v.discovering <- struct{}{}:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("waiting to discover the broker: %w", ctx.Err())
+	}
+	defer func() { <-v.discovering }()
+
+	if p := v.provider.Load(); p != nil {
+		return p, nil
+	}
+	if time.Now().Before(v.retryAt) {
+		return nil, v.discoverErr
+	}
+
+	// Not the request's context: a request about to time out shouldn't
+	// fail discovery for the requests behind it.
+	discoverCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), discoveryTimeout)
+	defer cancel()
+
+	p, err := oidc.NewProvider(oidc.ClientContext(discoverCtx, v.client), v.issuer)
+	if err == nil {
+		err = requireHTTPSKeySet(p)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("discovering the broker at %q: %w", v.issuer, err)
-	}
-	if err := requireHTTPSKeySet(p); err != nil {
-		return nil, fmt.Errorf("discovering the broker at %q: %w", v.issuer, err)
+		v.discoverErr = fmt.Errorf("discovering the broker at %q: %w", v.issuer, err)
+		v.retryAt = time.Now().Add(discoveryRetryDelay)
+		return nil, v.discoverErr
 	}
 
-	v.provider = p
+	v.provider.Store(p)
 	return p, nil
 }
 
 // reload loads the registrations and swaps them in if they're valid. It
 // reports whether they changed.
 func (v *BrokerVerifier) reload(ctx context.Context) (bool, error) {
+	v.reloadMu.Lock()
+	defer v.reloadMu.Unlock()
+
 	regs, err := v.source.BrokerRegistrations(ctx)
 	if err != nil {
 		return false, fmt.Errorf("loading broker registrations: %w", err)

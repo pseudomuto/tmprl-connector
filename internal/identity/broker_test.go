@@ -1,9 +1,13 @@
 package identity_test
 
 import (
+	"context"
 	"errors"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +16,17 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
+)
+
+type (
+	// steppedBrokerSource lets a test hold one load open while another
+	// runs.
+	steppedBrokerSource struct {
+		older, newer identity.BrokerRegistrations
+		calls        atomic.Int32
+		entered      chan struct{}
+		release      chan struct{}
+	}
 )
 
 // brokerIssuer is the issuer the load tests configure. Nothing fetches it
@@ -156,6 +171,31 @@ func TestBrokerVerifierReload(t *testing.T) {
 		source.Set(identity.BrokerRegistrations{})
 		require.Eventually(t, func() bool { return v.AllowedForTest("acct-acmeco") == nil },
 			2*time.Second, 10*time.Millisecond)
+	})
+
+	t.Run("a slow reload can't overwrite a newer one", func(t *testing.T) {
+		t.Parallel()
+
+		older := brokerRegistrations()
+		newer := brokerRegistrations()
+		newer.Clients = newer.Clients[1:] // acmeco's client is gone
+		source := &steppedBrokerSource{older: older, newer: newer, entered: make(chan struct{}), release: make(chan struct{})}
+		v := newBrokerVerifier(t, source)
+
+		// The first reload reads the older registrations, then stalls.
+		slow := make(chan error, 1)
+		go func() { slow <- v.Reload(context.Background()) }()
+		<-source.entered
+
+		// A reload after a write reads the newer registrations.
+		fast := make(chan error, 1)
+		go func() { fast <- v.Reload(context.Background()) }()
+		time.Sleep(100 * time.Millisecond)
+
+		close(source.release)
+		require.NoError(t, <-slow)
+		require.NoError(t, <-fast)
+		require.Nil(t, v.AllowedForTest("acct-acmeco"), "the newer registrations must win")
 	})
 
 	t.Run("reloading concurrently with reads is race-free", func(t *testing.T) {
@@ -339,7 +379,22 @@ func TestBrokerVerifierVerify(t *testing.T) {
 		})
 	}
 
-	t.Run("a client whose allowed list is empty allows nothing", func(t *testing.T) {
+	t.Run("a client with no allowed connectors allows nothing", func(t *testing.T) {
+		t.Parallel()
+
+		// Dex reads an empty allowedConnectors as "every connector"; the
+		// verifier must not.
+		regs := brokerRegistrations()
+		regs.Clients[0].AllowedConnectors = nil
+		v, err := identity.NewBrokerVerifier(t.Context(), broker.URL, identitytest.NewStaticBrokerSource(regs),
+			identitytest.HTTPClient(broker), logr.Discard())
+		require.NoError(t, err)
+
+		_, err = v.Verify(t.Context(), broker.Mint(t, claims("acct-acmeco", "acmeco.okta", nil)))
+		require.ErrorContains(t, err, "doesn't allow connector")
+	})
+
+	t.Run("a client allowing only connectors that are gone allows nothing", func(t *testing.T) {
 		t.Parallel()
 
 		regs := brokerRegistrations()
@@ -352,6 +407,36 @@ func TestBrokerVerifierVerify(t *testing.T) {
 			_, err := v.Verify(t.Context(), broker.Mint(t, claims("acct-acmeco", connector, nil)))
 			require.ErrorContains(t, err, "doesn't allow connector", connector)
 		}
+	})
+
+	t.Run("verifying concurrently with reloads is race-free", func(t *testing.T) {
+		t.Parallel()
+
+		source := identitytest.NewStaticBrokerSource(brokerRegistrations())
+		v, err := identity.NewBrokerVerifier(t.Context(), broker.URL, source, identitytest.HTTPClient(broker), logr.Discard())
+		require.NoError(t, err)
+		token := broker.Mint(t, claims("acct-acmeco", "acmeco.okta", nil))
+
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				for range 20 {
+					_, err := v.Verify(t.Context(), token)
+					require.NoError(t, err)
+				}
+			})
+		}
+		for i := range 50 {
+			regs := brokerRegistrations()
+			if i%2 == 0 {
+				// An unrelated account comes and goes, so every reload swaps
+				// in a new snapshot without changing acmeco's trust.
+				regs.Clients = append(regs.Clients, identity.BrokerClient{ID: "acct-initech", AccountID: "initech"})
+			}
+			source.Set(regs)
+			require.NoError(t, v.Reload(t.Context()))
+		}
+		wg.Wait()
 	})
 
 	t.Run("a reload that removes an account's client rejects its tokens", func(t *testing.T) {
@@ -372,6 +457,84 @@ func TestBrokerVerifierVerify(t *testing.T) {
 		_, err = v.Verify(t.Context(), token)
 		require.ErrorContains(t, err, "unknown broker client")
 	})
+}
+
+func TestBrokerVerifierDiscovery(t *testing.T) {
+	t.Parallel()
+
+	// token is a well-formed token for acmeco from issuer; discovery fails
+	// or stalls before its signature matters.
+	token := func(t *testing.T, issuer string) string {
+		return identitytest.NewIssuer(t).Mint(t, map[string]any{
+			"iss": issuer, "aud": "acct-acmeco", "sub": "u1",
+			"federated_claims": map[string]any{"connector_id": "acmeco.okta"},
+		})
+	}
+
+	t.Run("a stalled discovery doesn't hold a request past its deadline", func(t *testing.T) {
+		t.Parallel()
+
+		release := make(chan struct{})
+		broker := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+		t.Cleanup(broker.Close)
+		t.Cleanup(func() { close(release) })
+		v, err := identity.NewBrokerVerifier(t.Context(), broker.URL,
+			identitytest.NewStaticBrokerSource(brokerRegistrations()), broker.Client(), logr.Discard())
+		require.NoError(t, err)
+
+		// The first request stalls in discovery.
+		go func() { _, _ = v.Verify(context.Background(), token(t, broker.URL)) }()
+		time.Sleep(50 * time.Millisecond)
+
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := v.Verify(ctx, token(t, broker.URL))
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+		case <-time.After(2 * time.Second):
+			require.FailNow(t, "Verify waited past its deadline for another request's discovery")
+		}
+	})
+
+	t.Run("a failed discovery isn't retried by the next request", func(t *testing.T) {
+		t.Parallel()
+
+		var hits atomic.Int32
+		broker := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			http.Error(w, "down", http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(broker.Close)
+		v, err := identity.NewBrokerVerifier(t.Context(), broker.URL,
+			identitytest.NewStaticBrokerSource(brokerRegistrations()), broker.Client(), logr.Discard())
+		require.NoError(t, err)
+
+		for range 3 {
+			_, err := v.Verify(t.Context(), token(t, broker.URL))
+			require.ErrorContains(t, err, "discovering the broker")
+		}
+		require.Equal(t, int32(1), hits.Load())
+	})
+}
+
+// BrokerRegistrations serves older for the constructor's load and the next
+// one, which stalls until release closes, and newer after that.
+func (s *steppedBrokerSource) BrokerRegistrations(context.Context) (identity.BrokerRegistrations, error) {
+	switch s.calls.Add(1) {
+	case 1:
+		return s.older, nil
+	case 2:
+		close(s.entered)
+		<-s.release
+		return s.older, nil
+	default:
+		return s.newer, nil
+	}
 }
 
 // brokerRegistrations are three accounts' clients and connectors: acmeco
