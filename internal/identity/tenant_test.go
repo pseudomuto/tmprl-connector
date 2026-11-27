@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +24,9 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 )
+
+// verifierFunc adapts a function to identity.UserTokenVerifier.
+type verifierFunc func(ctx context.Context, rawToken string) (identity.Tenant, error)
 
 func TestAuthenticator(t *testing.T) {
 	t.Parallel()
@@ -489,6 +493,44 @@ func accountUserContext(t *testing.T, env *issuerEnv, tokens *identity.IssuerSto
 	return userContext(t, tokens, env.acme.Mint(t, map[string]any{"aud": testAudience, "sub": "u2"}))
 }
 
+func TestNewUserAuthenticatorAcceptsAnyVerifier(t *testing.T) {
+	t.Parallel()
+
+	want := identity.Tenant{
+		AccountID: "acmeco",
+		Roles:     identity.RoleMember,
+		Principal: identity.Principal{Kind: identity.PrincipalUser, Name: "u1"},
+	}
+	// Authenticate reads the JWT header to tell users from service
+	// accounts before any verifier runs, so the tokens must be JWT-shaped.
+	const (
+		good = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ1MSJ9.Z29vZA"
+		bad  = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ1MSJ9.YmFk"
+	)
+	verify := verifierFunc(func(_ context.Context, raw string) (identity.Tenant, error) {
+		if raw == good {
+			return want, nil
+		}
+		return identity.Tenant{}, errors.New("not good")
+	})
+	authn := identity.NewUserAuthenticator(verify, logr.Discard())
+
+	withToken := func(t *testing.T, token string) context.Context {
+		ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{}})
+		return metadata.NewIncomingContext(ctx, metadata.Pairs("authorization", "Bearer "+token))
+	}
+
+	ctx, err := authn.Authenticate(withToken(t, good))
+	require.NoError(t, err)
+	got, ok := identity.TenantFromContext(ctx)
+	require.True(t, ok)
+	require.Equal(t, want, got)
+
+	_, err = authn.Authenticate(withToken(t, bad))
+	require.ErrorContains(t, err, "invalid bearer token")
+	require.NotContains(t, err.Error(), "not good")
+}
+
 func TestAuthenticatorKeepsVerificationErrorsFromCallers(t *testing.T) {
 	t.Parallel()
 
@@ -560,4 +602,8 @@ func TestAuthenticatorKeepsVerificationErrorsFromCallers(t *testing.T) {
 			require.NotContains(t, st.Message(), secret)
 		})
 	}
+}
+
+func (f verifierFunc) Verify(ctx context.Context, rawToken string) (identity.Tenant, error) {
+	return f(ctx, rawToken)
 }

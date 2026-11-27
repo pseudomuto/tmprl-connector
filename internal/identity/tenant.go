@@ -90,10 +90,16 @@ type (
 	// Role is a role, or a set of roles combined with |.
 	Role uint8
 
+	// UserTokenVerifier verifies a user's bearer token and returns the
+	// tenant it identifies. IssuerStore and BrokerVerifier implement it.
+	UserTokenVerifier interface {
+		Verify(ctx context.Context, rawToken string) (Tenant, error)
+	}
+
 	// Authenticator identifies the caller of each RPC from its client
 	// certificate or bearer token.
 	Authenticator struct {
-		tokens       *IssuerStore       // nil when user tokens aren't accepted
+		tokens       UserTokenVerifier  // nil when user tokens aren't accepted
 		assertions   *AssertionVerifier // nil when assertions aren't accepted
 		certificates bool               // whether verified client chains are accepted
 		logger       logr.Logger
@@ -119,11 +125,11 @@ func TenantFromContext(ctx context.Context) (Tenant, bool) {
 }
 
 // NewUserAuthenticator returns an Authenticator that accepts only users:
-// bearer tokens from the issuers in tokens. It rejects any verified client
+// bearer tokens that tokens verifies. It rejects any verified client
 // certificate chain and any service account assertion, so a server that
 // serves only users stays that way even if its TLS config were changed to
 // request client certificates. Rejections are logged to logger at V(1).
-func NewUserAuthenticator(tokens *IssuerStore, logger logr.Logger) *Authenticator {
+func NewUserAuthenticator(tokens UserTokenVerifier, logger logr.Logger) *Authenticator {
 	return &Authenticator{tokens: tokens, logger: logger}
 }
 

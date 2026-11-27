@@ -367,38 +367,9 @@ func (s *IssuerStore) logReload(ctx context.Context, prevErr string) string {
 	return ""
 }
 
-// roles returns the roles r grants the holder of token: RoleMember, plus
-// the role of every role claim the token matches, plus RoleGlobalAdmin for an
-// admin of PlatformAccountID. It fails if r requires a role claim and the
-// token matches none.
+// roles returns the roles r grants the holder of token (see grantRoles).
 func (r IssuerRegistration) roles(token *oidc.IDToken) (Role, error) {
-	var (
-		roles   Role
-		matched bool
-	)
-	for _, c := range r.RoleClaims {
-		ok, err := claimMatch{Name: c.Name, Value: c.Value}.matches(token)
-		if err != nil {
-			return 0, fmt.Errorf("reading %q claim from %q token: %w", c.Name, r.Issuer, err)
-		}
-		if ok {
-			roles |= c.Role
-			matched = true
-		}
-	}
-	if r.RequireRoleClaim && !matched {
-		// Without a matching claim the token identifies nobody this
-		// registration trusts, e.g. any user of a shared issuer.
-		return 0, fmt.Errorf("token from %q matches none of its registration's role claims", r.Issuer)
-	}
-
-	roles |= RoleMember
-	// AccountID comes from the registration, never the token, so only the
-	// platform account's own providers can make a global admin.
-	if r.AccountID == PlatformAccountID && roles&RoleAdmin != 0 {
-		roles |= RoleGlobalAdmin
-	}
-	return roles, nil
+	return grantRoles(r.AccountID, r.RequireRoleClaim, r.RoleClaims, token, r.Issuer)
 }
 
 // matches reports whether token has the claim m names with m's value. An
@@ -514,4 +485,39 @@ func unverifiedIssuerAndAudience(rawToken string) (string, []string, error) {
 	}
 
 	return claims.Issuer, list, nil
+}
+
+// grantRoles returns the roles a token grants within accountID: RoleMember,
+// plus the role of every claim in claims the token matches, plus
+// RoleGlobalAdmin for an admin of PlatformAccountID. It fails if
+// requireRoleClaim is set and the token matches none. source names where the
+// token came from, for errors.
+func grantRoles(accountID string, requireRoleClaim bool, claims []RoleClaim, token *oidc.IDToken, source string) (Role, error) {
+	var (
+		roles   Role
+		matched bool
+	)
+	for _, c := range claims {
+		ok, err := claimMatch{Name: c.Name, Value: c.Value}.matches(token)
+		if err != nil {
+			return 0, fmt.Errorf("reading %q claim from %q token: %w", c.Name, source, err)
+		}
+		if ok {
+			roles |= c.Role
+			matched = true
+		}
+	}
+	if requireRoleClaim && !matched {
+		// Without a matching claim the token identifies nobody this
+		// registration trusts, e.g. any user of a shared issuer.
+		return 0, fmt.Errorf("token from %q matches none of its registration's role claims", source)
+	}
+
+	roles |= RoleMember
+	// accountID comes from the registration, never the token, so only the
+	// platform account's own providers can make a global admin.
+	if accountID == PlatformAccountID && roles&RoleAdmin != 0 {
+		roles |= RoleGlobalAdmin
+	}
+	return roles, nil
 }
