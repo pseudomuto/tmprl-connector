@@ -2,6 +2,7 @@ package identity_test
 
 import (
 	"errors"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -182,6 +183,194 @@ func TestBrokerVerifierReload(t *testing.T) {
 		}
 		close(stop)
 		wg.Wait()
+	})
+}
+
+func TestBrokerVerifierVerify(t *testing.T) {
+	t.Parallel()
+
+	broker, rogue := identitytest.NewIssuer(t), identitytest.NewIssuer(t)
+	regs := brokerRegistrations()
+	regs.Connectors = append(regs.Connectors, identity.BrokerConnector{ID: "acmeco.extra", AccountID: "acmeco"})
+	v, err := identity.NewBrokerVerifier(t.Context(), broker.URL, identitytest.NewStaticBrokerSource(regs),
+		identitytest.HTTPClient(broker, rogue), logr.Discard())
+	require.NoError(t, err)
+
+	// claims is a token for aud signed in through connector, with extra
+	// claims on top.
+	claims := func(aud, connector string, extra map[string]any) map[string]any {
+		c := map[string]any{
+			"aud": aud, "sub": "u1", "email": "ada@example.com",
+			"federated_claims": map[string]any{"connector_id": connector, "user_id": "upstream-u1"},
+		}
+		maps.Copy(c, extra)
+		return c
+	}
+	user := func(account string, roles identity.Role) identity.Tenant {
+		return identity.Tenant{
+			AccountID: account,
+			Roles:     roles,
+			Principal: identity.Principal{Kind: identity.PrincipalUser, Name: "u1", Email: "ada@example.com"},
+		}
+	}
+	platform := identity.PlatformAccountID
+
+	tests := []struct {
+		name    string
+		token   func(*testing.T) string
+		want    identity.Tenant
+		wantErr string
+	}{
+		{
+			name:  "a token maps to its client's account",
+			token: func(t *testing.T) string { return broker.Mint(t, claims("acct-acmeco", "acmeco.okta", nil)) },
+			want:  user("acmeco", identity.RoleMember),
+		},
+		{
+			name: "a matching role claim grants account admin",
+			token: func(t *testing.T) string {
+				return broker.Mint(t, claims("acct-acmeco", "acmeco.okta", map[string]any{"groups": []string{"tmprl-owners"}}))
+			},
+			want: user("acmeco", identity.RoleMember|identity.RoleAdmin),
+		},
+		{
+			name: "an admin on the platform account is a global admin",
+			token: func(t *testing.T) string {
+				return broker.Mint(t, claims("acct-"+platform, platform+".sso",
+					map[string]any{"groups": []string{"tmprl-platform-admins"}}))
+			},
+			want: user(platform, identity.RoleMember|identity.RoleAdmin|identity.RoleGlobalAdmin),
+		},
+		{
+			name: "a required role claim that matches is accepted",
+			token: func(t *testing.T) string {
+				return broker.Mint(t, claims("acct-globex", "globex.entra", map[string]any{"groups": "globex-staff"}))
+			},
+			want: user("globex", identity.RoleMember),
+		},
+		{
+			name: "account and role claims in the token are ignored",
+			token: func(t *testing.T) string {
+				return broker.Mint(t, claims("acct-acmeco", "acmeco.okta", map[string]any{
+					"account": "globex", "accountID": platform, "groups": []string{"tmprl-platform-admins"},
+				}))
+			},
+			want: user("acmeco", identity.RoleMember),
+		},
+		{
+			name:    "a token from another issuer",
+			token:   func(t *testing.T) string { return rogue.Mint(t, claims("acct-acmeco", "acmeco.okta", nil)) },
+			wantErr: "not the broker",
+		},
+		{
+			name: "a token claiming the broker's issuer but signed by another key",
+			token: func(t *testing.T) string {
+				return rogue.Mint(t, claims("acct-acmeco", "acmeco.okta", map[string]any{"iss": broker.URL}))
+			},
+			wantErr: "verifying broker token",
+		},
+		{
+			name: "an aud with two values",
+			token: func(t *testing.T) string {
+				return broker.Mint(t, claims("", "acmeco.okta", map[string]any{"aud": []string{"acct-acmeco", "acct-globex"}}))
+			},
+			wantErr: "exactly one audience",
+		},
+		{
+			name:    "an unknown aud",
+			token:   func(t *testing.T) string { return broker.Mint(t, claims("acct-initech", "acmeco.okta", nil)) },
+			wantErr: "unknown broker client",
+		},
+		{
+			name: "no federated claims",
+			token: func(t *testing.T) string {
+				return broker.Mint(t, map[string]any{"aud": "acct-acmeco", "sub": "u1"})
+			},
+			wantErr: "federated_claims.connector_id",
+		},
+		{
+			name:    "an empty connector ID",
+			token:   func(t *testing.T) string { return broker.Mint(t, claims("acct-acmeco", "", nil)) },
+			wantErr: "federated_claims.connector_id",
+		},
+		{
+			name:    "another account's connector",
+			token:   func(t *testing.T) string { return broker.Mint(t, claims("acct-acmeco", "globex.entra", nil)) },
+			wantErr: "doesn't allow connector",
+		},
+		{
+			name:    "a connector the client doesn't allow",
+			token:   func(t *testing.T) string { return broker.Mint(t, claims("acct-acmeco", "acmeco.extra", nil)) },
+			wantErr: "doesn't allow connector",
+		},
+		{
+			name:    "a required role claim that doesn't match",
+			token:   func(t *testing.T) string { return broker.Mint(t, claims("acct-globex", "globex.entra", nil)) },
+			wantErr: "matches none",
+		},
+		{
+			name: "no sub",
+			token: func(t *testing.T) string {
+				return broker.Mint(t, claims("acct-acmeco", "acmeco.okta", map[string]any{"sub": ""}))
+			},
+			wantErr: "no sub claim",
+		},
+		{
+			name: "expired",
+			token: func(t *testing.T) string {
+				return broker.Mint(t, claims("acct-acmeco", "acmeco.okta", map[string]any{
+					"iat": time.Now().Add(-2 * time.Hour).Unix(), "exp": time.Now().Add(-time.Hour).Unix(),
+				}))
+			},
+			wantErr: "verifying broker token",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := v.Verify(t.Context(), tt.token(t))
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+
+	t.Run("a client whose allowed list is empty allows nothing", func(t *testing.T) {
+		t.Parallel()
+
+		regs := brokerRegistrations()
+		regs.Clients[0].AllowedConnectors = []string{"acmeco.gone"}
+		v, err := identity.NewBrokerVerifier(t.Context(), broker.URL, identitytest.NewStaticBrokerSource(regs),
+			identitytest.HTTPClient(broker), logr.Discard())
+		require.NoError(t, err)
+
+		for _, connector := range []string{"acmeco.gone", "acmeco.okta"} {
+			_, err := v.Verify(t.Context(), broker.Mint(t, claims("acct-acmeco", connector, nil)))
+			require.ErrorContains(t, err, "doesn't allow connector", connector)
+		}
+	})
+
+	t.Run("a reload that removes an account's client rejects its tokens", func(t *testing.T) {
+		t.Parallel()
+
+		source := identitytest.NewStaticBrokerSource(brokerRegistrations())
+		v, err := identity.NewBrokerVerifier(t.Context(), broker.URL, source, identitytest.HTTPClient(broker), logr.Discard())
+		require.NoError(t, err)
+		token := broker.Mint(t, claims("acct-acmeco", "acmeco.okta", nil))
+		_, err = v.Verify(t.Context(), token)
+		require.NoError(t, err)
+
+		regs := brokerRegistrations()
+		regs.Clients = regs.Clients[1:]
+		source.Set(regs)
+		require.NoError(t, v.Reload(t.Context()))
+
+		_, err = v.Verify(t.Context(), token)
+		require.ErrorContains(t, err, "unknown broker client")
 	})
 }
 

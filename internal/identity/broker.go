@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/go-logr/logr"
 )
 
@@ -80,6 +82,9 @@ type (
 
 		snapshot atomic.Pointer[brokerSnapshot]
 		err      string // last reload error, so a persistent one is logged once. Only touched by Run.
+
+		mu       sync.Mutex
+		provider *oidc.Provider // the broker's discovery and keys, once discovered
 	}
 
 	// brokerSnapshot is one load's registrations, indexed for Verify. It's
@@ -97,6 +102,15 @@ type (
 	brokerClient struct {
 		accountID string
 		allowed   map[string]bool
+	}
+
+	// brokerClaims are the claims Verify reads from a verified token.
+	brokerClaims struct {
+		Subject   string `json:"sub"`
+		Email     string `json:"email"`
+		Federated struct {
+			ConnectorID string `json:"connector_id"`
+		} `json:"federated_claims"`
 	}
 )
 
@@ -151,9 +165,99 @@ func (v *BrokerVerifier) Reload(ctx context.Context) error {
 	return err
 }
 
-// Verify checks rawToken and returns the tenant it identifies.
-func (v *BrokerVerifier) Verify(context.Context, string) (Tenant, error) {
-	return Tenant{}, errors.New("not implemented")
+// Verify checks rawToken and returns the tenant it identifies: always a user
+// principal, in the account of the broker client the token was issued to.
+// The token must:
+//
+//   - come from the broker (iss) and be signed by one of its keys with an
+//     asymmetric algorithm, unexpired, with a subject;
+//   - have exactly one aud, a known client's ID;
+//   - name, in federated_claims.connector_id, a connector that client allows
+//     and its own account owns.
+//
+// Roles come only from that connector's role claims (see grantRoles).
+func (v *BrokerVerifier) Verify(ctx context.Context, rawToken string) (Tenant, error) {
+	issuer, audiences, err := unverifiedIssuerAndAudience(rawToken)
+	if err != nil {
+		return Tenant{}, err
+	}
+	if issuer != v.issuer {
+		return Tenant{}, fmt.Errorf("token from %q, not the broker", issuer)
+	}
+	// aud is unverified here; it only picks the client, and the full
+	// verification below checks it again.
+	if len(audiences) != 1 {
+		return Tenant{}, fmt.Errorf("token must have exactly one audience, has %d", len(audiences))
+	}
+
+	snap := v.snapshot.Load()
+	client, ok := snap.clients[audiences[0]]
+	if !ok {
+		return Tenant{}, fmt.Errorf("token for unknown broker client %q", audiences[0])
+	}
+
+	provider, err := v.discover(ctx)
+	if err != nil {
+		return Tenant{}, err
+	}
+	token, err := provider.Verifier(&oidc.Config{ClientID: audiences[0]}).Verify(ctx, rawToken)
+	if err != nil {
+		return Tenant{}, fmt.Errorf("verifying broker token: %w", err)
+	}
+
+	var claims brokerClaims
+	if err := token.Claims(&claims); err != nil {
+		return Tenant{}, fmt.Errorf("reading broker token claims: %w", err)
+	}
+	if claims.Subject == "" {
+		return Tenant{}, errors.New("broker token has no sub claim")
+	}
+	connectorID := claims.Federated.ConnectorID
+	if connectorID == "" {
+		return Tenant{}, errors.New("broker token has no federated_claims.connector_id")
+	}
+
+	// The client must allow the connector, and the connector must be the
+	// client's account's. Loading only keeps allowed connectors that are,
+	// but check both here too, so Dex failing open can't widen access.
+	conn, ok := snap.connectors[connectorID]
+	if !client.allowed[connectorID] || !ok || conn.AccountID != client.accountID {
+		return Tenant{}, fmt.Errorf("broker client %q doesn't allow connector %q", audiences[0], connectorID)
+	}
+
+	roles, err := grantRoles(client.accountID, conn.RequireRoleClaim, conn.RoleClaims, token, "connector "+connectorID)
+	if err != nil {
+		return Tenant{}, err
+	}
+
+	return Tenant{
+		AccountID: client.accountID,
+		Roles:     roles,
+		Principal: Principal{Kind: PrincipalUser, Name: claims.Subject, Email: claims.Email},
+	}, nil
+}
+
+// discover returns the broker's provider, fetching its discovery document on
+// first use. A failure isn't cached, so the next token retries. The provider
+// is never rebuilt once it's cached: its key set refetches the broker's keys
+// when a token names one it hasn't seen, which is how rotated keys arrive.
+func (v *BrokerVerifier) discover(ctx context.Context) (*oidc.Provider, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.provider != nil {
+		return v.provider, nil
+	}
+
+	p, err := oidc.NewProvider(oidc.ClientContext(ctx, v.client), v.issuer)
+	if err != nil {
+		return nil, fmt.Errorf("discovering the broker at %q: %w", v.issuer, err)
+	}
+	if err := requireHTTPSKeySet(p); err != nil {
+		return nil, fmt.Errorf("discovering the broker at %q: %w", v.issuer, err)
+	}
+
+	v.provider = p
+	return p, nil
 }
 
 // reload loads the registrations and swaps them in if they're valid. It
