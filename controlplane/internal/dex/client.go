@@ -48,6 +48,13 @@ type (
 
 		// Resolver resolves issuer hosts. Nil means net.DefaultResolver.
 		Resolver Resolver
+
+		// IgnoredConnectors are connector IDs in Dex that aren't the
+		// control plane's, e.g. Dex's placeholder "local" connector, and are
+		// skipped when loading registrations. There's no default, so any
+		// other connector Dex has fails the load. None may look like an
+		// account's connector ID, or a typo could hide a real one.
+		IgnoredConnectors []string
 	}
 
 	// Client manages accounts' connectors and clients in Dex.
@@ -74,6 +81,12 @@ type (
 // its version, failing with ErrUnsupportedVersion if it's older than
 // MinVersion.
 func Dial(ctx context.Context, cfg Config) (*Client, error) {
+	for _, id := range cfg.IgnoredConnectors {
+		if _, ok := AccountFromConnectorID(id); ok {
+			return nil, fmt.Errorf("ignored connector %q looks like an account's connector ID", id)
+		}
+	}
+
 	tlsCfg, err := clientTLSConfig(cfg)
 	if err != nil {
 		return nil, err

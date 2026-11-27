@@ -19,6 +19,19 @@ func TestDial(t *testing.T) {
 		require.NotNil(t, dextest.NewClient(t))
 	})
 
+	t.Run("refuses an ignored connector that looks like an account's", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := dextest.Config(t)
+		cfg.IgnoredConnectors = []string{"local", "acme1.okta"}
+
+		c, err := dex.Dial(t.Context(), cfg)
+		if c != nil {
+			_ = c.Close()
+		}
+		require.ErrorContains(t, err, "acme1.okta")
+	})
+
 	t.Run("refuses a client cert from another CA", func(t *testing.T) {
 		t.Parallel()
 

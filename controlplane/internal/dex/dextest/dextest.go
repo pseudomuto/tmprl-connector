@@ -98,20 +98,29 @@ func Run(m *testing.M) int {
 }
 
 // Config returns a dex.Config for the running Dex, with the client
-// certificate Dex trusts and a resolver that resolves every host to a public
-// address.
+// certificate Dex trusts, its placeholder connector ignored, and a resolver
+// that resolves every host to a public address.
 func Config(t testing.TB) dex.Config {
 	t.Helper()
 	require.NotEmpty(t, addr, "dextest.Run must be called from TestMain")
 
-	return dex.Config{
-		Addr:     addr,
-		Issuer:   issuer,
-		CAFile:   filepath.Join(certDir, "ca.pem"),
-		CertFile: filepath.Join(certDir, "client.pem"),
-		KeyFile:  filepath.Join(certDir, "client-key.pem"),
-		Resolver: publicResolver{},
-	}
+	return configFor(addr, certDir)
+}
+
+// Isolated starts a Dex of t's own, removed when t finishes, and returns a
+// Config for it like Config's. It's for tests that need Dex to hold nothing
+// but what they put there, such as loading every registration, which the
+// shared Dex can't promise while other tests run. Each one costs a container
+// start.
+func Isolated(t testing.TB) dex.Config {
+	t.Helper()
+
+	dir := t.TempDir()
+	a, terminate, err := startDex(t.Context(), dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, terminate()) })
+
+	return configFor(a, dir)
 }
 
 // NewClient dials the running Dex with Config. The client is closed when t
@@ -164,16 +173,34 @@ func (publicResolver) LookupNetIP(context.Context, string, string) ([]netip.Addr
 }
 
 func run(m *testing.M) (code int, err error) {
-	ctx := context.Background()
-
 	dir, err := os.MkdirTemp("", "dextest-")
 	if err != nil {
 		return 0, fmt.Errorf("creating Dex cert dir: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 
-	if err := writePKI(dir); err != nil {
+	a, terminate, err := startDex(context.Background(), dir)
+	if err != nil {
 		return 0, err
+	}
+	defer func() {
+		if termErr := terminate(); termErr != nil && err == nil {
+			err = termErr
+		}
+	}()
+
+	addr = a
+	certDir = dir
+
+	return m.Run(), nil
+}
+
+// startDex writes a throwaway PKI into dir and starts a Dex that uses it. It
+// returns the address of Dex's gRPC API and a function that removes the
+// container.
+func startDex(ctx context.Context, dir string) (string, func() error, error) {
+	if err := writePKI(dir); err != nil {
+		return "", nil, err
 	}
 
 	files := []testcontainers.ContainerFile{
@@ -197,30 +224,32 @@ func run(m *testing.M) (code int, err error) {
 		testcontainers.WithFiles(files...),
 		testcontainers.WithWaitStrategy(wait.ForHTTP("/healthz/ready").WithPort("5558/tcp")),
 	)
-	if ctr != nil {
-		defer func() {
-			if termErr := testcontainers.TerminateContainer(ctr); termErr != nil && err == nil {
-				err = fmt.Errorf("removing Dex container: %w", termErr)
-			}
-		}()
+	terminate := func() error {
+		if ctr == nil {
+			return nil
+		}
+		if err := testcontainers.TerminateContainer(ctr); err != nil {
+			return fmt.Errorf("removing Dex container: %w", err)
+		}
+		return nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("starting Dex container: %w", err)
+		_ = terminate()
+		return "", nil, fmt.Errorf("starting Dex container: %w", err)
 	}
 
 	host, err := ctr.Host(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("getting Dex container host: %w", err)
+		_ = terminate()
+		return "", nil, fmt.Errorf("getting Dex container host: %w", err)
 	}
 	port, err := ctr.MappedPort(ctx, "5557/tcp")
 	if err != nil {
-		return 0, fmt.Errorf("getting Dex API port: %w", err)
+		_ = terminate()
+		return "", nil, fmt.Errorf("getting Dex API port: %w", err)
 	}
 
-	addr = net.JoinHostPort(host, port.Port())
-	certDir = dir
-
-	return m.Run(), nil
+	return net.JoinHostPort(host, port.Port()), terminate, nil
 }
 
 // writePKI writes a throwaway CA (ca.pem), Dex's API serving certificate for
@@ -309,4 +338,19 @@ func writePEM(path, blockType string, der []byte) error {
 	}
 
 	return nil
+}
+
+// configFor is the dex.Config for the Dex at addr whose certificates are in
+// dir.
+func configFor(addr, dir string) dex.Config {
+	return dex.Config{
+		Addr:     addr,
+		Issuer:   issuer,
+		CAFile:   filepath.Join(dir, "ca.pem"),
+		CertFile: filepath.Join(dir, "client.pem"),
+		KeyFile:  filepath.Join(dir, "client-key.pem"),
+		Resolver: publicResolver{},
+		// The config above enables Dex's placeholder connector.
+		IgnoredConnectors: []string{"local"},
+	}
 }
