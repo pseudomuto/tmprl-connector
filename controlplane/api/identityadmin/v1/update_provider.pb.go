@@ -27,7 +27,7 @@ const (
 type UpdateProviderRequest struct {
 	state                  protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_AccountId   *string                `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
-	xxx_hidden_Id          int64                  `protobuf:"varint,2,opt,name=id"`
+	xxx_hidden_Id          *string                `protobuf:"bytes,2,opt,name=id"`
 	xxx_hidden_Spec        *v1.ProviderSpec       `protobuf:"bytes,3,opt,name=spec"`
 	XXX_raceDetectHookData protoimpl.RaceDetectHookData
 	XXX_presence           [1]uint32
@@ -70,11 +70,14 @@ func (x *UpdateProviderRequest) GetAccountId() string {
 	return ""
 }
 
-func (x *UpdateProviderRequest) GetId() int64 {
+func (x *UpdateProviderRequest) GetId() string {
 	if x != nil {
-		return x.xxx_hidden_Id
+		if x.xxx_hidden_Id != nil {
+			return *x.xxx_hidden_Id
+		}
+		return ""
 	}
-	return 0
+	return ""
 }
 
 func (x *UpdateProviderRequest) GetSpec() *v1.ProviderSpec {
@@ -89,8 +92,8 @@ func (x *UpdateProviderRequest) SetAccountId(v string) {
 	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 3)
 }
 
-func (x *UpdateProviderRequest) SetId(v int64) {
-	x.xxx_hidden_Id = v
+func (x *UpdateProviderRequest) SetId(v string) {
+	x.xxx_hidden_Id = &v
 	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 3)
 }
 
@@ -126,7 +129,7 @@ func (x *UpdateProviderRequest) ClearAccountId() {
 
 func (x *UpdateProviderRequest) ClearId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
-	x.xxx_hidden_Id = 0
+	x.xxx_hidden_Id = nil
 }
 
 func (x *UpdateProviderRequest) ClearSpec() {
@@ -139,8 +142,8 @@ type UpdateProviderRequest_builder struct {
 	// The ID of the account that owns the provider. Must be a valid account ID
 	// (see the account_id rule in accounts/v1/validate.proto).
 	AccountId *string
-	// The provider's ID.
-	Id *int64
+	// The provider's ID, 1 to 128 characters.
+	Id *string
 	// The provider's configuration.
 	Spec *v1.ProviderSpec
 }
@@ -155,7 +158,7 @@ func (b0 UpdateProviderRequest_builder) Build() *UpdateProviderRequest {
 	}
 	if b.Id != nil {
 		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 3)
-		x.xxx_hidden_Id = *b.Id
+		x.xxx_hidden_Id = b.Id
 	}
 	x.xxx_hidden_Spec = b.Spec
 	return m0
@@ -235,12 +238,12 @@ var File_identityadmin_v1_update_provider_proto protoreflect.FileDescriptor
 
 const file_identityadmin_v1_update_provider_proto_rawDesc = "" +
 	"\n" +
-	"&identityadmin/v1/update_provider.proto\x12\x10identityadmin.v1\x1a\x1aaccounts/v1/validate.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\x1a\x1fidentity/v1/provider_spec.proto\"\x99\x01\n" +
+	"&identityadmin/v1/update_provider.proto\x12\x10identityadmin.v1\x1a\x1aaccounts/v1/validate.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\x1a\x1fidentity/v1/provider_spec.proto\"\x9c\x01\n" +
 	"\x15UpdateProviderRequest\x12+\n" +
 	"\n" +
-	"account_id\x18\x01 \x01(\tB\f\xbaH\t\xc8\x01\x01r\x04\x80\xb5\x18\x01R\taccountId\x12\x1a\n" +
-	"\x02id\x18\x02 \x01(\x03B\n" +
-	"\xbaH\a\xc8\x01\x01\"\x02 \x00R\x02id\x125\n" +
+	"account_id\x18\x01 \x01(\tB\f\xbaH\t\xc8\x01\x01r\x04\x80\xb5\x18\x01R\taccountId\x12\x1d\n" +
+	"\x02id\x18\x02 \x01(\tB\r\xbaH\n" +
+	"\xc8\x01\x01r\x05\x10\x01\x18\x80\x01R\x02id\x125\n" +
 	"\x04spec\x18\x03 \x01(\v2\x19.identity.v1.ProviderSpecB\x06\xbaH\x03\xc8\x01\x01R\x04specX\x02\"M\n" +
 	"\x16UpdateProviderResponse\x121\n" +
 	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderX\x02B\xe6\x01\n" +

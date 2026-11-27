@@ -19,6 +19,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/api"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex/dextest"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/storetest"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
@@ -30,7 +31,8 @@ import (
 // only, with the right rule on each service.
 
 func TestMain(m *testing.M) {
-	os.Exit(storetest.Run(m))
+	// Dex's container wraps Postgres's, which wraps the tests.
+	os.Exit(dextest.RunWith(func() int { return storetest.Run(m) }))
 }
 
 func TestServerAuthorizesCallers(t *testing.T) {
@@ -261,6 +263,14 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 			wantErr: "loading denylist",
 		},
 		{
+			name: "no Dex client",
+			cfg: func(c api.Config) api.Config {
+				c.Dex = nil
+				return c
+			},
+			wantErr: "a Dex client is required",
+		},
+		{
 			name: "no store",
 			cfg: func(c api.Config) api.Config {
 				c.Store = nil
@@ -300,8 +310,9 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 }
 
 // config returns a control plane config using env's server certificate,
-// issuers' OIDC issuers, and a bootstrapped store on a new migrated database
-// that has the account issuers' acme tokens belong to.
+// issuers' OIDC issuers, a bootstrapped store on a new migrated database
+// that has the account issuers' acme tokens belong to, and a client for the
+// shared Dex.
 func config(t *testing.T, env *servertest.Env, issuers *servertest.Issuers) api.Config {
 	t.Helper()
 
@@ -314,6 +325,7 @@ func config(t *testing.T, env *servertest.Env, issuers *servertest.Issuers) api.
 
 	return api.Config{
 		Store:           s,
+		Dex:             dextest.NewClient(t),
 		CertFile:        env.ServerCertFile,
 		KeyFile:         env.ServerKeyFile,
 		Issuers:         issuers.Source(),

@@ -1,7 +1,7 @@
 package identity_test
 
 import (
-	"fmt"
+	"strings"
 	"testing"
 
 	"buf.build/go/protovalidate"
@@ -11,7 +11,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
 )
 
-const testID = 1
+const testID = "acmeco.abc"
 
 func TestUpdateProviderRequestValidation(t *testing.T) {
 	t.Parallel()
@@ -19,15 +19,18 @@ func TestUpdateProviderRequestValidation(t *testing.T) {
 	t.Run("a valid request is accepted", func(t *testing.T) {
 		t.Parallel()
 
-		req := identity.UpdateProviderRequest_builder{Id: proto.Int64(testID), Spec: validSpec()}.Build()
+		req := identity.UpdateProviderRequest_builder{Id: new(testID), Spec: validSpec()}.Build()
 		require.NoError(t, protovalidate.Validate(req))
 	})
 
-	for _, id := range []int64{0, -1} {
-		t.Run(fmt.Sprintf("id %d is rejected", id), func(t *testing.T) {
+	for _, tt := range []struct{ name, id string }{
+		{name: "an empty id is rejected", id: ""},
+		{name: "an id over 128 chars is rejected", id: strings.Repeat("a", 129)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			req := identity.UpdateProviderRequest_builder{Id: new(id), Spec: validSpec()}.Build()
+			req := identity.UpdateProviderRequest_builder{Id: new(tt.id), Spec: validSpec()}.Build()
 			requireViolationsOn(t, protovalidate.Validate(req), "id")
 		})
 	}
@@ -42,7 +45,7 @@ func TestUpdateProviderRequestValidation(t *testing.T) {
 	t.Run("a missing spec is rejected", func(t *testing.T) {
 		t.Parallel()
 
-		req := identity.UpdateProviderRequest_builder{Id: proto.Int64(testID)}.Build()
+		req := identity.UpdateProviderRequest_builder{Id: new(testID)}.Build()
 		requireViolationsOn(t, protovalidate.Validate(req), "spec")
 	})
 }
@@ -50,19 +53,21 @@ func TestUpdateProviderRequestValidation(t *testing.T) {
 func TestProviderIDRequestsValidation(t *testing.T) {
 	t.Parallel()
 
+	long := strings.Repeat("a", 129)
+
 	tests := []struct {
 		name    string
 		req     proto.Message
 		wantErr bool
 	}{
-		{name: "get accepts id 1", req: identity.GetProviderRequest_builder{Id: proto.Int64(1)}.Build()},
+		{name: "get accepts a connector id", req: identity.GetProviderRequest_builder{Id: new(testID)}.Build()},
 		{name: "get rejects an unset id", req: identity.GetProviderRequest_builder{}.Build(), wantErr: true},
-		{name: "get rejects id 0", req: identity.GetProviderRequest_builder{Id: proto.Int64(0)}.Build(), wantErr: true},
-		{name: "get rejects id -1", req: identity.GetProviderRequest_builder{Id: proto.Int64(-1)}.Build(), wantErr: true},
-		{name: "delete accepts id 1", req: identity.DeleteProviderRequest_builder{Id: proto.Int64(1)}.Build()},
+		{name: "get rejects an empty id", req: identity.GetProviderRequest_builder{Id: new("")}.Build(), wantErr: true},
+		{name: "get rejects an id over 128 chars", req: identity.GetProviderRequest_builder{Id: new(long)}.Build(), wantErr: true},
+		{name: "delete accepts a connector id", req: identity.DeleteProviderRequest_builder{Id: new(testID)}.Build()},
 		{name: "delete rejects an unset id", req: identity.DeleteProviderRequest_builder{}.Build(), wantErr: true},
-		{name: "delete rejects id 0", req: identity.DeleteProviderRequest_builder{Id: proto.Int64(0)}.Build(), wantErr: true},
-		{name: "delete rejects id -1", req: identity.DeleteProviderRequest_builder{Id: proto.Int64(-1)}.Build(), wantErr: true},
+		{name: "delete rejects an empty id", req: identity.DeleteProviderRequest_builder{Id: new("")}.Build(), wantErr: true},
+		{name: "delete rejects an id over 128 chars", req: identity.DeleteProviderRequest_builder{Id: new(long)}.Build(), wantErr: true},
 	}
 
 	for _, tt := range tests {

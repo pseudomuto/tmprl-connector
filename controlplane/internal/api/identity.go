@@ -9,17 +9,22 @@ import (
 	"github.com/go-logr/logr"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	identityv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
+// errLastPlatformAdmin means a write would leave the platform account with
+// no provider whose role claims can grant admin, so nobody could become a
+// global admin.
+var errLastPlatformAdmin = errors.New("the platform account must keep an identity provider with an admin role claim")
+
 type (
 	// IdentityService implements the identity.v1.IdentityService gRPC API,
-	// which lets account admins manage their own account's OIDC identity
+	// which lets account admins manage their own account's identity
 	// providers.
 	//
 	// The account always comes from the caller's tenant
@@ -34,29 +39,17 @@ type (
 	// until they're implemented here. Requests are validated by the Server's
 	// protovalidate interceptor before they reach these methods.
 	//
-	// An admin can't register, or change a provider's issuer to, an issuer
-	// that any other account registers (deleted accounts included), so one
-	// account can't attach to another's identity provider. The exception is
-	// an issuer in sharedIssuers (Config.SharedIssuers), such as Google,
-	// which every account may register with its own audience. Edits that keep
-	// the issuer are always allowed, even after a global admin has shared it.
-	// Global admins can share any other issuer through IdentityAdminService.
-	//
-	// Errors are gRPC status errors: InvalidArgument for a provider the
-	// issuer store couldn't load, NotFound for an unknown provider or
-	// account, FailedPrecondition for a deleted account, another account's
-	// issuer, or removing the platform account's last provider that can grant
-	// admin (which would leave nobody able to become a global admin),
-	// AlreadyExists for an issuer and audience another provider has,
-	// and Internal (logged, with the cause kept out of the response)
+	// Errors are gRPC status errors: InvalidArgument for a spec Dex mustn't
+	// be given (including an issuer that doesn't resolve only to public
+	// addresses, or a create without a client secret), NotFound for an
+	// unknown provider or account, FailedPrecondition for a write to a
+	// deleted account or one removing the platform account's last provider
+	// that can grant admin (which would leave nobody able to become a global
+	// admin), and Internal (logged, with the cause kept out of the response)
 	// otherwise.
 	IdentityService struct {
 		identityv1.UnimplementedIdentityServiceServer
 		providers
-
-		// sharedIssuers are the issuers this service registers without
-		// store.ExclusiveIssuer, matched exactly.
-		sharedIssuers []string
 	}
 
 	// IdentityAdminService implements the identityadmin.v1.IdentityAdminService
@@ -67,19 +60,31 @@ type (
 	// IdentityService only needs an account admin because its handlers take
 	// the account from the caller.
 	//
-	// Unlike IdentityService, it may register an issuer that other accounts
-	// already register (with a different audience), which is how shared
-	// issuers are set up. It embeds UnimplementedIdentityAdminServiceServer
-	// by value, and maps errors like IdentityService.
+	// It embeds UnimplementedIdentityAdminServiceServer by value, and maps
+	// errors like IdentityService.
 	IdentityAdminService struct {
 		identityadmin.UnimplementedIdentityAdminServiceServer
 		providers
 	}
 
 	// providers does the work for both identity services, on whichever
-	// account they pass. Callers are responsible for choosing that account.
+	// account they pass. Callers are responsible for choosing that account;
+	// a provider ID never chooses it, since dex scopes every lookup to the
+	// account it's given.
+	//
+	// Providers live in Dex as connectors. Every write holds the account's
+	// row lock (store.WithAccount) around its Dex calls, because dex.Client
+	// needs writes for one account serialized. Writes require an active
+	// account; reads also work on a deleted one.
 	providers struct {
-		store  *store.Store
+		dex   *dex.Client
+		store *store.Store
+
+		// reload is called after every successful write, so this replica
+		// authenticates with the new providers right away. Its error is
+		// logged, not returned: the write already happened.
+		reload func(context.Context) error
+
 		logger logr.Logger
 	}
 )
@@ -93,7 +98,7 @@ func (s *IdentityService) CreateProvider(
 		return nil, err
 	}
 
-	p, err := s.create(ctx, accountID, req.GetSpec(), s.issuerOptions(req.GetSpec().GetIssuer())...)
+	p, err := s.create(ctx, accountID, req.GetSpec())
 	if err != nil {
 		return nil, err
 	}
@@ -162,23 +167,12 @@ func (s *IdentityService) UpdateProvider(
 		return nil, err
 	}
 
-	p, err := s.update(ctx, accountID, req.GetId(), req.GetSpec(), s.issuerOptions(req.GetSpec().GetIssuer())...)
+	p, err := s.update(ctx, accountID, req.GetId(), req.GetSpec())
 	if err != nil {
 		return nil, err
 	}
 
 	return identityv1.UpdateProviderResponse_builder{Provider: p}.Build(), nil
-}
-
-// issuerOptions returns the store options for an account admin's write
-// naming issuer: store.ExclusiveIssuer, unless issuer is exactly one of the
-// shared issuers.
-func (s *IdentityService) issuerOptions(issuer string) []store.ProviderOption {
-	if slices.Contains(s.sharedIssuers, issuer) {
-		return nil
-	}
-
-	return []store.ProviderOption{store.ExclusiveIssuer()}
 }
 
 // CreateProvider registers a provider for the requested account.
@@ -243,38 +237,61 @@ func (s *IdentityAdminService) UpdateProvider(
 }
 
 func (p providers) create(
-	ctx context.Context, accountID string, spec *identityv1.ProviderSpec, opts ...store.ProviderOption,
+	ctx context.Context, accountID string, spec *identityv1.ProviderSpec,
 ) (*identityv1.Provider, error) {
 	const what = "creating identity provider"
 
 	s, err := specFromProto(spec)
 	if err != nil {
-		return nil, p.error(err, what, accountID, 0)
+		return nil, p.error(err, what, accountID, "")
 	}
 
-	created, err := p.store.CreateIdentityProvider(ctx, accountID, s, opts...)
+	var created dex.Connector
+	err = p.store.WithAccount(ctx, accountID, true, func(ctx context.Context) error {
+		var err error
+		created, err = p.dex.CreateConnector(ctx, accountID, s)
+		return err
+	})
 	if err != nil {
-		return nil, p.error(err, what, accountID, 0)
+		return nil, p.error(err, what, accountID, "")
 	}
 
+	p.reloadAfter(ctx, what, accountID, created.ID)
 	return p.proto(created, what)
 }
 
-func (p providers) delete(ctx context.Context, accountID string, id int64) (*identityv1.Provider, error) {
+func (p providers) delete(ctx context.Context, accountID, id string) (*identityv1.Provider, error) {
 	const what = "deleting identity provider"
 
-	deleted, err := p.store.DeleteIdentityProvider(ctx, accountID, id)
+	var deleted dex.Connector
+	err := p.store.WithAccount(ctx, accountID, true, func(ctx context.Context) error {
+		var err error
+		if deleted, err = p.dex.GetConnector(ctx, accountID, id); err != nil {
+			return err
+		}
+		if err := p.checkPlatformAdmin(ctx, accountID, id, nil); err != nil {
+			return err
+		}
+
+		return p.dex.DeleteConnector(ctx, accountID, id)
+	})
 	if err != nil {
 		return nil, p.error(err, what, accountID, id)
 	}
 
+	p.reloadAfter(ctx, what, accountID, id)
 	return p.proto(deleted, what)
 }
 
-func (p providers) get(ctx context.Context, accountID string, id int64) (*identityv1.Provider, error) {
+func (p providers) get(ctx context.Context, accountID, id string) (*identityv1.Provider, error) {
 	const what = "getting identity provider"
 
-	got, err := p.store.GetIdentityProvider(ctx, accountID, id)
+	var got dex.Connector
+	err := p.store.WithAccount(ctx, accountID, false, func(ctx context.Context) error {
+		var err error
+		got, err = p.dex.GetConnector(ctx, accountID, id)
+		return err
+	})
 	if err != nil {
 		return nil, p.error(err, what, accountID, id)
 	}
@@ -285,9 +302,14 @@ func (p providers) get(ctx context.Context, accountID string, id int64) (*identi
 func (p providers) list(ctx context.Context, accountID string) ([]*identityv1.Provider, error) {
 	const what = "listing identity providers"
 
-	listed, err := p.store.ListIdentityProviders(ctx, accountID)
+	var listed []dex.Connector
+	err := p.store.WithAccount(ctx, accountID, false, func(ctx context.Context) error {
+		var err error
+		listed, err = p.dex.ListConnectors(ctx, accountID)
+		return err
+	})
 	if err != nil {
-		return nil, p.error(err, what, accountID, 0)
+		return nil, p.error(err, what, accountID, "")
 	}
 
 	out := make([]*identityv1.Provider, 0, len(listed))
@@ -304,7 +326,7 @@ func (p providers) list(ctx context.Context, accountID string) ([]*identityv1.Pr
 }
 
 func (p providers) update(
-	ctx context.Context, accountID string, id int64, spec *identityv1.ProviderSpec, opts ...store.ProviderOption,
+	ctx context.Context, accountID, id string, spec *identityv1.ProviderSpec,
 ) (*identityv1.Provider, error) {
 	const what = "updating identity provider"
 
@@ -313,68 +335,133 @@ func (p providers) update(
 		return nil, p.error(err, what, accountID, id)
 	}
 
-	updated, err := p.store.UpdateIdentityProvider(ctx, accountID, id, s, opts...)
+	var updated dex.Connector
+	err = p.store.WithAccount(ctx, accountID, true, func(ctx context.Context) error {
+		if err := p.checkPlatformAdmin(ctx, accountID, id, &s); err != nil {
+			return err
+		}
+
+		var err error
+		updated, err = p.dex.UpdateConnector(ctx, accountID, id, s)
+		return err
+	})
 	if err != nil {
 		return nil, p.error(err, what, accountID, id)
 	}
 
+	p.reloadAfter(ctx, what, accountID, id)
 	return p.proto(updated, what)
 }
 
-// error converts an error from doing what to accountID's provider id (0 when
-// there's none yet) into a status error, logging anything unexpected.
-// An invalid provider is the caller's own input, so its cause is returned;
-// any other cause stays in the logs.
-func (p providers) error(err error, what, accountID string, id int64) error {
+// checkPlatformAdmin returns errLastPlatformAdmin if, once connector id's
+// spec is replaced with next (or the connector is removed, when next is
+// nil), none of the platform account's connectors would have a role claim
+// granting identity.RoleAdmin. It reads Dex's current state, so the caller
+// must hold the platform account's lock. Other accounts, and an id the
+// platform doesn't have (which the write itself reports as NotFound), pass.
+func (p providers) checkPlatformAdmin(ctx context.Context, accountID, id string, next *dex.ConnectorSpec) error {
+	if accountID != identity.PlatformAccountID {
+		return nil
+	}
+
+	conns, err := p.dex.ListConnectors(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(conns, func(c dex.Connector) bool { return c.ID == id }) {
+		return nil
+	}
+
+	for _, c := range conns {
+		spec := c.Spec
+		if c.ID == id {
+			if next == nil {
+				continue
+			}
+			spec = *next
+		}
+
+		if slices.ContainsFunc(spec.RoleClaims, func(rc identity.RoleClaim) bool { return rc.Role == identity.RoleAdmin }) {
+			return nil
+		}
+	}
+
+	return errLastPlatformAdmin
+}
+
+// error converts an error from doing what to accountID's provider id (empty
+// when there's none yet) into a status error, logging anything unexpected.
+// A rejected spec is the caller's own input, so its cause is returned; any
+// other cause stays in the logs.
+func (p providers) error(err error, what, accountID, id string) error {
 	switch {
-	case errors.Is(err, store.ErrInvalidProvider):
+	case errors.Is(err, dex.ErrInvalidSpec),
+		errors.Is(err, dex.ErrForbiddenIssuer),
+		errors.Is(err, dex.ErrIssuerLookup):
 		return status.Error(codes.InvalidArgument, err.Error())
-	case errors.Is(err, store.ErrNotFound) && id == 0:
-		return status.Errorf(codes.NotFound, "account %q not found", accountID)
+	case errors.Is(err, dex.ErrNotFound):
+		return status.Errorf(codes.NotFound, "identity provider %q not found", id)
 	case errors.Is(err, store.ErrNotFound):
-		return status.Errorf(codes.NotFound, "identity provider %d not found", id)
+		return status.Errorf(codes.NotFound, "account %q not found", accountID)
 	case errors.Is(err, store.ErrAccountDeleted):
 		return status.Errorf(codes.FailedPrecondition, "account %q is deleted; undelete it first", accountID)
-	case errors.Is(err, store.ErrProviderTaken):
-		return status.Error(codes.AlreadyExists, "an identity provider with this issuer and audience already exists")
-	case errors.Is(err, store.ErrLastPlatformAdmin):
-		return status.Error(codes.FailedPrecondition,
-			"the platform account must keep an identity provider with an admin role claim; add another one first")
-	case errors.Is(err, store.ErrIssuerInUse):
-		return status.Error(codes.FailedPrecondition,
-			"this issuer is used by another account; a global admin must share it, "+
-				"or the operator must list it in oidc.sharedIssuers")
+	case errors.Is(err, errLastPlatformAdmin):
+		return status.Error(codes.FailedPrecondition, errLastPlatformAdmin.Error()+"; add another one first")
 	default:
 		p.logger.Error(err, what, "account", accountID, "provider", id)
 		return status.Error(codes.Internal, what+" failed")
 	}
 }
 
-// proto converts a stored provider to its API form. A role the API can't
-// express means a bad row, so it's an Internal error.
-func (p providers) proto(sp *store.IdentityProvider, what string) (*identityv1.Provider, error) {
-	claims := make([]*identityv1.RoleClaim, 0, len(sp.RoleClaims))
-	for _, c := range sp.RoleClaims {
-		role, err := roleToProto(c.Role)
+// proto converts a connector read from Dex to its API form. The connector
+// carries no client secret, so neither does the result. A role the API
+// can't express means a bad connector, so it's an Internal error.
+func (p providers) proto(c dex.Connector, what string) (*identityv1.Provider, error) {
+	claims := make([]*identityv1.RoleClaim, 0, len(c.Spec.RoleClaims))
+	for _, rc := range c.Spec.RoleClaims {
+		role, err := roleToProto(rc.Role)
 		if err != nil {
-			return nil, p.error(fmt.Errorf("reading identity provider %d: %w", sp.ID, err), what, sp.AccountID, sp.ID)
+			return nil, p.error(fmt.Errorf("reading identity provider %s: %w", c.ID, err), what, c.AccountID, c.ID)
 		}
 
-		claims = append(claims, identityv1.RoleClaim_builder{Name: new(c.Name), Value: new(c.Value), Role: role.Enum()}.Build())
+		claims = append(claims, identityv1.RoleClaim_builder{Name: new(rc.Name), Value: new(rc.Value), Role: role.Enum()}.Build())
+	}
+
+	groups := make([]*identityv1.OIDCConnector_GroupFromClaims, 0, len(c.Spec.OIDC.GroupsFromClaims))
+	for _, g := range c.Spec.OIDC.GroupsFromClaims {
+		groups = append(groups, identityv1.OIDCConnector_GroupFromClaims_builder{
+			Claims:         slices.Clone(g.Claims),
+			Delimiter:      new(g.Delimiter),
+			ClearDelimiter: new(g.ClearDelimiter),
+			Prefix:         new(g.Prefix),
+		}.Build())
 	}
 
 	return identityv1.Provider_builder{
-		Id:        new(sp.ID),
-		AccountId: new(sp.AccountID),
+		Id:        new(c.ID),
+		AccountId: new(c.AccountID),
 		Spec: identityv1.ProviderSpec_builder{
-			Issuer:           new(sp.Issuer),
-			Audience:         new(sp.Audience),
-			RequireRoleClaim: new(sp.RequireRoleClaim),
+			Name: new(c.Spec.Name),
+			Oidc: identityv1.OIDCConnector_builder{
+				Issuer:               new(c.Spec.OIDC.Issuer),
+				ClientId:             new(c.Spec.OIDC.ClientID),
+				Scopes:               slices.Clone(c.Spec.OIDC.Scopes),
+				InsecureEnableGroups: new(c.Spec.OIDC.InsecureEnableGroups),
+				GroupsFromClaims:     groups,
+			}.Build(),
+			RequireRoleClaim: new(c.Spec.RequireRoleClaim),
 			RoleClaims:       claims,
 		}.Build(),
-		CreatedAt: timestamppb.New(sp.CreatedAt),
-		UpdatedAt: timestamppb.New(sp.UpdatedAt),
 	}.Build(), nil
+}
+
+// reloadAfter reloads the providers this replica authenticates with after
+// a successful write. A failure is only logged: the write happened, and the
+// periodic reload catches up.
+func (p providers) reloadAfter(ctx context.Context, what, accountID, id string) {
+	if err := p.reload(ctx); err != nil {
+		p.logger.Error(err, "reloading identity providers after "+what, "account", accountID, "provider", id)
+	}
 }
 
 // callerAccountID returns the account of the authenticated caller. It fails
@@ -394,22 +481,46 @@ func callerAccountID(ctx context.Context) (string, error) {
 	return t.AccountID, nil
 }
 
-// specFromProto converts an API spec to the store's form. Validation rejects
-// unknown roles, so one here is a bug and fails rather than guessing.
-func specFromProto(spec *identityv1.ProviderSpec) (store.IdentityProviderSpec, error) {
+// specFromProto converts an API spec to Dex's form. Validation rejects a
+// spec without a connector and unknown roles, so either here is a bug: a
+// missing connector is refused as an invalid spec, and an unknown role fails
+// rather than being guessed at.
+func specFromProto(spec *identityv1.ProviderSpec) (dex.ConnectorSpec, error) {
+	if spec.WhichConnector() != identityv1.ProviderSpec_Oidc_case {
+		return dex.ConnectorSpec{}, fmt.Errorf("%w: a provider needs an OIDC connector", dex.ErrInvalidSpec)
+	}
+
 	claims := make([]identity.RoleClaim, 0, len(spec.GetRoleClaims()))
 	for _, c := range spec.GetRoleClaims() {
 		role, err := roleFromProto(c.GetRole())
 		if err != nil {
-			return store.IdentityProviderSpec{}, err
+			return dex.ConnectorSpec{}, err
 		}
 
 		claims = append(claims, identity.RoleClaim{Name: c.GetName(), Value: c.GetValue(), Role: role})
 	}
 
-	return store.IdentityProviderSpec{
-		Issuer:           spec.GetIssuer(),
-		Audience:         spec.GetAudience(),
+	oidc := spec.GetOidc()
+	groups := make([]dex.GroupFromClaims, 0, len(oidc.GetGroupsFromClaims()))
+	for _, g := range oidc.GetGroupsFromClaims() {
+		groups = append(groups, dex.GroupFromClaims{
+			Claims:         slices.Clone(g.GetClaims()),
+			Delimiter:      g.GetDelimiter(),
+			ClearDelimiter: g.GetClearDelimiter(),
+			Prefix:         g.GetPrefix(),
+		})
+	}
+
+	return dex.ConnectorSpec{
+		Name: spec.GetName(),
+		OIDC: dex.OIDCConnector{
+			Issuer:               oidc.GetIssuer(),
+			ClientID:             oidc.GetClientId(),
+			ClientSecret:         oidc.GetClientSecret(),
+			Scopes:               slices.Clone(oidc.GetScopes()),
+			InsecureEnableGroups: oidc.GetInsecureEnableGroups(),
+			GroupsFromClaims:     groups,
+		},
 		RequireRoleClaim: spec.GetRequireRoleClaim(),
 		RoleClaims:       claims,
 	}, nil

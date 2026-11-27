@@ -17,6 +17,7 @@ import (
 	identityv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/server"
@@ -56,6 +57,11 @@ type Config struct {
 	// closes it: close it only after the server has stopped, so RPCs draining
 	// during a graceful shutdown can still reach the database.
 	Store *store.Store
+
+	// Dex manages the accounts' identity providers, which live in the Dex
+	// broker. Required. Like Store, the caller dials and closes it, after
+	// the server has stopped.
+	Dex *dex.Client
 
 	// CertFile and KeyFile are the server's TLS certificate and private key
 	// (PEM). They're reloaded when the files change, so rotated certificates
@@ -139,6 +145,10 @@ func NewServer(cfg Config) (*server.Server, error) {
 		return nil, errors.New("an issuer source is required: the control plane only serves users with OIDC tokens")
 	}
 
+	if cfg.Dex == nil {
+		return nil, errors.New("a Dex client is required: identity providers live in the Dex broker")
+	}
+
 	if err := cfg.Store.CheckBootstrapped(ctx); err != nil {
 		return nil, fmt.Errorf("checking the platform account is bootstrapped: %w", err)
 	}
@@ -206,7 +216,14 @@ func NewServer(cfg Config) (*server.Server, error) {
 					store:  cfg.Store,
 					logger: cfg.Logger.WithName("accounts"),
 				})
-				providers := providers{store: cfg.Store, logger: cfg.Logger.WithName("identity")}
+				providers := providers{
+					dex:   cfg.Dex,
+					store: cfg.Store,
+					// Authentication doesn't use Dex yet, so there's nothing
+					// to reload.
+					reload: func(context.Context) error { return nil },
+					logger: cfg.Logger.WithName("identity"),
+				}
 				identityv1.RegisterIdentityServiceServer(srv, &IdentityService{providers: providers})
 				identityadmin.RegisterIdentityAdminServiceServer(srv, &IdentityAdminService{providers: providers})
 				if issuer != nil {

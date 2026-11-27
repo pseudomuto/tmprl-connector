@@ -2,26 +2,23 @@ edition = "2024";
 
 package identity.v1;
 
-import "google/protobuf/timestamp.proto";
 import "identity/v1/provider_spec.proto";
 
 option features.default_symbol_visibility = STRICT;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity";
 
-// Provider is an OIDC identity provider registered for an account.
+// Provider is an identity provider registered for an account.
 export message Provider {
-  // The provider's ID, assigned by the server.
-  int64 id = 1;
+  // created_at and updated_at: the broker keeps no timestamps.
+  reserved 4, 5;
+
+  // The provider's ID, assigned by the server: the account ID, a dot, and a
+  // random suffix, e.g. "acmeco.k3x9w2pq7m".
+  string id = 1;
 
   // The ID of the account the provider belongs to.
   string account_id = 2;
 
-  // The provider's configuration.
+  // The provider's configuration. spec.oidc.client_secret is never set.
   ProviderSpec spec = 3;
-
-  // When the provider was created.
-  google.protobuf.Timestamp created_at = 4;
-
-  // When the provider was last changed.
-  google.protobuf.Timestamp updated_at = 5;
 }

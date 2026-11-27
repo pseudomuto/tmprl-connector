@@ -88,7 +88,16 @@ type (
 // Run starts Dex, runs the tests, and removes the container. The return value
 // is the process exit code, meant for os.Exit in TestMain.
 func Run(m *testing.M) int {
-	code, err := run(m)
+	return RunWith(m.Run)
+}
+
+// RunWith is Run for a TestMain that needs more than Dex: it starts Dex,
+// calls run while it's up, and removes the container. run returns the exit
+// code, which RunWith passes on. For example, with storetest's Postgres too:
+//
+//	os.Exit(dextest.RunWith(func() int { return storetest.Run(m) }))
+func RunWith(run func() int) int {
+	code, err := runDex(run)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -172,7 +181,7 @@ func (publicResolver) LookupNetIP(context.Context, string, string) ([]netip.Addr
 	return []netip.Addr{publicAddr}, nil
 }
 
-func run(m *testing.M) (code int, err error) {
+func runDex(run func() int) (code int, err error) {
 	dir, err := os.MkdirTemp("", "dextest-")
 	if err != nil {
 		return 0, fmt.Errorf("creating Dex cert dir: %w", err)
@@ -192,7 +201,7 @@ func run(m *testing.M) (code int, err error) {
 	addr = a
 	certDir = dir
 
-	return m.Run(), nil
+	return run(), nil
 }
 
 // startDex writes a throwaway PKI into dir and starts a Dex that uses it. It

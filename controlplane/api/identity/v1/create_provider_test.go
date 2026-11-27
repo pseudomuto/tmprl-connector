@@ -28,7 +28,7 @@ func TestCreateProviderRequestValidation(t *testing.T) {
 		t.Parallel()
 
 		spec := validSpec()
-		spec.SetIssuer("http://idp.example.com")
+		spec.GetOidc().SetIssuer("http://idp.example.com")
 		requireViolationsOn(t, protovalidate.Validate(identity.CreateProviderRequest_builder{Spec: spec}.Build()), "spec")
 	})
 }

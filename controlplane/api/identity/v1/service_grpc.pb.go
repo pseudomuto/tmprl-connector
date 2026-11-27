@@ -30,28 +30,21 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// IdentityService manages OIDC identity providers, which decide who can sign in to an
-// account as a user. It's for account admins, and only ever touches the caller's own account.
-//
-// An account admin can't register, or change a provider's issuer to, an issuer that another
-// account registers, deleted accounts included, so one account can't attach to another's identity
-// provider. Writes that would are FAILED_PRECONDITION. The exception is an issuer the server's
-// operator lists as shared (the control plane's oidc.sharedIssuers), such as Google: each account
-// may register it with its own audience. A global admin can share any other issuer through
-// identityadmin.v1.IdentityAdminService; edits that keep a provider's issuer are allowed even once
-// it's shared.
+// IdentityService manages identity providers, which decide who can sign in to
+// an account as a user. It's for account admins, and only ever touches the
+// caller's own account: another account's provider ID is NOT_FOUND.
 type IdentityServiceClient interface {
-	// CreateProvider registers a provider for the caller's account and returns it. The
-	// (issuer, audience) pair must be unique across all providers, and the issuer can't be
-	// registered to another account unless it's a shared issuer.
+	// CreateProvider registers a provider for the caller's account and returns
+	// it. spec.oidc.client_secret is required. An issuer whose host doesn't
+	// resolve only to public addresses is INVALID_ARGUMENT.
 	CreateProvider(ctx context.Context, in *CreateProviderRequest, opts ...grpc.CallOption) (*CreateProviderResponse, error)
 	// GetProvider returns one provider of the caller's account.
 	GetProvider(ctx context.Context, in *GetProviderRequest, opts ...grpc.CallOption) (*GetProviderResponse, error)
 	// ListProviders returns all providers of the caller's account.
 	ListProviders(ctx context.Context, in *ListProvidersRequest, opts ...grpc.CallOption) (*ListProvidersResponse, error)
 	// UpdateProvider replaces a provider's spec and returns the updated
-	// provider. Changing the issuer to one another account registers is refused unless it's a
-	// shared issuer; keeping the issuer is always allowed.
+	// provider. An empty spec.oidc.client_secret keeps the current secret, as
+	// long as the issuer and client ID are unchanged.
 	// On the platform account it's FAILED_PRECONDITION to remove the last
 	// provider with an admin role claim, which would leave nobody able to
 	// become a global admin.
@@ -125,28 +118,21 @@ func (c *identityServiceClient) DeleteProvider(ctx context.Context, in *DeletePr
 // All implementations must embed UnimplementedIdentityServiceServer
 // for forward compatibility.
 //
-// IdentityService manages OIDC identity providers, which decide who can sign in to an
-// account as a user. It's for account admins, and only ever touches the caller's own account.
-//
-// An account admin can't register, or change a provider's issuer to, an issuer that another
-// account registers, deleted accounts included, so one account can't attach to another's identity
-// provider. Writes that would are FAILED_PRECONDITION. The exception is an issuer the server's
-// operator lists as shared (the control plane's oidc.sharedIssuers), such as Google: each account
-// may register it with its own audience. A global admin can share any other issuer through
-// identityadmin.v1.IdentityAdminService; edits that keep a provider's issuer are allowed even once
-// it's shared.
+// IdentityService manages identity providers, which decide who can sign in to
+// an account as a user. It's for account admins, and only ever touches the
+// caller's own account: another account's provider ID is NOT_FOUND.
 type IdentityServiceServer interface {
-	// CreateProvider registers a provider for the caller's account and returns it. The
-	// (issuer, audience) pair must be unique across all providers, and the issuer can't be
-	// registered to another account unless it's a shared issuer.
+	// CreateProvider registers a provider for the caller's account and returns
+	// it. spec.oidc.client_secret is required. An issuer whose host doesn't
+	// resolve only to public addresses is INVALID_ARGUMENT.
 	CreateProvider(context.Context, *CreateProviderRequest) (*CreateProviderResponse, error)
 	// GetProvider returns one provider of the caller's account.
 	GetProvider(context.Context, *GetProviderRequest) (*GetProviderResponse, error)
 	// ListProviders returns all providers of the caller's account.
 	ListProviders(context.Context, *ListProvidersRequest) (*ListProvidersResponse, error)
 	// UpdateProvider replaces a provider's spec and returns the updated
-	// provider. Changing the issuer to one another account registers is refused unless it's a
-	// shared issuer; keeping the issuer is always allowed.
+	// provider. An empty spec.oidc.client_secret keeps the current secret, as
+	// long as the issuer and client ID are unchanged.
 	// On the platform account it's FAILED_PRECONDITION to remove the last
 	// provider with an admin role claim, which would leave nobody able to
 	// become a global admin.

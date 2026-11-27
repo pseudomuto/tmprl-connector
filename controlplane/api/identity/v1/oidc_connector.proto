@@ -1,0 +1,94 @@
+edition = "2024";
+
+package identity.v1;
+
+import "buf/validate/validate.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity";
+
+// OIDCConnector configures how the broker signs users in through an upstream
+// OpenID Connect identity provider.
+export message OIDCConnector {
+  // GroupFromClaims builds a group from other upstream claims: prefix, then
+  // the claims' values joined with delimiter. For example, Google's "hd"
+  // claim with prefix "hd" and delimiter ":" gives "hd:acme.com", which a
+  // role claim on "groups" can then require.
+  message GroupFromClaims {
+    // The upstream claims to build the group from, 1 to 10, each 1 to 255
+    // characters.
+    repeated string claims = 1 [(buf.validate.field).repeated = {
+      min_items: 1
+      max_items: 10
+      items: {
+        string: {
+          min_len: 1
+          max_len: 255
+        }
+      }
+    }];
+
+    // Joins the prefix and the claims' values, at most 10 characters.
+    string delimiter = 2 [(buf.validate.field).string.max_len = 10];
+
+    // Whether to remove the delimiter from the claims' values first.
+    bool clear_delimiter = 3;
+
+    // Starts the group, at most 100 characters.
+    string prefix = 4 [(buf.validate.field).string.max_len = 100];
+  }
+
+  // The upstream's OIDC issuer URL. Must be an https URI with a host, at
+  // most 2048 characters. Its host must resolve only to public addresses.
+  string issuer = 1 [
+    (buf.validate.field).string = {
+      uri: true
+      max_len: 2048
+    },
+    (buf.validate.field).required = true,
+    (buf.validate.field).cel = {
+      id: "provider.issuer.https"
+      message: "must start with https://"
+      expression: "this.startsWith('https://')"
+    },
+    (buf.validate.field).cel = {
+      id: "provider.issuer.shape"
+      message: "must have a host and no user info, query, or fragment"
+      expression: "this.matches('^https://[^/?#@]+(/[^?#]*)?$')"
+    }
+  ];
+
+  // The OAuth client ID the broker signs in with at the upstream, 1 to 255
+  // characters.
+  string client_id = 2 [
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 255
+    },
+    (buf.validate.field).required = true
+  ];
+
+  // The OAuth client secret, at most 1024 characters. It's write-only: never
+  // returned. Required on create. On update, leaving it empty keeps the
+  // current secret, but only while the issuer and client ID stay the same.
+  string client_secret = 3 [(buf.validate.field).string.max_len = 1024];
+
+  // The scopes the broker requests from the upstream, at most 20, each 1 to
+  // 100 characters. Empty means the broker's default.
+  repeated string scopes = 4 [(buf.validate.field).repeated = {
+    max_items: 20
+    items: {
+      string: {
+        min_len: 1
+        max_len: 100
+      }
+    }
+  }];
+
+  // Whether to pass the upstream's "groups" claim through to the broker's
+  // tokens.
+  bool insecure_enable_groups = 5;
+
+  // Groups to build from other upstream claims, at most 10.
+  repeated GroupFromClaims groups_from_claims = 6 [(buf.validate.field).repeated.max_items = 10];
+}

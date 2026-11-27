@@ -27,7 +27,7 @@ const (
 type GetProviderRequest struct {
 	state                  protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_AccountId   *string                `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
-	xxx_hidden_Id          int64                  `protobuf:"varint,2,opt,name=id"`
+	xxx_hidden_Id          *string                `protobuf:"bytes,2,opt,name=id"`
 	XXX_raceDetectHookData protoimpl.RaceDetectHookData
 	XXX_presence           [1]uint32
 	unknownFields          protoimpl.UnknownFields
@@ -69,11 +69,14 @@ func (x *GetProviderRequest) GetAccountId() string {
 	return ""
 }
 
-func (x *GetProviderRequest) GetId() int64 {
+func (x *GetProviderRequest) GetId() string {
 	if x != nil {
-		return x.xxx_hidden_Id
+		if x.xxx_hidden_Id != nil {
+			return *x.xxx_hidden_Id
+		}
+		return ""
 	}
-	return 0
+	return ""
 }
 
 func (x *GetProviderRequest) SetAccountId(v string) {
@@ -81,8 +84,8 @@ func (x *GetProviderRequest) SetAccountId(v string) {
 	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 2)
 }
 
-func (x *GetProviderRequest) SetId(v int64) {
-	x.xxx_hidden_Id = v
+func (x *GetProviderRequest) SetId(v string) {
+	x.xxx_hidden_Id = &v
 	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 2)
 }
 
@@ -107,7 +110,7 @@ func (x *GetProviderRequest) ClearAccountId() {
 
 func (x *GetProviderRequest) ClearId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
-	x.xxx_hidden_Id = 0
+	x.xxx_hidden_Id = nil
 }
 
 type GetProviderRequest_builder struct {
@@ -116,8 +119,8 @@ type GetProviderRequest_builder struct {
 	// The ID of the account that owns the provider. Must be a valid account ID
 	// (see the account_id rule in accounts/v1/validate.proto).
 	AccountId *string
-	// The provider's ID.
-	Id *int64
+	// The provider's ID, 1 to 128 characters.
+	Id *string
 }
 
 func (b0 GetProviderRequest_builder) Build() *GetProviderRequest {
@@ -130,7 +133,7 @@ func (b0 GetProviderRequest_builder) Build() *GetProviderRequest {
 	}
 	if b.Id != nil {
 		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 2)
-		x.xxx_hidden_Id = *b.Id
+		x.xxx_hidden_Id = b.Id
 	}
 	return m0
 }
@@ -209,12 +212,12 @@ var File_identityadmin_v1_get_provider_proto protoreflect.FileDescriptor
 
 const file_identityadmin_v1_get_provider_proto_rawDesc = "" +
 	"\n" +
-	"#identityadmin/v1/get_provider.proto\x12\x10identityadmin.v1\x1a\x1aaccounts/v1/validate.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\"_\n" +
+	"#identityadmin/v1/get_provider.proto\x12\x10identityadmin.v1\x1a\x1aaccounts/v1/validate.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\"b\n" +
 	"\x12GetProviderRequest\x12+\n" +
 	"\n" +
-	"account_id\x18\x01 \x01(\tB\f\xbaH\t\xc8\x01\x01r\x04\x80\xb5\x18\x01R\taccountId\x12\x1a\n" +
-	"\x02id\x18\x02 \x01(\x03B\n" +
-	"\xbaH\a\xc8\x01\x01\"\x02 \x00R\x02idX\x02\"J\n" +
+	"account_id\x18\x01 \x01(\tB\f\xbaH\t\xc8\x01\x01r\x04\x80\xb5\x18\x01R\taccountId\x12\x1d\n" +
+	"\x02id\x18\x02 \x01(\tB\r\xbaH\n" +
+	"\xc8\x01\x01r\x05\x10\x01\x18\x80\x01R\x02idX\x02\"J\n" +
 	"\x13GetProviderResponse\x121\n" +
 	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderX\x02B\xe3\x01\n" +
 	"\x14com.identityadmin.v1B\x10GetProviderProtoP\x01ZUgithub.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin\xa2\x02\x03IXX\xaa\x02\x10Identityadmin.V1\xca\x02\x10Identityadmin\\V1\xe2\x02\x1cIdentityadmin\\V1\\GPBMetadata\xea\x02\x11Identityadmin::V1\x92\x03\x00b\beditionsp\xe9\a"

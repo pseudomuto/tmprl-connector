@@ -10,9 +10,12 @@ option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/iden
 
 // GetProviderRequest is the input to IdentityService.GetProvider.
 export message GetProviderRequest {
-  // The provider's ID.
-  int64 id = 1 [
-    (buf.validate.field).int64.gt = 0,
+  // The provider's ID, 1 to 128 characters.
+  string id = 1 [
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 128
+    },
     (buf.validate.field).required = true
   ];
 }

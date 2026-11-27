@@ -11,13 +11,12 @@ import "identityadmin/v1/update_provider.proto";
 option features.default_symbol_visibility = STRICT;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1;identityadmin";
 
-// IdentityAdminService manages OIDC identity providers, which decide who can sign in to an
-// account as a user. It's intended for global admins only, which is why requests name the target account.
+// IdentityAdminService manages identity providers, which decide who can sign
+// in to an account as a user. It's intended for global admins only, which is
+// why requests name the target account.
 service IdentityAdminService {
-  // CreateProvider registers a provider for the account named in the request and returns it. The
-  // (issuer, audience) pair must be unique across all providers, but unlike
-  // identity.v1.IdentityService the issuer may be shared with other accounts, as a shared issuer
-  // such as Google needs.
+  // CreateProvider registers a provider for the account named in the request
+  // and returns it. spec.oidc.client_secret is required.
   rpc CreateProvider(CreateProviderRequest) returns (CreateProviderResponse) {}
 
   // GetProvider returns one provider of the account named in the request.
@@ -27,7 +26,8 @@ service IdentityAdminService {
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse) {}
 
   // UpdateProvider replaces a provider's spec and returns the updated
-  // provider.
+  // provider. An empty spec.oidc.client_secret keeps the current secret, as
+  // long as the issuer and client ID are unchanged.
   // On the platform account it's FAILED_PRECONDITION to remove the last
   // provider with an admin role claim, which would leave nobody able to
   // become a global admin.

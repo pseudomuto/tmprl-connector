@@ -141,8 +141,8 @@ func (x *RoleClaim) ClearRole() {
 type RoleClaim_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// The name of the token claim to inspect, 1 to 255 characters. For example,
-	// "groups".
+	// The name of the token claim to inspect, 1 to 255 characters. It must be
+	// a claim the broker emits: "groups", "email", or "email_verified".
 	Name *string
 	// The value that grants the role, 1 to 255 characters. If the claim is a
 	// list, it matches when the list contains this value.
@@ -174,10 +174,10 @@ var File_identity_v1_role_claim_proto protoreflect.FileDescriptor
 
 const file_identity_v1_role_claim_proto_rawDesc = "" +
 	"\n" +
-	"\x1cidentity/v1/role_claim.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x16identity/v1/role.proto\"\x8b\x01\n" +
-	"\tRoleClaim\x12!\n" +
-	"\x04name\x18\x01 \x01(\tB\r\xbaH\n" +
-	"\xc8\x01\x01r\x05\x10\x01\x18\xff\x01R\x04name\x12#\n" +
+	"\x1cidentity/v1/role_claim.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x16identity/v1/role.proto\"\x93\x02\n" +
+	"\tRoleClaim\x12\xa8\x01\n" +
+	"\x04name\x18\x01 \x01(\tB\x93\x01\xbaH\x8f\x01\xba\x01\x81\x01\n" +
+	"\x13role_claim.name.dex\x12;must be a claim Dex emits: groups, email, or email_verified\x1a-this in ['groups', 'email', 'email_verified']\xc8\x01\x01r\x05\x10\x01\x18\xff\x01R\x04name\x12#\n" +
 	"\x05value\x18\x02 \x01(\tB\r\xbaH\n" +
 	"\xc8\x01\x01r\x05\x10\x01\x18\xff\x01R\x05value\x124\n" +
 	"\x04role\x18\x03 \x01(\x0e2\x11.identity.v1.RoleB\r\xbaH\n" +

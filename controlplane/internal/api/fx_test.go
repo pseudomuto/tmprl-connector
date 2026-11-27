@@ -17,6 +17,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/api"
 	cpconfig "github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex/dextest"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/storetest"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
@@ -207,14 +208,24 @@ func TestModuleServesServiceAccountsOnlyWithAnIssuingCA(t *testing.T) {
 // moduleConfig returns a config for api.Module serving on free local ports,
 // with env's server certificate. The issuers' TLS certificates go in a CA
 // file, the way the module trusts them, and their host (127.0.0.1) is an
-// allowed private host, like an in-cluster identity provider.
+// allowed private host, like an in-cluster identity provider. Dex is the
+// shared test Dex.
 func moduleConfig(t *testing.T, env *servertest.Env, issuers *servertest.Issuers) *cpconfig.Config {
 	t.Helper()
 
+	d := dextest.Config(t)
 	return &cpconfig.Config{
 		Listener: cpconfig.Listener{Addr: freeAddr(t), KeyFile: env.ServerKeyFile, CertFile: env.ServerCertFile},
 		Health:   cpconfig.Listener{Addr: freeAddr(t)},
 		OIDC:     cpconfig.OIDC{CAFile: issuers.CAFile(t), AllowedPrivateHosts: []string{"127.0.0.1"}},
+		Dex: cpconfig.Dex{
+			Issuer:            d.Issuer,
+			GRPCAddr:          d.Addr,
+			CAFile:            d.CAFile,
+			CertFile:          d.CertFile,
+			KeyFile:           d.KeyFile,
+			IgnoredConnectors: d.IgnoredConnectors,
+		},
 	}
 }
 

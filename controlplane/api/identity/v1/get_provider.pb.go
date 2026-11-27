@@ -24,7 +24,7 @@ const (
 // GetProviderRequest is the input to IdentityService.GetProvider.
 type GetProviderRequest struct {
 	state                  protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Id          int64                  `protobuf:"varint,1,opt,name=id"`
+	xxx_hidden_Id          *string                `protobuf:"bytes,1,opt,name=id"`
 	XXX_raceDetectHookData protoimpl.RaceDetectHookData
 	XXX_presence           [1]uint32
 	unknownFields          protoimpl.UnknownFields
@@ -56,15 +56,18 @@ func (x *GetProviderRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-func (x *GetProviderRequest) GetId() int64 {
+func (x *GetProviderRequest) GetId() string {
 	if x != nil {
-		return x.xxx_hidden_Id
+		if x.xxx_hidden_Id != nil {
+			return *x.xxx_hidden_Id
+		}
+		return ""
 	}
-	return 0
+	return ""
 }
 
-func (x *GetProviderRequest) SetId(v int64) {
-	x.xxx_hidden_Id = v
+func (x *GetProviderRequest) SetId(v string) {
+	x.xxx_hidden_Id = &v
 	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 1)
 }
 
@@ -77,14 +80,14 @@ func (x *GetProviderRequest) HasId() bool {
 
 func (x *GetProviderRequest) ClearId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
-	x.xxx_hidden_Id = 0
+	x.xxx_hidden_Id = nil
 }
 
 type GetProviderRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// The provider's ID.
-	Id *int64
+	// The provider's ID, 1 to 128 characters.
+	Id *string
 }
 
 func (b0 GetProviderRequest_builder) Build() *GetProviderRequest {
@@ -93,7 +96,7 @@ func (b0 GetProviderRequest_builder) Build() *GetProviderRequest {
 	_, _ = b, x
 	if b.Id != nil {
 		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 1)
-		x.xxx_hidden_Id = *b.Id
+		x.xxx_hidden_Id = b.Id
 	}
 	return m0
 }
@@ -172,10 +175,10 @@ var File_identity_v1_get_provider_proto protoreflect.FileDescriptor
 
 const file_identity_v1_get_provider_proto_rawDesc = "" +
 	"\n" +
-	"\x1eidentity/v1/get_provider.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\"2\n" +
-	"\x12GetProviderRequest\x12\x1a\n" +
-	"\x02id\x18\x01 \x01(\x03B\n" +
-	"\xbaH\a\xc8\x01\x01\"\x02 \x00R\x02idX\x02\"J\n" +
+	"\x1eidentity/v1/get_provider.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1aidentity/v1/provider.proto\"5\n" +
+	"\x12GetProviderRequest\x12\x1d\n" +
+	"\x02id\x18\x01 \x01(\tB\r\xbaH\n" +
+	"\xc8\x01\x01r\x05\x10\x01\x18\x80\x01R\x02idX\x02\"J\n" +
 	"\x13GetProviderResponse\x121\n" +
 	"\bprovider\x18\x01 \x01(\v2\x15.identity.v1.ProviderR\bproviderX\x02B\xc0\x01\n" +
 	"\x0fcom.identity.v1B\x10GetProviderProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\x00b\beditionsp\xe9\a"

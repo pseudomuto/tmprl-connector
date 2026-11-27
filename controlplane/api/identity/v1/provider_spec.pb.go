@@ -22,14 +22,14 @@ const (
 )
 
 // ProviderSpec is the part of an identity provider that callers choose. Create
-// and update requests take only a ProviderSpec, so they can't set the ID,
-// account, or timestamps, which the server owns.
+// and update requests take only a ProviderSpec, so they can't set the ID or
+// account, which the server owns.
 type ProviderSpec struct {
-	state                       protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Issuer           *string                `protobuf:"bytes,1,opt,name=issuer"`
-	xxx_hidden_Audience         *string                `protobuf:"bytes,2,opt,name=audience"`
-	xxx_hidden_RequireRoleClaim bool                   `protobuf:"varint,3,opt,name=require_role_claim,json=requireRoleClaim"`
-	xxx_hidden_RoleClaims       *[]*RoleClaim          `protobuf:"bytes,4,rep,name=role_claims,json=roleClaims"`
+	state                       protoimpl.MessageState   `protogen:"opaque.v1"`
+	xxx_hidden_Name             *string                  `protobuf:"bytes,1,opt,name=name"`
+	xxx_hidden_Connector        isProviderSpec_Connector `protobuf_oneof:"connector"`
+	xxx_hidden_RequireRoleClaim bool                     `protobuf:"varint,3,opt,name=require_role_claim,json=requireRoleClaim"`
+	xxx_hidden_RoleClaims       *[]*RoleClaim            `protobuf:"bytes,4,rep,name=role_claims,json=roleClaims"`
 	XXX_raceDetectHookData      protoimpl.RaceDetectHookData
 	XXX_presence                [1]uint32
 	unknownFields               protoimpl.UnknownFields
@@ -61,24 +61,23 @@ func (x *ProviderSpec) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-func (x *ProviderSpec) GetIssuer() string {
+func (x *ProviderSpec) GetName() string {
 	if x != nil {
-		if x.xxx_hidden_Issuer != nil {
-			return *x.xxx_hidden_Issuer
+		if x.xxx_hidden_Name != nil {
+			return *x.xxx_hidden_Name
 		}
 		return ""
 	}
 	return ""
 }
 
-func (x *ProviderSpec) GetAudience() string {
+func (x *ProviderSpec) GetOidc() *OIDCConnector {
 	if x != nil {
-		if x.xxx_hidden_Audience != nil {
-			return *x.xxx_hidden_Audience
+		if x, ok := x.xxx_hidden_Connector.(*providerSpec_Oidc); ok {
+			return x.Oidc
 		}
-		return ""
 	}
-	return ""
+	return nil
 }
 
 func (x *ProviderSpec) GetRequireRoleClaim() bool {
@@ -97,14 +96,17 @@ func (x *ProviderSpec) GetRoleClaims() []*RoleClaim {
 	return nil
 }
 
-func (x *ProviderSpec) SetIssuer(v string) {
-	x.xxx_hidden_Issuer = &v
+func (x *ProviderSpec) SetName(v string) {
+	x.xxx_hidden_Name = &v
 	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 4)
 }
 
-func (x *ProviderSpec) SetAudience(v string) {
-	x.xxx_hidden_Audience = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 4)
+func (x *ProviderSpec) SetOidc(v *OIDCConnector) {
+	if v == nil {
+		x.xxx_hidden_Connector = nil
+		return
+	}
+	x.xxx_hidden_Connector = &providerSpec_Oidc{v}
 }
 
 func (x *ProviderSpec) SetRequireRoleClaim(v bool) {
@@ -116,18 +118,26 @@ func (x *ProviderSpec) SetRoleClaims(v []*RoleClaim) {
 	x.xxx_hidden_RoleClaims = &v
 }
 
-func (x *ProviderSpec) HasIssuer() bool {
+func (x *ProviderSpec) HasName() bool {
 	if x == nil {
 		return false
 	}
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
 }
 
-func (x *ProviderSpec) HasAudience() bool {
+func (x *ProviderSpec) HasConnector() bool {
 	if x == nil {
 		return false
 	}
-	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
+	return x.xxx_hidden_Connector != nil
+}
+
+func (x *ProviderSpec) HasOidc() bool {
+	if x == nil {
+		return false
+	}
+	_, ok := x.xxx_hidden_Connector.(*providerSpec_Oidc)
+	return ok
 }
 
 func (x *ProviderSpec) HasRequireRoleClaim() bool {
@@ -137,14 +147,19 @@ func (x *ProviderSpec) HasRequireRoleClaim() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
 }
 
-func (x *ProviderSpec) ClearIssuer() {
+func (x *ProviderSpec) ClearName() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
-	x.xxx_hidden_Issuer = nil
+	x.xxx_hidden_Name = nil
 }
 
-func (x *ProviderSpec) ClearAudience() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
-	x.xxx_hidden_Audience = nil
+func (x *ProviderSpec) ClearConnector() {
+	x.xxx_hidden_Connector = nil
+}
+
+func (x *ProviderSpec) ClearOidc() {
+	if _, ok := x.xxx_hidden_Connector.(*providerSpec_Oidc); ok {
+		x.xxx_hidden_Connector = nil
+	}
 }
 
 func (x *ProviderSpec) ClearRequireRoleClaim() {
@@ -152,24 +167,40 @@ func (x *ProviderSpec) ClearRequireRoleClaim() {
 	x.xxx_hidden_RequireRoleClaim = false
 }
 
+const ProviderSpec_Connector_not_set_case case_ProviderSpec_Connector = 0
+const ProviderSpec_Oidc_case case_ProviderSpec_Connector = 2
+
+func (x *ProviderSpec) WhichConnector() case_ProviderSpec_Connector {
+	if x == nil {
+		return ProviderSpec_Connector_not_set_case
+	}
+	switch x.xxx_hidden_Connector.(type) {
+	case *providerSpec_Oidc:
+		return ProviderSpec_Oidc_case
+	default:
+		return ProviderSpec_Connector_not_set_case
+	}
+}
+
 type ProviderSpec_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// The OIDC issuer URL. Must be an https URI with a host, at most 2048
-	// characters. It must match the "iss" claim of the account's tokens
-	// exactly.
-	Issuer *string
-	// The audience tokens must carry, 1 to 255 characters. The pair of issuer
-	// and audience is unique across all providers.
-	Audience *string
-	// Whether a token must match at least one of role_claims to be accepted.
-	// Without it, every token from the issuer is accepted as a member and the
-	// claims only add roles.
+	// The name shown on the sign-in page, 1 to 100 characters.
+	Name *string
+	// The upstream identity provider. Exactly one must be set.
+
+	// Fields of oneof xxx_hidden_Connector:
+	// An OpenID Connect identity provider.
+	Oidc *OIDCConnector
+	// -- end of xxx_hidden_Connector
+	// Whether a user must match at least one of role_claims to be accepted.
+	// Without it, every user the provider signs in is accepted as a member and
+	// the claims only add roles.
 	//
-	// Set this when the issuer serves users outside the account. For example,
-	// Google issues tokens to any Google user, and the "hd" (hosted domain)
-	// claim is absent for personal accounts and can't be relied on to keep
-	// them out: only a role claim check does.
+	// Set this when the provider serves users outside the account. For
+	// example, Google signs in any Google user; to keep personal accounts out,
+	// build a group from the "hd" claim (OIDCConnector.groups_from_claims) and
+	// require a role claim on it.
 	RequireRoleClaim *bool
 	// Claims that grant roles, at most 50. May be empty unless
 	// require_role_claim is set.
@@ -180,13 +211,12 @@ func (b0 ProviderSpec_builder) Build() *ProviderSpec {
 	m0 := &ProviderSpec{}
 	b, x := &b0, m0
 	_, _ = b, x
-	if b.Issuer != nil {
+	if b.Name != nil {
 		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 4)
-		x.xxx_hidden_Issuer = b.Issuer
+		x.xxx_hidden_Name = b.Name
 	}
-	if b.Audience != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 4)
-		x.xxx_hidden_Audience = b.Audience
+	if b.Oidc != nil {
+		x.xxx_hidden_Connector = &providerSpec_Oidc{b.Oidc}
 	}
 	if b.RequireRoleClaim != nil {
 		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 4)
@@ -196,34 +226,55 @@ func (b0 ProviderSpec_builder) Build() *ProviderSpec {
 	return m0
 }
 
+type case_ProviderSpec_Connector protoreflect.FieldNumber
+
+func (x case_ProviderSpec_Connector) String() string {
+	md := file_identity_v1_provider_spec_proto_msgTypes[0].Descriptor()
+	if x == 0 {
+		return "not set"
+	}
+	return protoimpl.X.MessageFieldStringOf(md, protoreflect.FieldNumber(x))
+}
+
+type isProviderSpec_Connector interface {
+	isProviderSpec_Connector()
+}
+
+type providerSpec_Oidc struct {
+	// An OpenID Connect identity provider.
+	Oidc *OIDCConnector `protobuf:"bytes,2,opt,name=oidc,oneof"`
+}
+
+func (*providerSpec_Oidc) isProviderSpec_Connector() {}
+
 var File_identity_v1_provider_spec_proto protoreflect.FileDescriptor
 
 const file_identity_v1_provider_spec_proto_rawDesc = "" +
 	"\n" +
-	"\x1fidentity/v1/provider_spec.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cidentity/v1/role_claim.proto\"\xa7\x03\n" +
-	"\fProviderSpec\x12\xf8\x01\n" +
-	"\x06issuer\x18\x01 \x01(\tB\xdf\x01\xbaH\xdb\x01\xba\x01N\n" +
-	"\x15provider.issuer.https\x12\x18must start with https://\x1a\x1bthis.startsWith('https://')\xba\x01|\n" +
-	"\x15provider.issuer.shape\x125must have a host and no user info, query, or fragment\x1a,this.matches('^https://[^/?#@]+(/[^?#]*)?$')\xc8\x01\x01r\x06\x18\x80\x10\x88\x01\x01R\x06issuer\x12)\n" +
-	"\baudience\x18\x02 \x01(\tB\r\xbaH\n" +
-	"\xc8\x01\x01r\x05\x10\x01\x18\xff\x01R\baudience\x12,\n" +
+	"\x1fidentity/v1/provider_spec.proto\x12\videntity.v1\x1a\x1bbuf/validate/validate.proto\x1a identity/v1/oidc_connector.proto\x1a\x1cidentity/v1/role_claim.proto\"\xe9\x01\n" +
+	"\fProviderSpec\x12 \n" +
+	"\x04name\x18\x01 \x01(\tB\f\xbaH\t\xc8\x01\x01r\x04\x10\x01\x18dR\x04name\x120\n" +
+	"\x04oidc\x18\x02 \x01(\v2\x1a.identity.v1.OIDCConnectorH\x00R\x04oidc\x12,\n" +
 	"\x12require_role_claim\x18\x03 \x01(\bR\x10requireRoleClaim\x12A\n" +
 	"\vrole_claims\x18\x04 \x03(\v2\x16.identity.v1.RoleClaimB\b\xbaH\x05\x92\x01\x02\x102R\n" +
-	"roleClaimsX\x02B\xc1\x01\n" +
+	"roleClaimsB\x12\n" +
+	"\tconnector\x12\x05\xbaH\x02\b\x01X\x02B\xc1\x01\n" +
 	"\x0fcom.identity.v1B\x11ProviderSpecProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1;identity\xa2\x02\x03IXX\xaa\x02\vIdentity.V1\xca\x02\vIdentity\\V1\xe2\x02\x17Identity\\V1\\GPBMetadata\xea\x02\fIdentity::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_identity_v1_provider_spec_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_identity_v1_provider_spec_proto_goTypes = []any{
-	(*ProviderSpec)(nil), // 0: identity.v1.ProviderSpec
-	(*RoleClaim)(nil),    // 1: identity.v1.RoleClaim
+	(*ProviderSpec)(nil),  // 0: identity.v1.ProviderSpec
+	(*OIDCConnector)(nil), // 1: identity.v1.OIDCConnector
+	(*RoleClaim)(nil),     // 2: identity.v1.RoleClaim
 }
 var file_identity_v1_provider_spec_proto_depIdxs = []int32{
-	1, // 0: identity.v1.ProviderSpec.role_claims:type_name -> identity.v1.RoleClaim
-	1, // [1:1] is the sub-list for method output_type
-	1, // [1:1] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	1, // 0: identity.v1.ProviderSpec.oidc:type_name -> identity.v1.OIDCConnector
+	2, // 1: identity.v1.ProviderSpec.role_claims:type_name -> identity.v1.RoleClaim
+	2, // [2:2] is the sub-list for method output_type
+	2, // [2:2] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_identity_v1_provider_spec_proto_init() }
@@ -231,7 +282,11 @@ func file_identity_v1_provider_spec_proto_init() {
 	if File_identity_v1_provider_spec_proto != nil {
 		return
 	}
+	file_identity_v1_oidc_connector_proto_init()
 	file_identity_v1_role_claim_proto_init()
+	file_identity_v1_provider_spec_proto_msgTypes[0].OneofWrappers = []any{
+		(*providerSpec_Oidc)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

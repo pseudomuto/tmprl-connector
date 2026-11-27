@@ -30,20 +30,20 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// IdentityAdminService manages OIDC identity providers, which decide who can sign in to an
-// account as a user. It's intended for global admins only, which is why requests name the target account.
+// IdentityAdminService manages identity providers, which decide who can sign
+// in to an account as a user. It's intended for global admins only, which is
+// why requests name the target account.
 type IdentityAdminServiceClient interface {
-	// CreateProvider registers a provider for the account named in the request and returns it. The
-	// (issuer, audience) pair must be unique across all providers, but unlike
-	// identity.v1.IdentityService the issuer may be shared with other accounts, as a shared issuer
-	// such as Google needs.
+	// CreateProvider registers a provider for the account named in the request
+	// and returns it. spec.oidc.client_secret is required.
 	CreateProvider(ctx context.Context, in *CreateProviderRequest, opts ...grpc.CallOption) (*CreateProviderResponse, error)
 	// GetProvider returns one provider of the account named in the request.
 	GetProvider(ctx context.Context, in *GetProviderRequest, opts ...grpc.CallOption) (*GetProviderResponse, error)
 	// ListProviders returns all providers of the account named in the request.
 	ListProviders(ctx context.Context, in *ListProvidersRequest, opts ...grpc.CallOption) (*ListProvidersResponse, error)
 	// UpdateProvider replaces a provider's spec and returns the updated
-	// provider.
+	// provider. An empty spec.oidc.client_secret keeps the current secret, as
+	// long as the issuer and client ID are unchanged.
 	// On the platform account it's FAILED_PRECONDITION to remove the last
 	// provider with an admin role claim, which would leave nobody able to
 	// become a global admin.
@@ -117,20 +117,20 @@ func (c *identityAdminServiceClient) DeleteProvider(ctx context.Context, in *Del
 // All implementations must embed UnimplementedIdentityAdminServiceServer
 // for forward compatibility.
 //
-// IdentityAdminService manages OIDC identity providers, which decide who can sign in to an
-// account as a user. It's intended for global admins only, which is why requests name the target account.
+// IdentityAdminService manages identity providers, which decide who can sign
+// in to an account as a user. It's intended for global admins only, which is
+// why requests name the target account.
 type IdentityAdminServiceServer interface {
-	// CreateProvider registers a provider for the account named in the request and returns it. The
-	// (issuer, audience) pair must be unique across all providers, but unlike
-	// identity.v1.IdentityService the issuer may be shared with other accounts, as a shared issuer
-	// such as Google needs.
+	// CreateProvider registers a provider for the account named in the request
+	// and returns it. spec.oidc.client_secret is required.
 	CreateProvider(context.Context, *CreateProviderRequest) (*CreateProviderResponse, error)
 	// GetProvider returns one provider of the account named in the request.
 	GetProvider(context.Context, *GetProviderRequest) (*GetProviderResponse, error)
 	// ListProviders returns all providers of the account named in the request.
 	ListProviders(context.Context, *ListProvidersRequest) (*ListProvidersResponse, error)
 	// UpdateProvider replaces a provider's spec and returns the updated
-	// provider.
+	// provider. An empty spec.oidc.client_secret keeps the current secret, as
+	// long as the issuer and client ID are unchanged.
 	// On the platform account it's FAILED_PRECONDITION to remove the last
 	// provider with an admin role claim, which would leave nobody able to
 	// become a global admin.
