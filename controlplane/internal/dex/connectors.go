@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	dexapi "github.com/dexidp/dex/api/v2"
 
@@ -15,12 +16,13 @@ import (
 )
 
 const (
-	// connectorType is the Dex connector type of every connector we create.
-	connectorType = "oidc"
-
 	// connectorSuffixLen is how many random characters follow the account
 	// prefix in a connector ID.
 	connectorSuffixLen = 10
+
+	// cleanupTimeout bounds deleting a connector whose create failed
+	// halfway, which runs even after the caller's context is done.
+	cleanupTimeout = 10 * time.Second
 )
 
 // ErrNotFound means the connector doesn't exist, or belongs to another
@@ -58,7 +60,12 @@ func (c *Client) CreateConnector(ctx context.Context, accountID string, spec Con
 	}
 
 	if err := c.allow(ctx, accountID, id); err != nil {
-		_, cleanupErr := c.api.DeleteConnector(ctx, &dexapi.DeleteConnectorReq{Id: id})
+		// The likeliest reason allow failed is ctx ending, which would fail
+		// the cleanup too and leave the connector behind, so it gets its own
+		// short deadline.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		defer cancel()
+		_, cleanupErr := c.api.DeleteConnector(cleanupCtx, &dexapi.DeleteConnectorReq{Id: id})
 		if cleanupErr != nil {
 			cleanupErr = fmt.Errorf("deleting connector %s after the failure: %w", id, cleanupErr)
 		}
@@ -75,7 +82,7 @@ func (c *Client) GetConnector(ctx context.Context, accountID, id string) (Connec
 		return Connector{}, err
 	}
 
-	return decodeConnector(raw.GetId(), raw.GetName(), raw.GetConfig())
+	return decodeConnector(raw.GetId(), raw.GetType(), raw.GetName(), raw.GetConfig())
 }
 
 // ListConnectors returns accountID's connectors, sorted by ID, without their
@@ -97,7 +104,7 @@ func (c *Client) ListConnectors(ctx context.Context, accountID string) ([]Connec
 			continue
 		}
 
-		conn, err := decodeConnector(raw.GetId(), raw.GetName(), raw.GetConfig())
+		conn, err := decodeConnector(raw.GetId(), raw.GetType(), raw.GetName(), raw.GetConfig())
 		if err != nil {
 			return nil, err
 		}
@@ -109,7 +116,9 @@ func (c *Client) ListConnectors(ctx context.Context, accountID string) ([]Connec
 }
 
 // UpdateConnector replaces accountID's connector id with spec. An empty
-// client secret keeps the one Dex has. The account's client is unchanged.
+// client secret keeps the one Dex has, but only while the issuer and client
+// ID stay the same; changing either requires the secret again, so it can
+// never be sent somewhere new. The account's client is unchanged.
 func (c *Client) UpdateConnector(ctx context.Context, accountID, id string, spec ConnectorSpec) (Connector, error) {
 	if err := c.checkWrite(ctx, accountID, spec, false); err != nil {
 		return Connector{}, err
@@ -125,6 +134,12 @@ func (c *Client) UpdateConnector(ctx context.Context, accountID, id string, spec
 		if err := json.Unmarshal(raw.GetConfig(), &stored); err != nil {
 			return Connector{}, fmt.Errorf("decoding connector %s config: %w", id, err)
 		}
+		// Keeping the secret is only safe while it goes to the same
+		// upstream client. Otherwise an update could point the issuer at a
+		// host the caller controls and have Dex send it the secret.
+		if stored.Issuer != spec.OIDC.Issuer || stored.ClientID != spec.OIDC.ClientID {
+			return Connector{}, fmt.Errorf("%w: changing the issuer or client ID requires the client secret", ErrInvalidSpec)
+		}
 		spec.OIDC.ClientSecret = stored.ClientSecret
 	}
 
@@ -133,7 +148,12 @@ func (c *Client) UpdateConnector(ctx context.Context, accountID, id string, spec
 		return Connector{}, err
 	}
 
-	resp, err := c.api.UpdateConnector(ctx, &dexapi.UpdateConnectorReq{Id: id, NewName: spec.Name, NewConfig: config})
+	resp, err := c.api.UpdateConnector(ctx, &dexapi.UpdateConnectorReq{
+		Id:        id,
+		NewType:   connectorType,
+		NewName:   spec.Name,
+		NewConfig: config,
+	})
 	if err != nil {
 		return Connector{}, fmt.Errorf("updating connector %s in Dex: %w", id, err)
 	}

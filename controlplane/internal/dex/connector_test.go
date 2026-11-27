@@ -1,6 +1,7 @@
 package dex_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"testing"
 
@@ -52,7 +53,7 @@ func TestEncodeConfig(t *testing.T) {
 		data, err := dex.EncodeConfig(spec, "https://dex.example.com/callback")
 		require.NoError(t, err)
 
-		got, err := dex.DecodeConnector("acme1.abc", spec.Name, data)
+		got, err := dex.DecodeConnector("acme1.abc", "oidc", spec.Name, data)
 		require.NoError(t, err)
 
 		want := spec
@@ -67,8 +68,15 @@ func TestDecodeConnectorFailsClosed(t *testing.T) {
 	tests := []struct {
 		name   string
 		id     string
+		typ    string
 		config string
 	}{
+		{
+			name:   "a connector of another type",
+			id:     "acme1.abc",
+			typ:    "mockCallback",
+			config: `{"tmprl":{"requireRoleClaim":false,"roleClaims":[]}}`,
+		},
 		{name: "no tmprl block", id: "acme1.abc", config: `{"issuer":"https://idp.example.com"}`},
 		{name: "a tmprl block that isn't an object", id: "acme1.abc", config: `{"tmprl":"admin"}`},
 		{
@@ -93,7 +101,8 @@ func TestDecodeConnectorFailsClosed(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := dex.DecodeConnector(tt.id, "Acme SSO", []byte(tt.config))
+			// Every other case is an oidc connector, so it fails for its own reason.
+			_, err := dex.DecodeConnector(tt.id, cmp.Or(tt.typ, "oidc"), "Acme SSO", []byte(tt.config))
 			require.Error(t, err)
 		})
 	}

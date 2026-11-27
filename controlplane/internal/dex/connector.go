@@ -13,6 +13,9 @@ const (
 	// clientIDPrefix starts every account's Dex client ID.
 	clientIDPrefix = "acct-"
 
+	// connectorType is the Dex connector type of every connector we create.
+	connectorType = "oidc"
+
 	// Role names in the tmprl block, the same as the store's role claims.
 	roleNameMember = "member"
 	roleNameAdmin  = "admin"
@@ -183,15 +186,18 @@ func encodeConfig(spec ConnectorSpec, redirectURI string) ([]byte, error) {
 	return data, nil
 }
 
-// decodeConnector reads back the connector Dex stores under id, with the
-// display name name and config config. The client secret is dropped. It fails
-// closed: no tmprl block, an unknown key in it, or an unknown role is an
-// error, so a connector edited outside the control plane never gets default
-// roles.
-func decodeConnector(id, name string, config []byte) (Connector, error) {
+// decodeConnector reads back the connector Dex stores under id, of type typ,
+// with the display name name and config config. The client secret is dropped.
+// It fails closed: a type other than oidc, no tmprl block, an unknown key in
+// it, or an unknown role is an error, so a connector edited outside the
+// control plane is never mistaken for one of ours or given default roles.
+func decodeConnector(id, typ, name string, config []byte) (Connector, error) {
 	account, ok := AccountFromConnectorID(id)
 	if !ok {
 		return Connector{}, fmt.Errorf("connector %q has no account prefix", id)
+	}
+	if typ != connectorType {
+		return Connector{}, fmt.Errorf("connector %q has type %q, not %q", id, typ, connectorType)
 	}
 
 	var cfg oidcConfig

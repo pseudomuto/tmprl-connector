@@ -90,6 +90,30 @@ func TestConnectors(t *testing.T) {
 		require.Contains(t, rawConfig(t, created.ID), "s3cret")
 	})
 
+	t.Run("an update that changes the issuer or client must resend the secret", func(t *testing.T) {
+		t.Parallel()
+
+		c, account := dextest.NewClient(t), dextest.NewAccountID(t)
+		created, err := c.CreateConnector(t.Context(), account, connectorSpec("Acme"))
+		require.NoError(t, err)
+
+		for name, change := range map[string]func(*dex.ConnectorSpec){
+			"issuer":    func(s *dex.ConnectorSpec) { s.OIDC.Issuer = "https://attacker.example.com" },
+			"client ID": func(s *dex.ConnectorSpec) { s.OIDC.ClientID = "client-2" },
+		} {
+			spec := connectorSpec("Acme")
+			spec.OIDC.ClientSecret = ""
+			change(&spec)
+
+			_, err := c.UpdateConnector(t.Context(), account, created.ID, spec)
+			require.ErrorIs(t, err, dex.ErrInvalidSpec, name)
+		}
+
+		got, err := c.GetConnector(t.Context(), account, created.ID)
+		require.NoError(t, err)
+		require.Equal(t, created, got, "a refused update must leave the connector alone")
+	})
+
 	t.Run("lists only the account's connectors", func(t *testing.T) {
 		t.Parallel()
 
@@ -214,6 +238,48 @@ func TestConnectors(t *testing.T) {
 		require.Error(t, err)
 	})
 
+	t.Run("cleans up even when the request's context is cancelled", func(t *testing.T) {
+		t.Parallel()
+
+		api := &fakeAPI{clients: []*dexapi.ClientInfo{
+			{Id: dex.ClientID("acme1"), AllowedConnectors: []string{"acme1.seed"}},
+		}}
+		c := dex.NewClientWithAPI(api, dex.Config{
+			Issuer:   "https://dex.example.com",
+			Resolver: &fakeResolver{addrs: map[string][]string{"idp.example.com": {"203.0.113.10"}}},
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		_, err := c.CreateConnector(ctx, "acme1", connectorSpec("Acme"))
+		require.ErrorIs(t, err, errUpdateClient)
+		require.Len(t, api.created, 1)
+		require.Equal(t, api.created, api.deleted)
+	})
+
+	t.Run("a connector of another type fails the read", func(t *testing.T) {
+		t.Parallel()
+
+		c, account := dextest.NewClient(t), dextest.NewAccountID(t)
+		// mockCallback signs anyone in without credentials. With our prefix and
+		// a valid tmprl block it must not pass for one of ours.
+		resp, err := dextest.RawClient(t).CreateConnector(t.Context(), &dexapi.CreateConnectorReq{
+			Connector: &dexapi.Connector{
+				Id:     account + ".mock",
+				Type:   "mockCallback",
+				Name:   "mock",
+				Config: []byte(`{"tmprl":{"requireRoleClaim":false,"roleClaims":[]}}`),
+			},
+		})
+		require.NoError(t, err)
+		require.False(t, resp.GetAlreadyExists())
+
+		_, err = c.ListConnectors(t.Context(), account)
+		require.ErrorContains(t, err, "mockCallback")
+		_, err = c.GetConnector(t.Context(), account, account+".mock")
+		require.ErrorContains(t, err, "mockCallback")
+	})
+
 	t.Run("removes the connector when the client can't be updated", func(t *testing.T) {
 		t.Parallel()
 
@@ -248,8 +314,12 @@ func (f *fakeAPI) UpdateClient(context.Context, *dexapi.UpdateClientReq, ...grpc
 }
 
 func (f *fakeAPI) DeleteConnector(
-	_ context.Context, in *dexapi.DeleteConnectorReq, _ ...grpc.CallOption,
+	ctx context.Context, in *dexapi.DeleteConnectorReq, _ ...grpc.CallOption,
 ) (*dexapi.DeleteConnectorResp, error) {
+	// Like a real gRPC call, a done context fails before anything happens.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f.deleted = append(f.deleted, in.GetId())
 	return &dexapi.DeleteConnectorResp{}, nil
 }
