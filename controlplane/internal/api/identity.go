@@ -391,13 +391,22 @@ func (p providers) checkPlatformAdmin(ctx context.Context, accountID, id string,
 
 // error converts an error from doing what to accountID's provider id (empty
 // when there's none yet) into a status error, logging anything unexpected.
-// A rejected spec is the caller's own input, so its cause is returned; any
-// other cause stays in the logs.
+// A rejected spec is the caller's own input, so its cause is returned. An
+// issuer the host check refused gets a fixed message and the cause is only
+// logged: it names the addresses the host resolved to, or the resolver's
+// error, and either would let a caller probe internal DNS. Any other cause
+// stays in the logs.
 func (p providers) error(err error, what, accountID, id string) error {
 	switch {
-	case errors.Is(err, dex.ErrInvalidSpec),
-		errors.Is(err, dex.ErrForbiddenIssuer),
-		errors.Is(err, dex.ErrIssuerLookup):
+	case errors.Is(err, dex.ErrForbiddenIssuer):
+		p.logger.Info("refused an issuer that resolves to an internal address",
+			"op", what, "account", accountID, "provider", id, "err", err.Error())
+		return status.Error(codes.InvalidArgument, "issuer must resolve only to public addresses")
+	case errors.Is(err, dex.ErrIssuerLookup):
+		p.logger.Info("refused an issuer whose host couldn't be resolved",
+			"op", what, "account", accountID, "provider", id, "err", err.Error())
+		return status.Error(codes.InvalidArgument, "issuer host could not be resolved")
+	case errors.Is(err, dex.ErrInvalidSpec):
 		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, dex.ErrNotFound):
 		return status.Errorf(codes.NotFound, "identity provider %q not found", id)

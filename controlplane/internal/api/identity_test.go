@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"strings"
 	"testing"
@@ -25,9 +26,17 @@ import (
 // config creates it in the store.
 const acmeAccountID = "acmeco"
 
-// mapResolver resolves the hosts it lists to their address and every other
-// host to a public one, so a test can make one issuer look internal.
-type mapResolver map[string]netip.Addr
+// errLookup is what fakeResolver fails with, shaped like a real resolver
+// error that names the cluster's DNS server.
+var errLookup = errors.New("lookup missing.example.com on 10.96.0.10:53: no such host")
+
+// fakeResolver resolves the hosts in addrs to their address, fails the ones
+// in failing with errLookup, and resolves every other host to a public
+// address, so a test can make an issuer look internal or unresolvable.
+type fakeResolver struct {
+	addrs   map[string]netip.Addr
+	failing map[string]bool
+}
 
 // Validation rules are tested next to the protos, and Dex's semantics in
 // dex. These tests cover the handlers: that each service acts on the right
@@ -292,7 +301,10 @@ func TestIdentityServicesMapErrors(t *testing.T) {
 	issuers := servertest.NewIssuers(t)
 	cfg := config(t, env, issuers)
 	dexCfg := dextest.Config(t)
-	dexCfg.Resolver = mapResolver{"internal.example.com": netip.MustParseAddr("10.0.0.1")}
+	dexCfg.Resolver = fakeResolver{
+		addrs:   map[string]netip.Addr{"internal.example.com": netip.MustParseAddr("10.0.0.1")},
+		failing: map[string]bool{"missing.example.com": true},
+	}
 	cfg.Dex = dialDex(t, dexCfg)
 	addr := startServer(t, cfg)
 	conn := servertest.Dial(t, addr, env.ClientTLS(nil))
@@ -312,6 +324,10 @@ func TestIdentityServicesMapErrors(t *testing.T) {
 		call    func() error
 		want    codes.Code
 		wantMsg string
+		// exact requires the message to be exactly wantMsg, and notMsg
+		// must appear nowhere in it.
+		exact  bool
+		notMsg string
 	}{
 		{
 			name: "an unknown account isn't found",
@@ -370,7 +386,22 @@ func TestIdentityServicesMapErrors(t *testing.T) {
 				return err
 			},
 			want:    codes.InvalidArgument,
-			wantMsg: dex.ErrForbiddenIssuer.Error(),
+			wantMsg: "issuer must resolve only to public addresses",
+			exact:   true,
+			notMsg:  "10.0.0.1",
+		},
+		{
+			name: "an issuer whose host can't be resolved is invalid",
+			call: func() error {
+				_, err := client.CreateProvider(ctx, identityv1.CreateProviderRequest_builder{
+					Spec: providerSpec("https://missing.example.com"),
+				}.Build())
+				return err
+			},
+			want:    codes.InvalidArgument,
+			wantMsg: "issuer host could not be resolved",
+			exact:   true,
+			notMsg:  errLookup.Error(),
 		},
 		{
 			name: "a create without a client secret is invalid",
@@ -389,13 +420,24 @@ func TestIdentityServicesMapErrors(t *testing.T) {
 
 			err := tt.call()
 			require.Equal(t, tt.want, status.Code(err), "err: %v", err)
-			require.Contains(t, status.Convert(err).Message(), tt.wantMsg)
+			msg := status.Convert(err).Message()
+			if tt.exact {
+				require.Equal(t, tt.wantMsg, msg)
+			} else {
+				require.Contains(t, msg, tt.wantMsg)
+			}
+			if tt.notMsg != "" {
+				require.NotContains(t, msg, tt.notMsg)
+			}
 		})
 	}
 }
 
-func (r mapResolver) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr, error) {
-	if a, ok := r[host]; ok {
+func (r fakeResolver) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr, error) {
+	if r.failing[host] {
+		return nil, errLookup
+	}
+	if a, ok := r.addrs[host]; ok {
 		return []netip.Addr{a}, nil
 	}
 
