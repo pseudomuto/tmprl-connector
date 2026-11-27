@@ -41,35 +41,52 @@ func (c *Client) CreateConnector(ctx context.Context, accountID string, spec Con
 	}
 
 	id := ConnectorID(accountID, strings.ToLower(rand.Text()[:connectorSuffixLen]))
+
+	return c.insert(ctx, accountID, id, spec)
+}
+
+// PutConnector creates or replaces the connector with the caller-chosen id,
+// which must parse with AccountFromConnectorID, and makes sure the owning
+// account's client allows it, like CreateConnector. Unlike UpdateConnector,
+// spec must carry the client secret. If allowing a new connector fails, it
+// is deleted again. The returned connector has no client secret.
+func (c *Client) PutConnector(ctx context.Context, id string, spec ConnectorSpec) (Connector, error) {
+	accountID, ok := AccountFromConnectorID(id)
+	if !ok {
+		return Connector{}, fmt.Errorf("%w: %q isn't an account's connector ID", ErrInvalidSpec, id)
+	}
+	if err := c.checkWrite(ctx, accountID, spec, true); err != nil {
+		return Connector{}, err
+	}
+
 	config, err := encodeConfig(spec, c.redirectURI())
 	if err != nil {
 		return Connector{}, err
 	}
 
-	resp, err := c.api.CreateConnector(ctx, &dexapi.CreateConnectorReq{Connector: &dexapi.Connector{
-		Id:     id,
-		Type:   connectorType,
-		Name:   spec.Name,
-		Config: config,
-	}})
+	resp, err := c.api.UpdateConnector(ctx, &dexapi.UpdateConnectorReq{
+		Id:        id,
+		NewType:   connectorType,
+		NewName:   spec.Name,
+		NewConfig: config,
+	})
 	if err != nil {
-		return Connector{}, fmt.Errorf("creating connector %s in Dex: %w", id, err)
+		return Connector{}, fmt.Errorf("updating connector %s in Dex: %w", id, err)
 	}
-	if resp.GetAlreadyExists() {
-		return Connector{}, fmt.Errorf("creating connector %s in Dex: it already exists", id)
+	if resp.GetNotFound() {
+		return c.insert(ctx, accountID, id, spec)
 	}
 
-	if err := c.allow(ctx, accountID, id); err != nil {
-		// The likeliest reason allow failed is ctx ending, which would fail
-		// the cleanup too and leave the connector behind, so it gets its own
-		// short deadline.
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-		defer cancel()
-		_, cleanupErr := c.api.DeleteConnector(cleanupCtx, &dexapi.DeleteConnectorReq{Id: id})
-		if cleanupErr != nil {
-			cleanupErr = fmt.Errorf("deleting connector %s after the failure: %w", id, cleanupErr)
+	// The connector existed, so it's normally allowed already; allowing it
+	// again would list it twice.
+	client, err := c.findClient(ctx, accountID)
+	if err != nil {
+		return Connector{}, err
+	}
+	if client == nil || !slices.Contains(client.GetAllowedConnectors(), id) {
+		if err := c.allow(ctx, accountID, id); err != nil {
+			return Connector{}, err
 		}
-		return Connector{}, errors.Join(err, cleanupErr)
 	}
 
 	return withoutSecret(id, accountID, spec), nil
@@ -199,6 +216,44 @@ func (c *Client) AllowedConnectors(ctx context.Context, accountID string) ([]str
 	}
 
 	return slices.Clone(client.GetAllowedConnectors()), true, nil
+}
+
+// insert adds spec to Dex as new connector id of accountID's, then allows it
+// on the account's client. If allowing it fails, the connector is deleted
+// again. spec must already be validated.
+func (c *Client) insert(ctx context.Context, accountID, id string, spec ConnectorSpec) (Connector, error) {
+	config, err := encodeConfig(spec, c.redirectURI())
+	if err != nil {
+		return Connector{}, err
+	}
+
+	resp, err := c.api.CreateConnector(ctx, &dexapi.CreateConnectorReq{Connector: &dexapi.Connector{
+		Id:     id,
+		Type:   connectorType,
+		Name:   spec.Name,
+		Config: config,
+	}})
+	if err != nil {
+		return Connector{}, fmt.Errorf("creating connector %s in Dex: %w", id, err)
+	}
+	if resp.GetAlreadyExists() {
+		return Connector{}, fmt.Errorf("creating connector %s in Dex: it already exists", id)
+	}
+
+	if err := c.allow(ctx, accountID, id); err != nil {
+		// The likeliest reason allow failed is ctx ending, which would fail
+		// the cleanup too and leave the connector behind, so it gets its own
+		// short deadline.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		defer cancel()
+		_, cleanupErr := c.api.DeleteConnector(cleanupCtx, &dexapi.DeleteConnectorReq{Id: id})
+		if cleanupErr != nil {
+			cleanupErr = fmt.Errorf("deleting connector %s after the failure: %w", id, cleanupErr)
+		}
+		return Connector{}, errors.Join(err, cleanupErr)
+	}
+
+	return withoutSecret(id, accountID, spec), nil
 }
 
 // checkWrite validates everything a write needs before it touches Dex.

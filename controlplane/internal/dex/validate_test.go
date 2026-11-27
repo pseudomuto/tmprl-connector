@@ -184,7 +184,7 @@ func TestCheckIssuerHost(t *testing.T) {
 			name:    "a host the resolver can't find fails",
 			issuer:  "https://missing.example.com",
 			addrs:   map[string][]string{},
-			wantErr: errLookup,
+			wantErr: dex.ErrIssuerLookup,
 		},
 		{
 			name:    "an internal IP literal fails without a lookup",

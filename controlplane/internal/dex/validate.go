@@ -26,6 +26,9 @@ var (
 	// public addresses, so Dex mustn't be told to fetch it.
 	ErrForbiddenIssuer = errors.New("issuer must resolve only to public addresses")
 
+	// ErrIssuerLookup means an issuer's host couldn't be resolved.
+	ErrIssuerLookup = errors.New("issuer host lookup failed")
+
 	// roleClaimNames are the token claims Dex emits that a role claim may
 	// match. Dex's claims are fixed, so a claim on anything else could never
 	// match.
@@ -110,7 +113,7 @@ func checkIssuerHost(ctx context.Context, r Resolver, issuer string, allowed []s
 
 	addrs, err := r.LookupNetIP(ctx, "ip", host)
 	if err != nil {
-		return fmt.Errorf("resolving issuer host %q: %w", host, err)
+		return fmt.Errorf("resolving issuer host %q: %w: %w", host, ErrIssuerLookup, err)
 	}
 	if len(addrs) == 0 {
 		return fmt.Errorf("issuer host %q resolves to no addresses: %w", host, ErrForbiddenIssuer)

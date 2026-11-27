@@ -51,6 +51,73 @@ func TestConnectors(t *testing.T) {
 		require.Equal(t, created, got)
 	})
 
+	t.Run("put creates a connector with a chosen ID", func(t *testing.T) {
+		t.Parallel()
+
+		c, account := dextest.NewClient(t), dextest.NewAccountID(t)
+		id := account + ".bootstrap"
+		put, err := c.PutConnector(t.Context(), id, connectorSpec("Acme"))
+		require.NoError(t, err)
+		require.Equal(t, id, put.ID)
+		require.Equal(t, account, put.AccountID)
+		require.Empty(t, put.Spec.OIDC.ClientSecret)
+
+		got, err := c.GetConnector(t.Context(), account, id)
+		require.NoError(t, err)
+		require.Equal(t, put, got)
+
+		allowed, ok, err := c.AllowedConnectors(t.Context(), account)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, []string{id}, allowed)
+	})
+
+	t.Run("put replaces an existing connector", func(t *testing.T) {
+		t.Parallel()
+
+		c, account := dextest.NewClient(t), dextest.NewAccountID(t)
+		id := account + ".bootstrap"
+		_, err := c.PutConnector(t.Context(), id, connectorSpec("Acme"))
+		require.NoError(t, err)
+
+		second := connectorSpec("Acme")
+		second.OIDC.ClientSecret = "an0ther"
+		second.RoleClaims = []identity.RoleClaim{{Name: "groups", Value: "tmprl-members", Role: identity.RoleMember}}
+		_, err = c.PutConnector(t.Context(), id, second)
+		require.NoError(t, err)
+
+		list, err := c.ListConnectors(t.Context(), account)
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+		require.Equal(t, second.RoleClaims, list[0].Spec.RoleClaims)
+		require.Contains(t, rawConfig(t, id), "an0ther")
+		require.NotContains(t, rawConfig(t, id), "s3cret")
+
+		allowed, _, err := c.AllowedConnectors(t.Context(), account)
+		require.NoError(t, err)
+		require.Equal(t, []string{id}, allowed, "a replace must not duplicate the allowed entry")
+	})
+
+	t.Run("put refuses an ID that isn't an account's", func(t *testing.T) {
+		t.Parallel()
+
+		c := dextest.NewClient(t)
+		_, err := c.PutConnector(t.Context(), "local", connectorSpec("Acme"))
+		require.ErrorIs(t, err, dex.ErrInvalidSpec)
+	})
+
+	t.Run("put requires the secret", func(t *testing.T) {
+		t.Parallel()
+
+		c, account := dextest.NewClient(t), dextest.NewAccountID(t)
+		spec := connectorSpec("Acme")
+		spec.OIDC.ClientSecret = ""
+
+		_, err := c.PutConnector(t.Context(), account+".bootstrap", spec)
+		require.ErrorIs(t, err, dex.ErrInvalidSpec)
+		require.Empty(t, rawIDs(t, account))
+	})
+
 	t.Run("never returns the client secret", func(t *testing.T) {
 		t.Parallel()
 
