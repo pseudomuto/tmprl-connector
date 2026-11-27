@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -148,7 +149,7 @@ func TestConfigValidateChecksTheAPISettings(t *testing.T) {
 			Listener:    config.Listener{Addr: ":8443"},
 			DatabaseURL: "postgres://x",
 			Health:      config.Listener{Addr: ":8081"},
-			Dex:         validDex(),
+			Dex:         validDex(t),
 		}
 	}
 
@@ -240,7 +241,7 @@ func TestLoadRejectsAnInvalidConfig(t *testing.T) {
 	require.True(t, errors.As(err, &verrs), "err: %v", err)
 	// Field is the leaf key; the dex ones are nested under dex (their
 	// messages carry the full path, see TestConfigValidate).
-	require.Equal(t, []string{"addr", "key", "databaseUrl", "issuer", "grpcAddr"}, slices.Map(verrs, validate.Error.Field))
+	require.Equal(t, []string{"addr", "key", "databaseUrl", "issuer", "grpcAddr", "caFile", "certFile", "keyFile"}, slices.Map(verrs, validate.Error.Field))
 }
 
 func TestLoadRejectsANestedListener(t *testing.T) {
@@ -281,7 +282,7 @@ func TestLoadFile(t *testing.T) {
 				Listener:    config.Listener{Addr: ":8443"},
 				DatabaseURL: "postgres://x",
 				Health:      config.Listener{Addr: config.DefaultHealthAddr},
-				Dex:         validDex(),
+				Dex:         validDex(t),
 			},
 		},
 		{
@@ -327,7 +328,7 @@ func TestConfigValidate(t *testing.T) {
 		Listener:    config.Listener{Addr: ":8443"},
 		DatabaseURL: "postgres://x",
 		Health:      config.Listener{Addr: ":8081"},
-		Dex:         validDex(),
+		Dex:         validDex(t),
 	}
 	require.NoError(t, valid.Validate())
 
@@ -342,6 +343,9 @@ func TestConfigValidate(t *testing.T) {
 		"databaseUrl: is required",
 		`dex.issuer: issuer "" must be an https URL without user info, query, or fragment`,
 		"dex.grpcAddr: is required",
+		"dex.caFile: is required",
+		"dex.certFile: is required",
+		"dex.keyFile: is required",
 	}, slices.Map(verrs, validate.Error.Error))
 }
 
@@ -350,12 +354,40 @@ func TestConfigValidate(t *testing.T) {
 func minimalConfig(t *testing.T) string {
 	t.Helper()
 
-	return "addr: :8443\ndatabaseUrl: postgres://x\n" + validDexYAML
+	d := validDex(t)
+
+	return "addr: :8443\ndatabaseUrl: postgres://x\n" +
+		"dex:\n  issuer: " + d.Issuer + "\n  grpcAddr: " + d.GRPCAddr + "\n" +
+		"  caFile: " + d.CAFile + "\n  certFile: " + d.CertFile + "\n  keyFile: " + d.KeyFile + "\n"
 }
 
-const validDexYAML = "dex:\n  issuer: https://dex.example.com\n  grpcAddr: dex.tmprl-system.svc:5557\n"
+// dexBlocks remembers each test's Dex block, so validDex and minimalConfig
+// agree on the files they created.
+var dexBlocks sync.Map
 
-// validDex is the Dex block validDexYAML decodes to.
-func validDex() config.Dex {
-	return config.Dex{Issuer: "https://dex.example.com", GRPCAddr: "dex.tmprl-system.svc:5557"}
+// validDex returns a valid Dex block for t, with its files created in a
+// temporary directory. It's the block minimalConfig's document decodes to.
+func validDex(t *testing.T) config.Dex {
+	t.Helper()
+
+	if d, ok := dexBlocks.Load(t); ok {
+		return d.(config.Dex)
+	}
+
+	dir := t.TempDir()
+	file := func(name string) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
+		return path
+	}
+	d := config.Dex{
+		Issuer:   "https://dex.example.com",
+		GRPCAddr: "dex.tmprl-system.svc:5557",
+		CAFile:   file("dex-ca.pem"),
+		CertFile: file("dex.crt"),
+		KeyFile:  file("dex.key"),
+	}
+	dexBlocks.Store(t, d)
+
+	return d
 }

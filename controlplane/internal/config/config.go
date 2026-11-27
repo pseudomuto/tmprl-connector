@@ -94,9 +94,9 @@ func (c *Config) Default() {
 }
 
 // Validate checks c and reports every problem at once, as a validate.Errors:
-// Listener, Health, OIDC, Dex, and ServiceAccounts (when set) must each pass their
-// own Validate, DatabaseURL is required, DenylistFile must exist if set, and
-// the durations can't be negative.
+// Listener, Health, OIDC, Dex, and ServiceAccounts (when set) must each pass
+// their own Validate, DatabaseURL is required, DenylistFile must exist if
+// set, and the durations can't be negative.
 //
 // Paths are the YAML keys, so an error names what to fix in the file: the
 // API listener's are top-level (addr, key, cert), like its keys, and the

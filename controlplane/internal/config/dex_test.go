@@ -72,6 +72,21 @@ func TestDexValidate(t *testing.T) {
 			wantErr: "grpcAddr: is not a valid host:port",
 		},
 		{
+			name:    "an unset caFile is invalid",
+			change:  func(d *config.Dex) { d.CAFile = "" },
+			wantErr: "caFile: is required",
+		},
+		{
+			name:    "an unset certFile is invalid",
+			change:  func(d *config.Dex) { d.CertFile = "" },
+			wantErr: "certFile: is required",
+		},
+		{
+			name:    "an unset keyFile is invalid",
+			change:  func(d *config.Dex) { d.KeyFile = "" },
+			wantErr: "keyFile: is required",
+		},
+		{
 			name:    "a missing caFile is invalid",
 			change:  func(d *config.Dex) { d.CAFile = missing },
 			wantErr: "caFile: file not found: " + missing,

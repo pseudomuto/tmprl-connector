@@ -22,8 +22,9 @@ type Dex struct {
 	// GRPCAddr is the host:port of Dex's gRPC API (key grpcAddr).
 	GRPCAddr string `yaml:"grpcAddr"`
 
-	// CAFile is an optional PEM bundle of the roots that sign Dex's gRPC
-	// server certificate (key caFile).
+	// CAFile is the PEM bundle of the roots that sign Dex's gRPC server
+	// certificate (key caFile). Dex's gRPC API requires mTLS, so it's
+	// required, like CertFile and KeyFile.
 	CAFile string `yaml:"caFile"`
 
 	// CertFile is the PEM client certificate the control plane presents to
@@ -42,16 +43,16 @@ type Dex struct {
 // Validate checks d and reports every problem at once, as a validate.Errors
 // whose paths are the YAML keys: Issuer must be an issuer URL the verifier
 // would accept (identity.ValidateIssuerURL), GRPCAddr is required and must be
-// a host:port, CAFile, CertFile, and KeyFile must exist if set, and
+// a host:port, CAFile, CertFile, and KeyFile are required and must exist, and
 // IgnoredConnectors must be unique and can't include an account's connector
 // ID.
 func (d *Dex) Validate() error {
 	return validate.Validate("",
 		validate.Field("issuer", d.Issuer, identity.ValidateIssuerURL),
 		validate.Field("grpcAddr", d.GRPCAddr, validate.Required[string](), hostPort()),
-		validate.Field("caFile", d.CAFile, fileExists()),
-		validate.Field("certFile", d.CertFile, fileExists()),
-		validate.Field("keyFile", d.KeyFile, fileExists()),
+		validate.Field("caFile", d.CAFile, validate.Required[string](), fileExists()),
+		validate.Field("certFile", d.CertFile, validate.Required[string](), fileExists()),
+		validate.Field("keyFile", d.KeyFile, validate.Required[string](), fileExists()),
 		validate.Field("ignoredConnectors", d.IgnoredConnectors, validate.Unique[string]()),
 		validate.Each("ignoredConnectors", d.IgnoredConnectors, func(id string) validate.Rule {
 			return validate.Field("", id, notAccountConnector())
