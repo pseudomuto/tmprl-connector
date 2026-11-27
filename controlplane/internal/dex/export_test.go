@@ -7,6 +7,10 @@ var (
 	EncodeConfig    = encodeConfig
 	DecodeConnector = decodeConnector
 	CheckIssuerHost = checkIssuerHost
+
+	// NewClientWithAPI wraps a fake Dex API, for failures a real Dex can't
+	// be made to produce.
+	NewClientWithAPI = newClient
 )
 
 // Validate runs spec's validation, as every write does.

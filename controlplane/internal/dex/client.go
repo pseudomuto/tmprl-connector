@@ -51,6 +51,18 @@ type (
 	}
 
 	// Client manages accounts' connectors and clients in Dex.
+	//
+	// Writes keep an account's client consistent with its connectors: a new
+	// connector is created before the client allows it, and a deleted one is
+	// removed from the client before it's deleted, so the client never
+	// allows a connector that doesn't exist. A client never has an empty
+	// allowedConnectors (Dex reads that as "every connector"): the account's
+	// last connector takes the client with it.
+	//
+	// Dex has no compare-and-swap, and updating a client replaces its whole
+	// list, so callers must serialize writes for the same account (the
+	// control plane holds a per-account lock); two concurrent writes could
+	// otherwise lose one's change to the list.
 	Client struct {
 		api  dexapi.DexClient
 		conn *grpc.ClientConn
