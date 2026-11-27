@@ -10,6 +10,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/pseudomuto/go/validate"
+
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
@@ -30,47 +32,40 @@ var (
 	roleClaimNames = []string{"groups", "email", "email_verified"}
 )
 
-type (
-	// Resolver is the part of *net.Resolver the issuer check uses.
-	Resolver interface {
-		LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
-	}
-)
+// Resolver is the part of *net.Resolver the issuer check uses.
+type Resolver interface {
+	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
+}
 
-// validate checks s before it's written to Dex. requireSecret is set on
-// create; on update an empty secret keeps the current one.
+// validate checks s before it's written to Dex and reports every problem at
+// once, as a validate.Errors wrapped in ErrInvalidSpec. requireSecret is set
+// on create; on update an empty secret keeps the current one.
 func (s ConnectorSpec) validate(requireSecret bool) error {
-	if n := utf8.RuneCountInString(s.Name); n == 0 || n > maxNameLen {
-		return fmt.Errorf("%w: name must be 1 to %d characters", ErrInvalidSpec, maxNameLen)
-	}
-	if err := identity.ValidateIssuerURL(s.OIDC.Issuer); err != nil {
+	err := validate.Validate("",
+		validate.Field("name", s.Name, nameLength()),
+		validate.Group("oidc",
+			validate.Field("issuer", s.OIDC.Issuer, issuerURL()),
+			validate.Field("clientID", s.OIDC.ClientID, validate.Required[string]()),
+			validate.When(requireSecret,
+				validate.Field("clientSecret", s.OIDC.ClientSecret, validate.Required[string]()),
+			),
+			validate.Each("groupsFromClaims", s.OIDC.GroupsFromClaims, func(g GroupFromClaims) validate.Rule {
+				return validate.Field("claims", g.Claims, notEmpty[string]())
+			}),
+		),
+		validate.When(s.RequireRoleClaim,
+			validate.Field("roleClaims", s.RoleClaims, notEmpty[identity.RoleClaim]()),
+		),
+		validate.Each("roleClaims", s.RoleClaims, func(c identity.RoleClaim) validate.Rule {
+			return validate.Group("",
+				validate.Field("name", c.Name, oneOf(roleClaimNames)),
+				validate.Field("value", c.Value, validate.Required[string]()),
+				validate.Field("role", c.Role, grantableRole()),
+			)
+		}),
+	)
+	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidSpec, err)
-	}
-	if s.OIDC.ClientID == "" {
-		return fmt.Errorf("%w: client ID is required", ErrInvalidSpec)
-	}
-	if requireSecret && s.OIDC.ClientSecret == "" {
-		return fmt.Errorf("%w: client secret is required", ErrInvalidSpec)
-	}
-	for i, g := range s.OIDC.GroupsFromClaims {
-		if len(g.Claims) == 0 {
-			return fmt.Errorf("%w: groups from claims entry %d names no claims", ErrInvalidSpec, i)
-		}
-	}
-	if s.RequireRoleClaim && len(s.RoleClaims) == 0 {
-		return fmt.Errorf("%w: requiring a role claim needs at least one", ErrInvalidSpec)
-	}
-	for _, c := range s.RoleClaims {
-		if !slices.Contains(roleClaimNames, c.Name) {
-			return fmt.Errorf("%w: role claim on %q, but Dex only emits %s",
-				ErrInvalidSpec, c.Name, strings.Join(roleClaimNames, ", "))
-		}
-		if c.Value == "" {
-			return fmt.Errorf("%w: role claim on %q has no value", ErrInvalidSpec, c.Name)
-		}
-		if c.Role != identity.RoleMember && c.Role != identity.RoleAdmin {
-			return fmt.Errorf("%w: role claim %q=%q can only grant member or admin", ErrInvalidSpec, c.Name, c.Value)
-		}
 	}
 
 	return nil
@@ -113,4 +108,50 @@ func checkIssuerHost(ctx context.Context, r Resolver, issuer string, allowed []s
 	}
 
 	return nil
+}
+
+// nameLength checks a connector's display name is 1 to maxNameLen
+// characters.
+func nameLength() validate.Check[string] {
+	return func(name string) error {
+		if n := utf8.RuneCountInString(name); n == 0 || n > maxNameLen {
+			return fmt.Errorf("must be 1 to %d characters", maxNameLen)
+		}
+		return nil
+	}
+}
+
+// issuerURL checks an issuer with identity.ValidateIssuerURL.
+func issuerURL() validate.Check[string] {
+	return identity.ValidateIssuerURL
+}
+
+// notEmpty checks a slice has at least one element.
+func notEmpty[T any]() validate.Check[[]T] {
+	return func(vals []T) error {
+		if len(vals) == 0 {
+			return errors.New("needs at least one")
+		}
+		return nil
+	}
+}
+
+// oneOf checks a value is one of allowed.
+func oneOf(allowed []string) validate.Check[string] {
+	return func(v string) error {
+		if !slices.Contains(allowed, v) {
+			return fmt.Errorf("%q isn't one of %s", v, strings.Join(allowed, ", "))
+		}
+		return nil
+	}
+}
+
+// grantableRole checks a role is one a claim may grant: member or admin.
+func grantableRole() validate.Check[identity.Role] {
+	return func(r identity.Role) error {
+		if r != identity.RoleMember && r != identity.RoleAdmin {
+			return errors.New("must be member or admin")
+		}
+		return nil
+	}
 }

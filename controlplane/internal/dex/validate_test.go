@@ -105,6 +105,19 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+func TestValidateReportsEveryProblem(t *testing.T) {
+	t.Parallel()
+
+	spec := fullSpec()
+	spec.Name = ""
+	spec.RoleClaims[0].Name = "hd"
+
+	err := dex.Validate(spec, true)
+	require.ErrorIs(t, err, dex.ErrInvalidSpec)
+	require.ErrorContains(t, err, "name: ")
+	require.ErrorContains(t, err, "roleClaims[0].name: ")
+}
+
 func TestCheckIssuerHost(t *testing.T) {
 	t.Parallel()
 
