@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -22,9 +23,9 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
 )
 
-// acmeAccountID is the account servertest.Issuers' acme tokens belong to.
+// acmeAccountID is the account servertest.Broker's acme tokens belong to.
 // config creates it in the store.
-const acmeAccountID = "acmeco"
+const acmeAccountID = servertest.AcmeAccountID
 
 // errLookup is what fakeResolver fails with, shaped like a real resolver
 // error that names the cluster's DNS server.
@@ -50,12 +51,12 @@ func TestIdentityServiceManagesOwnProviders(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	cfg := config(t, env, issuers)
+	broker := servertest.NewBroker(t)
+	cfg := config(t, env, broker)
 	cfg.Dex = isolatedDex(t)
 	addr := startServer(t, cfg)
 	client := identityv1.NewIdentityServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
-	ctx := servertest.TokenContext(t, issuers.AccountAdmin(t))
+	ctx := servertest.TokenContext(t, broker.AccountAdmin(t))
 
 	spec := providerSpec("https://idp.acme.example.com")
 	created, err := client.CreateProvider(ctx, identityv1.CreateProviderRequest_builder{Spec: spec}.Build())
@@ -108,13 +109,13 @@ func TestIdentityServiceIsScopedToTheCallersAccount(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	cfg := config(t, env, issuers)
+	broker := servertest.NewBroker(t)
+	cfg := config(t, env, broker)
 	cfg.Dex = isolatedDex(t)
 	addr := startServer(t, cfg)
 	conn := servertest.Dial(t, addr, env.ClientTLS(nil))
 	admin := identityadmin.NewIdentityAdminServiceClient(conn)
-	adminCtx := servertest.TokenContext(t, issuers.GlobalAdmin(t))
+	adminCtx := servertest.TokenContext(t, broker.GlobalAdmin(t))
 
 	theirs, err := admin.CreateProvider(adminCtx, identityadmin.CreateProviderRequest_builder{
 		AccountId: new(identity.PlatformAccountID), Spec: providerSpec("https://idp.platform.example.com"),
@@ -123,7 +124,7 @@ func TestIdentityServiceIsScopedToTheCallersAccount(t *testing.T) {
 	id := theirs.GetProvider().GetId()
 
 	client := identityv1.NewIdentityServiceClient(conn)
-	ctx := servertest.TokenContext(t, issuers.AccountAdmin(t))
+	ctx := servertest.TokenContext(t, broker.AccountAdmin(t))
 
 	tests := []struct {
 		name string
@@ -178,11 +179,11 @@ func TestIdentityAdminServiceManagesAnyAccount(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	addr := startServer(t, config(t, env, issuers))
+	broker := servertest.NewBroker(t)
+	addr := startServer(t, config(t, env, broker))
 	conn := servertest.Dial(t, addr, env.ClientTLS(nil))
 	client := identityadmin.NewIdentityAdminServiceClient(conn)
-	ctx := servertest.TokenContext(t, issuers.GlobalAdmin(t))
+	ctx := servertest.TokenContext(t, broker.GlobalAdmin(t))
 
 	acct := createAccount(t, conn, ctx, "Initech")
 	spec := providerSpec("https://idp.initech.example.com")
@@ -221,18 +222,60 @@ func TestIdentityAdminServiceManagesAnyAccount(t *testing.T) {
 	require.Empty(t, listed.GetProviders())
 }
 
+func TestIdentityProviderWritesTakeEffectRightAway(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	broker := servertest.NewBroker(t)
+	cfg := config(t, env, broker)
+	cfg.Broker = nil // read the registrations from Dex
+	cfg.Dex = isolatedDex(t)
+	// No periodic reload during the test, so only the writes' own reloads
+	// can change who signs in.
+	cfg.TrustReloadInterval = time.Hour
+	addr := startServer(t, cfg)
+	conn := servertest.Dial(t, addr, env.ClientTLS(nil))
+	admin := identityadmin.NewIdentityAdminServiceClient(conn)
+	adminCtx := servertest.TokenContext(t, bootstrapAdmin(t, broker))
+
+	created, err := admin.CreateProvider(adminCtx, identityadmin.CreateProviderRequest_builder{
+		AccountId: new(acmeAccountID), Spec: providerSpec("https://idp.acme.example.com"),
+	}.Build())
+	require.NoError(t, err)
+	id := created.GetProvider().GetId()
+	ctx := servertest.TokenContext(t, acmeOwner(t, broker, id))
+	client := identityv1.NewIdentityServiceClient(conn)
+
+	t.Run("a provider created through the API signs users in", func(t *testing.T) {
+		listed, err := client.ListProviders(ctx, identityv1.ListProvidersRequest_builder{}.Build())
+		require.NoError(t, err)
+		require.Len(t, listed.GetProviders(), 1)
+		require.Equal(t, id, listed.GetProviders()[0].GetId())
+	})
+
+	t.Run("once it's deleted, its users are unauthenticated", func(t *testing.T) {
+		_, err := admin.DeleteProvider(adminCtx, identityadmin.DeleteProviderRequest_builder{
+			AccountId: new(acmeAccountID), Id: new(id),
+		}.Build())
+		require.NoError(t, err)
+
+		_, err = client.ListProviders(ctx, identityv1.ListProvidersRequest_builder{}.Build())
+		require.Equal(t, codes.Unauthenticated, status.Code(err), "err: %v", err)
+	})
+}
+
 func TestIdentityServicesKeepThePlatformsLastAdminProvider(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	cfg := config(t, env, issuers)
+	broker := servertest.NewBroker(t)
+	cfg := config(t, env, broker)
 	cfg.Dex = isolatedDex(t)
 	addr := startServer(t, cfg)
 	conn := servertest.Dial(t, addr, env.ClientTLS(nil))
 	client := identityv1.NewIdentityServiceClient(conn)
 	admin := identityadmin.NewIdentityAdminServiceClient(conn)
-	adminCtx := servertest.TokenContext(t, issuers.GlobalAdmin(t))
+	adminCtx := servertest.TokenContext(t, broker.GlobalAdmin(t))
 
 	create := func(issuer string) *identityv1.Provider {
 		resp, err := admin.CreateProvider(adminCtx, identityadmin.CreateProviderRequest_builder{
@@ -263,7 +306,13 @@ func TestIdentityServicesKeepThePlatformsLastAdminProvider(t *testing.T) {
 		require.Contains(t, status.Convert(err).Message(), "admin role claim")
 	}
 
-	last := create("https://idp.platform.example.com")
+	// The bootstrap connector isolatedDex put there is the platform's only
+	// provider.
+	got, err := admin.GetProvider(adminCtx, identityadmin.GetProviderRequest_builder{
+		AccountId: new(identity.PlatformAccountID), Id: new(bootstrapConnectorID),
+	}.Build())
+	require.NoError(t, err)
+	last := got.GetProvider()
 
 	t.Run("the admin service can't delete the only admin provider", func(t *testing.T) {
 		requireRefused(t, deleteIt(last.GetId()))
@@ -298,8 +347,8 @@ func TestIdentityServicesMapErrors(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	cfg := config(t, env, issuers)
+	broker := servertest.NewBroker(t)
+	cfg := config(t, env, broker)
 	dexCfg := dextest.Config(t)
 	dexCfg.Resolver = fakeResolver{
 		addrs:   map[string]netip.Addr{"internal.example.com": netip.MustParseAddr("10.0.0.1")},
@@ -310,8 +359,8 @@ func TestIdentityServicesMapErrors(t *testing.T) {
 	conn := servertest.Dial(t, addr, env.ClientTLS(nil))
 	client := identityv1.NewIdentityServiceClient(conn)
 	admin := identityadmin.NewIdentityAdminServiceClient(conn)
-	ctx := servertest.TokenContext(t, issuers.AccountAdmin(t))
-	adminCtx := servertest.TokenContext(t, issuers.GlobalAdmin(t))
+	ctx := servertest.TokenContext(t, broker.AccountAdmin(t))
+	adminCtx := servertest.TokenContext(t, broker.GlobalAdmin(t))
 
 	gone := createAccount(t, conn, adminCtx, "Gone")
 	_, err := accounts.NewAccountsServiceClient(conn).Delete(adminCtx, accounts.DeleteRequest_builder{Id: new(gone)}.Build())
@@ -454,11 +503,15 @@ func createAccount(t *testing.T, conn *grpc.ClientConn, adminCtx context.Context
 	return resp.GetAccount().GetId()
 }
 
-// isolatedDex returns a client for a Dex of t's own, holding nothing yet.
+// isolatedDex returns a client for a Dex of t's own, holding nothing but
+// the platform's bootstrap connector (see putPlatformConnector), which a
+// server needs to start.
 func isolatedDex(t *testing.T) *dex.Client {
 	t.Helper()
 
-	return dialDex(t, dextest.Isolated(t))
+	d := dialDex(t, dextest.Isolated(t))
+	putPlatformConnector(t, d)
+	return d
 }
 
 // dialDex dials the Dex cfg names, closing the client when t finishes.

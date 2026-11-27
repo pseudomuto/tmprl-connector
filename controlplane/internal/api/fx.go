@@ -103,14 +103,15 @@ func provideDex(p dexParams) (*dex.Client, error) {
 }
 
 // provideServer builds the server from the loaded config, the store, and
-// the Dex client.
+// the Dex client. Users are verified against the registrations in Dex
+// (Broker is left nil), for tokens from the dex block's issuer.
 func provideServer(p serverParams) (*server.Server, error) {
 	cfg := Config{
 		Store:                   p.Store,
 		Dex:                     p.Dex,
 		CertFile:                p.Config.Listener.CertFile,
 		KeyFile:                 p.Config.Listener.KeyFile,
-		Issuers:                 p.Store,
+		BrokerIssuer:            p.Config.Dex.Issuer,
 		OIDCCAFile:              p.Config.OIDC.CAFile,
 		OIDCAllowedPrivateHosts: p.Config.OIDC.AllowedPrivateHosts,
 		DenylistFile:            p.Config.DenylistFile,

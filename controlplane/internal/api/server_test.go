@@ -19,12 +19,21 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/api"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex/dextest"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/storetest"
+	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
 )
+
+// bootstrapConnectorID is the platform connector putPlatformConnector puts
+// in Dex, at the ID controlplane bootstrap uses.
+const bootstrapConnectorID = identity.PlatformAccountID + ".bootstrap"
+
+// platformConnectorMu serializes putPlatformConnector.
+var platformConnectorMu sync.Mutex
 
 // The trust and authorization rules themselves are tested in identity and
 // server. These tests check that the control plane is wired to serve users
@@ -39,8 +48,8 @@ func TestServerAuthorizesCallers(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	addr := startServer(t, withIssuance(t, env, config(t, env, issuers)))
+	broker := servertest.NewBroker(t)
+	addr := startServer(t, withIssuance(t, env, config(t, env, broker)))
 
 	assertion := identitytest.SignAssertion(t, *env.AccountClient(t), "https://localhost:9443", nil, nil)
 
@@ -55,7 +64,7 @@ func TestServerAuthorizesCallers(t *testing.T) {
 	}{
 		{
 			name:               "an account user",
-			token:              issuers.AccountUser(t),
+			token:              broker.AccountUser(t),
 			wantAccounts:       codes.PermissionDenied,
 			wantIssue:          codes.PermissionDenied,
 			wantProviders:      codes.PermissionDenied,
@@ -63,7 +72,7 @@ func TestServerAuthorizesCallers(t *testing.T) {
 		},
 		{
 			name:               "an account admin",
-			token:              issuers.AccountAdmin(t),
+			token:              broker.AccountAdmin(t),
 			wantAccounts:       codes.PermissionDenied,
 			wantIssue:          codes.OK,
 			wantProviders:      codes.OK,
@@ -73,7 +82,7 @@ func TestServerAuthorizesCallers(t *testing.T) {
 			// A global admin is an admin of the platform account, so it
 			// issues for, and manages the providers of, that account.
 			name:               "a global admin",
-			token:              issuers.GlobalAdmin(t),
+			token:              broker.GlobalAdmin(t),
 			wantAccounts:       codes.OK,
 			wantIssue:          codes.OK,
 			wantProviders:      codes.OK,
@@ -142,15 +151,15 @@ func TestServerIgnoresAClientCertificateAlongsideAToken(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	addr := startServer(t, withIssuance(t, env, config(t, env, issuers)))
+	broker := servertest.NewBroker(t)
+	addr := startServer(t, withIssuance(t, env, config(t, env, broker)))
 
 	// A data plane client would reject this pair; the control plane never
 	// sees the certificate, so only the token counts.
 	conn := servertest.Dial(t, addr, env.ClientTLS(env.AccountClient(t)))
 	csr, _ := identitytest.NewCSR(t)
 	_, err := serviceaccounts.NewServiceAccountsServiceClient(conn).IssueCertificate(
-		servertest.TokenContext(t, issuers.AccountAdmin(t)), serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
+		servertest.TokenContext(t, broker.AccountAdmin(t)), serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
 
 	require.NoError(t, err)
 }
@@ -159,13 +168,13 @@ func TestServerLogsTokenCallers(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
+	broker := servertest.NewBroker(t)
 
 	var (
 		mu    sync.Mutex
 		lines []string
 	)
-	cfg := withIssuance(t, env, config(t, env, issuers))
+	cfg := withIssuance(t, env, config(t, env, broker))
 	cfg.Logger = funcr.New(func(prefix, args string) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -175,7 +184,7 @@ func TestServerLogsTokenCallers(t *testing.T) {
 
 	csr, _ := identitytest.NewCSR(t)
 	_, err := serviceaccounts.NewServiceAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil))).IssueCertificate(
-		servertest.TokenContext(t, issuers.AccountAdmin(t)), serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
+		servertest.TokenContext(t, broker.AccountAdmin(t)), serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
 	require.NoError(t, err)
 
 	want := []string{
@@ -207,7 +216,7 @@ func TestNewServerRequiresABootstrappedDatabase(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	cfg := config(t, env, servertest.NewIssuers(t))
+	cfg := config(t, env, servertest.NewBroker(t))
 	cfg.Store = storetest.NewStore(t) // migrated, but never bootstrapped
 
 	srv, err := api.NewServer(cfg)
@@ -217,11 +226,65 @@ func TestNewServerRequiresABootstrappedDatabase(t *testing.T) {
 	require.Equal(t, 1, strings.Count(err.Error(), "run `controlplane bootstrap`"), "error: %v", err)
 }
 
+func TestNewServerRequiresThePlatformsClientInDex(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	cfg := config(t, env, servertest.NewBroker(t))
+	cfg.Dex = dialDex(t, dextest.Isolated(t)) // holds no client at all
+
+	srv, err := api.NewServer(cfg)
+
+	require.Nil(t, srv)
+	require.ErrorContains(t, err, "the platform account has no identity provider in Dex; run controlplane bootstrap")
+}
+
+func TestServerRejectsADeletedAccountsUsers(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	broker := servertest.NewBroker(t)
+	cfg := config(t, env, broker)
+	cfg.Broker = nil // read the registrations from Dex
+	cfg.Dex = isolatedDex(t)
+	cfg.TrustReloadInterval = 20 * time.Millisecond
+	addr := startServer(t, cfg)
+	conn := servertest.Dial(t, addr, env.ClientTLS(nil))
+	admin := identityadmin.NewIdentityAdminServiceClient(conn)
+	adminCtx := servertest.TokenContext(t, bootstrapAdmin(t, broker))
+
+	created, err := admin.CreateProvider(adminCtx, identityadmin.CreateProviderRequest_builder{
+		AccountId: new(acmeAccountID), Spec: providerSpec("https://idp.acme.example.com"),
+	}.Build())
+	require.NoError(t, err)
+	listOwn := func() error {
+		ctx := servertest.TokenContext(t, acmeOwner(t, broker, created.GetProvider().GetId()))
+		_, err := identityv1.NewIdentityServiceClient(conn).ListProviders(ctx, identityv1.ListProvidersRequest_builder{}.Build())
+		return err
+	}
+	require.NoError(t, listOwn(), "acme's admin signs in before the account is deleted")
+
+	_, err = accounts.NewAccountsServiceClient(conn).Delete(adminCtx, accounts.DeleteRequest_builder{Id: new(acmeAccountID)}.Build())
+	require.NoError(t, err)
+
+	t.Run("its users are unauthenticated once the providers reload", func(t *testing.T) {
+		require.Eventually(t, func() bool {
+			return status.Code(listOwn()) == codes.Unauthenticated
+		}, 2*time.Second, 20*time.Millisecond)
+	})
+
+	t.Run("a global admin still reads its providers", func(t *testing.T) {
+		listed, err := admin.ListProviders(adminCtx, identityadmin.ListProvidersRequest_builder{AccountId: new(acmeAccountID)}.Build())
+		require.NoError(t, err)
+		require.Len(t, listed.GetProviders(), 1)
+	})
+}
+
 func TestNewServerRejectsBadConfig(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
+	broker := servertest.NewBroker(t)
 	notADenylist := filepath.Join(t.TempDir(), "denied.txt")
 	require.NoError(t, os.WriteFile(notADenylist, []byte("not a fingerprint\n"), 0o600))
 
@@ -231,12 +294,12 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name: "no OIDC issuer source",
+			name: "no broker issuer",
 			cfg: func(c api.Config) api.Config {
-				c.Issuers = nil
+				c.BrokerIssuer = ""
 				return c
 			},
-			wantErr: "an issuer source is required",
+			wantErr: "a broker issuer is required",
 		},
 		{
 			name: "no TLS files",
@@ -301,7 +364,7 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			srv, err := api.NewServer(tt.cfg(config(t, env, issuers)))
+			srv, err := api.NewServer(tt.cfg(config(t, env, broker)))
 
 			require.Nil(t, srv)
 			require.ErrorContains(t, err, tt.wantErr)
@@ -310,10 +373,11 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 }
 
 // config returns a control plane config using env's server certificate,
-// issuers' OIDC issuers, a bootstrapped store on a new migrated database
-// that has the account issuers' acme tokens belong to, and a client for the
-// shared Dex.
-func config(t *testing.T, env *servertest.Env, issuers *servertest.Issuers) api.Config {
+// broker as the Dex issuer and its registrations, a bootstrapped store on a
+// new migrated database that has the account broker's acme tokens belong
+// to, and a client for the shared Dex, which holds the platform's bootstrap
+// connector.
+func config(t *testing.T, env *servertest.Env, broker *servertest.Broker) api.Config {
 	t.Helper()
 
 	databaseURL := storetest.NewDatabase(t)
@@ -323,16 +387,66 @@ func config(t *testing.T, env *servertest.Env, issuers *servertest.Issuers) api.
 	storetest.Bootstrap(t, s)
 	storetest.CreateAccount(t, databaseURL, acmeAccountID, "Acme")
 
+	d := dextest.NewClient(t)
+	putPlatformConnector(t, d)
+
 	return api.Config{
 		Store:           s,
-		Dex:             dextest.NewClient(t),
+		Dex:             d,
 		CertFile:        env.ServerCertFile,
 		KeyFile:         env.ServerKeyFile,
-		Issuers:         issuers.Source(),
-		OIDCHTTPClient:  issuers.HTTPClient(),
+		BrokerIssuer:    broker.Issuer(),
+		Broker:          broker.Source(),
+		OIDCHTTPClient:  broker.HTTPClient(),
 		Logger:          testr.New(t),
 		ShutdownTimeout: 5 * time.Second,
 	}
+}
+
+// putPlatformConnector puts the platform's bootstrap connector in d, the
+// way controlplane bootstrap does, so a server can start against it. Its
+// admins are in the tmprl-platform-admins group (see bootstrapAdmin).
+// Calls are serialized: they all write the same connector and the
+// platform's client, and Dex's API can't create-or-replace atomically.
+func putPlatformConnector(t *testing.T, d *dex.Client) {
+	t.Helper()
+
+	platformConnectorMu.Lock()
+	defer platformConnectorMu.Unlock()
+
+	_, err := d.PutConnector(t.Context(), bootstrapConnectorID, dex.ConnectorSpec{
+		Name: "Platform SSO",
+		OIDC: dex.OIDCConnector{
+			Issuer:       "https://idp.platform.example.com",
+			ClientID:     "tmprl-connector",
+			ClientSecret: "s3cret",
+		},
+		RequireRoleClaim: true,
+		RoleClaims: []identity.RoleClaim{
+			{Name: "groups", Value: "tmprl-platform-admins", Role: identity.RoleAdmin},
+		},
+	})
+	require.NoError(t, err)
+}
+
+// bootstrapAdmin mints a global admin's token as Dex would issue it for
+// the platform's bootstrap connector, for a server that reads its
+// registrations from Dex rather than from broker.Source.
+func bootstrapAdmin(t *testing.T, broker *servertest.Broker) string {
+	t.Helper()
+
+	return broker.Mint(t, dex.ClientID(identity.PlatformAccountID), bootstrapConnectorID,
+		map[string]any{"sub": "op", "groups": []string{"tmprl-platform-admins"}})
+}
+
+// acmeOwner mints a token as Dex would issue it to an acmeco user in the
+// owners group who signed in through connectorID, which providerSpec makes
+// an account admin.
+func acmeOwner(t *testing.T, broker *servertest.Broker, connectorID string) string {
+	t.Helper()
+
+	return broker.Mint(t, dex.ClientID(acmeAccountID), connectorID,
+		map[string]any{"sub": "owner", "groups": []string{"owners"}})
 }
 
 // withIssuance returns cfg with env's issuing CA configured for issuing

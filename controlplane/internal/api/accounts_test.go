@@ -21,10 +21,10 @@ func TestAccountsServiceManagesAccounts(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	addr := startServer(t, config(t, env, issuers))
+	broker := servertest.NewBroker(t)
+	addr := startServer(t, config(t, env, broker))
 	client := accounts.NewAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
-	ctx := servertest.TokenContext(t, issuers.GlobalAdmin(t))
+	ctx := servertest.TokenContext(t, broker.GlobalAdmin(t))
 
 	created, err := client.Create(ctx, accounts.CreateRequest_builder{Name: new("Acme")}.Build())
 	require.NoError(t, err)
@@ -56,10 +56,10 @@ func TestAccountsServiceReportsUnknownAccounts(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	addr := startServer(t, config(t, env, issuers))
+	broker := servertest.NewBroker(t)
+	addr := startServer(t, config(t, env, broker))
 	client := accounts.NewAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
-	ctx := servertest.TokenContext(t, issuers.GlobalAdmin(t))
+	ctx := servertest.TokenContext(t, broker.GlobalAdmin(t))
 
 	const unknown = "nosuchacct"
 	tests := []struct {
@@ -103,14 +103,14 @@ func TestAccountsServiceHidesStoreFailures(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	cfg := config(t, env, issuers)
+	broker := servertest.NewBroker(t)
+	cfg := config(t, env, broker)
 	addr := startServer(t, cfg)
 	client := accounts.NewAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
 
 	cfg.Store.Close() // every query now fails
 
-	_, err := client.Create(servertest.TokenContext(t, issuers.GlobalAdmin(t)), accounts.CreateRequest_builder{Name: new("Acme")}.Build())
+	_, err := client.Create(servertest.TokenContext(t, broker.GlobalAdmin(t)), accounts.CreateRequest_builder{Name: new("Acme")}.Build())
 	require.Equal(t, codes.Internal, status.Code(err), "err: %v", err)
 	require.Equal(t, "creating account failed", status.Convert(err).Message(), "the cause stays in the logs")
 }
@@ -119,11 +119,11 @@ func TestAccountsServiceRefusesToDeleteThePlatformAccount(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	addr := startServer(t, config(t, env, issuers))
+	broker := servertest.NewBroker(t)
+	addr := startServer(t, config(t, env, broker))
 	client := accounts.NewAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
 
-	_, err := client.Delete(servertest.TokenContext(t, issuers.GlobalAdmin(t)),
+	_, err := client.Delete(servertest.TokenContext(t, broker.GlobalAdmin(t)),
 		accounts.DeleteRequest_builder{Id: proto.String(identity.PlatformAccountID)}.Build())
 
 	require.Equal(t, codes.FailedPrecondition, status.Code(err), "err: %v", err)

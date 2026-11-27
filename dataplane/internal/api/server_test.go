@@ -50,7 +50,7 @@ func TestServerAuthorizesCallers(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
+	broker := servertest.NewBroker(t)
 	cfg := withIssuance(t, env, config(t, env))
 	cfg.ServiceAccountAssertionAudience = assertionAudience
 	addr := startServer(t, cfg)
@@ -73,13 +73,13 @@ func TestServerAuthorizesCallers(t *testing.T) {
 		},
 		{
 			name:         "an account admin's token",
-			token:        func(t *testing.T) string { return issuers.AccountAdmin(t) },
+			token:        func(t *testing.T) string { return broker.AccountAdmin(t) },
 			wantRegister: codes.Unauthenticated,
 			wantRenew:    codes.Unauthenticated,
 		},
 		{
 			name:         "a global admin's token",
-			token:        func(t *testing.T) string { return issuers.GlobalAdmin(t) },
+			token:        func(t *testing.T) string { return broker.GlobalAdmin(t) },
 			wantRegister: codes.Unauthenticated,
 			wantRenew:    codes.Unauthenticated,
 		},

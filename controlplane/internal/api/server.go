@@ -69,21 +69,27 @@ type Config struct {
 	CertFile string
 	KeyFile  string
 
-	// Issuers supplies the OpenID Connect providers whose tokens are
-	// accepted. Required: users are the only callers. It's reloaded every
-	// TrustReloadInterval; in production it's Store, so providers live in the
-	// database. Admins of identity.PlatformAccountID are global admins.
-	Issuers identity.IssuerSource
+	// BrokerIssuer is the Dex broker's issuer URL. Required: users are the
+	// only callers, and only tokens Dex issued are accepted.
+	BrokerIssuer string
+
+	// Broker supplies the registrations users are verified against: each
+	// account's Dex client and connectors. It's reloaded every
+	// TrustReloadInterval and after every identity provider write. When
+	// nil, it's dex.NewSource over Dex and Store's active accounts, so a
+	// deleted account's users are rejected once it reloads. Admins of
+	// identity.PlatformAccountID are global admins.
+	Broker identity.BrokerSource
 
 	// OIDCCAFile is an optional PEM bundle of root CAs to trust, on top of
-	// the system roots, when fetching providers' discovery documents and
+	// the system roots, when fetching the broker's discovery document and
 	// keys.
 	OIDCCAFile string
 
-	// OIDCAllowedPrivateHosts are the hosts providers' documents and keys
-	// may be fetched from even though they resolve to internal addresses
-	// (see identity.NewOIDCHTTPClient, which refuses every other internal
-	// destination).
+	// OIDCAllowedPrivateHosts are the hosts the broker's document and keys
+	// may be fetched from even though they resolve to internal addresses,
+	// such as an in-cluster Dex (see identity.NewOIDCHTTPClient, which
+	// refuses every other internal destination).
 	OIDCAllowedPrivateHosts []string
 
 	// OIDCHTTPClient replaces the client built from OIDCCAFile and
@@ -110,8 +116,8 @@ type Config struct {
 	// server.DefaultServiceAccountCertLifetime when zero.
 	ServiceAccountCertLifetime time.Duration
 
-	// TrustReloadInterval is how often the OIDC providers and DenylistFile
-	// are reloaded. Defaults to identity.DefaultTrustReloadInterval when zero.
+	// TrustReloadInterval is how often Broker and DenylistFile are
+	// reloaded. Defaults to identity.DefaultTrustReloadInterval when zero.
 	TrustReloadInterval time.Duration
 
 	// Logger receives RPC logs, failed handshakes, and recovered panics.
@@ -124,8 +130,10 @@ type Config struct {
 
 // NewServer builds the control plane server from cfg. It fails if the TLS or
 // denylist files are missing or invalid, if the database hasn't had every
-// migration applied (store.ErrSchemaOutdated), or if it hasn't been
-// bootstrapped with a platform provider (store.ErrNotBootstrapped).
+// migration applied (store.ErrSchemaOutdated), if it hasn't been
+// bootstrapped (store.ErrNotBootstrapped), if Dex has no client for the
+// platform account (so nobody could become a global admin), or if the
+// broker's registrations can't be loaded.
 //
 // The server never asks for client certificates (tls.NoClientCert) and its
 // authenticator rejects them anyway, so it works behind any TLS-terminating
@@ -141,8 +149,8 @@ func NewServer(cfg Config) (*server.Server, error) {
 		return nil, fmt.Errorf("checking database schema: %w", err)
 	}
 
-	if cfg.Issuers == nil {
-		return nil, errors.New("an issuer source is required: the control plane only serves users with OIDC tokens")
+	if cfg.BrokerIssuer == "" {
+		return nil, errors.New("a broker issuer is required: the control plane only serves users with Dex's tokens")
 	}
 
 	if cfg.Dex == nil {
@@ -151,6 +159,9 @@ func NewServer(cfg Config) (*server.Server, error) {
 
 	if err := cfg.Store.CheckBootstrapped(ctx); err != nil {
 		return nil, fmt.Errorf("checking the platform account is bootstrapped: %w", err)
+	}
+	if err := checkPlatformClient(ctx, cfg.Dex); err != nil {
+		return nil, err
 	}
 
 	oidcClient := cfg.OIDCHTTPClient
@@ -161,9 +172,13 @@ func NewServer(cfg Config) (*server.Server, error) {
 		}
 	}
 
-	issuers, err := identity.NewIssuerStore(ctx, cfg.Issuers, oidcClient, cfg.Logger.WithName("oidc"))
+	source := cfg.Broker
+	if source == nil {
+		source = dex.NewSource(cfg.Dex, cfg.Store.ListActiveAccountIDs)
+	}
+	verifier, err := identity.NewBrokerVerifier(ctx, cfg.BrokerIssuer, source, oidcClient, cfg.Logger.WithName("broker"))
 	if err != nil {
-		return nil, fmt.Errorf("loading OIDC providers: %w", err)
+		return nil, fmt.Errorf("loading broker registrations: %w", err)
 	}
 
 	denylist, err := identity.NewDenylist(cfg.DenylistFile, cfg.Logger.WithName("denylist"))
@@ -177,7 +192,7 @@ func NewServer(cfg Config) (*server.Server, error) {
 	}
 	background := []func(context.Context) error{
 		func(ctx context.Context) error {
-			issuers.Run(ctx, reload)
+			verifier.Run(ctx, reload)
 			return nil
 		},
 		func(ctx context.Context) error {
@@ -209,7 +224,7 @@ func NewServer(cfg Config) (*server.Server, error) {
 		},
 		server.Plane{
 			ClientAuth:    tls.NoClientCert,
-			Authenticator: identity.NewUserAuthenticator(issuers, cfg.Logger.WithName("auth")),
+			Authenticator: identity.NewUserAuthenticator(verifier, cfg.Logger.WithName("auth")),
 			Policy:        policy,
 			Register: func(srv grpc.ServiceRegistrar) {
 				accounts.RegisterAccountsServiceServer(srv, &AccountsService{
@@ -217,11 +232,9 @@ func NewServer(cfg Config) (*server.Server, error) {
 					logger: cfg.Logger.WithName("accounts"),
 				})
 				providers := providers{
-					dex:   cfg.Dex,
-					store: cfg.Store,
-					// Authentication doesn't use Dex yet, so there's nothing
-					// to reload.
-					reload: func(context.Context) error { return nil },
+					dex:    cfg.Dex,
+					store:  cfg.Store,
+					reload: verifier.Reload,
 					logger: cfg.Logger.WithName("identity"),
 				}
 				identityv1.RegisterIdentityServiceServer(srv, &IdentityService{providers: providers})
@@ -235,6 +248,22 @@ func NewServer(cfg Config) (*server.Server, error) {
 			Background: background,
 		},
 	)
+}
+
+// checkPlatformClient makes sure Dex has the platform account's client with
+// at least one connector. Without one nobody can sign in as a global admin,
+// so the server refuses to start rather than serve an API nobody can
+// administer.
+func checkPlatformClient(ctx context.Context, d *dex.Client) error {
+	allowed, ok, err := d.AllowedConnectors(ctx, identity.PlatformAccountID)
+	if err != nil {
+		return fmt.Errorf("checking the platform account's identity providers in Dex: %w", err)
+	}
+	if !ok || len(allowed) == 0 {
+		return errors.New("the platform account has no identity provider in Dex; run controlplane bootstrap")
+	}
+
+	return nil
 }
 
 // newOIDCHTTPClient returns the client for OIDC discovery and key fetches:

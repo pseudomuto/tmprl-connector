@@ -48,7 +48,7 @@ func Run(m *testing.M) int {
 
 // CreateAccount adds an active account with a fixed ID to the migrated
 // database at databaseURL. store.Store.CreateAccount always picks a random ID,
-// but fixtures such as servertest.Issuers map tokens to a known account,
+// but fixtures such as servertest.Broker map tokens to a known account,
 // which has to exist for the store to act on it.
 func CreateAccount(t testing.TB, databaseURL, id, name string) {
 	t.Helper()

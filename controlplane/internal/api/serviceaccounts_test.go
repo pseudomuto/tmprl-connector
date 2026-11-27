@@ -24,12 +24,12 @@ func TestServerIssuesServiceAccountCertificates(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	addr := startServer(t, withIssuance(t, env, config(t, env, issuers)))
+	broker := servertest.NewBroker(t)
+	addr := startServer(t, withIssuance(t, env, config(t, env, broker)))
 
 	csr, key := identitytest.NewCSR(t)
 	resp, err := serviceaccounts.NewServiceAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil))).
-		IssueCertificate(servertest.TokenContext(t, issuers.AccountAdmin(t)),
+		IssueCertificate(servertest.TokenContext(t, broker.AccountAdmin(t)),
 			serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
 	require.NoError(t, err)
 
@@ -56,13 +56,13 @@ func TestServerRefusesIssuanceForDeniedIdentities(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	cfg := withIssuance(t, env, config(t, env, issuers))
+	broker := servertest.NewBroker(t)
+	cfg := withIssuance(t, env, config(t, env, broker))
 	cfg.DenylistFile = writeFile(t, "denied.txt", "service-account acmeco/ci\n")
 	addr := startServer(t, cfg)
 
 	client := serviceaccounts.NewServiceAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
-	ctx := servertest.TokenContext(t, issuers.AccountAdmin(t))
+	ctx := servertest.TokenContext(t, broker.AccountAdmin(t))
 	csr, _ := identitytest.NewCSR(t)
 
 	_, err := client.IssueCertificate(ctx, serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
@@ -76,8 +76,8 @@ func TestServerReloadsTheDenylistForIssuance(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	cfg := withIssuance(t, env, config(t, env, issuers))
+	broker := servertest.NewBroker(t)
+	cfg := withIssuance(t, env, config(t, env, broker))
 	cfg.DenylistFile = writeFile(t, "denied.txt", "")
 	cfg.TrustReloadInterval = 20 * time.Millisecond
 	addr := startServer(t, cfg)
@@ -85,7 +85,7 @@ func TestServerReloadsTheDenylistForIssuance(t *testing.T) {
 	client := serviceaccounts.NewServiceAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
 	issue := func() error {
 		csr, _ := identitytest.NewCSR(t)
-		_, err := client.IssueCertificate(servertest.TokenContext(t, issuers.AccountAdmin(t)),
+		_, err := client.IssueCertificate(servertest.TokenContext(t, broker.AccountAdmin(t)),
 			serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
 		return err
 	}
@@ -101,11 +101,11 @@ func TestServerRejectsInvalidCSRs(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	addr := startServer(t, withIssuance(t, env, config(t, env, issuers)))
+	broker := servertest.NewBroker(t)
+	addr := startServer(t, withIssuance(t, env, config(t, env, broker)))
 
 	_, err := serviceaccounts.NewServiceAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil))).
-		IssueCertificate(servertest.TokenContext(t, issuers.AccountAdmin(t)),
+		IssueCertificate(servertest.TokenContext(t, broker.AccountAdmin(t)),
 			serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: []byte("not a csr")}.Build())
 
 	require.Equal(t, codes.InvalidArgument, status.Code(err), "error: %v", err)
@@ -115,12 +115,12 @@ func TestServerWithoutIssuingCADoesNotIssue(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	addr := startServer(t, config(t, env, issuers)) // no issuing CA
+	broker := servertest.NewBroker(t)
+	addr := startServer(t, config(t, env, broker)) // no issuing CA
 
 	csr, _ := identitytest.NewCSR(t)
 	_, err := serviceaccounts.NewServiceAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil))).
-		IssueCertificate(servertest.TokenContext(t, issuers.AccountAdmin(t)),
+		IssueCertificate(servertest.TokenContext(t, broker.AccountAdmin(t)),
 			serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
 
 	require.Equal(t, codes.Unimplemented, status.Code(err), "error: %v", err)

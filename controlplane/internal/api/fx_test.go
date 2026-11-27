@@ -17,27 +17,38 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/api"
 	cpconfig "github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex/dextest"
-	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/storetest"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
 )
 
+// moduleUsers are tokens for the users moduleDeps sets up, as Dex would
+// issue them.
+type moduleUsers struct {
+	// globalAdmin signs in through the platform's bootstrap connector.
+	globalAdmin string
+
+	// accountAdmin signs in through the new account's connector.
+	accountAdmin string
+}
+
 func TestModuleServesTheAPIAndHealthChecks(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	cfg := moduleConfig(t, env, issuers)
+	broker := servertest.NewBroker(t)
+	cfg := moduleConfig(t, env, broker)
 
-	app := fxtest.New(t, moduleDeps(t, cfg, issuers), api.Module)
+	deps, users := moduleDeps(t, cfg, broker)
+	app := fxtest.New(t, deps, api.Module)
 	app.RequireStart()
 	t.Cleanup(app.RequireStop)
 
 	client := accounts.NewAccountsServiceClient(servertest.Dial(t, cfg.Listener.Addr, env.ClientTLS(nil)))
-	_, err := client.Create(servertest.TokenContext(t, issuers.GlobalAdmin(t)), accounts.CreateRequest_builder{Name: new("Acme")}.Build())
+	_, err := client.Create(servertest.TokenContext(t, users.globalAdmin), accounts.CreateRequest_builder{Name: new("Acme")}.Build())
 	require.NoError(t, err)
 
 	resp, err := http.Get("http://" + cfg.Health.Addr + "/readyz")
@@ -46,28 +57,42 @@ func TestModuleServesTheAPIAndHealthChecks(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
-func TestModuleAuthenticatesAgainstProvidersInTheStore(t *testing.T) {
+func TestModuleAuthenticatesAgainstTheBroker(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	issuers := servertest.NewIssuers(t)
-	cfg := moduleConfig(t, env, issuers)
-	app := fxtest.New(t, moduleDeps(t, cfg, issuers), api.Module)
+	broker := servertest.NewBroker(t)
+	cfg := moduleConfig(t, env, broker)
+	deps, users := moduleDeps(t, cfg, broker)
+	app := fxtest.New(t, deps, api.Module)
 	app.RequireStart()
 	t.Cleanup(app.RequireStop)
 	client := accounts.NewAccountsServiceClient(servertest.Dial(t, cfg.Listener.Addr, env.ClientTLS(nil)))
-	stranger := identitytest.NewIssuer(t) // registered nowhere
+	stranger := identitytest.NewIssuer(t) // not the broker
+	platformClient := dex.ClientID(identity.PlatformAccountID)
+	admins := map[string]any{"sub": "op", "groups": []string{"tmprl-platform-admins"}}
 
 	tests := []struct {
 		name  string
 		token string
 		want  codes.Code
 	}{
-		{name: "a global admin of the stored platform provider", token: issuers.GlobalAdmin(t), want: codes.OK},
+		{name: "a global admin of the platform's connector in Dex", token: users.globalAdmin, want: codes.OK},
 		{
-			name:  "a token from a provider that isn't stored",
-			token: stranger.Mint(t, map[string]any{"aud": servertest.Audience, "sub": "op", "groups": []string{"tmprl-platform-admins"}}),
+			// broker.Source registers it, but the module reads Dex.
+			name:  "a token naming a connector Dex doesn't hold",
+			token: broker.Mint(t, platformClient, servertest.PlatformConnectorID, admins),
 			want:  codes.Unauthenticated,
+		},
+		{
+			name: "a token from an issuer other than the broker",
+			token: stranger.Mint(t, map[string]any{
+				"aud":              platformClient,
+				"sub":              "op",
+				"groups":           []string{"tmprl-platform-admins"},
+				"federated_claims": map[string]any{"connector_id": bootstrapConnectorID},
+			}),
+			want: codes.Unauthenticated,
 		},
 	}
 
@@ -90,8 +115,8 @@ func TestModuleOnlyFetchesFromPrivateHostsItAllows(t *testing.T) {
 		allowed []string
 		want    codes.Code
 	}{
-		{name: "an allowlisted in-cluster issuer is reachable", allowed: []string{"127.0.0.1"}, want: codes.OK},
-		{name: "an issuer on a private address isn't", want: codes.Unauthenticated},
+		{name: "an allowlisted in-cluster broker is reachable", allowed: []string{"127.0.0.1"}, want: codes.OK},
+		{name: "a broker on a private address isn't", want: codes.Unauthenticated},
 	}
 
 	for _, tt := range tests {
@@ -99,15 +124,16 @@ func TestModuleOnlyFetchesFromPrivateHostsItAllows(t *testing.T) {
 			t.Parallel()
 
 			env := servertest.NewEnv(t)
-			issuers := servertest.NewIssuers(t)
-			cfg := moduleConfig(t, env, issuers)
+			broker := servertest.NewBroker(t)
+			cfg := moduleConfig(t, env, broker)
 			cfg.OIDC.AllowedPrivateHosts = tt.allowed
-			app := fxtest.New(t, moduleDeps(t, cfg, issuers), api.Module)
+			deps, users := moduleDeps(t, cfg, broker)
+			app := fxtest.New(t, deps, api.Module)
 			app.RequireStart()
 			t.Cleanup(app.RequireStop)
 			client := accounts.NewAccountsServiceClient(servertest.Dial(t, cfg.Listener.Addr, env.ClientTLS(nil)))
 
-			_, err := client.Create(servertest.TokenContext(t, issuers.GlobalAdmin(t)), accounts.CreateRequest_builder{Name: new("Acme")}.Build())
+			_, err := client.Create(servertest.TokenContext(t, users.globalAdmin), accounts.CreateRequest_builder{Name: new("Acme")}.Build())
 
 			require.Equal(t, tt.want, status.Code(err), "err: %v", err)
 		})
@@ -134,13 +160,14 @@ func TestModuleFailsToStartWhenAPortIsTaken(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			issuers := servertest.NewIssuers(t)
-			cfg := moduleConfig(t, servertest.NewEnv(t), issuers)
+			broker := servertest.NewBroker(t)
+			cfg := moduleConfig(t, servertest.NewEnv(t), broker)
 			taken, err := net.Listen("tcp", tt.take(cfg))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = taken.Close() })
 
-			app := fxtest.New(t, moduleDeps(t, cfg, issuers), api.Module)
+			deps, _ := moduleDeps(t, cfg, broker)
+			app := fxtest.New(t, deps, api.Module)
 			err = app.Start(t.Context())
 
 			require.ErrorContains(t, err, tt.wantMsg)
@@ -152,9 +179,10 @@ func TestModuleFailsToStartWhenAPortIsTaken(t *testing.T) {
 func TestModuleStopsServingWhenTheAppStops(t *testing.T) {
 	t.Parallel()
 
-	issuers := servertest.NewIssuers(t)
-	cfg := moduleConfig(t, servertest.NewEnv(t), issuers)
-	app := fxtest.New(t, moduleDeps(t, cfg, issuers), api.Module)
+	broker := servertest.NewBroker(t)
+	cfg := moduleConfig(t, servertest.NewEnv(t), broker)
+	deps, _ := moduleDeps(t, cfg, broker)
+	app := fxtest.New(t, deps, api.Module)
 	app.RequireStart()
 	app.RequireStop()
 
@@ -184,20 +212,21 @@ func TestModuleServesServiceAccountsOnlyWithAnIssuingCA(t *testing.T) {
 			t.Parallel()
 
 			env := servertest.NewEnv(t)
-			issuers := servertest.NewIssuers(t)
-			cfg := moduleConfig(t, env, issuers)
+			broker := servertest.NewBroker(t)
+			cfg := moduleConfig(t, env, broker)
 			if tt.withCA {
 				certFile, keyFile := env.IssuingCAFiles(t)
 				cfg.ServiceAccounts = &cpconfig.ServiceAccounts{CACert: certFile, CAKey: keyFile}
 			}
 
-			app := fxtest.New(t, moduleDeps(t, cfg, issuers), api.Module)
+			deps, users := moduleDeps(t, cfg, broker)
+			app := fxtest.New(t, deps, api.Module)
 			app.RequireStart()
 			t.Cleanup(app.RequireStop)
 
 			csr, _ := identitytest.NewCSR(t)
 			_, err := serviceaccounts.NewServiceAccountsServiceClient(servertest.Dial(t, cfg.Listener.Addr, env.ClientTLS(nil))).
-				IssueCertificate(servertest.TokenContext(t, issuers.AccountAdmin(t)),
+				IssueCertificate(servertest.TokenContext(t, users.accountAdmin),
 					serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
 
 			require.Equal(t, tt.wantCode, status.Code(err), "err: %v", err)
@@ -206,20 +235,21 @@ func TestModuleServesServiceAccountsOnlyWithAnIssuingCA(t *testing.T) {
 }
 
 // moduleConfig returns a config for api.Module serving on free local ports,
-// with env's server certificate. The issuers' TLS certificates go in a CA
-// file, the way the module trusts them, and their host (127.0.0.1) is an
-// allowed private host, like an in-cluster identity provider. Dex is the
-// shared test Dex.
-func moduleConfig(t *testing.T, env *servertest.Env, issuers *servertest.Issuers) *cpconfig.Config {
+// with env's server certificate. broker plays Dex for tokens, so its URL is
+// the dex block's issuer, while the dex block's API is the shared test
+// Dex's. broker's TLS certificate goes in the OIDC CA file, the way the
+// module trusts Dex, and its host (127.0.0.1) is an allowed private host,
+// like an in-cluster Dex.
+func moduleConfig(t *testing.T, env *servertest.Env, broker *servertest.Broker) *cpconfig.Config {
 	t.Helper()
 
 	d := dextest.Config(t)
 	return &cpconfig.Config{
 		Listener: cpconfig.Listener{Addr: freeAddr(t), KeyFile: env.ServerKeyFile, CertFile: env.ServerCertFile},
 		Health:   cpconfig.Listener{Addr: freeAddr(t)},
-		OIDC:     cpconfig.OIDC{CAFile: issuers.CAFile(t), AllowedPrivateHosts: []string{"127.0.0.1"}},
+		OIDC:     cpconfig.OIDC{CAFile: broker.CAFile(t), AllowedPrivateHosts: []string{"127.0.0.1"}},
 		Dex: cpconfig.Dex{
-			Issuer:            d.Issuer,
+			Issuer:            broker.Issuer(),
 			GRPCAddr:          d.Addr,
 			CAFile:            d.CAFile,
 			CertFile:          d.CertFile,
@@ -230,36 +260,40 @@ func moduleConfig(t *testing.T, env *servertest.Env, issuers *servertest.Issuers
 }
 
 // moduleDeps supplies what api.Module needs from the rest of the app: cfg,
-// a test logger, and a store on a new migrated database. The store holds
-// issuers' providers: the platform issuer (admins are in the
-// tmprl-platform-admins group) and one for a new account (admins are in
-// tmprl-owners), the way the module reads them.
-func moduleDeps(t *testing.T, cfg *cpconfig.Config, issuers *servertest.Issuers) fx.Option {
+// a test logger, and a bootstrapped store on a new migrated database with
+// a new account. It puts the platform's bootstrap connector and one for the
+// account (admins are in the tmprl-owners group) in the shared Dex, where
+// the module reads them, and returns tokens broker mints for their users.
+func moduleDeps(t *testing.T, cfg *cpconfig.Config, broker *servertest.Broker) (fx.Option, moduleUsers) {
 	t.Helper()
 
 	s := storetest.NewStore(t)
-	ctx := t.Context()
-	_, err := s.Bootstrap(ctx, store.IdentityProviderSpec{
-		Issuer:           issuers.Platform.URL,
-		Audience:         servertest.Audience,
-		RequireRoleClaim: true,
-		RoleClaims:       []identity.RoleClaim{{Name: "groups", Value: "tmprl-platform-admins", Role: identity.RoleAdmin}},
+	storetest.Bootstrap(t, s)
+	acct, err := s.CreateAccount(t.Context(), "Acme")
+	require.NoError(t, err)
+
+	d := dextest.NewClient(t)
+	putPlatformConnector(t, d)
+	conn, err := d.CreateConnector(t.Context(), acct.ID, dex.ConnectorSpec{
+		Name: "Acme SSO",
+		OIDC: dex.OIDCConnector{Issuer: "https://idp.acme.example.com", ClientID: "tmprl-connector", ClientSecret: "s3cret"},
+		RoleClaims: []identity.RoleClaim{
+			{Name: "groups", Value: "tmprl-owners", Role: identity.RoleAdmin},
+		},
 	})
 	require.NoError(t, err)
-	acct, err := s.CreateAccount(ctx, "Acme")
-	require.NoError(t, err)
-	_, err = s.CreateIdentityProvider(ctx, acct.ID, store.IdentityProviderSpec{
-		Issuer:     issuers.Acme.URL,
-		Audience:   servertest.Audience,
-		RoleClaims: []identity.RoleClaim{{Name: "groups", Value: "tmprl-owners", Role: identity.RoleAdmin}},
-	})
-	require.NoError(t, err)
+
+	users := moduleUsers{
+		globalAdmin: bootstrapAdmin(t, broker),
+		accountAdmin: broker.Mint(t, dex.ClientID(acct.ID), conn.ID,
+			map[string]any{"sub": "owner", "groups": []string{"tmprl-owners"}}),
+	}
 
 	return fx.Options(
 		fx.NopLogger,
 		fx.Supply(cfg, s),
 		fx.Provide(func() logr.Logger { return testr.New(t) }),
-	)
+	), users
 }
 
 // freeAddr returns a local address with a port that was free a moment ago.
