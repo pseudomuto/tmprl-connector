@@ -92,6 +92,17 @@ func (s *Store) DeleteAccount(ctx context.Context, id string) (*Account, error) 
 	return accountFromRow(acct), nil
 }
 
+// ListActiveAccountIDs returns the IDs of accounts that aren't deleted,
+// sorted. It fits dex.ActiveAccounts.
+func (s *Store) ListActiveAccountIDs(ctx context.Context) ([]string, error) {
+	ids, err := s.q.ListActiveAccountIDs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing active accounts: %w", err)
+	}
+
+	return ids, nil
+}
+
 // UpdateAccountName renames the active account with the given ID and returns
 // it. It returns ErrAccountDeleted if the account is deleted, and ErrNotFound
 // if there's no such account.
@@ -142,6 +153,30 @@ func (s *Store) UndeleteAccount(ctx context.Context, id string) (*Account, error
 	}
 
 	return accountFromRow(acct), nil
+}
+
+// WithAccount runs fn in a transaction holding accountID's row lock, so
+// writes for one account are serialized, e.g. changes to its connectors in
+// Dex. ErrNotFound if there's no such account; ErrAccountDeleted if it's
+// deleted and requireActive is set. fn's error is returned as is.
+func (s *Store) WithAccount(ctx context.Context, accountID string, requireActive bool,
+	fn func(ctx context.Context) error) error {
+	return s.inTx(ctx, func(q *dbq.Queries) error {
+		acct, err := q.GetAccountForUpdate(ctx, accountID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("locking account %q: %w", accountID, ErrNotFound)
+		}
+
+		if err != nil {
+			return fmt.Errorf("locking account %q: %w", accountID, err)
+		}
+
+		if requireActive && acct.DeletedAt != nil {
+			return fmt.Errorf("locking account %q: %w", accountID, ErrAccountDeleted)
+		}
+
+		return fn(ctx)
+	})
 }
 
 // accountFromRow converts a generated account row to an Account.

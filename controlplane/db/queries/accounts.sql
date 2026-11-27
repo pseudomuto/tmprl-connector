@@ -28,3 +28,6 @@ UPDATE accounts SET deleted_at = NULL, updated_at = now() WHERE id = $1 RETURNIN
 -- Ensures the platform account exists; it owns the platform issuer's provider.
 INSERT INTO accounts (id, name) VALUES ('platform', 'Platform')
 ON CONFLICT (id) DO NOTHING;
+
+-- name: ListActiveAccountIDs :many
+SELECT id FROM accounts WHERE deleted_at IS NULL ORDER BY id;

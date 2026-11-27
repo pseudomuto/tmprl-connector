@@ -70,6 +70,30 @@ func (q *Queries) GetAccountForUpdate(ctx context.Context, id string) (Account, 
 	return i, err
 }
 
+const listActiveAccountIDs = `-- name: ListActiveAccountIDs :many
+SELECT id FROM accounts WHERE deleted_at IS NULL ORDER BY id
+`
+
+func (q *Queries) ListActiveAccountIDs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listActiveAccountIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markAccountDeleted = `-- name: MarkAccountDeleted :one
 UPDATE accounts SET deleted_at = now(), updated_at = now() WHERE id = $1 RETURNING id, name, created_at, updated_at, deleted_at
 `

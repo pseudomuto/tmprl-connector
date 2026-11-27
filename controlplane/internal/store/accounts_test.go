@@ -2,6 +2,9 @@ package store_test
 
 import (
 	"context"
+	"errors"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -197,6 +200,152 @@ func TestAccountChangesRacingAnotherChange(t *testing.T) {
 			tt.check(t, res.acct)
 		})
 	}
+}
+
+func TestWithAccount(t *testing.T) {
+	t.Parallel()
+
+	t.Run("runs fn for an active account", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+		acct, err := s.CreateAccount(t.Context(), "Acme")
+		require.NoError(t, err)
+
+		called := false
+		require.NoError(t, s.WithAccount(t.Context(), acct.ID, true, func(context.Context) error {
+			called = true
+			return nil
+		}))
+		require.True(t, called)
+	})
+
+	t.Run("an unknown account is not found", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+
+		called := false
+		err := s.WithAccount(t.Context(), "nosuchacct", false, func(context.Context) error {
+			called = true
+			return nil
+		})
+		require.ErrorIs(t, err, store.ErrNotFound)
+		require.False(t, called)
+	})
+
+	t.Run("a deleted account is refused when it must be active", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+		acct, err := s.CreateAccount(t.Context(), "Acme")
+		require.NoError(t, err)
+		_, err = s.DeleteAccount(t.Context(), acct.ID)
+		require.NoError(t, err)
+
+		called := false
+		err = s.WithAccount(t.Context(), acct.ID, true, func(context.Context) error {
+			called = true
+			return nil
+		})
+		require.ErrorIs(t, err, store.ErrAccountDeleted)
+		require.False(t, called)
+	})
+
+	t.Run("a deleted account is allowed for reads", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+		acct, err := s.CreateAccount(t.Context(), "Acme")
+		require.NoError(t, err)
+		_, err = s.DeleteAccount(t.Context(), acct.ID)
+		require.NoError(t, err)
+
+		called := false
+		require.NoError(t, s.WithAccount(t.Context(), acct.ID, false, func(context.Context) error {
+			called = true
+			return nil
+		}))
+		require.True(t, called)
+	})
+
+	t.Run("fn's error is returned", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+		acct, err := s.CreateAccount(t.Context(), "Acme")
+		require.NoError(t, err)
+
+		boom := errors.New("boom")
+		err = s.WithAccount(t.Context(), acct.ID, true, func(context.Context) error { return boom })
+		require.Equal(t, boom, err)
+	})
+
+	// This uses wall-clock intervals rather than testing/synctest because
+	// pgx does network I/O, which synctest bubbles don't support.
+	t.Run("writes for one account are serialized", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+		acct, err := s.CreateAccount(t.Context(), "Acme")
+		require.NoError(t, err)
+
+		type interval struct{ start, end time.Time }
+
+		var (
+			mu        sync.Mutex
+			intervals []interval
+			wg        sync.WaitGroup
+		)
+
+		for range 2 {
+			wg.Go(func() {
+				err := s.WithAccount(t.Context(), acct.ID, true, func(context.Context) error {
+					start := time.Now()
+					time.Sleep(50 * time.Millisecond)
+
+					mu.Lock()
+					defer mu.Unlock()
+					intervals = append(intervals, interval{start, time.Now()})
+
+					return nil
+				})
+				require.NoError(t, err)
+			})
+		}
+
+		wg.Wait()
+
+		require.Len(t, intervals, 2)
+		first, second := intervals[0], intervals[1]
+		if second.start.Before(first.start) {
+			first, second = second, first
+		}
+		require.False(t, second.start.Before(first.end), "the second fn started before the first finished")
+	})
+}
+
+func TestListActiveAccountIDs(t *testing.T) {
+	t.Parallel()
+
+	s := storetest.NewStore(t)
+	storetest.Bootstrap(t, s)
+
+	keep, err := s.CreateAccount(t.Context(), "Keep")
+	require.NoError(t, err)
+	gone, err := s.CreateAccount(t.Context(), "Gone")
+	require.NoError(t, err)
+	other, err := s.CreateAccount(t.Context(), "Other")
+	require.NoError(t, err)
+	_, err = s.DeleteAccount(t.Context(), gone.ID)
+	require.NoError(t, err)
+
+	ids, err := s.ListActiveAccountIDs(t.Context())
+	require.NoError(t, err)
+
+	want := []string{identity.PlatformAccountID, keep.ID, other.ID}
+	slices.Sort(want)
+	require.Equal(t, want, ids)
 }
 
 // connect opens a connection to databaseURL that's closed when t finishes.
