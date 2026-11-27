@@ -271,7 +271,16 @@ func TestRunProvidesTheConfig(t *testing.T) {
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	doc := "addr: :8443\ndatabaseUrl: postgres://x\n"
+	// The dex block is required and its files must exist, though nothing
+	// here dials Dex, so placeholders do.
+	file := func(name string) string {
+		p := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(p, []byte("x"), 0o600))
+		return p
+	}
+	doc := "addr: :8443\ndatabaseUrl: postgres://x\n" +
+		"dex:\n  issuer: https://dex.example.com\n  grpcAddr: dex.tmprl-system.svc:5557\n" +
+		"  caFile: " + file("dex-ca.pem") + "\n  certFile: " + file("dex.crt") + "\n  keyFile: " + file("dex.key") + "\n"
 	require.NoError(t, os.WriteFile(path, []byte(doc), 0o600))
 
 	ctx, cancel := context.WithCancel(t.Context())
