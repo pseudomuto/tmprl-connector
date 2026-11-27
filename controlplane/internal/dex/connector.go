@@ -22,6 +22,14 @@ const (
 )
 
 type (
+	// Connector is a connector as read back from Dex. Spec.OIDC.ClientSecret
+	// is always empty.
+	Connector struct {
+		ID        string
+		AccountID string
+		Spec      ConnectorSpec
+	}
+
 	// ConnectorSpec is the part of a connector callers choose.
 	ConnectorSpec struct {
 		// Name is shown on Dex's login page, 1 to 100 characters.
@@ -70,14 +78,6 @@ type (
 		Delimiter      string
 		ClearDelimiter bool
 		Prefix         string
-	}
-
-	// Connector is a connector as read back from Dex. Spec.OIDC.ClientSecret
-	// is always empty.
-	Connector struct {
-		ID        string
-		AccountID string
-		Spec      ConnectorSpec
 	}
 
 	// oidcConfig is the connector config Dex stores: its OIDC connector's

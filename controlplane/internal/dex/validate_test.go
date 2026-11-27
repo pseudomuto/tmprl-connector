@@ -118,6 +118,34 @@ func TestValidateReportsEveryProblem(t *testing.T) {
 	require.ErrorContains(t, err, "roleClaims[0].name: ")
 }
 
+func TestOIDCConnectorValidate(t *testing.T) {
+	t.Parallel()
+
+	t.Run("doesn't require the client secret", func(t *testing.T) {
+		t.Parallel()
+
+		oidc := fullSpec().OIDC
+		oidc.ClientSecret = ""
+		require.NoError(t, oidc.Validate())
+	})
+
+	t.Run("requires a client ID", func(t *testing.T) {
+		t.Parallel()
+
+		oidc := fullSpec().OIDC
+		oidc.ClientID = ""
+		require.ErrorContains(t, oidc.Validate(), "clientID: ")
+	})
+
+	t.Run("checks each groups-from-claims entry", func(t *testing.T) {
+		t.Parallel()
+
+		oidc := fullSpec().OIDC
+		oidc.GroupsFromClaims = append(oidc.GroupsFromClaims, dex.GroupFromClaims{Prefix: "x"})
+		require.ErrorContains(t, oidc.Validate(), "groupsFromClaims[1].claims: ")
+	})
+}
+
 func TestCheckIssuerHost(t *testing.T) {
 	t.Parallel()
 

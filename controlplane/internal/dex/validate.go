@@ -43,16 +43,12 @@ type Resolver interface {
 func (s ConnectorSpec) validate(requireSecret bool) error {
 	err := validate.Validate("",
 		validate.Field("name", s.Name, nameLength()),
-		validate.Group("oidc",
-			validate.Field("issuer", s.OIDC.Issuer, issuerURL()),
-			validate.Field("clientID", s.OIDC.ClientID, validate.Required[string]()),
-			validate.When(requireSecret,
-				validate.Field("clientSecret", s.OIDC.ClientSecret, validate.Required[string]()),
-			),
-			validate.Each("groupsFromClaims", s.OIDC.GroupsFromClaims, func(g GroupFromClaims) validate.Rule {
-				return validate.Field("claims", g.Claims, notEmpty[string]())
-			}),
-		),
+		validate.Nested("oidc", s.OIDC),
+		// Only a create needs the secret; on update an empty one keeps the
+		// stored secret, so it isn't part of OIDCConnector.Validate.
+		validate.When(requireSecret, validate.Group("oidc",
+			validate.Field("clientSecret", s.OIDC.ClientSecret, validate.Required[string]()),
+		)),
 		validate.When(s.RequireRoleClaim,
 			validate.Field("roleClaims", s.RoleClaims, notEmpty[identity.RoleClaim]()),
 		),
@@ -69,6 +65,24 @@ func (s ConnectorSpec) validate(requireSecret bool) error {
 	}
 
 	return nil
+}
+
+// Validate checks the connector's shape. It doesn't require ClientSecret,
+// which only a create needs, and doesn't resolve the issuer; writes through
+// Client check both.
+func (o OIDCConnector) Validate() error {
+	return validate.Validate("",
+		validate.Field("issuer", o.Issuer, issuerURL()),
+		validate.Field("clientID", o.ClientID, validate.Required[string]()),
+		validate.EachNested("groupsFromClaims", o.GroupsFromClaims),
+	)
+}
+
+// Validate checks the entry names at least one claim to build a group from.
+func (g GroupFromClaims) Validate() error {
+	return validate.Validate("",
+		validate.Field("claims", g.Claims, notEmpty[string]()),
+	)
 }
 
 // checkIssuerHost fails unless issuer's host resolves only to public
