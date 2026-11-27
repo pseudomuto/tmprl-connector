@@ -202,7 +202,8 @@ func (v *BrokerVerifier) Reload(ctx context.Context) error {
 //     asymmetric algorithm, unexpired, with a subject;
 //   - have exactly one aud, a known client's ID;
 //   - name, in federated_claims.connector_id, a connector that client allows
-//     and its own account owns.
+//     and its own account owns. Dex only sets federated_claims when the
+//     client requests the federated:id scope.
 //
 // Roles come only from that connector's role claims (see grantRoles).
 func (v *BrokerVerifier) Verify(ctx context.Context, rawToken string) (Tenant, error) {

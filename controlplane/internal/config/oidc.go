@@ -24,21 +24,23 @@ const (
 var hostnamePattern = regexp.MustCompile(
 	`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
 
-// OIDC configures how the control plane fetches OpenID Connect providers'
-// discovery documents and keys (key oidc). The providers themselves live in
-// the database, not in the config file.
+// OIDC configures the client that fetches the Dex broker's discovery
+// document and keys, and which in-cluster issuers an account's connector may
+// name (key oidc). The identity providers themselves live in Dex, not in the
+// config file.
 type OIDC struct {
 	// CAFile is an optional PEM bundle of extra root CAs, on top of the
-	// system roots, to trust when fetching providers' discovery documents and
-	// keys, for identity providers behind a private CA (key caFile).
+	// system roots, to trust when fetching Dex's discovery document and keys,
+	// e.g. when Dex serves a certificate from a private CA (key caFile).
 	CAFile string `yaml:"caFile"`
 
 	// AllowedPrivateHosts are hostnames (or IP literals), matched exactly,
-	// whose discovery documents and keys may be fetched even though they
-	// resolve to loopback, private, link-local, or CGNAT addresses, e.g. an
-	// in-cluster identity provider (key allowedPrivateHosts). Every other
-	// host must resolve to a public address, so an issuer registered through
-	// the API can't reach the control plane's own network.
+	// that may resolve to loopback, private, link-local, or CGNAT addresses
+	// (key allowedPrivateHosts). It covers two things: fetching Dex's
+	// discovery document and keys from an in-cluster Dex, and connectors
+	// whose issuer is an in-cluster identity provider. Every other host must
+	// resolve to a public address, so an issuer registered through the API
+	// can't point Dex at the cluster's own network.
 	AllowedPrivateHosts []string `yaml:"allowedPrivateHosts"`
 
 	// RemovedIssuersFile is the retired issuersFile key. It's only decoded

@@ -1,7 +1,7 @@
 // Command controlplane runs the control plane API server: the one users call,
-// with OIDC bearer tokens, to manage accounts and issue service accounts'
-// first certificates. It never asks for client certificates, so it works
-// behind any TLS-terminating proxy.
+// with ID tokens from the Dex broker, to manage accounts and their identity
+// providers and issue service accounts' first certificates. It never asks for
+// client certificates, so it works behind any TLS-terminating proxy.
 //
 // The serve command reads its settings from a YAML file (see the config
 // package for the keys), and stops gracefully on SIGINT or SIGTERM:
@@ -18,8 +18,9 @@
 //
 // The bootstrap command creates the platform account and puts the connector
 // whose users can act as global admin, platform.bootstrap, in Dex. Run it once
-// after the first migration, and again whenever the platform connector's
-// settings change. It reads the client secret from $PLATFORM_CLIENT_SECRET:
+// after the first migration (the server refuses to start until it has), and
+// again whenever the platform connector's settings change. It reads the
+// client secret from $PLATFORM_CLIENT_SECRET:
 //
 //	controlplane [flags] bootstrap \
 //	    --platform-issuer https://idp.example.com \

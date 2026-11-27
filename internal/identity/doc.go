@@ -11,8 +11,8 @@
 //     customer's cluster. It's presented over mTLS, or, where mTLS can't
 //     reach the server (e.g. behind a TLS-terminating proxy), in a service
 //     account assertion sent as a bearer token.
-//   - Any other bearer token, from a registered OpenID Connect issuer, makes
-//     the caller a user (PrincipalUser).
+//   - Any other bearer token, an ID token from the identity broker (Dex),
+//     makes the caller a user (PrincipalUser).
 //
 // Each server accepts only one kind: the control plane serves users and the
 // data plane serves service accounts (NewUserAuthenticator and
@@ -63,6 +63,11 @@
 // account admin; that only reaches the connector's own account. With
 // RequireRoleClaim, a token that matches none of the role claims is rejected.
 //
+// Dex only puts federated_claims (and so the connector ID) in a token when
+// the client asks for the federated:id scope, and a token without it is
+// rejected. Clients must request "openid federated:id", plus groups or email
+// when a connector's role claims match on those.
+//
 // Global admins (RoleGlobalAdmin) manage the control plane itself. They are
 // the admins of the platform account (PlatformAccountID): Verify sets
 // RoleGlobalAdmin for RoleAdmin on that account, based on the client's
@@ -72,13 +77,13 @@
 // tenant-scoped services scoped to it, and RequireGlobalAdmin guards
 // admin-only services. Tenant.Is checks which roles a user holds.
 //
-// Whoever registers an issuer chooses the URLs the server fetches its
-// discovery document and keys from, so fetches go through
+// The verifier only fetches the broker's discovery document and keys, never
+// an upstream provider's; Dex does that. The fetches go through
 // NewOIDCHTTPClient: https only, always dialed directly (environment proxies
 // are ignored), and never to loopback, private, link-local, or CGNAT
-// addresses unless the host is explicitly allowed. A rejected
-// credential's cause, which can echo what an identity provider answered, is
-// logged; the caller only gets a fixed message (see
+// addresses unless the host is explicitly allowed, which an in-cluster
+// broker needs. A rejected credential's cause, which can echo what the
+// broker answered, is logged; the caller only gets a fixed message (see
 // Authenticator.Authenticate).
 //
 // # Wiring
@@ -116,14 +121,15 @@
 // refuse revoked identities:
 //
 //	// source is a BrokerSource, e.g. the control plane's view of Dex.
-//	issuers, err := identity.NewBrokerVerifier(ctx, dexIssuer, source, nil, logger)
+//	// oidcClient, from NewOIDCHTTPClient, allows an in-cluster broker's host.
+//	broker, err := identity.NewBrokerVerifier(ctx, dexIssuer, source, oidcClient, logger)
 //	// ...
 //	denylist, err := identity.NewDenylist(denyFile, logger)
 //	// ...
 //	tlsConfig := &tls.Config{ClientAuth: tls.NoClientCert /* ... */}
-//	go issuers.Run(ctx, identity.DefaultTrustReloadInterval)
+//	go broker.Run(ctx, identity.DefaultTrustReloadInterval)
 //	go denylist.Run(ctx, identity.DefaultTrustReloadInterval)
-//	authn := identity.NewUserAuthenticator(issuers, logger)
+//	authn := identity.NewUserAuthenticator(broker, logger)
 //
 // In every case a reload that fails keeps the last good version, and
 // Authenticator.Authenticate runs per RPC as a gRPC auth interceptor, putting

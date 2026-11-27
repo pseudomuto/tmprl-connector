@@ -31,8 +31,8 @@ type Config struct {
 	// to DefaultHealthAddr (see Default).
 	Health Listener `yaml:"health"`
 
-	// OIDC configures how identity providers' discovery documents and keys
-	// are fetched (key oidc). The providers themselves live in the database.
+	// OIDC configures how Dex's discovery document and keys are fetched, and
+	// which in-cluster issuers connectors may name (key oidc).
 	OIDC OIDC `yaml:"oidc"`
 
 	// Dex says how to reach the Dex broker, which signs users' ID tokens and
@@ -48,8 +48,8 @@ type Config struct {
 	// serviceaccounts.v1.ServiceAccountsService isn't served.
 	ServiceAccounts *ServiceAccounts `yaml:"serviceAccounts"`
 
-	// TrustReloadInterval is how often the OIDC providers (from the database)
-	// and the denylist file are reloaded. Zero means the server's default, 10
+	// TrustReloadInterval is how often the identity providers (from Dex) and
+	// the denylist file are reloaded. Zero means the server's default, 10
 	// seconds (key trustReloadInterval, e.g. 1m).
 	TrustReloadInterval time.Duration `yaml:"trustReloadInterval"`
 
