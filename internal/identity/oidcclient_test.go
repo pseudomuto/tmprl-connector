@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -191,4 +192,38 @@ func TestOIDCHTTPClientIgnoresEnvironmentProxies(t *testing.T) {
 	require.Contains(t, string(out), "child request finished", "the child never made its request: %s", out)
 
 	require.Zero(t, hits.Load(), "the request went through HTTPS_PROXY")
+}
+
+func TestIsInternalAddr(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		addr string
+		want bool
+	}{
+		{addr: "127.0.0.1", want: true},
+		{addr: "::1", want: true},
+		{addr: "10.1.2.3", want: true},
+		{addr: "172.16.0.1", want: true},
+		{addr: "192.168.1.1", want: true},
+		{addr: "169.254.169.254", want: true},
+		{addr: "fe80::1", want: true},
+		{addr: "fc00::1", want: true},
+		{addr: "100.64.0.1", want: true},
+		{addr: "0.0.0.0", want: true},
+		{addr: "::", want: true},
+		{addr: "224.0.0.1", want: true},
+		{addr: "ff02::1", want: true},
+		{addr: "::ffff:10.0.0.1", want: true},
+		{addr: "8.8.8.8", want: false},
+		{addr: "2606:4700::1111", want: false},
+		{addr: "100.128.0.1", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.addr, func(t *testing.T) {
+			t.Parallel()
+
+			require.Equal(t, tt.want, identity.IsInternalAddr(netip.MustParseAddr(tt.addr)))
+		})
+	}
 }

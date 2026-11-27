@@ -115,6 +115,17 @@ func NewOIDCHTTPClient(cfg OIDCClientConfig) *http.Client {
 	}
 }
 
+// IsInternalAddr reports whether ip is an address no OIDC fetch may reach:
+// loopback, private, link-local, CGNAT (100.64.0.0/10), unspecified, or
+// multicast. An IPv4 address mapped into IPv6 is judged as IPv4. It's the
+// same check NewOIDCHTTPClient's dialer applies, exported so a URL can be
+// vetted before something else (such as Dex) fetches it.
+func IsInternalAddr(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() || cgnat.Contains(ip)
+}
+
 // RoundTrip sends req if it's https.
 func (h httpsOnly) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != "https" {
@@ -136,10 +147,8 @@ func refuseInternal(_, address string, _ syscall.RawConn) error {
 		return fmt.Errorf("parsing dial address %q: %w", address, err)
 	}
 
-	ip = ip.Unmap()
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() || cgnat.Contains(ip) {
-		return fmt.Errorf("connecting to %s: %w", ip, ErrForbiddenDestination)
+	if IsInternalAddr(ip) {
+		return fmt.Errorf("connecting to %s: %w", ip.Unmap(), ErrForbiddenDestination)
 	}
 
 	return nil
