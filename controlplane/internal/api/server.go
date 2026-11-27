@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"slices"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -85,13 +84,6 @@ type Config struct {
 	// OIDCAllowedPrivateHosts. It's for tests: it bypasses the destination
 	// checks unless it comes from identity.NewOIDCHTTPClient.
 	OIDCHTTPClient *http.Client
-
-	// SharedIssuers are the issuers, matched exactly, that account admins
-	// may register through identity.v1.IdentityService even when another
-	// account registers them. Every other issuer is exclusive there
-	// (store.ExclusiveIssuer). identityadmin.v1.IdentityAdminService can
-	// share any issuer regardless.
-	SharedIssuers []string
 
 	// DenylistFile optionally lists identities issuance must refuse, one per
 	// line: "account <account-id>" or "service-account <account-id>/<name>"
@@ -215,10 +207,7 @@ func NewServer(cfg Config) (*server.Server, error) {
 					logger: cfg.Logger.WithName("accounts"),
 				})
 				providers := providers{store: cfg.Store, logger: cfg.Logger.WithName("identity")}
-				identityv1.RegisterIdentityServiceServer(srv, &IdentityService{
-					providers:     providers,
-					sharedIssuers: slices.Clone(cfg.SharedIssuers),
-				})
+				identityv1.RegisterIdentityServiceServer(srv, &IdentityService{providers: providers})
 				identityadmin.RegisterIdentityAdminServiceServer(srv, &IdentityAdminService{providers: providers})
 				if issuer != nil {
 					serviceaccounts.RegisterServiceAccountsServiceServer(srv, &ServiceAccountsService{

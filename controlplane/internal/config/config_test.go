@@ -32,6 +32,7 @@ func TestLoad(t *testing.T) {
 	keyFile, certFile := file("tls.key"), file("tls.crt")
 	oidcCA, denylist := file("oidc-ca.pem"), file("denied.txt")
 	saCert, saKey := file("sa.crt"), file("sa.key")
+	dexCA, dexCert, dexKey := file("dex-ca.pem"), file("dex.crt"), file("dex.key")
 
 	got, err := config.Load(strings.NewReader(`
 addr: :8443
@@ -43,7 +44,13 @@ health:
 oidc:
   caFile: ` + oidcCA + `
   allowedPrivateHosts: [devoidc.tmprl-system.svc]
-  sharedIssuers: [https://accounts.google.com]
+dex:
+  issuer: https://dex.example.com
+  grpcAddr: dex.tmprl-system.svc:5557
+  caFile: ` + dexCA + `
+  certFile: ` + dexCert + `
+  keyFile: ` + dexKey + `
+  ignoredConnectors: [local]
 denylistFile: ` + denylist + `
 serviceAccounts:
   caCert: ` + saCert + `
@@ -65,7 +72,14 @@ shutdownTimeout: 25s
 		OIDC: config.OIDC{
 			CAFile:              oidcCA,
 			AllowedPrivateHosts: []string{"devoidc.tmprl-system.svc"},
-			SharedIssuers:       []string{"https://accounts.google.com"},
+		},
+		Dex: config.Dex{
+			Issuer:            "https://dex.example.com",
+			GRPCAddr:          "dex.tmprl-system.svc:5557",
+			CAFile:            dexCA,
+			CertFile:          dexCert,
+			KeyFile:           dexKey,
+			IgnoredConnectors: []string{"local"},
 		},
 		DenylistFile:        denylist,
 		ServiceAccounts:     &config.ServiceAccounts{CACert: saCert, CAKey: saKey, CertLifetime: 12 * time.Hour},
@@ -84,13 +98,13 @@ func TestLoadExplainsTheRemovedIssuersFile(t *testing.T) {
 		"identityadmin.v1.IdentityAdminService")
 }
 
-func TestLoadSharesNoIssuersByDefault(t *testing.T) {
+func TestLoadRequiresDex(t *testing.T) {
 	t.Parallel()
 
-	got, err := config.Load(strings.NewReader(minimalConfig(t)))
+	_, err := config.Load(strings.NewReader("addr: :8443\ndatabaseUrl: postgres://x\n"))
 
-	require.NoError(t, err)
-	require.Empty(t, got.OIDC.SharedIssuers)
+	require.ErrorContains(t, err, "dex.issuer: ")
+	require.ErrorContains(t, err, "dex.grpcAddr: is required")
 }
 
 func TestLoadDefaultsTheHealthAddress(t *testing.T) {
@@ -134,6 +148,7 @@ func TestConfigValidateChecksTheAPISettings(t *testing.T) {
 			Listener:    config.Listener{Addr: ":8443"},
 			DatabaseURL: "postgres://x",
 			Health:      config.Listener{Addr: ":8081"},
+			Dex:         validDex(),
 		}
 	}
 
@@ -223,7 +238,9 @@ func TestLoadRejectsAnInvalidConfig(t *testing.T) {
 	require.Nil(t, got)
 	var verrs validate.Errors
 	require.True(t, errors.As(err, &verrs), "err: %v", err)
-	require.Equal(t, []string{"addr", "key", "databaseUrl"}, slices.Map(verrs, validate.Error.Field))
+	// Field is the leaf key; the dex ones are nested under dex (their
+	// messages carry the full path, see TestConfigValidate).
+	require.Equal(t, []string{"addr", "key", "databaseUrl", "issuer", "grpcAddr"}, slices.Map(verrs, validate.Error.Field))
 }
 
 func TestLoadRejectsANestedListener(t *testing.T) {
@@ -264,6 +281,7 @@ func TestLoadFile(t *testing.T) {
 				Listener:    config.Listener{Addr: ":8443"},
 				DatabaseURL: "postgres://x",
 				Health:      config.Listener{Addr: config.DefaultHealthAddr},
+				Dex:         validDex(),
 			},
 		},
 		{
@@ -309,6 +327,7 @@ func TestConfigValidate(t *testing.T) {
 		Listener:    config.Listener{Addr: ":8443"},
 		DatabaseURL: "postgres://x",
 		Health:      config.Listener{Addr: ":8081"},
+		Dex:         validDex(),
 	}
 	require.NoError(t, valid.Validate())
 
@@ -321,6 +340,8 @@ func TestConfigValidate(t *testing.T) {
 		"addr: is not a valid host:port",
 		"health.addr: is not a valid host:port",
 		"databaseUrl: is required",
+		`dex.issuer: issuer "" must be an https URL without user info, query, or fragment`,
+		"dex.grpcAddr: is required",
 	}, slices.Map(verrs, validate.Error.Error))
 }
 
@@ -329,5 +350,12 @@ func TestConfigValidate(t *testing.T) {
 func minimalConfig(t *testing.T) string {
 	t.Helper()
 
-	return "addr: :8443\ndatabaseUrl: postgres://x\n"
+	return "addr: :8443\ndatabaseUrl: postgres://x\n" + validDexYAML
+}
+
+const validDexYAML = "dex:\n  issuer: https://dex.example.com\n  grpcAddr: dex.tmprl-system.svc:5557\n"
+
+// validDex is the Dex block validDexYAML decodes to.
+func validDex() config.Dex {
+	return config.Dex{Issuer: "https://dex.example.com", GRPCAddr: "dex.tmprl-system.svc:5557"}
 }

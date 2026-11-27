@@ -54,27 +54,6 @@ func TestOIDCValidate(t *testing.T) {
 			o:       config.OIDC{AllowedPrivateHosts: []string{"idp/platform"}},
 			wantErr: `allowedPrivateHosts[0]: "idp/platform" is not a hostname`,
 		},
-		{
-			name: "shared issuers may be https issuer URLs",
-			o:    config.OIDC{SharedIssuers: []string{"https://accounts.google.com", "https://idp.example.com/tenant"}},
-		},
-		{
-			name:    "a plain HTTP shared issuer is invalid",
-			o:       config.OIDC{SharedIssuers: []string{"https://accounts.google.com", "http://idp.example.com"}},
-			wantErr: `sharedIssuers[1]: issuer "http://idp.example.com" must be an https URL without user info, query, or fragment`,
-		},
-		{
-			name:    "an empty shared issuer is invalid",
-			o:       config.OIDC{SharedIssuers: []string{""}},
-			wantErr: `sharedIssuers[0]: issuer "" must be an https URL without user info, query, or fragment`,
-		},
-		{
-			name: "a shared issuer can't be listed twice",
-			o: config.OIDC{SharedIssuers: []string{
-				"https://accounts.google.com", "https://idp.example.com", "https://accounts.google.com",
-			}},
-			wantErr: "sharedIssuers: contains duplicate value: https://accounts.google.com",
-		},
 	}
 
 	for _, tt := range tests {

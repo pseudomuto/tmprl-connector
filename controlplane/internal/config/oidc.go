@@ -7,8 +7,6 @@ import (
 	"regexp"
 
 	"github.com/pseudomuto/go/validate"
-
-	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
 const (
@@ -43,15 +41,6 @@ type OIDC struct {
 	// the API can't reach the control plane's own network.
 	AllowedPrivateHosts []string `yaml:"allowedPrivateHosts"`
 
-	// SharedIssuers are issuer URLs, matched exactly, that account admins
-	// may register through identity.v1.IdentityService even when another
-	// account already registers them, each with its own audience (key
-	// sharedIssuers). Every other issuer stays exclusive to the first
-	// account that registers it, so one account can't make another's
-	// tokens ambiguous. Only list issuers whose ID tokens carry a single
-	// audience per client, such as https://accounts.google.com.
-	SharedIssuers []string `yaml:"sharedIssuers"`
-
 	// RemovedIssuersFile is the retired issuersFile key. It's only decoded
 	// so a config that still sets it fails with what to do instead, rather
 	// than a bare unknown-field error. Validate rejects any value.
@@ -61,19 +50,13 @@ type OIDC struct {
 // Validate checks o and reports every problem at once, as a validate.Errors
 // whose paths are the YAML keys: CAFile must exist if set, every
 // AllowedPrivateHosts entry must be a hostname or IP literal, with no scheme,
-// port, or path, every SharedIssuers entry must be an issuer URL the issuer
-// store would load (identity.ValidateIssuerURL) and appear only once, and
-// the removed issuersFile key must not be set.
+// port, or path, and the removed issuersFile key must not be set.
 func (o *OIDC) Validate() error {
 	return validate.Validate("",
 		validate.Field("caFile", o.CAFile, fileExists()),
 		validate.Field("issuersFile", o.RemovedIssuersFile, notIssuersFile()),
 		validate.Each("allowedPrivateHosts", o.AllowedPrivateHosts, func(h string) validate.Rule {
 			return validate.Field("", h, hostname())
-		}),
-		validate.Field("sharedIssuers", o.SharedIssuers, validate.Unique[string]()),
-		validate.Each("sharedIssuers", o.SharedIssuers, func(i string) validate.Rule {
-			return validate.Field("", i, identity.ValidateIssuerURL)
 		}),
 	)
 }

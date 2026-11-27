@@ -35,6 +35,10 @@ type Config struct {
 	// are fetched (key oidc). The providers themselves live in the database.
 	OIDC OIDC `yaml:"oidc"`
 
+	// Dex says how to reach the Dex broker, which signs users' ID tokens and
+	// holds their identity providers (key dex). It's required.
+	Dex Dex `yaml:"dex"`
+
 	// DenylistFile optionally lists identities issuance must refuse, one per
 	// line (see identity.Denylist for the format; key denylistFile).
 	DenylistFile string `yaml:"denylistFile"`
@@ -90,7 +94,7 @@ func (c *Config) Default() {
 }
 
 // Validate checks c and reports every problem at once, as a validate.Errors:
-// Listener, Health, OIDC, and ServiceAccounts (when set) must each pass their
+// Listener, Health, OIDC, Dex, and ServiceAccounts (when set) must each pass their
 // own Validate, DatabaseURL is required, DenylistFile must exist if set, and
 // the durations can't be negative.
 //
@@ -105,6 +109,7 @@ func (c *Config) Validate() error {
 		validate.Nested("health", &c.Health),
 		validate.Field("databaseUrl", c.DatabaseURL, validate.Required[string]()),
 		validate.Nested("oidc", &c.OIDC),
+		validate.Nested("dex", &c.Dex),
 		validate.Field("denylistFile", c.DenylistFile, fileExists()),
 		validate.When(c.ServiceAccounts != nil, validate.Nested("serviceAccounts", c.ServiceAccounts)),
 		validate.Field("trustReloadInterval", c.TrustReloadInterval, validate.GTE[time.Duration](0)),
