@@ -38,8 +38,8 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 ## Package boundaries
 
 - `internal/identity` owns client trust and tenancy: the root CA bundle, the denylist (`Denylist`, which `TrustStore`
-  composes), the OIDC issuer registrations (which an `IssuerStore` loads from an `IssuerSource`, the control plane's
-  database), reloading all three, and deriving the `Tenant` from a verified chain or bearer token. Its `doc.go`
+  composes), the Dex broker's registrations (which a `BrokerVerifier` loads from a `BrokerSource`, on the control plane
+  `dex.NewSource`), reloading all three, and deriving the `Tenant` from a verified chain or bearer token. Its `doc.go`
   describes the model and how each plane wires it up.
 - `internal/server` owns the gRPC server plumbing every API server shares: TLS, connection limits, the interceptor
   chain, `Policy` authorization, health and reflection, and the service account `CertificateSigner`. It hosts no
@@ -56,7 +56,11 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   current state locks it first (`GetAccountForUpdate`, i.e. `SELECT ... FOR UPDATE`): under Postgres's default READ
   COMMITTED, anything else can act on a stale read. The schema and the store's SQL live in `controlplane/db` (`queries/`
   is compiled by sqlc into `store/internal/dbq`, so only `store` can use it), and the server never migrates: it refuses
-  to start until `controlplane migrate up` has applied every migration it embeds.
+  to start until `controlplane migrate up` has applied every migration it embeds. Identity providers aren't in Postgres,
+  but the account row still serializes writes to them: `Store.WithAccount` runs a function under the account's row lock.
+- `controlplane/internal/dex` owns accounts' identity providers, which live in Dex as connectors plus one client per
+  account. Only it talks to Dex's gRPC API. Dex has no compare-and-swap, so callers hold the account's lock
+  (`store.WithAccount`) around every write.
 - `internal/identity/identitytest` builds throwaway X.509 hierarchies and OIDC issuers for tests. Use it instead of
   hand-rolling certs or tokens.
 - `operator/internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls
@@ -70,7 +74,7 @@ maintainer, not a drive-by fix.
 - Each plane accepts exactly one principal kind. The control plane serves only users: it authenticates with
   `identity.NewUserAuthenticator` and its TLS config is `tls.NoClientCert` with no trust hooks, so it never requests,
   verifies, or derives identity from a client certificate, and it works behind any L7 proxy. The data plane serves only
-  service accounts: it authenticates with `identity.NewServiceAccountAuthenticator`, never loads an `IssuerStore`, and
+  service accounts: it authenticates with `identity.NewServiceAccountAuthenticator`, never loads a `BrokerVerifier`, and
   its TLS config is `RequireAndVerifyClientCert`, or `VerifyClientCertIfGiven` when `--sa-assertion-audience` enables
   assertions. `server.New` rejects any other `ClientAuth` and requires a `TrustStore` exactly when client certificates
   are verified.
@@ -105,43 +109,62 @@ maintainer, not a drive-by fix.
 - A service is served by exactly one plane, and its protos live under that plane's directory (`controlplane/`,
   `dataplane/`). Don't serve user-facing APIs on the data plane or service-account-facing ones on the control plane, and
   don't import the other plane's messages.
-- For users, the account comes only from the one identity provider registration that matches the token's `iss` and
-  `aud`, never from a claim. `(issuer, audience)` pairs are unique across all registrations, and a token whose `iss` and
-  `aud` match zero or several registrations is rejected.
+- For users, `iss` must be the configured Dex issuer, and the account comes only from the Dex client named by the
+  token's single `aud` (`acct-<account-id>`), never from a claim. The token's `federated_claims.connector_id` must be a
+  connector that client allows and its account owns (connector IDs are `<account-id>.<suffix>`), and only that
+  connector's role claims apply. Dex only sets `federated_claims` when the client requests the `federated:id` scope, so
+  clients must ask for `openid federated:id` (plus `groups` or `email` for role claims); a token without it is rejected.
+- Dex's storage is trust data: it decides which account a token belongs to and which roles it grants. Only the control
+  plane writes it, through Dex's gRPC API over mTLS with a client CA dedicated to that API. Dex checks the chain but not
+  the name, so any certificate that CA signs can manage every account's identity providers. Limiting the API port to
+  the control plane's pods is a NetworkPolicy that belongs to Dex's deployment, not our chart.
+- A Dex client never exists with an empty `allowedConnectors`, which Dex reads as "every connector". `dex.Client`
+  creates a connector before the client allows it, removes it from the client before deleting it, and deletes the client
+  along with the account's last connector. The verifier checks the connector against the client and its account anyway,
+  so Dex failing open can't widen access.
+- Dex must be v2.46.1 or later (`dex.MinVersion`); earlier versions let token exchange bypass a client's
+  `allowedConnectors`. `dex.Dial` refuses older and pre-release versions, so neither the server nor
+  `controlplane bootstrap` runs against one.
+- None of our connectors live in Dex's config file. Connectors Dex's deployment needs, such as its placeholder `local`,
+  go in the control plane's `dex.ignoredConnectors` (`dex.Config.IgnoredConnectors`), which loads skip. There's no
+  default, an entry shaped like an account's connector ID is refused, and a client that allows an ignored connector
+  fails the load.
 - Account admin comes only from the role claims the account's provider names. Global admin comes only from an admin role
   on the platform account's providers (`identity.PlatformAccountID`); no other account's provider or claim can grant it.
   The platform account can't be deleted and its ID is reserved.
-- Every identity provider write (`store.CreateIdentityProvider`, `UpdateIdentityProvider`, `Bootstrap`) checks the
-  provider with `identity.ValidateIssuerRegistration` before it's persisted. `IssuerStore` loads are all or nothing, so
-  one row it can't load would stop every account's providers from reloading.
+- Every identity provider write (`dex.Client`'s `CreateConnector`, `PutConnector`, `UpdateConnector`) validates the
+  spec before it reaches Dex, and the connector config is built from `dex.ConnectorSpec`, never passed through. Loads
+  (`dex.Client.Registrations`, then `BrokerVerifier`'s own checks) are all or nothing, so one client or connector it
+  can't load, including anything edited in Dex out of band, stops every account's providers from reloading.
 - Role claims grant only `RoleMember` or `RoleAdmin`, one each. Nothing stored can grant `RoleGlobalAdmin`.
-- Account admins (`identity.v1.IdentityService`) can't register, or change a provider's issuer to, an issuer that any
-  other account registers, deleted accounts included (`store.ExclusiveIssuer`, checked under the issuer's advisory
-  lock). Edits that keep a provider's issuer are allowed even after a global admin shares that issuer. The one exception
-  is an issuer listed exactly in the control plane's `oidc.sharedIssuers` (`api.Config.SharedIssuers`), such as Google,
-  whose tokens carry a single audience per client: account admins may register it with their own audience. Only
-  operators add to that list. Any other issuer is shared across accounts only by global admins, through
-  `identityadmin.v1.IdentityAdminService`.
+- Issuers aren't exclusive to an account. Pointing a connector at another account's identity provider needs that
+  provider's client secret, and would only let its users into the connector's own account.
 - The platform account's last provider with an admin role claim can't be deleted or lose that claim
-  (`store.ErrLastPlatformAdmin`), so someone can always become a global admin.
-- OIDC discovery and key fetches go through `identity.NewOIDCHTTPClient`: https only (redirects and `jwks_uri`
-  included), always dialed directly (environment proxies such as `HTTPS_PROXY` are ignored, since through a proxy the
-  guard would only check the proxy), and never to loopback, private, link-local, or CGNAT addresses unless the host is
-  in `oidc.allowedPrivateHosts`. Whoever registers an issuer chooses those URLs. `Authenticator.Authenticate` returns a
-  fixed message per kind of failure and only logs the cause, so a token error never echoes an identity provider's
-  response to the caller.
-- The chart owns the bootstrap provider: every `helm install` and `helm upgrade` runs `controlplane bootstrap`, which
-  resets the role claims and `require_role_claim` of the `controlplane.bootstrap.platform` (issuer, audience) provider.
-  Manage any other platform provider through the API.
+  (`errLastPlatformAdmin` in `controlplane/internal/api/identity.go`, checked under the platform account's lock against
+  Dex's state), so someone can always become a global admin. The server refuses to start if Dex has no client for the
+  platform account.
+- The control plane's `identity.NewOIDCHTTPClient` only fetches Dex's discovery document and keys: https only
+  (redirects and `jwks_uri` included), always dialed directly (environment proxies such as `HTTPS_PROXY` are ignored,
+  since through a proxy the guard would only check the proxy), and never to loopback, private, link-local, or CGNAT
+  addresses unless the host is in `oidc.allowedPrivateHosts`. `Authenticator.Authenticate` returns a fixed message per
+  kind of failure and only logs the cause, so a token error never echoes the broker's response to the caller.
+- Dex fetches the upstream issuers accounts register and has no address guard, so `dex.Client` checks every connector's
+  issuer before writing it: an https URL (`identity.ValidateIssuerURL`) whose host resolves only to public addresses,
+  unless it's in `oidc.allowedPrivateHosts`. A refused issuer gets a fixed message and the cause is only logged, so
+  internal DNS results never reach the caller. The check can't stop DNS rebinding, so Dex's deployment must also block
+  its egress to those ranges with a NetworkPolicy.
+- The chart owns the bootstrap connector: every `helm install` and `helm upgrade` runs `controlplane bootstrap`, which
+  replaces the platform account's `platform.bootstrap` connector in Dex with its flags, role claims and
+  `requireRoleClaim` included. Manage any other platform provider through the API.
 - Roles live in `Tenant.Roles` and are checked with `Tenant.Is`. Global admin is its own role (`RoleGlobalAdmin`), set
-  only by `IssuerStore.Verify` for `RoleAdmin` on the platform account, and never inferred from `RoleAdmin` alone, so an
-  account admin is never mistaken for a global admin. A tenant with an empty account fails closed.
-- Every account ID, whether from a certificate, an issuer registration, or a request, must pass
+  only by `BrokerVerifier.Verify` for `RoleAdmin` on the platform account, and never inferred from `RoleAdmin` alone, so
+  an account admin is never mistaken for a global admin. A tenant with an empty account fails closed.
+- Every account ID, whether from a certificate, a Dex client or connector, or a request, must pass
   `identity.ValidateAccountID`. Account ID fields in protos must use the `(accounts.v1.account_id)` rule, which is kept
   in sync with it, and `(buf.validate.field).required = true`, without which an unset account ID skips the rule.
 - Every verified chain must agree on the account.
-- A reload failure keeps the last good roots, denylist, or issuers. Never fall back to "trust nothing" or "deny
-  nothing".
+- A reload failure keeps the last good roots, denylist, or broker registrations. Never fall back to "trust nothing" or
+  "deny nothing".
 - The health port (`server.Server.HealthHandler`; `health.addr` in the control plane's config file,
   `--health-bind-address` on the data plane) is unauthenticated plain HTTP for load balancers and kubelet probes. It
   only reports liveness and readiness; never add routes that reveal tenant, trust, or request data, and never serve it
