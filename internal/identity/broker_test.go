@@ -283,6 +283,14 @@ func TestBrokerVerifierVerify(t *testing.T) {
 			want: user(platform, identity.RoleMember|identity.RoleAdmin|identity.RoleGlobalAdmin),
 		},
 		{
+			name: "a platform token matching only a member claim is a member, never an admin",
+			token: func(t *testing.T) string {
+				return broker.Mint(t, claims("acct-"+platform, platform+".sso",
+					map[string]any{"groups": []string{"tmprl-platform-users"}}))
+			},
+			want: user(platform, identity.RoleMember),
+		},
+		{
 			name: "a required role claim that matches is accepted",
 			token: func(t *testing.T) string {
 				return broker.Mint(t, claims("acct-globex", "globex.entra", map[string]any{"groups": "globex-staff"}))
@@ -297,6 +305,11 @@ func TestBrokerVerifierVerify(t *testing.T) {
 				}))
 			},
 			want: user("acmeco", identity.RoleMember),
+		},
+		{
+			name:    "a malformed token",
+			token:   func(*testing.T) string { return "not-a-jwt" },
+			wantErr: "malformed token: want a JWT with 3 parts",
 		},
 		{
 			name:    "a token from another issuer",
@@ -582,7 +595,10 @@ func brokerRegistrations() identity.BrokerRegistrations {
 			},
 			{
 				ID: identity.PlatformAccountID + ".sso", AccountID: identity.PlatformAccountID,
-				RoleClaims: []identity.RoleClaim{{Name: "groups", Value: "tmprl-platform-admins", Role: identity.RoleAdmin}},
+				RoleClaims: []identity.RoleClaim{
+					{Name: "groups", Value: "tmprl-platform-admins", Role: identity.RoleAdmin},
+					{Name: "groups", Value: "tmprl-platform-users", Role: identity.RoleMember},
+				},
 			},
 		},
 	}
