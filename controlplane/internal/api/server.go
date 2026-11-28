@@ -116,6 +116,12 @@ type Config struct {
 	// server.DefaultServiceAccountCertLifetime when zero.
 	ServiceAccountCertLifetime time.Duration
 
+	// DexCallTimeout bounds each identity provider RPC's work in Dex,
+	// including the account row lock held around it, so a Dex that stops
+	// answering can't keep a transaction open and a pool connection pinned.
+	// Defaults to 10 seconds when zero.
+	DexCallTimeout time.Duration
+
 	// TrustReloadInterval is how often Broker and DenylistFile are
 	// reloaded. Defaults to identity.DefaultTrustReloadInterval when zero.
 	TrustReloadInterval time.Duration
@@ -232,10 +238,11 @@ func NewServer(cfg Config) (*server.Server, error) {
 					logger: cfg.Logger.WithName("accounts"),
 				})
 				providers := providers{
-					dex:    cfg.Dex,
-					store:  cfg.Store,
-					reload: verifier.Reload,
-					logger: cfg.Logger.WithName("identity"),
+					dex:     cfg.Dex,
+					store:   cfg.Store,
+					timeout: cfg.DexCallTimeout,
+					reload:  verifier.Reload,
+					logger:  cfg.Logger.WithName("identity"),
 				}
 				identityv1.RegisterIdentityServiceServer(srv, &IdentityService{providers: providers})
 				identityadmin.RegisterIdentityAdminServiceServer(srv, &IdentityAdminService{providers: providers})

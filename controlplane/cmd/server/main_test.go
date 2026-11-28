@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	dexapi "github.com/dexidp/dex/api/v2"
 	"github.com/go-logr/logr"
@@ -183,6 +185,40 @@ func TestBootstrapReadsTheClientSecretFromTheEnvironment(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(config, &got))
 	require.Equal(t, "from-the-env", got.ClientSecret)
+}
+
+func TestBootstrapGivesUpOnADexThatNeverAnswers(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.OpenStore(t, migratedDatabase(t))
+	spec := dex.ConnectorSpec{
+		Name: "Platform",
+		OIDC: dex.OIDCConnector{
+			Issuer:       "https://idp.platform.example.com",
+			ClientID:     "tmprl",
+			ClientSecret: "s3cret",
+		},
+		RequireRoleClaim: true,
+		RoleClaims:       []identity.RoleClaim{{Name: "groups", Value: "ops", Role: identity.RoleAdmin}},
+	}
+
+	// The deadline only keeps a regression from hanging the test.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	err := bootstrap(ctx, st, dextest.Hung(t), spec, 200*time.Millisecond)
+	elapsed := time.Since(start)
+
+	require.Less(t, elapsed, 2*time.Second, "bootstrap waited for the caller's deadline: %v", err)
+	require.ErrorContains(t, err, "no answer from Dex within 200ms")
+
+	// The lock's transaction ended with the run, so the platform account
+	// isn't stuck behind it.
+	lockCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	require.NoError(t, st.WithAccount(lockCtx, identity.PlatformAccountID, true,
+		func(context.Context) error { return nil }))
 }
 
 // flagsFor returns the --dex-* flag values that reach the Dex cfg names.

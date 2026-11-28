@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/go-logr/logr"
 	"google.golang.org/grpc/codes"
@@ -15,6 +16,16 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
+)
+
+const (
+	// dexCallTimeout is the default bound on one RPC's work in Dex, and so
+	// on how long it holds the account's row lock (Config.DexCallTimeout).
+	dexCallTimeout = 10 * time.Second
+
+	// reloadTimeout bounds the reload after a write, which runs detached
+	// from the caller's context.
+	reloadTimeout = 10 * time.Second
 )
 
 // errLastPlatformAdmin means a write would leave the platform account with
@@ -45,8 +56,9 @@ type (
 	// unknown provider or account, FailedPrecondition for a write to a
 	// deleted account or one removing the platform account's last provider
 	// that can grant admin (which would leave nobody able to become a global
-	// admin), and Internal (logged, with the cause kept out of the response)
-	// otherwise.
+	// admin), Unavailable when Dex doesn't answer in time (see
+	// Config.DexCallTimeout), and Internal (logged, with the cause kept out
+	// of the response) otherwise.
 	IdentityService struct {
 		identityv1.UnimplementedIdentityServiceServer
 		providers
@@ -75,10 +87,13 @@ type (
 	// Providers live in Dex as connectors. Every write holds the account's
 	// row lock (store.WithAccount) around its Dex calls, because dex.Client
 	// needs writes for one account serialized. Writes require an active
-	// account; reads also work on a deleted one.
+	// account; reads also work on a deleted one. Each RPC's lock and Dex
+	// calls share one deadline (timeout), so a Dex that stops answering
+	// fails the RPC instead of holding the lock until the caller gives up.
 	providers struct {
-		dex   *dex.Client
-		store *store.Store
+		dex     *dex.Client
+		store   *store.Store
+		timeout time.Duration
 
 		// reload is called after every successful write, so this replica
 		// authenticates with the new providers right away. Its error is
@@ -241,13 +256,16 @@ func (p providers) create(
 ) (*identityv1.Provider, error) {
 	const what = "creating identity provider"
 
+	dexCtx, cancel := p.dexContext(ctx)
+	defer cancel()
+
 	s, err := specFromProto(spec)
 	if err != nil {
 		return nil, p.error(err, what, accountID, "")
 	}
 
 	var created dex.Connector
-	err = p.store.WithAccount(ctx, accountID, true, func(ctx context.Context) error {
+	err = p.store.WithAccount(dexCtx, accountID, true, func(ctx context.Context) error {
 		var err error
 		created, err = p.dex.CreateConnector(ctx, accountID, s)
 		return err
@@ -263,8 +281,11 @@ func (p providers) create(
 func (p providers) delete(ctx context.Context, accountID, id string) (*identityv1.Provider, error) {
 	const what = "deleting identity provider"
 
+	dexCtx, cancel := p.dexContext(ctx)
+	defer cancel()
+
 	var deleted dex.Connector
-	err := p.store.WithAccount(ctx, accountID, true, func(ctx context.Context) error {
+	err := p.store.WithAccount(dexCtx, accountID, true, func(ctx context.Context) error {
 		var err error
 		if deleted, err = p.dex.GetConnector(ctx, accountID, id); err != nil {
 			return err
@@ -286,8 +307,11 @@ func (p providers) delete(ctx context.Context, accountID, id string) (*identityv
 func (p providers) get(ctx context.Context, accountID, id string) (*identityv1.Provider, error) {
 	const what = "getting identity provider"
 
+	dexCtx, cancel := p.dexContext(ctx)
+	defer cancel()
+
 	var got dex.Connector
-	err := p.store.WithAccount(ctx, accountID, false, func(ctx context.Context) error {
+	err := p.store.WithAccount(dexCtx, accountID, false, func(ctx context.Context) error {
 		var err error
 		got, err = p.dex.GetConnector(ctx, accountID, id)
 		return err
@@ -302,8 +326,11 @@ func (p providers) get(ctx context.Context, accountID, id string) (*identityv1.P
 func (p providers) list(ctx context.Context, accountID string) ([]*identityv1.Provider, error) {
 	const what = "listing identity providers"
 
+	dexCtx, cancel := p.dexContext(ctx)
+	defer cancel()
+
 	var listed []dex.Connector
-	err := p.store.WithAccount(ctx, accountID, false, func(ctx context.Context) error {
+	err := p.store.WithAccount(dexCtx, accountID, false, func(ctx context.Context) error {
 		var err error
 		listed, err = p.dex.ListConnectors(ctx, accountID)
 		return err
@@ -330,13 +357,16 @@ func (p providers) update(
 ) (*identityv1.Provider, error) {
 	const what = "updating identity provider"
 
+	dexCtx, cancel := p.dexContext(ctx)
+	defer cancel()
+
 	s, err := specFromProto(spec)
 	if err != nil {
 		return nil, p.error(err, what, accountID, id)
 	}
 
 	var updated dex.Connector
-	err = p.store.WithAccount(ctx, accountID, true, func(ctx context.Context) error {
+	err = p.store.WithAccount(dexCtx, accountID, true, func(ctx context.Context) error {
 		if err := p.checkPlatformAdmin(ctx, accountID, id, &s); err != nil {
 			return err
 		}
@@ -389,13 +419,26 @@ func (p providers) checkPlatformAdmin(ctx context.Context, accountID, id string,
 	return errLastPlatformAdmin
 }
 
+// dexContext bounds ctx by p.timeout, or dexCallTimeout when that's zero,
+// for an RPC's lock and Dex calls.
+func (p providers) dexContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	timeout := p.timeout
+	if timeout == 0 {
+		timeout = dexCallTimeout
+	}
+
+	return context.WithTimeout(ctx, timeout)
+}
+
 // error converts an error from doing what to accountID's provider id (empty
 // when there's none yet) into a status error, logging anything unexpected.
 // A rejected spec is the caller's own input, so its cause is returned. An
 // issuer the host check refused gets a fixed message and the cause is only
 // logged: it names the addresses the host resolved to, or the resolver's
 // error, and either would let a caller probe internal DNS. Any other cause
-// stays in the logs.
+// stays in the logs. So does a deadline expiring, which means Dex (or the
+// account's lock) didn't answer in time: it's Unavailable, since a retry
+// may well succeed.
 func (p providers) error(err error, what, accountID, id string) error {
 	switch {
 	case errors.Is(err, dex.ErrForbiddenIssuer):
@@ -416,6 +459,9 @@ func (p providers) error(err error, what, accountID, id string) error {
 		return status.Errorf(codes.FailedPrecondition, "account %q is deleted; undelete it first", accountID)
 	case errors.Is(err, errLastPlatformAdmin):
 		return status.Error(codes.FailedPrecondition, errLastPlatformAdmin.Error()+"; add another one first")
+	case errors.Is(err, context.DeadlineExceeded), status.Code(err) == codes.DeadlineExceeded:
+		p.logger.Error(err, what+" timed out", "account", accountID, "provider", id)
+		return status.Error(codes.Unavailable, what+" timed out")
 	default:
 		p.logger.Error(err, what, "account", accountID, "provider", id)
 		return status.Error(codes.Internal, what+" failed")
@@ -466,8 +512,13 @@ func (p providers) proto(c dex.Connector, what string) (*identityv1.Provider, er
 
 // reloadAfter reloads the providers this replica authenticates with after
 // a successful write. A failure is only logged: the write happened, and the
-// periodic reload catches up.
+// periodic reload catches up. It ignores ctx's cancellation, so a caller
+// hanging up right after the write doesn't skip the reload, but has its own
+// deadline, so a source that stops answering can't hang the RPC.
 func (p providers) reloadAfter(ctx context.Context, what, accountID, id string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reloadTimeout)
+	defer cancel()
+
 	if err := p.reload(ctx); err != nil {
 		p.logger.Error(err, "reloading identity providers after "+what, "account", accountID, "provider", id)
 	}

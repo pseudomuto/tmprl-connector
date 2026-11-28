@@ -482,6 +482,68 @@ func TestIdentityServicesMapErrors(t *testing.T) {
 	}
 }
 
+func TestIdentityServicesBoundDexCallsUnderTheAccountLock(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	broker := servertest.NewBroker(t)
+	cfg := config(t, env, broker)
+	cfg.Dex = dialDex(t, dextest.Hung(t))
+	cfg.DexCallTimeout = 200 * time.Millisecond
+	addr := startServer(t, cfg)
+	client := identityv1.NewIdentityServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
+	ctx := servertest.TokenContext(t, broker.AccountAdmin(t))
+
+	tests := []struct {
+		name    string
+		call    func(context.Context) error
+		wantMsg string
+	}{
+		{
+			name:    "a read Dex never answers is unavailable",
+			wantMsg: "listing identity providers timed out",
+			call: func(ctx context.Context) error {
+				_, err := client.ListProviders(ctx, identityv1.ListProvidersRequest_builder{}.Build())
+				return err
+			},
+		},
+		{
+			name:    "a write Dex never answers is unavailable",
+			wantMsg: "creating identity provider timed out",
+			call: func(ctx context.Context) error {
+				_, err := client.CreateProvider(ctx, identityv1.CreateProviderRequest_builder{
+					Spec: providerSpec("https://idp.acme.example.com"),
+				}.Build())
+				return err
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// The subtests take the same account's lock, so they run in
+			// turn: each must find it free.
+			callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+
+			start := time.Now()
+			err := tt.call(callCtx)
+			elapsed := time.Since(start)
+
+			require.Less(t, elapsed, 2*time.Second, "the call waited for the caller's deadline: %v", err)
+			require.Equal(t, codes.Unavailable, status.Code(err), "err: %v", err)
+			require.Equal(t, tt.wantMsg, status.Convert(err).Message())
+
+			// The lock's transaction ended with the call, so the
+			// account's next write isn't stuck behind it.
+			lockCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			require.NoError(t, cfg.Store.WithAccount(lockCtx, acmeAccountID, true,
+				func(context.Context) error { return nil }))
+		})
+	}
+}
+
 func (r fakeResolver) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr, error) {
 	if r.failing[host] {
 		return nil, errLookup

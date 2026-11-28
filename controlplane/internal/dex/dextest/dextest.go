@@ -34,6 +34,8 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
+	"github.com/pseudomuto/tmprl-connector/internal/identity"
+	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 )
 
 const (
@@ -83,6 +85,11 @@ type (
 	// publicResolver resolves every host to publicAddr, so tests can use
 	// made-up issuer hosts that pass the issuer check.
 	publicResolver struct{}
+
+	// hungDex is the fake Dex Hung serves.
+	hungDex struct {
+		dexapi.UnimplementedDexServer
+	}
 )
 
 // Run starts Dex, runs the tests, and removes the container. The return value
@@ -177,8 +184,74 @@ func RawClient(t testing.TB) dexapi.DexClient {
 	return dexapi.NewDexClient(conn)
 }
 
+// Hung starts an in-process fake of Dex's API, stopped when t finishes, and
+// returns a Config for it like Config's. It reports MinVersion, so Dial
+// succeeds, and lists one client: the platform account's, allowing its
+// bootstrap connector, so a control plane server starts against it. Every
+// connector RPC (list, create, update, delete) blocks until its context
+// ends, like a Dex that accepts connections but never answers. It's for
+// testing that callers bound their calls.
+func Hung(t testing.TB) dex.Config {
+	t.Helper()
+
+	dir := t.TempDir()
+	root := identitytest.NewRoot(t, "dextest hung CA")
+	serverCert, serverKey := identitytest.WriteKeyPair(t, dir, "server", root.IssueServer(t))
+	identitytest.WriteKeyPair(t, dir, "client", root.IssueClient(t, "tmprl-connector-api-controlplane"))
+	identitytest.WriteCAs(t, filepath.Join(dir, "ca.pem"), root)
+
+	cert, err := tls.LoadX509KeyPair(serverCert, serverKey)
+	require.NoError(t, err)
+	srv := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{
+		Certificates: []tls.Certificate{cert},
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientCAs:    identitytest.Pool(root),
+		MinVersion:   tls.VersionTLS13,
+	})))
+	dexapi.RegisterDexServer(srv, hungDex{})
+
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	go func() { _ = srv.Serve(lis) }()
+	// Stop, not GracefulStop: the blocked RPCs would never drain.
+	t.Cleanup(srv.Stop)
+
+	return configFor(lis.Addr().String(), dir)
+}
+
 func (publicResolver) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) {
 	return []netip.Addr{publicAddr}, nil
+}
+
+func (hungDex) GetVersion(context.Context, *dexapi.VersionReq) (*dexapi.VersionResp, error) {
+	return &dexapi.VersionResp{Server: dex.MinVersion}, nil
+}
+
+func (hungDex) ListClients(context.Context, *dexapi.ListClientReq) (*dexapi.ListClientResp, error) {
+	return &dexapi.ListClientResp{Clients: []*dexapi.ClientInfo{{
+		Id:                dex.ClientID(identity.PlatformAccountID),
+		AllowedConnectors: []string{identity.PlatformAccountID + ".bootstrap"},
+	}}}, nil
+}
+
+func (hungDex) ListConnectors(ctx context.Context, _ *dexapi.ListConnectorReq) (*dexapi.ListConnectorResp, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (hungDex) CreateConnector(ctx context.Context, _ *dexapi.CreateConnectorReq) (*dexapi.CreateConnectorResp, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (hungDex) UpdateConnector(ctx context.Context, _ *dexapi.UpdateConnectorReq) (*dexapi.UpdateConnectorResp, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (hungDex) DeleteConnector(ctx context.Context, _ *dexapi.DeleteConnectorReq) (*dexapi.DeleteConnectorResp, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
 }
 
 func runDex(run func() int) (code int, err error) {

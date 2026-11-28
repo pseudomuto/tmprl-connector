@@ -50,6 +50,8 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/urfave/cli/v3"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	crlog "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
@@ -66,6 +68,11 @@ const (
 	// databaseConnectTimeout bounds connecting to the database for the
 	// migrate and bootstrap commands.
 	databaseConnectTimeout = 30 * time.Second
+
+	// dexTimeout bounds each of the bootstrap command's two stretches of
+	// work in Dex: dialing it, and putting the platform connector while
+	// holding the platform account's row lock.
+	dexTimeout = 30 * time.Second
 
 	// platformConnectorID is the Dex connector bootstrap owns.
 	platformConnectorID = "platform.bootstrap"
@@ -209,7 +216,7 @@ func newCommand(log *logr.Logger) *cli.Command {
 						return err
 					}
 					return withStore(ctx, cmd, func(ctx context.Context, st *store.Store) error {
-						return bootstrap(ctx, st, dexConfig(cmd), spec)
+						return bootstrap(ctx, st, dexConfig(cmd), spec, dexTimeout)
 					})
 				},
 			},
@@ -383,10 +390,18 @@ func dexConfig(cmd *cli.Command) dex.Config {
 // printing what it did. The connector is written while holding the platform
 // account's row lock, like the API's writes to it, so a bootstrap racing an
 // admin's change can't lose an update to the client's allowed connectors.
-func bootstrap(ctx context.Context, st *store.Store, cfg dex.Config, spec dex.ConnectorSpec) error {
-	dexClient, err := dex.Dial(ctx, cfg)
+//
+// Dialing Dex and the locked write each get timeout. Without it, a Dex that
+// accepts connections but never answers would hold the platform account's
+// lock for as long as the command runs, and new control plane replicas,
+// which lock that row to check the platform is bootstrapped, couldn't
+// start.
+func bootstrap(ctx context.Context, st *store.Store, cfg dex.Config, spec dex.ConnectorSpec, timeout time.Duration) error {
+	dialCtx, cancel := context.WithTimeout(ctx, timeout)
+	dexClient, err := dex.Dial(dialCtx, cfg)
+	cancel()
 	if err != nil {
-		return fmt.Errorf("bootstrap failed: %w", err)
+		return fmt.Errorf("bootstrap failed: dialing Dex at %s: %w", cfg.Addr, dexTimeoutError(err, timeout))
 	}
 	defer func() { _ = dexClient.Close() }()
 
@@ -394,13 +409,26 @@ func bootstrap(ctx context.Context, st *store.Store, cfg dex.Config, spec dex.Co
 		return fmt.Errorf("bootstrap failed: %w", err)
 	}
 
-	if err := st.WithAccount(ctx, identity.PlatformAccountID, true, func(ctx context.Context) error {
+	putCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := st.WithAccount(putCtx, identity.PlatformAccountID, true, func(ctx context.Context) error {
 		_, err := dexClient.PutConnector(ctx, platformConnectorID, spec)
 		return err
 	}); err != nil {
-		return fmt.Errorf("bootstrap failed: putting connector %s in Dex: %w", platformConnectorID, err)
+		return fmt.Errorf("bootstrap failed: putting connector %s in Dex at %s: %w",
+			platformConnectorID, cfg.Addr, dexTimeoutError(err, timeout))
 	}
 
 	fmt.Printf("bootstrapped platform account; connector %s for %s\n", platformConnectorID, spec.OIDC.Issuer)
 	return nil
+}
+
+// dexTimeoutError says Dex gave no answer within timeout when err is a
+// deadline expiring, and returns any other err as is.
+func dexTimeoutError(err error, timeout time.Duration) error {
+	if errors.Is(err, context.DeadlineExceeded) || status.Code(err) == codes.DeadlineExceeded {
+		return fmt.Errorf("no answer from Dex within %s: %w", timeout, err)
+	}
+
+	return err
 }
