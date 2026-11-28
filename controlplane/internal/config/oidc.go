@@ -14,8 +14,8 @@ const (
 	maxHostnameLength = 253
 
 	// issuersFileRemoved explains what replaced the retired issuersFile key.
-	issuersFileRemoved = "was removed: identity providers now live in the database; run " +
-		"`controlplane bootstrap` for the platform provider, then register the others through " +
+	issuersFileRemoved = "was removed: identity providers now live in the Dex broker; run " +
+		"`controlplane bootstrap` for the platform's connector, then register the others through " +
 		"identityadmin.v1.IdentityAdminService"
 )
 

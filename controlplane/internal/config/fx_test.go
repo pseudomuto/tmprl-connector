@@ -55,7 +55,7 @@ func TestFromFileFailsTheAppOnABadFile(t *testing.T) {
 		{
 			name:    "the retired issuersFile key",
 			path:    retired,
-			wantMsg: "oidc.issuersFile: was removed: identity providers now live in the database",
+			wantMsg: "oidc.issuersFile: was removed: identity providers now live in the Dex broker",
 		},
 	}
 

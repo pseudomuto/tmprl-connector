@@ -94,8 +94,8 @@ func TestLoadExplainsTheRemovedIssuersFile(t *testing.T) {
 
 	_, err := config.Load(strings.NewReader(minimalConfig(t) + "oidc:\n  issuersFile: /etc/tmprl/oidc/issuers.yaml\n"))
 
-	require.ErrorContains(t, err, "oidc.issuersFile: was removed: identity providers now live in the database; "+
-		"run `controlplane bootstrap` for the platform provider, then register the others through "+
+	require.ErrorContains(t, err, "oidc.issuersFile: was removed: identity providers now live in the Dex broker; "+
+		"run `controlplane bootstrap` for the platform's connector, then register the others through "+
 		"identityadmin.v1.IdentityAdminService")
 }
 
