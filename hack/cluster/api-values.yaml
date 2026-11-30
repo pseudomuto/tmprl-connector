@@ -28,21 +28,35 @@ controlplane:
   database:
     # From hack/cluster/infra/postgres.yaml.
     secretName: controlplane-database
-  # The platform provider, matching hack/devoidc's /platform issuer and
-  # audience (hack/cluster/app/devoidc.yaml). Accounts' providers (such as
-  # devoidc's /devacct) are registered through the API by `dev seed`.
+  # The broker Dex (hack/cluster/dex-values.yaml). Its API client cert comes
+  # from dex-api-ca, which signs nothing else.
+  dex:
+    issuer: https://dex.tmprl-system.svc:5554
+    grpcAddr: dex.tmprl-system.svc:5557
+    apiClient:
+      secretName: dex-api-client-tls
+    # Dex's placeholder password connector (see dex-values.yaml), which the
+    # control plane didn't create and mustn't touch.
+    ignoredConnectors: [local]
+  # The platform connector: the broker signs in at the upstream Dex
+  # (hack/cluster/app/upstream-dex.yaml), which plays the platform's IdP,
+  # through its tmprl-broker client. Accounts' providers are registered
+  # through the API.
   bootstrap:
     platform:
-      issuer: https://devoidc.tmprl-system.svc:8444/platform
-      audience: tmprl-connector
+      issuer: https://upstream-dex.tmprl-system.svc:5554
+      clientId: tmprl-broker
+      clientSecret:
+        # From hack/cluster/infra/platform-client.yaml.
+        secretName: platform-client
       adminClaims: [groups=tmprl-platform-admins]
   oidc:
-    # devoidc's serving cert is issued by the dev root.
+    # Both Dexes' serving certs are issued by the dev root.
     ca:
       secretName: dev-root-ca
       key: tls.crt
-    # devoidc runs in the cluster, so its address is private.
-    allowedPrivateHosts: [devoidc.tmprl-system.svc]
+    # Both Dexes run in the cluster, so their addresses are private.
+    allowedPrivateHosts: [dex.tmprl-system.svc, upstream-dex.tmprl-system.svc]
   service:
     type: NodePort
     nodePort: 30443

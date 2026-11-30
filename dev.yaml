@@ -183,4 +183,8 @@ commands:
       # The API chart requires its Secret names, so it can't lint with defaults.
       for values in charts/tmprl-connector-api/ci/*-values.yaml hack/cluster/api-values.yaml; do
         helm lint --strict charts/tmprl-connector-api -f "$values" "$@"
+        # Helm 4's lint reports the templates' fail and required errors only
+        # as warnings, even with --strict, so render too: a values file that
+        # can't install fails here.
+        helm template tmprl-connector-api charts/tmprl-connector-api -f "$values" >/dev/null
       done

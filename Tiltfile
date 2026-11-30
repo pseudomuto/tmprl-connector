@@ -76,18 +76,19 @@ k8s_resource("upstream-dex", labels = ["identity"])
 # hook annotations do nothing here: Tilt runs it as an ordinary Job (again on
 # every control plane image rebuild), and the server, which refuses to start
 # on an unmigrated database, waits for it. The bootstrap Job (the platform
-# account and its provider) has the same problem, and has to run after the
-# migrations, so it depends on them here instead of on a hook weight.
+# account and its Dex connector) has the same problem, and has to run after
+# the migrations and once Dex is up, so it depends on both here instead of on
+# a hook weight. The server needs Dex and the platform account to start.
 k8s_resource("tmprl-connector-api-controlplane-migrate", labels = ["api"])
 k8s_resource(
     "tmprl-connector-api-controlplane-bootstrap",
     labels = ["api"],
-    resource_deps = ["tmprl-connector-api-controlplane-migrate"],
+    resource_deps = ["dex", "tmprl-connector-api-controlplane-migrate"],
 )
 k8s_resource(
     "tmprl-connector-api-controlplane",
     labels = ["api"],
-    resource_deps = ["devoidc", "tmprl-connector-api-controlplane-bootstrap"],
+    resource_deps = ["dex", "tmprl-connector-api-controlplane-bootstrap"],
 )
 k8s_resource("tmprl-connector-api-dataplane", labels = ["api"])
 k8s_resource("tmprl-connector", labels = ["operator"])

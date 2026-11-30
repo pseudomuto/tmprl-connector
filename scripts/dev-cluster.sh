@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Manages the local kind cluster's static infrastructure, backing the kind cluster dependency in dev.yaml: the cluster
 # itself, a local image registry, cert-manager, and hack/cluster/infra (the namespace, the throwaway PKI, a Temporal
-# dev server, and the control plane's Postgres). Our own
+# dev server, the control plane's Postgres, and the platform connector's client secret). Our own
 # services (both API planes, the dev OIDC issuers, and the operator) are deployed and kept up to date by Tilt instead
 # (see the Tiltfile and `dev tilt`).
 #
@@ -93,7 +93,8 @@ export_secret() {
 }
 
 # met reports whether the infrastructure is up: the cluster (with the data plane's port mapping), the registry,
-# cert-manager, the PKI, the signing key, Temporal, Postgres (with Dex's database Secret), and the exported certs.
+# cert-manager, the PKI, the signing key, Temporal, Postgres (with Dex's database Secret), the platform client Secret,
+# and the exported certs.
 # `certificate --all` can't tell that a newly added Certificate was never applied, so new exported certs and Secrets
 # must be checked here too, or an existing cluster never picks them up. It's quiet, since dev runs it on every `dev up`.
 met() {
@@ -112,6 +113,7 @@ met() {
     kc -n "$ns" wait --for=condition=Available deployment/temporal --timeout=5s >/dev/null 2>&1 &&
     kc -n "$ns" wait --for=condition=Available deployment/postgres --timeout=5s >/dev/null 2>&1 &&
     kc -n "$ns" get secret dex-database >/dev/null 2>&1 &&
+    kc -n "$ns" get secret platform-client >/dev/null 2>&1 &&
     [[ -f $certs_dir/root.pem && -f $certs_dir/client.pem && -f $certs_dir/client-key.pem ]] &&
     [[ -f $certs_dir/dex-api-client.pem && -f $certs_dir/dex-api-client-key.pem && -f $certs_dir/dex-api-ca.pem ]]
 }
@@ -158,10 +160,15 @@ cluster "$cluster" is up. Run \`dev tilt\` to deploy and live-update our service
   temporal        localhost:7233, UI at http://localhost:8233
   dex API         dev dex-api https://localhost:15557/api.Dex/ListConnectors
 
+The platform signs in through the broker Dex at the upstream Dex as
+platform-admin@example.com (password "password").
+
 Postgres keeps its data in an emptyDir, so a restart (or a postgres.yaml change
 on an existing cluster, whose init script only runs on an empty database)
-wipes it. To recover, restart Postgres, then Dex, which only creates its
-tables at startup, then Tilt, so the control plane's migrations run again:
+wipes it. Reset it the same way after the control plane's stored state changes
+shape (such as identity providers moving into Dex). To recover, restart
+Postgres, then Dex, which only creates its tables at startup, then Tilt, so
+the control plane's migrations and bootstrap run again:
   kubectl --context $context -n $ns rollout restart deployment/postgres
   kubectl --context $context -n $ns rollout restart deployment/dex
 EOF

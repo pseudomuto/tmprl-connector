@@ -17,8 +17,9 @@ spec:
       app.kubernetes.io/instance: dex
   policyTypes: [Ingress, Egress]
   ingress:
-    # The gRPC API (connectors and clients) only from the control plane. The
-    # namespaceSelector is redundant here but shows the cross-namespace form.
+    # The gRPC API (connectors and clients) only from the control plane and
+    # its bootstrap Job, which registers the platform connector. The
+    # namespaceSelectors are redundant here but show the cross-namespace form.
     - from:
         - namespaceSelector:
             matchLabels:
@@ -28,6 +29,14 @@ spec:
               app.kubernetes.io/name: tmprl-connector-api
               app.kubernetes.io/instance: tmprl-connector-api
               app.kubernetes.io/component: controlplane
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tmprl-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tmprl-connector-api
+              app.kubernetes.io/instance: tmprl-connector-api
+              app.kubernetes.io/component: controlplane-bootstrap
       ports:
         - {port: 5557, protocol: TCP}
     # The web endpoint (discovery, keys, login, tokens) and telemetry (which

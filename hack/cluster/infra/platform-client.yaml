@@ -1,0 +1,10 @@
+# The platform connector's OAuth client secret, as the API chart's
+# controlplane.bootstrap.platform.clientSecret expects it
+# (hack/cluster/api-values.yaml). It's the upstream Dex's tmprl-broker client
+# secret (hack/cluster/app/upstream-dex.yaml). Dev only: throwaway.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-client
+stringData:
+  client-secret: dev-broker-secret

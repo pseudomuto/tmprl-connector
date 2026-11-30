@@ -58,6 +58,12 @@ envVars:
       secretKeyRef:
         name: dex-database
         key: password
+  # Dev only: the upstream Dex playing the platform's IdP has a dev-root
+  # serving cert, so the broker trusts the dev root (and only it) when it
+  # fetches upstreams. Production upstreams use public CAs, and connectors
+  # never set rootCAs.
+  - name: SSL_CERT_FILE
+    value: /etc/dex-roots/ca.pem
 
 # Our files live outside /etc/dex, where the chart mounts the config Secret.
 volumes:
@@ -70,6 +76,12 @@ volumes:
   - name: api-ca
     secret:
       secretName: dex-api-ca-tls
+      items:
+        - {key: tls.crt, path: ca.pem}
+  # Dev only: the dev root, for SSL_CERT_FILE above.
+  - name: dev-root
+    secret:
+      secretName: dev-root-ca
       items:
         - {key: tls.crt, path: ca.pem}
   # The image's entrypoint renders the config through gomplate into /tmp, so
@@ -85,6 +97,9 @@ volumeMounts:
     readOnly: true
   - name: api-ca
     mountPath: /etc/dex-api-ca
+    readOnly: true
+  - name: dev-root
+    mountPath: /etc/dex-roots
     readOnly: true
   - name: tmp
     mountPath: /tmp
