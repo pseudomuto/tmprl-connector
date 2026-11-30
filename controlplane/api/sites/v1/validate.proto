@@ -1,0 +1,25 @@
+// Predefined protovalidate rules shared by the sites.v1 API.
+edition = "2024";
+
+package sites.v1;
+
+import "buf/validate/validate.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1;sites";
+
+extend buf.validate.StringRules {
+  // site_id requires a well-formed site ID: a DNS label of 1 to 63 lowercase
+  // letters, digits, and hyphens, not starting or ending with a hyphen. It
+  // must agree with identity.ValidateSiteID, which
+  // FuzzSiteIDRuleMatchesIdentity checks.
+  //
+  // 50002 is from the range protovalidate reserves for private schemas
+  // (50000 to 99999); accounts.v1 uses 50000, and extension numbers must be
+  // unique per extended message.
+  bool site_id = 50002 [(buf.validate.predefined).cel = {
+    id: "string.site_id"
+    message: "must be a DNS label of 1 to 63 lowercase letters, digits, and hyphens"
+    expression: "!rule || (this.size() <= 63 && this.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'))"
+  }];
+}

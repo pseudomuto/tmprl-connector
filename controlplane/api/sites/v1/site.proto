@@ -1,0 +1,22 @@
+edition = "2024";
+
+package sites.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1;sites";
+
+// A Site is where an account runs the operator. Its ID is unique within the
+// account and appears in the site's certificate (tmprl://sites/<id>), so it
+// never changes.
+export message Site {
+  // The site's ID, a DNS label chosen when the site is created.
+  string id = 1;
+
+  // A free-form description, at most 256 characters.
+  string description = 2;
+
+  google.protobuf.Timestamp created_at = 3;
+  google.protobuf.Timestamp updated_at = 4;
+}

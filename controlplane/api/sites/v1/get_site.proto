@@ -1,0 +1,24 @@
+edition = "2024";
+
+package sites.v1;
+
+import "buf/validate/validate.proto";
+import "sites/v1/site.proto";
+import "sites/v1/validate.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1;sites";
+
+// GetSiteRequest is the input to SitesService.GetSite.
+export message GetSiteRequest {
+  // The site's ID.
+  string id = 1 [
+    (buf.validate.field).string.(sites.v1.site_id) = true,
+    (buf.validate.field).required = true
+  ];
+}
+
+// GetSiteResponse is the result of SitesService.GetSite.
+export message GetSiteResponse {
+  Site site = 1;
+}

@@ -1,0 +1,43 @@
+edition = "2024";
+
+package sites.v1;
+
+import "sites/v1/create_site.proto";
+import "sites/v1/delete_site.proto";
+import "sites/v1/get_site.proto";
+import "sites/v1/issue_certificate.proto";
+import "sites/v1/list_sites.proto";
+import "sites/v1/update_site.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1;sites";
+
+// SitesService manages an account's sites and issues each site's first
+// client certificate for the data plane. It's for account admins, and only
+// ever touches the caller's own account: another account's site ID is
+// NOT_FOUND. It's served only when the control plane has an issuing CA.
+service SitesService {
+  // CreateSite creates a site in the caller's account and returns it. An ID
+  // the account already uses is ALREADY_EXISTS.
+  rpc CreateSite(CreateSiteRequest) returns (CreateSiteResponse) {}
+
+  // GetSite returns one site of the caller's account.
+  rpc GetSite(GetSiteRequest) returns (GetSiteResponse) {}
+
+  // ListSites returns all sites of the caller's account.
+  rpc ListSites(ListSitesRequest) returns (ListSitesResponse) {}
+
+  // UpdateSite changes a site's description and returns the site.
+  rpc UpdateSite(UpdateSiteRequest) returns (UpdateSiteResponse) {}
+
+  // DeleteSite deletes a site and returns it, so its ID can be reused. It
+  // doesn't revoke the site's certificates; add a
+  // "site <account-id>/<id>" denylist entry to cut it off.
+  rpc DeleteSite(DeleteSiteRequest) returns (DeleteSiteResponse) {}
+
+  // IssueCertificate signs a certificate for a site in the caller's account,
+  // NOT_FOUND unless the site exists. Use it to bootstrap a site's first
+  // certificate; after that the site renews its own through the data plane's
+  // certificates.v1.CertificatesService.
+  rpc IssueCertificate(IssueCertificateRequest) returns (IssueCertificateResponse) {}
+}

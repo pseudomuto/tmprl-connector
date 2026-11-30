@@ -1,0 +1,29 @@
+edition = "2024";
+
+package sites.v1;
+
+import "buf/validate/validate.proto";
+import "sites/v1/site.proto";
+import "sites/v1/validate.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1;sites";
+
+// CreateSiteRequest is the input to SitesService.CreateSite. The site is
+// created in the caller's account.
+export message CreateSiteRequest {
+  // The site's ID, a DNS label (see the site_id rule in validate.proto). It
+  // can't be changed later.
+  string id = 1 [
+    (buf.validate.field).string.(sites.v1.site_id) = true,
+    (buf.validate.field).required = true
+  ];
+
+  // An optional description, at most 256 characters.
+  string description = 2 [(buf.validate.field).string.max_len = 256];
+}
+
+// CreateSiteResponse is the result of SitesService.CreateSite.
+export message CreateSiteResponse {
+  Site site = 1;
+}

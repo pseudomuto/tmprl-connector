@@ -1,0 +1,37 @@
+edition = "2024";
+
+package sites.v1;
+
+import "buf/validate/validate.proto";
+import "sites/v1/certificate.proto";
+import "sites/v1/validate.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1;sites";
+
+// IssueCertificateRequest is the input to SitesService.IssueCertificate. The
+// account is always the caller's own, so it isn't part of the request.
+export message IssueCertificateRequest {
+  // The site to issue a certificate for. It must already exist in the
+  // caller's account.
+  string site_id = 1 [
+    (buf.validate.field).string.(sites.v1.site_id) = true,
+    (buf.validate.field).required = true
+  ];
+
+  // A PEM-encoded PKCS #10 certificate signing request. Only its public key
+  // is used; the server sets the certificate's subject and identity itself
+  // and ignores anything else the CSR asks for.
+  bytes csr = 2 [
+    (buf.validate.field).bytes = {
+      min_len: 1
+      max_len: 16384
+    },
+    (buf.validate.field).required = true
+  ];
+}
+
+// IssueCertificateResponse is the result of SitesService.IssueCertificate.
+export message IssueCertificateResponse {
+  Certificate certificate = 1;
+}

@@ -1,0 +1,18 @@
+edition = "2024";
+
+package sites.v1;
+
+import "sites/v1/site.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1;sites";
+
+// ListSitesRequest is the input to SitesService.ListSites. It has no fields;
+// the account comes from the caller.
+export message ListSitesRequest {}
+
+// ListSitesResponse is the result of SitesService.ListSites.
+export message ListSitesResponse {
+  // The account's sites, sorted by ID.
+  repeated Site sites = 1;
+}
