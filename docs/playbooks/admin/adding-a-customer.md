@@ -44,24 +44,28 @@ changes: it ends up in the customer's service account certificates. Until step 2
 ## 2. Register its identity provider
 
 ```sh
-buf curl --protocol grpc -H "Authorization: Bearer $TOKEN" --reflect-header '*' \
-  -d '{
-    "accountId": "k3x9q",
-    "spec": {
-      "name": "Acme Okta",
-      "oidc": {
-        "issuer": "https://acme.okta.com",
-        "clientId": "0oa1b2c3d4",
-        "clientSecret": "...",
-        "insecureEnableGroups": true
-      },
-      "roleClaims": [
-        {"name": "groups", "value": "tmprl-owners", "role": "ROLE_ADMIN"}
-      ]
-    }
-  }' \
-  "$CP/identityadmin.v1.IdentityAdminService/CreateProvider"
+buf curl --protocol grpc -H "Authorization: Bearer $TOKEN" --reflect-header '*' -d @- \
+  "$CP/identityadmin.v1.IdentityAdminService/CreateProvider" <<'EOF'
+{
+  "accountId": "k3x9q",
+  "spec": {
+    "name": "Acme Okta",
+    "oidc": {
+      "issuer": "https://acme.okta.com",
+      "clientId": "0oa1b2c3d4",
+      "clientSecret": "...",
+      "insecureEnableGroups": true
+    },
+    "roleClaims": [
+      {"name": "groups", "value": "tmprl-owners", "role": "ROLE_ADMIN"}
+    ]
+  }
+}
+EOF
 ```
+
+The request body goes in on stdin (`-d @-`) rather than inline in `-d '{...}'`, which keeps the customer's client secret
+out of your shell history and the process listing.
 
 `name` is what Dex's sign-in page shows. The response's `provider.id` is the connector's ID, the account ID plus a
 random suffix (e.g. `k3x9q.a8f2kq7m3z`). The client secret is write-only: reads never return it.

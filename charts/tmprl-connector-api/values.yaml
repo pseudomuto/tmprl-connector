@@ -140,7 +140,9 @@ controlplane:
     # keys from even though they resolve to loopback, private, link-local, or
     # CGNAT addresses, e.g. an in-cluster identity provider. Every other
     # issuer must resolve to a public address, so one registered through the
-    # API can't reach the cluster's network.
+    # API can't reach the cluster's network. Bootstrap also uses it
+    # (--dex-allowed-private-host), and so does the connector issuer check on
+    # every CreateProvider: a listed host is open to any account's admins.
     allowedPrivateHosts: []
 
   # The Postgres database holding the control plane's records: a Secret whose

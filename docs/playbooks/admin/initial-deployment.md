@@ -358,7 +358,13 @@ controlplane:
 
 The control plane fetches Dex's discovery document and keys from `controlplane.dex.issuer`, and refuses private
 addresses unless the host is in `controlplane.oidc.allowedPrivateHosts`. The bootstrap Job gets the same Dex settings
-and private hosts as the server, so they can't disagree. `values.yaml` documents every other setting (replicas, Service
+and private hosts as the server, so they can't disagree.
+
+An in-cluster upstream issuer needs two more things. Dex's own egress must reach it, so add an explicit egress rule for
+it to the NetworkPolicy (see `dex-networkpolicy.example.yaml`, where the private ranges are blocked); listing the host
+alone doesn't open that path. And a host in `allowedPrivateHosts` is accepted for every account admin's
+`CreateProvider`, not just the platform's connector, so listing one lets any account register a connector that points at
+it. List only hosts you are willing to expose that way. `values.yaml` documents every other setting (replicas, Service
 types, `trustReloadInterval`, the denylist).
 
 ## 4. Install
