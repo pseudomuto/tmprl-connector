@@ -160,7 +160,7 @@ func newCommand(log *logr.Logger) *cli.Command {
 					&cli.StringFlag{
 						Name: "config",
 						Usage: "YAML file of the server's settings (listeners, TLS, OIDC fetching, denylist, " +
-							"service account CA, ...).",
+							"issuing CA, ...).",
 						Required: true,
 					},
 				},

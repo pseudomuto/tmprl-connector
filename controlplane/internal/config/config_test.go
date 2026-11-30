@@ -32,7 +32,7 @@ func TestLoad(t *testing.T) {
 	}
 	keyFile, certFile := file("tls.key"), file("tls.crt")
 	oidcCA, denylist := file("oidc-ca.pem"), file("denied.txt")
-	saCert, saKey := file("sa.crt"), file("sa.key")
+	caCert, caKey := file("ca.crt"), file("ca.key")
 	dexCA, dexCert, dexKey := file("dex-ca.pem"), file("dex.crt"), file("dex.key")
 
 	got, err := config.Load(strings.NewReader(`
@@ -53,9 +53,9 @@ dex:
   keyFile: ` + dexKey + `
   ignoredConnectors: [local]
 denylistFile: ` + denylist + `
-serviceAccounts:
-  caCert: ` + saCert + `
-  caKey: ` + saKey + `
+issuingCA:
+  caCert: ` + caCert + `
+  caKey: ` + caKey + `
   certLifetime: 12h
 trustReloadInterval: 1m
 shutdownTimeout: 25s
@@ -83,10 +83,18 @@ shutdownTimeout: 25s
 			IgnoredConnectors: []string{"local"},
 		},
 		DenylistFile:        denylist,
-		ServiceAccounts:     &config.ServiceAccounts{CACert: saCert, CAKey: saKey, CertLifetime: 12 * time.Hour},
+		IssuingCA:           &config.IssuingCA{CACert: caCert, CAKey: caKey, CertLifetime: 12 * time.Hour},
 		TrustReloadInterval: time.Minute,
 		ShutdownTimeout:     25 * time.Second,
 	}, got)
+}
+
+func TestLoadRejectsTheOldServiceAccountsKey(t *testing.T) {
+	t.Parallel()
+
+	_, err := config.Load(strings.NewReader(minimalConfig(t) + "serviceAccounts:\n  caCert: /etc/tmprl/ca.crt\n"))
+
+	require.ErrorContains(t, err, `unknown field "serviceAccounts"`)
 }
 
 func TestLoadExplainsTheRemovedIssuersFile(t *testing.T) {
@@ -169,8 +177,8 @@ func TestConfigValidateChecksTheAPISettings(t *testing.T) {
 		wantErr string // empty when valid
 	}{
 		{
-			name:   "no serviceAccounts block isn't validated",
-			change: func(c *config.Config) { c.ServiceAccounts = nil },
+			name:   "no issuingCA block isn't validated",
+			change: func(c *config.Config) { c.IssuingCA = nil },
 		},
 		{
 			name:    "a missing denylist file is invalid",
@@ -178,9 +186,9 @@ func TestConfigValidateChecksTheAPISettings(t *testing.T) {
 			wantErr: "denylistFile: file not found: " + missing,
 		},
 		{
-			name:    "an empty serviceAccounts block is invalid, at its path",
-			change:  func(c *config.Config) { c.ServiceAccounts = &config.ServiceAccounts{} },
-			wantErr: "serviceAccounts.caCert: is required\nserviceAccounts.caKey: is required",
+			name:    "an empty issuingCA block is invalid, at its path",
+			change:  func(c *config.Config) { c.IssuingCA = &config.IssuingCA{} },
+			wantErr: "issuingCA.caCert: is required\nissuingCA.caKey: is required",
 		},
 		{
 			name:    "a negative trust reload interval is invalid",

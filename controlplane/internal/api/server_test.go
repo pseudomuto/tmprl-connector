@@ -349,7 +349,7 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 			name: "an issuing CA certificate without its key",
 			cfg: func(c api.Config) api.Config {
 				c = withIssuance(t, env, c)
-				c.ServiceAccountCAKeyFile = ""
+				c.SiteCAKeyFile = ""
 				return c
 			},
 			wantErr: "must be set together",
@@ -450,7 +450,7 @@ func acmeOwner(t *testing.T, broker *servertest.Broker, connectorID string) stri
 func withIssuance(t *testing.T, env *servertest.Env, cfg api.Config) api.Config {
 	t.Helper()
 
-	cfg.ServiceAccountCACertFile, cfg.ServiceAccountCAKeyFile = env.IssuingCAFiles(t)
+	cfg.SiteCACertFile, cfg.SiteCAKeyFile = env.IssuingCAFiles(t)
 	return cfg
 }
 

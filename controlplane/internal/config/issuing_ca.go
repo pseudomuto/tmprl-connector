@@ -6,11 +6,11 @@ import (
 	"github.com/pseudomuto/go/validate"
 )
 
-// ServiceAccounts holds the issuing CA the control plane signs service
-// accounts' first certificates with (key serviceAccounts). Leave it out of
-// the file to not serve serviceaccounts.v1.ServiceAccountsService, so the CA
-// key needn't be on the control plane at all.
-type ServiceAccounts struct {
+// IssuingCA holds the issuing CA the control plane signs sites' first
+// certificates with (key issuingCA). Leave it out of the file to not serve
+// sites.v1.SitesService, so the CA key needn't be on the control plane at
+// all.
+type IssuingCA struct {
 	// CACert and CAKey are the issuing CA's PEM certificate and private key
 	// files. Both are required (keys caCert and caKey).
 	CACert string `yaml:"caCert"`
@@ -25,7 +25,7 @@ type ServiceAccounts struct {
 // Validate checks s and reports every problem at once, as a validate.Errors
 // whose paths are the YAML keys: CACert and CAKey are required and must
 // exist, and CertLifetime can't be negative.
-func (s *ServiceAccounts) Validate() error {
+func (s *IssuingCA) Validate() error {
 	return validate.Validate("",
 		validate.Field("caCert", s.CACert, validate.Required[string](), fileExists()),
 		validate.Field("caKey", s.CAKey, validate.Required[string](), fileExists()),

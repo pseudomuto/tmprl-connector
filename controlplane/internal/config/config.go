@@ -43,10 +43,9 @@ type Config struct {
 	// line (see identity.Denylist for the format; key denylistFile).
 	DenylistFile string `yaml:"denylistFile"`
 
-	// ServiceAccounts is the issuing CA for service accounts' first
-	// certificates. Nil (no serviceAccounts key) means
-	// serviceaccounts.v1.ServiceAccountsService isn't served.
-	ServiceAccounts *ServiceAccounts `yaml:"serviceAccounts"`
+	// IssuingCA is the issuing CA for sites' first certificates. Nil (no
+	// issuingCA key) means sites.v1.SitesService isn't served.
+	IssuingCA *IssuingCA `yaml:"issuingCA"`
 
 	// TrustReloadInterval is how often the identity providers (from Dex) and
 	// the denylist file are reloaded. Zero means the server's default, 10
@@ -94,14 +93,14 @@ func (c *Config) Default() {
 }
 
 // Validate checks c and reports every problem at once, as a validate.Errors:
-// Listener, Health, OIDC, Dex, and ServiceAccounts (when set) must each pass
+// Listener, Health, OIDC, Dex, and IssuingCA (when set) must each pass
 // their own Validate, DatabaseURL is required, DenylistFile must exist if
 // set, and the durations can't be negative.
 //
 // Paths are the YAML keys, so an error names what to fix in the file: the
 // API listener's are top-level (addr, key, cert), like its keys, and the
 // rest are nested under theirs (health.addr, oidc.caFile,
-// serviceAccounts.caCert, ...). It implements serde.Validator, so a Config
+// issuingCA.caCert, ...). It implements serde.Validator, so a Config
 // from Load has already passed it.
 func (c *Config) Validate() error {
 	return validate.Validate("",
@@ -111,7 +110,7 @@ func (c *Config) Validate() error {
 		validate.Nested("oidc", &c.OIDC),
 		validate.Nested("dex", &c.Dex),
 		validate.Field("denylistFile", c.DenylistFile, fileExists()),
-		validate.When(c.ServiceAccounts != nil, validate.Nested("serviceAccounts", c.ServiceAccounts)),
+		validate.When(c.IssuingCA != nil, validate.Nested("issuingCA", c.IssuingCA)),
 		validate.Field("trustReloadInterval", c.TrustReloadInterval, validate.GTE[time.Duration](0)),
 		validate.Field("shutdownTimeout", c.ShutdownTimeout, validate.GTE[time.Duration](0)),
 	)

@@ -120,10 +120,10 @@ func provideServer(p serverParams) (*server.Server, error) {
 		ShutdownTimeout:         p.Config.ShutdownTimeout,
 	}
 
-	if sa := p.Config.ServiceAccounts; sa != nil {
-		cfg.ServiceAccountCACertFile = sa.CACert
-		cfg.ServiceAccountCAKeyFile = sa.CAKey
-		cfg.ServiceAccountCertLifetime = sa.CertLifetime
+	if ca := p.Config.IssuingCA; ca != nil {
+		cfg.SiteCACertFile = ca.CACert
+		cfg.SiteCAKeyFile = ca.CAKey
+		cfg.SiteCertLifetime = ca.CertLifetime
 	}
 
 	return NewServer(cfg)

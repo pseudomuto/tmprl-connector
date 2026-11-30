@@ -11,7 +11,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
 )
 
-func TestServiceAccountsValidate(t *testing.T) {
+func TestIssuingCAValidate(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
@@ -24,27 +24,27 @@ func TestServiceAccountsValidate(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		sa      config.ServiceAccounts
+		ca      config.IssuingCA
 		wantErr string // empty when valid
 	}{
-		{name: "a CA cert and key are valid", sa: config.ServiceAccounts{CACert: cert, CAKey: key}},
+		{name: "a CA cert and key are valid", ca: config.IssuingCA{CACert: cert, CAKey: key}},
 		{
 			name: "a cert lifetime is allowed",
-			sa:   config.ServiceAccounts{CACert: cert, CAKey: key, CertLifetime: time.Hour},
+			ca:   config.IssuingCA{CACert: cert, CAKey: key, CertLifetime: time.Hour},
 		},
 		{
 			name:    "the CA cert and key are required",
-			sa:      config.ServiceAccounts{},
+			ca:      config.IssuingCA{},
 			wantErr: "caCert: is required\ncaKey: is required",
 		},
 		{
 			name:    "the CA files must exist",
-			sa:      config.ServiceAccounts{CACert: missing, CAKey: missing},
+			ca:      config.IssuingCA{CACert: missing, CAKey: missing},
 			wantErr: "caCert: file not found: " + missing + "\ncaKey: file not found: " + missing,
 		},
 		{
 			name:    "a negative cert lifetime is invalid",
-			sa:      config.ServiceAccounts{CACert: cert, CAKey: key, CertLifetime: -time.Second},
+			ca:      config.IssuingCA{CACert: cert, CAKey: key, CertLifetime: -time.Second},
 			wantErr: "certLifetime: not greater than or equal to 0s",
 		},
 	}
@@ -53,7 +53,7 @@ func TestServiceAccountsValidate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := tt.sa.Validate()
+			err := tt.ca.Validate()
 
 			if tt.wantErr == "" {
 				require.NoError(t, err)

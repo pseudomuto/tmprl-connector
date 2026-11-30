@@ -256,7 +256,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: "(?m)^serviceAccounts:\n  caCert: /etc/tmprl/issuing-ca/tls.crt\n  caKey: /etc/tmprl/issuing-ca/tls.key\n  certLifetime: 24h$"
+          pattern: "(?m)^issuingCA:\n  caCert: /etc/tmprl/issuing-ca/tls.crt\n  caKey: /etc/tmprl/issuing-ca/tls.key\n  certLifetime: 24h$"
 
   - it: selects only control plane pods
     documentSelector:

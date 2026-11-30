@@ -203,7 +203,7 @@ func TestModuleServesSitesOnlyWithAnIssuingCA(t *testing.T) {
 		withCA   bool
 		wantCode codes.Code
 	}{
-		{name: "with a serviceAccounts block, sites are served", withCA: true, wantCode: codes.OK},
+		{name: "with an issuingCA block, sites are served", withCA: true, wantCode: codes.OK},
 		{name: "without one, it isn't", withCA: false, wantCode: codes.Unimplemented},
 	}
 
@@ -216,7 +216,7 @@ func TestModuleServesSitesOnlyWithAnIssuingCA(t *testing.T) {
 			cfg := moduleConfig(t, env, broker)
 			if tt.withCA {
 				certFile, keyFile := env.IssuingCAFiles(t)
-				cfg.ServiceAccounts = &cpconfig.ServiceAccounts{CACert: certFile, CAKey: keyFile}
+				cfg.IssuingCA = &cpconfig.IssuingCA{CACert: certFile, CAKey: keyFile}
 			}
 
 			deps, users := moduleDeps(t, cfg, broker)

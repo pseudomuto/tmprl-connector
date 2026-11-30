@@ -110,18 +110,17 @@ type Config struct {
 	// Reloaded every TrustReloadInterval.
 	DenylistFile string
 
-	// ServiceAccountCACertFile and ServiceAccountCAKeyFile are the issuing CA
-	// (PEM) that signs service account certificates. Set both to serve
-	// sites.v1.SitesService; with neither, it isn't
-	// served and the key needn't be online. Rotated files are picked up
-	// without a restart.
-	ServiceAccountCACertFile string
-	ServiceAccountCAKeyFile  string
+	// SiteCACertFile and SiteCAKeyFile are the issuing CA (PEM) that signs
+	// site certificates. Set both to serve sites.v1.SitesService; with
+	// neither, it isn't served and the key needn't be online. Rotated files
+	// are picked up without a restart.
+	SiteCACertFile string
+	SiteCAKeyFile  string
 
-	// ServiceAccountCertLifetime is how long issued certificates are valid,
+	// SiteCertLifetime is how long issued certificates are valid,
 	// capped at the issuing CA's expiry. Defaults to
 	// server.DefaultSiteCertLifetime when zero.
-	ServiceAccountCertLifetime time.Duration
+	SiteCertLifetime time.Duration
 
 	// DexCallTimeout bounds each identity provider RPC's work in Dex,
 	// including the account row lock held around it, so a Dex that stops
@@ -215,14 +214,14 @@ func NewServer(cfg Config) (*server.Server, error) {
 	}
 
 	issuer, err := server.NewCertificateIssuer(
-		cfg.ServiceAccountCACertFile, cfg.ServiceAccountCAKeyFile, cfg.ServiceAccountCertLifetime)
+		cfg.SiteCACertFile, cfg.SiteCAKeyFile, cfg.SiteCertLifetime)
 	if err != nil {
 		return nil, err
 	}
 	if issuer != nil {
 		background = append(background, func(ctx context.Context) error {
 			if err := issuer.Start(ctx); err != nil {
-				return fmt.Errorf("watching service account issuing CA: %w", err)
+				return fmt.Errorf("watching site issuing CA: %w", err)
 			}
 			return nil
 		})

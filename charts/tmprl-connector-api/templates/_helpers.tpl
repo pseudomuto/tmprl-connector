@@ -68,7 +68,7 @@ oidc:
 {{- end }}
 denylistFile: /etc/tmprl/denylist/denied.txt
 {{- if .Values.issuingCA.secretName }}
-serviceAccounts:
+issuingCA:
   caCert: /etc/tmprl/issuing-ca/tls.crt
   caKey: /etc/tmprl/issuing-ca/tls.key
   certLifetime: {{ .Values.issuingCA.certLifetime }}
