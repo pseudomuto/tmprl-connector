@@ -413,9 +413,21 @@ also refuse the old settings. See "Upgrading to the Dex broker" in `.github/CONT
 in short:
 
 1. Deploy Dex (step 1) and create the new Secrets (step 2).
-2. Scale the control plane to zero: `kubectl -n tmprl-system scale deployment tmprl-tmprl-connector-api-controlplane
-   --replicas=0`.
-3. `helm upgrade` with the new values. It migrates, bootstraps, and then scales the control plane back up.
+2. Scale the control plane to zero:
+
+   ```sh
+   kubectl -n tmprl-system scale deployment/tmprl-tmprl-connector-api-controlplane --replicas=0
+   ```
+
+3. `helm upgrade` with the new values. Its Jobs apply the migrations and bootstrap the platform connector.
+4. Scale the control plane back up to `controlplane.replicaCount` (1 by default) and wait until it's ready:
+
+   ```sh
+   kubectl -n tmprl-system scale deployment/tmprl-tmprl-connector-api-controlplane --replicas=1
+   kubectl -n tmprl-system rollout status deployment/tmprl-tmprl-connector-api-controlplane
+   ```
+
+5. Recreate each account's providers ([adding a new customer](adding-a-customer.md), step 2).
 
 ## Certificate rotation
 

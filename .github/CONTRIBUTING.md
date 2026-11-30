@@ -199,9 +199,9 @@ There are two API servers, each multi-tenant and each serving exactly one kind o
   (ID `<account-id>.<random>`), and each account has one Dex client (`acct-<account-id>`) whose `allowedConnectors`
   lists exactly that account's connectors. The control plane manages both through Dex's gRPC API, over mTLS with a
   client certificate from a CA dedicated to that API, and polls Dex for them every `trustReloadInterval`. A token's
-  account comes only from the client in its single `aud`, never from a claim, and its
-  `federated_claims.connector_id` must be one of that client's connectors. Clients must request the `federated:id` scope, or Dex leaves that
-  claim out and the token is rejected. The connector's role claims (on `groups`, `email`, or `email_verified`, the
+  account comes only from the client in its single `aud`, never from a claim, and its `federated_claims.connector_id`
+  must be one of that client's connectors. Clients must request the `federated:id` scope, or Dex leaves that claim out
+  and the token is rejected. The connector's role claims (on `groups`, `email`, or `email_verified`, the
   claims Dex passes through) then grant roles, and with `requireRoleClaim` a user who matches none is rejected by the
   control plane, even though Dex issued the token. The server refuses to start until `controlplane bootstrap` has
   created the platform account and its connector, `platform.bootstrap` (the chart runs it as a Job; see
@@ -386,9 +386,20 @@ upgrade:
 3. Update your values: remove the keys above; set `controlplane.dex` (with `ignoredConnectors: [local]` for Dex's
    placeholder connector); and set `controlplane.bootstrap.platform`'s `issuer`, `clientId`, `clientSecret`, and
    `adminClaims` for an OAuth client at the platform's upstream whose redirect URI is `<dex issuer>/callback`.
-4. Scale the control plane to zero.
-5. `helm upgrade`. Its Jobs apply the migrations and bootstrap the platform connector in Dex, then the control plane
-   scales back up.
-6. As a global admin, recreate each account's providers through `identityadmin.v1.IdentityAdminService/CreateProvider`.
+4. Scale the control plane to zero, e.g. for release `tmprl` in `tmprl-system`:
+
+   ```sh
+   kubectl -n tmprl-system scale deployment/tmprl-tmprl-connector-api-controlplane --replicas=0
+   ```
+
+5. `helm upgrade` with the new values. Its Jobs apply the migrations and bootstrap the platform connector in Dex.
+6. Scale the control plane back up to `controlplane.replicaCount` (1 by default) and wait until it's ready:
+
+   ```sh
+   kubectl -n tmprl-system scale deployment/tmprl-tmprl-connector-api-controlplane --replicas=1
+   kubectl -n tmprl-system rollout status deployment/tmprl-tmprl-connector-api-controlplane
+   ```
+
+7. As a global admin, recreate each account's providers through `identityadmin.v1.IdentityAdminService/CreateProvider`.
    Each needs an OAuth client at the customer's identity provider with `<dex issuer>/callback` as its redirect URI,
    and that client's secret; see `docs/playbooks/admin/adding-a-customer.md`.
