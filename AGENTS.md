@@ -48,16 +48,17 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   `internal/api` its server. `controlplane/internal/api` and `dataplane/internal/api` each own their server's `Config`,
   `NewServer` (which builds its `server.Plane`), `policy`, and service implementations. They consume `identity` and
   `server` through their exported APIs and shouldn't reimplement any trust logic.
-- `controlplane/internal/store` owns the control plane's records in Postgres. Only the control plane talks to the
-  database; the data plane gets control plane data through an API, never a connection. Store methods return sentinel
-  errors (`store.ErrNotFound`, ...) that handlers map to status codes; any other error is logged and returned as
-  `Internal`, so database errors never reach callers. A single-statement change needs no transaction. A change that
-  reads before it writes, or touches more than one row or table, runs in `Store.inTx`, and one that depends on a row's
-  current state locks it first (`GetAccountForUpdate`, i.e. `SELECT ... FOR UPDATE`): under Postgres's default READ
-  COMMITTED, anything else can act on a stale read. The schema and the store's SQL live in `controlplane/db` (`queries/`
-  is compiled by sqlc into `store/internal/dbq`, so only `store` can use it), and the server never migrates: it refuses
-  to start until `controlplane migrate up` has applied every migration it embeds. Identity providers aren't in Postgres,
-  but the account row still serializes writes to them: `Store.WithAccount` runs a function under the account's row lock.
+- `controlplane/internal/store` owns the control plane's records (accounts and their sites) in Postgres. Only the
+  control plane talks to the database; the data plane gets control plane data through an API, never a connection. Store
+  methods return sentinel errors (`store.ErrNotFound`, ...) that handlers map to status codes; any other error is logged
+  and returned as `Internal`, so database errors never reach callers. A single-statement change needs no transaction. A
+  change that reads before it writes, or touches more than one row or table, runs in `Store.inTx`, and one that depends
+  on a row's current state locks it first (`GetAccountForUpdate`, i.e. `SELECT ... FOR UPDATE`): under Postgres's
+  default READ COMMITTED, anything else can act on a stale read. The schema and the store's SQL live in
+  `controlplane/db` (`queries/` is compiled by sqlc into `store/internal/dbq`, so only `store` can use it), and the
+  server never migrates: it refuses to start until `controlplane migrate up` has applied every migration it embeds.
+  Identity providers aren't in Postgres, but the account row still serializes writes to them: `Store.WithAccount` runs a
+  function under the account's row lock.
 - `controlplane/internal/dex` owns accounts' identity providers, which live in Dex as connectors plus one client per
   account. Only it talks to Dex's gRPC API. Dex has no compare-and-swap, so callers hold the account's lock
   (`store.WithAccount`) around every write.
@@ -96,11 +97,11 @@ maintainer, not a drive-by fix.
   `site <account-id>/<id>`. Identity entries are what stop a revoked site from renewing. It's
   checked at every data plane TLS handshake, on every RPC authenticated by an assertion, and before either plane signs a
   certificate. The control plane loads it on its own (`identity.Denylist`), with no root bundle.
-- Only `serviceaccounts.v1.ServiceAccountsService.IssueCertificate` (control plane, account admins) and
-  `certificates.v1.CertificatesService.Renew` (data plane, the calling site, keeping its identity) mint site
-  certificates. Both go through `server.CertificateSigner` and `identity.CertificateIssuer`, which sets
-  every identity field itself (a CSR only contributes its public key). Neither takes an account ID from the request, and
-  both refuse identities the denylist blocks. Both planes hold the issuing CA key.
+- Only `sites.v1.SitesService.IssueCertificate` (control plane, account admins, and only for a site that exists in the
+  caller's account) and `certificates.v1.CertificatesService.Renew` (data plane, the calling site, keeping its
+  identity) mint site certificates. Both go through `server.CertificateSigner` and `identity.CertificateIssuer`, which
+  sets every identity field itself (a CSR only contributes its public key). Neither takes an account ID from the
+  request, and both refuse identities the denylist blocks. Both planes hold the issuing CA key.
 - Each plane's access rules are its `policy` (an `server.Policy`) in `controlplane/internal/api/server.go` and
   `dataplane/internal/api/server.go`. `Tenant` applies to every tenant-scoped service (`identity.RequireAccount` on the
   control plane, `identity.RequireSite` on the data plane), and `MethodRules` add per-method rules on top. A

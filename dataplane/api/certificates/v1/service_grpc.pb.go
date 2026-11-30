@@ -28,8 +28,7 @@ const (
 //
 // CertificatesService renews the client certificates sites use to
 // authenticate to the data plane. A site's first certificate is issued by an
-// account admin through the control plane's
-// serviceaccounts.v1.ServiceAccountsService.
+// account admin through the control plane's sites.v1.SitesService.
 //
 // Certificates are short-lived, so a site renews its own before it expires.
 // Revoking a site (or its account) in the server's denylist stops both its
@@ -64,8 +63,7 @@ func (c *certificatesServiceClient) Renew(ctx context.Context, in *RenewRequest,
 //
 // CertificatesService renews the client certificates sites use to
 // authenticate to the data plane. A site's first certificate is issued by an
-// account admin through the control plane's
-// serviceaccounts.v1.ServiceAccountsService.
+// account admin through the control plane's sites.v1.SitesService.
 //
 // Certificates are short-lived, so a site renews its own before it expires.
 // Revoking a site (or its account) in the server's denylist stops both its

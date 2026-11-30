@@ -32,11 +32,22 @@ You also need:
 - `kubectl` and `helm` access to the cluster the operator runs in;
 - `openssl`, `jq`, and [`buf`](https://buf.build/docs/installation/).
 
-## 1. Issue a site certificate
+## 1. Create the site and issue its certificate
 
 The certificate is your site's identity on the data plane, and the operator in the site's cluster presents it. The
 site's ID is a DNS label (lowercase letters, digits, and hyphens, at most 63 characters), e.g. `my-site`. Use the same
 ID for the `Site` you create in step 5.
+
+Create the site in your account first. The control plane only issues certificates for sites that exist:
+
+```sh
+buf curl --protocol grpc -H "Authorization: Bearer $TOKEN" --reflect-header '*' \
+  -d '{"id": "my-site", "description": "Production cluster in us-east-1"}' \
+  "$CP/sites.v1.SitesService/CreateSite"
+```
+
+`AlreadyExists` means your account already has a site with that ID. List them with
+`sites.v1.SitesService/ListSites`.
 
 Generate the key on your own machine. Only a certificate signing request (CSR) leaves it:
 
@@ -48,23 +59,24 @@ openssl req -new -key site-key.pem -subj "/CN=my-site" -out site.csr
 Ask the control plane to sign it. Proto JSON encodes the CSR (a bytes field) as base64:
 
 ```sh
-jq -n --arg csr "$(base64 <site.csr | tr -d '\n')" '{name: "my-site", csr: $csr}' >req.json
+jq -n --arg csr "$(base64 <site.csr | tr -d '\n')" '{siteId: "my-site", csr: $csr}' >req.json
 
 buf curl --protocol grpc -H "Authorization: Bearer $TOKEN" --reflect-header '*' \
-  -d @req.json "$CP/serviceaccounts.v1.ServiceAccountsService/IssueCertificate" >resp.json
+  -d @req.json "$CP/sites.v1.SitesService/IssueCertificate" >resp.json
 
 jq -r '.certificate.chain' resp.json | base64 -d >site.pem
 jq -r '.certificate.notAfter' resp.json
 ```
 
 `site.pem` holds the leaf followed by the issuing CA: present the whole file as the client certificate. The server sets
-the certificate's identity itself, from your token's account and the site ID you passed as `name`; anything else in
-the CSR is ignored.
+the certificate's identity itself, from your token's account and the `siteId` you passed; anything else in the CSR is
+ignored.
 
 Errors:
 
 - `PermissionDenied`: your token isn't an account admin's, or the site or account is on the platform's
   denylist (the message says which).
+- `NotFound`: your account has no site with that ID; create it first.
 - `InvalidArgument`: the CSR isn't a valid PEM-encoded request, or its key is too weak (use ECDSA P-256 or stronger,
   or RSA 2048 or stronger).
 
@@ -140,5 +152,6 @@ kubectl get site my-site -o jsonpath='{.status.conditions[?(@.type=="Ready")].st
 - **Lost or leaked key:** ask your platform admin to deny the whole site (`site k3x9q/my-site`). Denying only the
   certificate's fingerprint isn't enough, since a holder of the key could renew it. Then issue a certificate for a new
   site ID; the denied ID stays denied.
-- **Removing the site:** delete the `Site` resource, which stops its heartbeats. Its certificate stays valid until
-  it expires unless your platform admin also denies the site.
+- **Removing the site:** delete the `Site` resource, which stops its heartbeats, then delete the site from your
+  account with `sites.v1.SitesService/DeleteSite`. Neither revokes its certificate: it stays valid until it expires
+  unless your platform admin also denies the site.

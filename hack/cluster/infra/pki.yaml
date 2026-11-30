@@ -6,7 +6,7 @@
 #                 trusts it for client certs, and the control plane for
 #                 reaching Dex.
 #   issuing-ca    issues client leaves, both here (dev-client) and through the
-#                 control plane's ServiceAccountsService and the data plane's
+#                 control plane's SitesService and the data plane's
 #                 CertificatesService. Carries no identity.
 #   dev-client    leaf for the "dev-client" site in "devacct", used
 #                 by `dev curl`.

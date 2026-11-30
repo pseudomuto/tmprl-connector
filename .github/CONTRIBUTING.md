@@ -31,7 +31,7 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev token` | Print an ID token from the cluster's broker Dex for a dev user, e.g. `dev token --account devacct --user member` (see [Authentication and tenants](#authentication-and-tenants)) |
 | `dev seed` | Create the dev account and its connector to the upstream Dex, record both in `hack/cluster/.certs/devacct.env`, and print the account's ID (safe to re-run) |
 | `dev dex-api` | Call the cluster's Dex gRPC API with `buf curl` and the control plane's client cert, e.g. `dev dex-api https://localhost:15557/api.Dex/ListConnectors` |
-| `dev issue-sa` | Issue a cert for a site in the dev account through the cluster's control plane as an account admin |
+| `dev issue-site` | Create a site in the dev account and issue its cert through the cluster's control plane as an account admin |
 | `dev test` | Run the tests, including envtest-based controller tests. Pass `./paths` to limit which packages run |
 | `dev generate` | Regenerate protobuf code, deepcopy code, CRDs, and RBAC, and sync them into the Helm chart |
 | `dev migrate:diff` | Generate the next control plane migration from `controlplane/db/schema.sql`, e.g. `dev migrate:diff add_sites` |
@@ -268,16 +268,16 @@ buf curl --protocol grpc --cacert hack/cluster/.certs/root.pem --reflect-header 
 dev dex-api https://localhost:15557/api.Dex/ListConnectors
 ```
 
-Site certificates are signed by the issuing CA (the control plane's `serviceAccounts.caCert` / `serviceAccounts.caKey`
-config keys, the data plane's `--site-issuing-ca-cert-file` / `--site-issuing-ca-key-file`), which both servers hold.
-They're short-lived (24 hours by default; `serviceAccounts.certLifetime` / `--site-cert-lifetime`): an account admin
-issues a site's first certificate with the control plane's
-`serviceaccounts.v1.ServiceAccountsService/IssueCertificate`, and the site renews its own with the data plane's
+Site certificates are signed by the issuing CA (the control plane's `issuingCA.caCert` / `issuingCA.caKey` config
+keys, the data plane's `--site-issuing-ca-cert-file` / `--site-issuing-ca-key-file`), which both servers hold. They're
+short-lived (24 hours by default; `issuingCA.certLifetime` / `--site-cert-lifetime`): an account admin creates the site
+with the control plane's `sites.v1.SitesService/CreateSite` and issues its first certificate with
+`sites.v1.SitesService/IssueCertificate`, and the site renews its own with the data plane's
 `certificates.v1.CertificatesService/Renew` before it expires. Both send a CSR, so the private key never leaves the
 client. In the cluster:
 
 ```sh
-dev issue-sa ci   # writes hack/cluster/.certs/ci.pem and hack/cluster/.certs/ci-key.pem
+dev issue-site ci   # creates site ci; writes hack/cluster/.certs/ci.pem and hack/cluster/.certs/ci-key.pem
 buf curl --protocol grpc --cacert hack/cluster/.certs/root.pem \
   --cert hack/cluster/.certs/ci.pem --key hack/cluster/.certs/ci-key.pem \
   -d '{}' https://localhost:19443/status.v1.StatusService/Heartbeat
@@ -346,7 +346,7 @@ dev down
   cluster, so after they change, recreate it with `dev down && dev up`; `dev up` tells you when.
 - **PKI:** cert-manager issues the chain shape the data plane requires (root, issuing CA, `devacct/dev-client` leaf).
   That leaf's account ID, `devacct`, is fixed in `hack/cluster/infra/` and isn't the seeded dev account; use
-  `dev issue-sa` for a certificate in the dev account.
+  `dev issue-site` for a certificate in the dev account.
   A separate CA, `dex-api-ca`, signs only Dex's gRPC serving cert and the control plane's client cert for it. `dev up`
   exports the root, the client cert, and the Dex API client cert to `hack/cluster/.certs/` for the `dev curl` helpers
   and `dev dex-api`.

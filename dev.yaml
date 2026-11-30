@@ -62,9 +62,9 @@ commands:
     desc: Like `dev curl` (the data plane), but sends a site assertion signed by the dev client cert's key instead of using mTLS
     run: scripts/dev-curl.sh sa "$@"
 
-  issue-sa:
-    desc: Issue a cert for a service account in the dev account (see `dev seed`) via the cluster's control plane as an account admin, e.g. `dev issue-sa ci`
-    run: scripts/dev-issue-sa.sh "$@"
+  issue-site:
+    desc: Create a site in the dev account (see `dev seed`) and issue its cert via the cluster's control plane as an account admin, e.g. `dev issue-site ci`
+    run: scripts/dev-issue-site.sh "$@"
 
   curl-admin:
     desc: Call the cluster's control plane as a global admin with a platform token (e.g. https://localhost:18443/accounts.v1.AccountsService/Create)
