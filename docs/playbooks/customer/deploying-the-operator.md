@@ -152,6 +152,7 @@ kubectl get site my-site -o jsonpath='{.status.conditions[?(@.type=="Ready")].st
 - **Lost or leaked key:** ask your platform admin to deny the whole site (`site k3x9q/my-site`). Denying only the
   certificate's fingerprint isn't enough, since a holder of the key could renew it. Then issue a certificate for a new
   site ID; the denied ID stays denied.
-- **Removing the site:** delete the `Site` resource, which stops its heartbeats, then delete the site from your
-  account with `sites.v1.SitesService/DeleteSite`. Neither revokes its certificate: it stays valid until it expires
-  unless your platform admin also denies the site.
+- **Removing the site:** ask your platform admin to deny the site (`site k3x9q/my-site`), then delete the `Site`
+  resource and delete the site from your account with `sites.v1.SitesService/DeleteSite`. Deleting alone revokes
+  nothing: the data plane can't see that the site is gone, so whoever holds its key can keep renewing the certificate
+  indefinitely until the site is denied. **(Not implemented yet)** deleting the `Site` will also stop its heartbeats.
