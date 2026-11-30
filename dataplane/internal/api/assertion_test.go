@@ -9,7 +9,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/pseudomuto/tmprl-connector/dataplane/api/sites/v1"
+	statusv1 "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
 )
@@ -24,8 +24,8 @@ func TestServerWithoutAssertionAudienceRequiresCertificates(t *testing.T) {
 	addr := startServer(t, config(t, env)) // no SiteAssertionAudience
 
 	ctx := servertest.TokenContext(t, identitytest.SignAssertion(t, *env.AccountClient(t), assertionAudience, nil, nil))
-	_, err := sites.NewSitesServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil))).
-		Register(ctx, sites.RegisterRequest_builder{Id: new("gcp-us-east1-001")}.Build())
+	_, err := statusv1.NewStatusServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil))).
+		Heartbeat(ctx, statusv1.HeartbeatRequest_builder{}.Build())
 
 	require.Equal(t, codes.Unavailable, status.Code(err), "want a failed handshake; error: %v", err)
 }
@@ -42,16 +42,16 @@ func TestServerRechecksDenylistPerRPCForAssertions(t *testing.T) {
 
 	// One connection throughout: unlike mTLS, a denial shouldn't have to wait
 	// for the client to reconnect.
-	client := sites.NewSitesServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
-	register := func() error {
+	client := statusv1.NewStatusServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
+	heartbeat := func() error {
 		ctx := servertest.TokenContext(t, identitytest.SignAssertion(t, *env.AccountClient(t), assertionAudience, nil, nil))
-		_, err := client.Register(ctx, sites.RegisterRequest_builder{Id: new("gcp-us-east1-001")}.Build())
+		_, err := client.Heartbeat(ctx, statusv1.HeartbeatRequest_builder{}.Build())
 		return err
 	}
-	require.NoError(t, register())
+	require.NoError(t, heartbeat())
 
 	require.NoError(t, os.WriteFile(cfg.DenylistFile, []byte("site acmeco/acme\n"), 0o600))
 	require.Eventually(t, func() bool {
-		return status.Code(register()) == codes.Unauthenticated
+		return status.Code(heartbeat()) == codes.Unauthenticated
 	}, 2*time.Second, 20*time.Millisecond)
 }

@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1"
-	"github.com/pseudomuto/tmprl-connector/dataplane/api/sites/v1"
+	statusv1 "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
 	"github.com/pseudomuto/tmprl-connector/dataplane/internal/api"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
@@ -28,7 +29,7 @@ const assertionAudience = "https://localhost:9443"
 // server. These tests check that the data plane is wired to serve sites only,
 // over mTLS or assertions, with its trust hooks installed.
 
-func TestServerServesRegisterOverMTLS(t *testing.T) {
+func TestServerServesHeartbeatsOverMTLS(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
@@ -56,42 +57,42 @@ func TestServerAuthorizesCallers(t *testing.T) {
 	addr := startServer(t, cfg)
 
 	tests := []struct {
-		name         string
-		cert         bool
-		token        func(*testing.T) string
-		wantRegister codes.Code
-		wantRenew    codes.Code
+		name          string
+		cert          bool
+		token         func(*testing.T) string
+		wantHeartbeat codes.Code
+		wantRenew     codes.Code
 	}{
-		{name: "a site over mTLS", cert: true, wantRegister: codes.OK, wantRenew: codes.OK},
+		{name: "a site over mTLS", cert: true, wantHeartbeat: codes.OK, wantRenew: codes.OK},
 		{
 			name: "a site assertion",
 			token: func(t *testing.T) string {
 				return identitytest.SignAssertion(t, *env.AccountClient(t), assertionAudience, nil, nil)
 			},
-			wantRegister: codes.OK,
-			wantRenew:    codes.OK,
+			wantHeartbeat: codes.OK,
+			wantRenew:     codes.OK,
 		},
 		{
-			name:         "an account admin's token",
-			token:        func(t *testing.T) string { return broker.AccountAdmin(t) },
-			wantRegister: codes.Unauthenticated,
-			wantRenew:    codes.Unauthenticated,
+			name:          "an account admin's token",
+			token:         func(t *testing.T) string { return broker.AccountAdmin(t) },
+			wantHeartbeat: codes.Unauthenticated,
+			wantRenew:     codes.Unauthenticated,
 		},
 		{
-			name:         "a global admin's token",
-			token:        func(t *testing.T) string { return broker.GlobalAdmin(t) },
-			wantRegister: codes.Unauthenticated,
-			wantRenew:    codes.Unauthenticated,
+			name:          "a global admin's token",
+			token:         func(t *testing.T) string { return broker.GlobalAdmin(t) },
+			wantHeartbeat: codes.Unauthenticated,
+			wantRenew:     codes.Unauthenticated,
 		},
-		{name: "neither a certificate nor a token", wantRegister: codes.Unauthenticated, wantRenew: codes.Unauthenticated},
+		{name: "neither a certificate nor a token", wantHeartbeat: codes.Unauthenticated, wantRenew: codes.Unauthenticated},
 		{
 			name: "a certificate and an assertion together",
 			cert: true,
 			token: func(t *testing.T) string {
 				return identitytest.SignAssertion(t, *env.AccountClient(t), assertionAudience, nil, nil)
 			},
-			wantRegister: codes.Unauthenticated,
-			wantRenew:    codes.Unauthenticated,
+			wantHeartbeat: codes.Unauthenticated,
+			wantRenew:     codes.Unauthenticated,
 		},
 	}
 
@@ -110,8 +111,8 @@ func TestServerAuthorizesCallers(t *testing.T) {
 				ctx = servertest.TokenContext(t, tt.token(t))
 			}
 
-			_, err := sites.NewSitesServiceClient(conn).Register(ctx, sites.RegisterRequest_builder{Id: new("gcp-us-east1-001")}.Build())
-			require.Equal(t, tt.wantRegister, status.Code(err), "Register error: %v", err)
+			_, err := statusv1.NewStatusServiceClient(conn).Heartbeat(ctx, statusv1.HeartbeatRequest_builder{}.Build())
+			require.Equal(t, tt.wantHeartbeat, status.Code(err), "Heartbeat error: %v", err)
 
 			csr, _ := identitytest.NewCSR(t)
 			_, err = certificates.NewCertificatesServiceClient(conn).Renew(ctx, certificates.RenewRequest_builder{Csr: csr}.Build())
@@ -127,7 +128,8 @@ func TestServerValidatesRequests(t *testing.T) {
 	addr := startServer(t, config(t, env))
 	conn := servertest.Dial(t, addr, env.ClientTLS(env.AccountClient(t)))
 
-	resp, err := sites.NewSitesServiceClient(conn).Register(t.Context(), sites.RegisterRequest_builder{Id: new("Not_A_Valid_Name")}.Build())
+	resp, err := statusv1.NewStatusServiceClient(conn).Heartbeat(t.Context(),
+		statusv1.HeartbeatRequest_builder{OperatorVersion: new(strings.Repeat("v", 65))}.Build())
 	require.Nil(t, resp)
 
 	st, ok := status.FromError(err)
@@ -142,7 +144,7 @@ func TestServerValidatesRequests(t *testing.T) {
 	}
 	require.NotNil(t, violations, "missing buf.validate.Violations detail; details: %v", st.Details())
 	require.NotEmpty(t, violations.GetViolations())
-	require.Equal(t, "id", violations.GetViolations()[0].GetField().GetElements()[0].GetFieldName())
+	require.Equal(t, "operator_version", violations.GetViolations()[0].GetField().GetElements()[0].GetFieldName())
 }
 
 func TestServerRejectsDeniedSite(t *testing.T) {
@@ -176,8 +178,7 @@ func TestServerAcceptsClientsUnderRotatedRoot(t *testing.T) {
 	// A new connection (and so a new handshake) per attempt, since reloads only
 	// affect new connections.
 	succeeds := func() bool {
-		_, err := sites.NewSitesServiceClient(servertest.Dial(t, addr, newClient)).
-			Register(t.Context(), sites.RegisterRequest_builder{Id: new("gcp-us-east1-001")}.Build())
+		_, err := statusv1.NewStatusServiceClient(servertest.Dial(t, addr, newClient)).Heartbeat(t.Context(), statusv1.HeartbeatRequest_builder{}.Build())
 		return err == nil
 	}
 
@@ -288,7 +289,7 @@ func startServer(t *testing.T, cfg api.Config) string {
 func requireRejected(t *testing.T, conn *grpc.ClientConn) {
 	t.Helper()
 
-	_, err := sites.NewSitesServiceClient(conn).Register(t.Context(), sites.RegisterRequest_builder{Id: new("gcp-us-east1-001")}.Build())
+	_, err := statusv1.NewStatusServiceClient(conn).Heartbeat(t.Context(), statusv1.HeartbeatRequest_builder{}.Build())
 	require.Equal(t, codes.Unavailable, status.Code(err), "want a failed handshake; error: %v", err)
 }
 
@@ -296,7 +297,7 @@ func requireRejected(t *testing.T, conn *grpc.ClientConn) {
 func requireAccepted(t *testing.T, conn *grpc.ClientConn) {
 	t.Helper()
 
-	_, err := sites.NewSitesServiceClient(conn).Register(t.Context(), sites.RegisterRequest_builder{Id: new("gcp-us-east1-001")}.Build())
+	_, err := statusv1.NewStatusServiceClient(conn).Heartbeat(t.Context(), statusv1.HeartbeatRequest_builder{}.Build())
 	require.NoError(t, err)
 }
 

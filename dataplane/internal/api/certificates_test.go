@@ -8,7 +8,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1"
-	"github.com/pseudomuto/tmprl-connector/dataplane/api/sites/v1"
+	statusv1 "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
 )
@@ -55,7 +55,7 @@ func TestServerRenewsTheAssertingSitesIdentity(t *testing.T) {
 
 	// The renewed certificate works in an assertion of its own.
 	ctx = servertest.TokenContext(t, identitytest.SignAssertion(t, renewed, assertionAudience, nil, nil))
-	_, err = sites.NewSitesServiceClient(conn).Register(ctx, sites.RegisterRequest_builder{Id: new("gcp-us-east1-001")}.Build())
+	_, err = statusv1.NewStatusServiceClient(conn).Heartbeat(ctx, statusv1.HeartbeatRequest_builder{}.Build())
 	require.NoError(t, err)
 }
 

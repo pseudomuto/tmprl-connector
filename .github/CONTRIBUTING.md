@@ -102,8 +102,8 @@ when a value is set, a required value fails clearly) rather than restating the t
    accounts). Each is a buf module, so imports are relative to it. Request validation uses
    [protovalidate](https://protovalidate.com) annotations on the fields.
 2. Run `dev generate` to regenerate the Go code.
-3. Test validation rules next to the proto they're defined in, e.g. `dataplane/api/sites/v1/register_test.go` for
-   `register.proto`, by calling `protovalidate.Validate` on the message. Cover inputs that must be accepted as well as
+3. Test validation rules next to the proto they're defined in, e.g. `dataplane/api/status/v1/heartbeat_test.go` for
+   `heartbeat.proto`, by calling `protovalidate.Validate` on the message. Cover inputs that must be accepted as well as
    rejected.
 4. Implement any new RPCs on the matching service in the plane's `internal/api` package (`controlplane/internal/api/`
    or `dataplane/internal/api/`). A new service also needs registering in that plane's `NewServer`, and an access rule
@@ -186,7 +186,7 @@ dev up
 dev tilt
 dev seed
 dev curl --list-services https://localhost:19443
-dev curl -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
+dev curl -d '{}' https://localhost:19443/status.v1.StatusService/Heartbeat
 ```
 
 #### Authentication and tenants
@@ -280,7 +280,7 @@ client. In the cluster:
 dev issue-sa ci   # writes hack/cluster/.certs/ci.pem and hack/cluster/.certs/ci-key.pem
 buf curl --protocol grpc --cacert hack/cluster/.certs/root.pem \
   --cert hack/cluster/.certs/ci.pem --key hack/cluster/.certs/ci-key.pem \
-  -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
+  -d '{}' https://localhost:19443/status.v1.StatusService/Heartbeat
 ```
 
 To call the data plane without mTLS, as a client behind a TLS-terminating proxy would, `dev curl-sa` sends a site
@@ -288,7 +288,7 @@ assertion signed by the dev client cert's key. `hack/devassertion` mints one fro
 plane sets `--site-assertion-audience` to `https://localhost:19443`, the URL you call it at.
 
 ```sh
-dev curl-sa -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
+dev curl-sa -d '{}' https://localhost:19443/status.v1.StatusService/Heartbeat
 go run ./hack/devassertion --cert hack/cluster/.certs/ci.pem --key hack/cluster/.certs/ci-key.pem \
   --aud https://localhost:19443
 ```
@@ -334,8 +334,8 @@ dev up
 dev tilt
 dev seed
 dev curl --list-services https://localhost:19443
-dev curl -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
-dev curl-sa -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
+dev curl -d '{}' https://localhost:19443/status.v1.StatusService/Heartbeat
+dev curl-sa -d '{}' https://localhost:19443/status.v1.StatusService/Heartbeat
 dev curl-admin --list-services https://localhost:18443
 kubectl --context kind-tmprl-connector get sites
 dev down

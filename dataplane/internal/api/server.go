@@ -11,7 +11,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1"
-	"github.com/pseudomuto/tmprl-connector/dataplane/api/sites/v1"
+	"github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/server"
 )
@@ -149,7 +149,7 @@ func NewServer(cfg Config) (*server.Server, error) {
 			Authenticator: identity.NewSiteAuthenticator(assertions, cfg.Logger.WithName("auth")),
 			Policy:        policy,
 			Register: func(srv grpc.ServiceRegistrar) {
-				sites.RegisterSitesServiceServer(srv, &SitesService{})
+				status.RegisterStatusServiceServer(srv, &StatusService{logger: cfg.Logger.WithName("status")})
 				if issuer != nil {
 					certificates.RegisterCertificatesServiceServer(srv, &CertificatesService{
 						signer: server.NewCertificateSigner(issuer, trust, cfg.Logger.WithName("certificates")),

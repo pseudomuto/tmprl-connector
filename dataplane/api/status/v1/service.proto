@@ -1,0 +1,17 @@
+edition = "2024";
+
+package status.v1;
+
+import "status/v1/heartbeat.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1;status";
+
+// StatusService receives reports from each site's operator. Only sites may
+// call it, and a report is always about the calling site.
+service StatusService {
+  // Heartbeat reports that the calling site's operator is alive. The site
+  // and account come from the caller's certificate. The operator sends one
+  // every heartbeat interval set on its Site.
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse) {}
+}

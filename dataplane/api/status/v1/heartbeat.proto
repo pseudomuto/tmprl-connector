@@ -1,0 +1,19 @@
+edition = "2024";
+
+package status.v1;
+
+import "buf/validate/validate.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1;status";
+
+// HeartbeatRequest is the input to StatusService.Heartbeat. The site and
+// account come from the caller's certificate, never the request.
+export message HeartbeatRequest {
+  // The operator's version, for the platform's logs. Optional, at most 64
+  // characters.
+  string operator_version = 1 [(buf.validate.field).string.max_len = 64];
+}
+
+// HeartbeatResponse is the result of StatusService.Heartbeat.
+export message HeartbeatResponse {}

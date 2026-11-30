@@ -1,6 +1,6 @@
 // Command dataplane runs the data plane API server: the one each site's
 // operator calls with the site's client certificate (over mTLS or as a signed
-// assertion) to register the site and renew its certificate. It never accepts
+// assertion) to send heartbeats and renew its certificate. It never accepts
 // users' bearer tokens.
 package main
 

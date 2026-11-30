@@ -10,7 +10,7 @@ A Kubernetes operator (`operator/`) plus two multi-tenant gRPC API servers built
 - the control plane (`controlplane/`), which users call with OIDC bearer tokens to manage accounts and issue sites'
   first certificates;
 - the data plane (`dataplane/`), which sites (through the operator in each site's cluster) call with their client
-  certificates (over mTLS or as signed assertions) to register and renew their certificates.
+  certificates (over mTLS or as signed assertions) to send heartbeats and renew their certificates.
 
 Identity and trust live in `internal/identity`.
 
@@ -222,7 +222,7 @@ maintainer, not a drive-by fix.
 - Test behavior where it lives: unit test a package directly, and keep cross-package tests to checking the wiring (for
   example, `dataplane` tests prove the trust hooks are installed, `server` tests cover the shared plumbing, and
   `identity` tests cover the trust rules).
-- Proto validation rules are tested next to the proto (e.g. `dataplane/api/sites/v1/register_test.go`).
+- Proto validation rules are tested next to the proto (e.g. `dataplane/api/status/v1/heartbeat_test.go`).
 - Prefer `require.Eventually`/`require.Never` with short intervals over sleeps for anything asynchronous, and run
   concurrency-sensitive tests with `-race` (`dev test` does).
 - Tests should test the public API and be in their own `_test` package.

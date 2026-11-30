@@ -10,7 +10,7 @@ customer's cluster with a `Site` for it.
 >
 > - The operator doesn't talk to the data plane. Its chart has no setting for the data plane URL or the certificate,
 >   and its `Site` reconciler only marks the resource Ready.
-> - `sites.v1.SitesService/Register` accepts a call but stores nothing.
+> - `status.v1.StatusService/Heartbeat` only logs the heartbeat on the data plane.
 > - Nothing renews the certificate automatically.
 >
 > Steps marked **(not implemented yet)** describe the intended flow, so this playbook can be filled in as it lands.
@@ -70,11 +70,11 @@ Errors:
 
 ## 2. Check the certificate against the data plane
 
-`Register` is safe to call while it's a stub, so it makes a good check that the data plane accepts the certificate:
+Send a heartbeat by hand, the same call the operator makes, to check that the data plane accepts the certificate:
 
 ```sh
 buf curl --protocol grpc --cacert ca.pem --cert site.pem --key site-key.pem \
-  -d '{"id": "my-site"}' "$DP/sites.v1.SitesService/Register"
+  -d '{}' "$DP/status.v1.StatusService/Heartbeat"
 ```
 
 An empty response (`{}`) means the data plane verified the chain and took your account from it. `Unauthenticated`
@@ -132,12 +132,13 @@ kubectl get site my-site -o jsonpath='{.status.conditions[?(@.type=="Ready")].st
 `True` means the operator reconciled it.
 
 > [!NOTE]
-> **(Not implemented yet)** Reconciling a `Site` will register it with the data plane using the certificate from
-> step 3, and `Ready` will reflect that registration. Today it only means the operator saw the resource.
+> **(Not implemented yet)** The operator will heartbeat to the data plane for each `Site` using the certificate from
+> step 3, and `Ready` will reflect whether heartbeats succeed. Today it only means the operator saw the resource.
 
 ## Revoking access
 
 - **Lost or leaked key:** ask your platform admin to deny the whole site (`site k3x9q/my-site`). Denying only the
   certificate's fingerprint isn't enough, since a holder of the key could renew it. Then issue a certificate for a new
   site ID; the denied ID stays denied.
-- **Removing the site:** delete the `Site` resource. **(Not implemented yet)** this will also deregister it.
+- **Removing the site:** delete the `Site` resource, which stops its heartbeats. Its certificate stays valid until
+  it expires unless your platform admin also denies the site.
