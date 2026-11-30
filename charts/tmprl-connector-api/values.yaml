@@ -106,15 +106,29 @@ controlplane:
   tls:
     secretName: ""
 
-  # Identity providers (users' OIDC issuers) live in the control plane's
-  # database, not in the chart. Only the platform account's provider is set
-  # here (see bootstrap): it's how global admins sign in, and it bootstraps
-  # everything else (other providers are registered through the API, by
-  # account admins for their own account or by a global admin; see
-  # sharedIssuers for issuers several accounts share). The server refuses to
-  # start until the platform account exists. The old oidc.issuers and
-  # oidc.existingConfigMap values are refused; see .github/CONTRIBUTING.md for
-  # upgrading.
+  # Users sign in through Dex, the broker that fronts every account's
+  # upstream identity provider. Dex is a separate release; see
+  # docs/playbooks/admin/initial-deployment.md. The control plane manages its
+  # connectors through Dex's gRPC API and verifies the tokens it issues. The
+  # server refuses to start until the platform account exists (see
+  # bootstrap). The old oidc.issuers, oidc.existingConfigMap, and
+  # oidc.sharedIssuers values are refused.
+  dex:
+    # Dex's issuer URL, the iss its tokens carry. Required.
+    issuer: ""
+    # host:port of Dex's gRPC API, e.g. dex.dex.svc:5557. Required.
+    grpcAddr: ""
+    # The client certificate the control plane (and its bootstrap Job) use
+    # to call Dex's gRPC API: a Secret with tls.crt, tls.key, and ca.crt. The
+    # certificate comes from a CA dedicated to Dex's API, and ca.crt holds
+    # the roots that sign Dex's gRPC server certificate. Required.
+    apiClient:
+      secretName: ""
+    # Dex connector IDs the control plane leaves alone, e.g. [local] for
+    # Dex's placeholder connector. Optional.
+    ignoredConnectors: []
+
+  # Settings for fetching discovery documents and keys from OIDC issuers.
   oidc:
     # Extra root CAs to trust when fetching issuers' discovery documents and
     # keys, on top of the system roots, for identity providers behind a
@@ -128,14 +142,6 @@ controlplane:
     # issuer must resolve to a public address, so one registered through the
     # API can't reach the cluster's network.
     allowedPrivateHosts: []
-    # Issuer URLs (exact match) that account admins may register for their
-    # own account even when another account already registers them, e.g.
-    # https://accounts.google.com. Every other issuer belongs to the first
-    # account that registers it, unless a global admin shares it. Each
-    # account then registers its own OAuth client ID as the audience, and
-    # should set requireRoleClaim with role claims on hd (its Google
-    # Workspace domain), so only its own users can sign in.
-    sharedIssuers: []
 
   # The Postgres database holding the control plane's records: a Secret whose
   # key holds the connection URL, e.g.
@@ -146,25 +152,35 @@ controlplane:
     secretName: ""
     key: url
 
-  # Creates the platform account and its provider (`controlplane bootstrap`)
-  # in a Job that Helm runs after the migrations, before every install and
-  # upgrade. It's idempotent for the same issuer and audience, but a different
-  # issuer or audience adds a second platform provider rather than replacing
-  # the first. Required unless you bootstrap another way.
+  # Creates the platform account and its Dex connector (`controlplane
+  # bootstrap`) in a Job that Helm runs after the migrations, before every
+  # install and upgrade. It's idempotent for the same issuer. Required unless
+  # you bootstrap another way. It uses dex.apiClient and oidc.allowedPrivateHosts
+  # to reach Dex.
   #
-  # The chart owns this provider: every install and upgrade resets its role
-  # claims and require_role_claim to these values, discarding changes made
-  # through the API. Manage any other platform provider through the API.
+  # The chart owns this connector: every install and upgrade resets its role
+  # claims to these values, discarding changes made through the API. Manage
+  # any other platform connector through the API.
   bootstrap:
     enabled: true
     platform:
-      # The platform issuer's URL, and the audience its tokens must carry.
+      # The platform's upstream OIDC issuer URL, and the OAuth client ID Dex
+      # signs in with at that issuer.
       issuer: ""
-      audience: ""
+      clientId: ""
+      # The OAuth client secret for clientId: a Secret whose key holds it.
+      # It's passed to the Job as $PLATFORM_CLIENT_SECRET, never as a flag,
+      # and is read only from the Secret. Required.
+      clientSecret:
+        secretName: ""
+        key: client-secret
       # Claims that make a token's holder a global admin, as name=value (e.g.
       # groups=tmprl-platform-admins). At least one is required.
       adminClaims: []
     backoffLimit: 2
+    # Fails the Job (and the release) if it hasn't finished in this long, so
+    # an unreachable Dex can't hang an install or upgrade.
+    activeDeadlineSeconds: 300
     resources:
       requests:
         cpu: 10m

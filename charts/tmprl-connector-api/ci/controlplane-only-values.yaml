@@ -5,8 +5,15 @@ controlplane:
     secretName: controlplane-tls
   database:
     secretName: controlplane-database
+  dex:
+    issuer: https://dex.example.com
+    grpcAddr: dex.dex.svc:5557
+    apiClient:
+      secretName: dex-api-client
   bootstrap:
     platform:
       issuer: https://idp.example.com/platform
-      audience: tmprl-connector
+      clientId: tmprl-connector
+      clientSecret:
+        secretName: platform-client
       adminClaims: [groups=tmprl-platform-admins]

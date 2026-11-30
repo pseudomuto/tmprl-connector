@@ -11,4 +11,10 @@
 {{- if .existingConfigMap }}
 {{- fail (printf "controlplane.oidc.existingConfigMap was removed: %s" $removed) }}
 {{- end }}
+{{- if .sharedIssuers }}
+{{- fail "controlplane.oidc.sharedIssuers was removed: users sign in through Dex, which fronts every account's identity provider. Drop the value; see docs/playbooks/admin/initial-deployment.md" }}
+{{- end }}
+{{- end }}
+{{- if .Values.controlplane.bootstrap.platform.audience }}
+{{- fail "controlplane.bootstrap.platform.audience was removed: Dex signs in at the platform issuer as an OAuth client. Set controlplane.bootstrap.platform.clientId and clientSecret.secretName instead" }}
 {{- end }}

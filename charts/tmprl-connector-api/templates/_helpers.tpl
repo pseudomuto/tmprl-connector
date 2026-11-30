@@ -46,17 +46,23 @@ key: /etc/tmprl/server/tls.key
 cert: /etc/tmprl/server/tls.crt
 health:
   addr: {{ printf ":%v" $cp.healthPort | quote }}
-{{- if or $cp.oidc.ca.secretName $cp.oidc.allowedPrivateHosts $cp.oidc.sharedIssuers }}
+dex:
+  issuer: {{ $cp.dex.issuer | quote }}
+  grpcAddr: {{ $cp.dex.grpcAddr | quote }}
+  caFile: /etc/tmprl/dex-api/ca.crt
+  certFile: /etc/tmprl/dex-api/tls.crt
+  keyFile: /etc/tmprl/dex-api/tls.key
+  {{- with $cp.dex.ignoredConnectors }}
+  ignoredConnectors:
+    {{- toYaml . | nindent 2 }}
+  {{- end }}
+{{- if or $cp.oidc.ca.secretName $cp.oidc.allowedPrivateHosts }}
 oidc:
   {{- if $cp.oidc.ca.secretName }}
   caFile: /etc/tmprl/oidc-ca/ca.pem
   {{- end }}
   {{- with $cp.oidc.allowedPrivateHosts }}
   allowedPrivateHosts:
-    {{- toYaml . | nindent 2 }}
-  {{- end }}
-  {{- with $cp.oidc.sharedIssuers }}
-  sharedIssuers:
     {{- toYaml . | nindent 2 }}
   {{- end }}
 {{- end }}

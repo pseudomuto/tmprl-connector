@@ -3,15 +3,18 @@
 {{- $dbSecret := required "controlplane.database.secretName is required when the control plane is enabled: it keeps its records in Postgres" $cp.database.secretName -}}
 {{- $platform := $cp.bootstrap.platform -}}
 {{- $issuer := required "controlplane.bootstrap.platform.issuer is required: the server refuses to start without the platform account, and global admins sign in through its provider" $platform.issuer -}}
-{{- $audience := required "controlplane.bootstrap.platform.audience is required: it's the aud that platform tokens must carry" $platform.audience -}}
+{{- $clientId := required "controlplane.bootstrap.platform.clientId is required: it's the OAuth client ID Dex signs in with at the platform issuer" $platform.clientId -}}
+{{- $clientSecret := required "controlplane.bootstrap.platform.clientSecret.secretName is required: it's the Secret holding the OAuth client secret for the platform issuer" $platform.clientSecret.secretName -}}
+{{- $dexIssuer := required "controlplane.dex.issuer is required: bootstrap registers the platform connector with Dex" $cp.dex.issuer -}}
+{{- $dexAddr := required "controlplane.dex.grpcAddr is required: bootstrap registers the platform connector through Dex's gRPC API" $cp.dex.grpcAddr -}}
+{{- $dexSecret := required "controlplane.dex.apiClient.secretName is required: bootstrap authenticates to Dex's gRPC API with this client certificate" $cp.dex.apiClient.secretName -}}
 {{- $claims := $platform.adminClaims -}}
 {{- if not $claims }}
 {{- fail "controlplane.bootstrap.platform.adminClaims is required: list at least one name=value claim that makes a token's holder a global admin" }}
 {{- end }}
-# Creates the platform account and its identity provider before the
-# Deployment changes (the server refuses to start without them). Runs after
-# the migrations (weight 0) and is safe to repeat for the same issuer and
-# audience.
+# Creates the platform account and its Dex connector before the Deployment
+# changes (the server refuses to start without them). Runs after the
+# migrations (weight 0) and is safe to repeat for the same issuer.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -25,6 +28,7 @@ metadata:
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 spec:
   backoffLimit: {{ $cp.bootstrap.backoffLimit }}
+  activeDeadlineSeconds: {{ $cp.bootstrap.activeDeadlineSeconds }}
   template:
     metadata:
       labels:
@@ -48,10 +52,24 @@ spec:
             - bootstrap
             - --platform-issuer
             - {{ $issuer | quote }}
-            - --platform-audience
-            - {{ $audience | quote }}
+            - --platform-client-id
+            - {{ $clientId | quote }}
             {{- range $claims }}
             - --platform-admin-claim
+            - {{ . | quote }}
+            {{- end }}
+            - --dex-issuer
+            - {{ $dexIssuer | quote }}
+            - --dex-grpc-addr
+            - {{ $dexAddr | quote }}
+            - --dex-ca-file
+            - /etc/tmprl/dex-api/ca.crt
+            - --dex-cert-file
+            - /etc/tmprl/dex-api/tls.crt
+            - --dex-key-file
+            - /etc/tmprl/dex-api/tls.key
+            {{- range $cp.oidc.allowedPrivateHosts }}
+            - --dex-allowed-private-host
             - {{ . | quote }}
             {{- end }}
           env:
@@ -60,6 +78,15 @@ spec:
                 secretKeyRef:
                   name: {{ $dbSecret }}
                   key: {{ $cp.database.key }}
+            - name: PLATFORM_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $clientSecret }}
+                  key: {{ $platform.clientSecret.key }}
+          volumeMounts:
+            - name: dex-api-client
+              mountPath: /etc/tmprl/dex-api
+              readOnly: true
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -67,6 +94,14 @@ spec:
               drop: ["ALL"]
           resources:
             {{- toYaml $cp.bootstrap.resources | nindent 12 }}
+      volumes:
+        - name: dex-api-client
+          secret:
+            secretName: {{ $dexSecret }}
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+              - {key: ca.crt, path: ca.crt}
       {{- with $cp.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

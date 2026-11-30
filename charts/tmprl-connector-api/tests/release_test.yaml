@@ -32,6 +32,24 @@ tests:
       - failedTemplate:
           errorPattern: "controlplane.oidc.existingConfigMap was removed: identity providers now live in the control plane's database"
 
+  - it: fails a release that still sets oidc.sharedIssuers
+    set:
+      controlplane.enabled: true
+      controlplane.oidc.sharedIssuers: [https://accounts.google.com]
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "controlplane.oidc.sharedIssuers was removed: .*Dex"
+
+  - it: fails a release that still sets bootstrap.platform.audience
+    set:
+      controlplane.enabled: true
+      controlplane.bootstrap.platform.audience: tmprl-connector
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "controlplane.bootstrap.platform.audience was removed: .*clientId"
+
   - it: renders the denylist entries one per line for the data plane alone
     set:
       dataplane.enabled: true

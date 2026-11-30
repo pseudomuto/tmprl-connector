@@ -98,6 +98,12 @@ tests:
             cert: /etc/tmprl/server/tls.crt
             health:
               addr: ":8081"
+            dex:
+              issuer: "https://dex.example.com"
+              grpcAddr: "dex.dex.svc:5557"
+              caFile: /etc/tmprl/dex-api/ca.crt
+              certFile: /etc/tmprl/dex-api/tls.crt
+              keyFile: /etc/tmprl/dex-api/tls.key
             denylistFile: /etc/tmprl/denylist/denied.txt
             trustReloadInterval: 10s
             shutdownTimeout: 30s
@@ -154,18 +160,85 @@ tests:
           path: data["config.yaml"]
           pattern: allowedPrivateHosts
 
-  - it: lets accounts share the configured issuers
-    set:
-      controlplane.oidc.sharedIssuers: [https://accounts.google.com, https://login.example.com]
+  - it: renders the Dex block in the config file
     documentSelector:
       path: metadata.name
       value: tmprl-connector-api-controlplane-config
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: "(?m)^oidc:\n  sharedIssuers:\n  - https://accounts.google.com\n  - https://login.example.com$"
+          pattern: "(?m)^dex:\n  issuer: \"https://dex.example.com\"\n"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^  grpcAddr: \"dex.dex.svc:5557\"$"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^  caFile: /etc/tmprl/dex-api/ca.crt$"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^  certFile: /etc/tmprl/dex-api/tls.crt$"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^  keyFile: /etc/tmprl/dex-api/tls.key$"
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: ignoredConnectors
 
-  - it: shares no issuers by default
+  - it: lists ignored connectors when set
+    set:
+      controlplane.dex.ignoredConnectors: [local, staging]
+    documentSelector:
+      path: metadata.name
+      value: tmprl-connector-api-controlplane-config
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^  ignoredConnectors:\n  - local\n  - staging$"
+
+  - it: requires the Dex issuer
+    set:
+      controlplane.dex.issuer: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: controlplane.dex.issuer is required
+
+  - it: requires the Dex gRPC address
+    set:
+      controlplane.dex.grpcAddr: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: controlplane.dex.grpcAddr is required
+
+  - it: requires the Dex API client Secret
+    set:
+      controlplane.dex.apiClient.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: controlplane.dex.apiClient.secretName is required
+
+  - it: mounts the Dex API client cert read-only
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: dex-api-client
+            mountPath: /etc/tmprl/dex-api
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: dex-api-client
+            secret:
+              secretName: dex-api-client
+              items:
+                - {key: tls.crt, path: tls.crt}
+                - {key: tls.key, path: tls.key}
+                - {key: ca.crt, path: ca.crt}
+
+  - it: no longer renders shared issuers
     documentSelector:
       path: metadata.name
       value: tmprl-connector-api-controlplane-config

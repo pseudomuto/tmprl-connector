@@ -3,6 +3,9 @@
 {{- $name := include "tmprl-connector-api.componentName" (dict "ctx" . "component" "controlplane") -}}
 {{- $tlsSecret := required "controlplane.tls.secretName is required when the control plane is enabled" $cp.tls.secretName -}}
 {{- $dbSecret := required "controlplane.database.secretName is required when the control plane is enabled: it keeps its records in Postgres" $cp.database.secretName -}}
+{{- $_ := required "controlplane.dex.issuer is required: users sign in through Dex, and the server verifies the tokens it issues" $cp.dex.issuer -}}
+{{- $_ := required "controlplane.dex.grpcAddr is required: the server manages Dex's connectors through its gRPC API" $cp.dex.grpcAddr -}}
+{{- $dexSecret := required "controlplane.dex.apiClient.secretName is required: the server authenticates to Dex's gRPC API with this client certificate" $cp.dex.apiClient.secretName -}}
 # The server's settings (see controlplane/internal/config). The database URL
 # isn't here: it holds a password, so the server reads it from $DATABASE_URL,
 # which comes from controlplane.database's Secret.
@@ -92,6 +95,9 @@ spec:
             - name: denylist
               mountPath: /etc/tmprl/denylist
               readOnly: true
+            - name: dex-api-client
+              mountPath: /etc/tmprl/dex-api
+              readOnly: true
             {{- if $cp.oidc.ca.secretName }}
             - name: oidc-ca
               mountPath: /etc/tmprl/oidc-ca
@@ -115,6 +121,13 @@ spec:
         - name: denylist
           configMap:
             name: {{ include "tmprl-connector-api.denylistConfigMap" . }}
+        - name: dex-api-client
+          secret:
+            secretName: {{ $dexSecret }}
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+              - {key: ca.crt, path: ca.crt}
         {{- with $cp.oidc.ca.secretName }}
         - name: oidc-ca
           secret:

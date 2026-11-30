@@ -35,12 +35,19 @@ tests:
       - failedTemplate:
           errorPattern: controlplane.bootstrap.platform.issuer is required
 
-  - it: requires the platform audience
+  - it: requires the platform client ID
     set:
-      controlplane.bootstrap.platform.audience: ""
+      controlplane.bootstrap.platform.clientId: ""
     asserts:
       - failedTemplate:
-          errorPattern: controlplane.bootstrap.platform.audience is required
+          errorPattern: controlplane.bootstrap.platform.clientId is required
+
+  - it: requires the platform client secret Secret
+    set:
+      controlplane.bootstrap.platform.clientSecret.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: controlplane.bootstrap.platform.clientSecret.secretName is required
 
   - it: requires at least one platform admin claim
     set:
@@ -72,7 +79,7 @@ tests:
   - it: passes the platform provider as flags after the subcommand
     set:
       controlplane.bootstrap.platform.issuer: https://idp.example.com/platform
-      controlplane.bootstrap.platform.audience: tmprl-connector
+      controlplane.bootstrap.platform.clientId: tmprl-connector
       controlplane.bootstrap.platform.adminClaims: [groups=admins]
     asserts:
       - equal:
@@ -81,10 +88,20 @@ tests:
             - bootstrap
             - --platform-issuer
             - https://idp.example.com/platform
-            - --platform-audience
+            - --platform-client-id
             - tmprl-connector
             - --platform-admin-claim
             - groups=admins
+            - --dex-issuer
+            - https://dex.example.com
+            - --dex-grpc-addr
+            - dex.dex.svc:5557
+            - --dex-ca-file
+            - /etc/tmprl/dex-api/ca.crt
+            - --dex-cert-file
+            - /etc/tmprl/dex-api/tls.crt
+            - --dex-key-file
+            - /etc/tmprl/dex-api/tls.key
 
   - it: passes one flag per admin claim
     set:
@@ -103,6 +120,86 @@ tests:
           path: spec.template.spec.containers[0].args[8]
           value: roles=owner
 
+  - it: passes the Dex settings bootstrap shares with the server
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --dex-grpc-addr
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: dex.dex.svc:5557
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: /etc/tmprl/dex-api/tls.key
+
+  - it: passes one private host flag per allowed private host
+    set:
+      controlplane.oidc.allowedPrivateHosts: [dex.dex.svc, idp.internal]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args[-4]
+          value: --dex-allowed-private-host
+      - equal:
+          path: spec.template.spec.containers[0].args[-3]
+          value: dex.dex.svc
+      - equal:
+          path: spec.template.spec.containers[0].args[-2]
+          value: --dex-allowed-private-host
+      - equal:
+          path: spec.template.spec.containers[0].args[-1]
+          value: idp.internal
+
+  - it: passes no private host flags by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --dex-allowed-private-host
+
+  - it: no longer passes an audience
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --platform-audience
+
+  - it: reads the platform client secret from its Secret
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PLATFORM_CLIENT_SECRET
+            valueFrom:
+              secretKeyRef:
+                name: platform-client
+                key: client-secret
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --platform-client-secret
+
+  - it: mounts the Dex API client cert read-only
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: dex-api-client
+            mountPath: /etc/tmprl/dex-api
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: dex-api-client
+            secret:
+              secretName: dex-api-client
+              items:
+                - {key: tls.crt, path: tls.crt}
+                - {key: tls.key, path: tls.key}
+                - {key: ca.crt, path: ca.crt}
+
+  - it: bounds the bootstrap Job
+    asserts:
+      - equal:
+          path: spec.activeDeadlineSeconds
+          value: 300
+
   - it: passes extra flags before the subcommand
     set:
       controlplane.extraArgs: [--zap-log-level=debug]
@@ -116,11 +213,11 @@ tests:
 
   - it: reads the database URL from the Secret
     asserts:
-      - equal:
+      - contains:
           path: spec.template.spec.containers[0].env
-          value:
-            - name: DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: controlplane-database
-                  key: url
+          content:
+            name: DATABASE_URL
+            valueFrom:
+              secretKeyRef:
+                name: controlplane-database
+                key: url
