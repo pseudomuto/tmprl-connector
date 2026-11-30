@@ -17,6 +17,9 @@ const (
 	issuersFileRemoved = "was removed: identity providers now live in the Dex broker; run " +
 		"`controlplane bootstrap` for the platform's connector, then register the others through " +
 		"identityadmin.v1.IdentityAdminService"
+
+	// sharedIssuersRemoved explains why the retired sharedIssuers key is gone.
+	sharedIssuersRemoved = "was removed: issuers are no longer exclusive to an account; delete this key"
 )
 
 // hostnamePattern matches a DNS name: dot-separated labels of letters,
@@ -47,16 +50,22 @@ type OIDC struct {
 	// so a config that still sets it fails with what to do instead, rather
 	// than a bare unknown-field error. Validate rejects any value.
 	RemovedIssuersFile string `yaml:"issuersFile"`
+
+	// RemovedSharedIssuers is the retired sharedIssuers key. It's only decoded
+	// so a config that still sets it fails with why it's gone, rather than a
+	// bare unknown-field error. Validate rejects any value.
+	RemovedSharedIssuers []string `yaml:"sharedIssuers"`
 }
 
 // Validate checks o and reports every problem at once, as a validate.Errors
 // whose paths are the YAML keys: CAFile must exist if set, every
 // AllowedPrivateHosts entry must be a hostname or IP literal, with no scheme,
-// port, or path, and the removed issuersFile key must not be set.
+// port, or path, and the removed issuersFile and sharedIssuers keys must not be set.
 func (o *OIDC) Validate() error {
 	return validate.Validate("",
 		validate.Field("caFile", o.CAFile, fileExists()),
 		validate.Field("issuersFile", o.RemovedIssuersFile, notIssuersFile()),
+		validate.Field("sharedIssuers", o.RemovedSharedIssuers, notSharedIssuers()),
 		validate.Each("allowedPrivateHosts", o.AllowedPrivateHosts, func(h string) validate.Rule {
 			return validate.Field("", h, hostname())
 		}),
@@ -69,6 +78,18 @@ func notIssuersFile() validate.Check[string] {
 	return func(v string) error {
 		if v != "" {
 			return errors.New(issuersFileRemoved)
+		}
+
+		return nil
+	}
+}
+
+// notSharedIssuers fails if the removed sharedIssuers key is set, saying why
+// it's gone.
+func notSharedIssuers() validate.Check[[]string] {
+	return func(v []string) error {
+		if len(v) > 0 {
+			return errors.New(sharedIssuersRemoved)
 		}
 
 		return nil

@@ -23,8 +23,10 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/server"
 )
 
-// schemaCheckTimeout bounds NewServer's check that the database is migrated.
-const schemaCheckTimeout = 10 * time.Second
+// startupCheckTimeout bounds NewServer's whole startup check sequence: the
+// schema check, bootstrap, building the Dex platform client, and the first
+// load of the registrations.
+const startupCheckTimeout = 10 * time.Second
 
 // policy is who may call what, once authenticated. AccountsService and
 // IdentityAdminService act on the account ID in the request, so only global
@@ -149,7 +151,7 @@ func NewServer(cfg Config) (*server.Server, error) {
 		return nil, errors.New("a store is required: the control plane keeps its records in Postgres")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), schemaCheckTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), startupCheckTimeout)
 	defer cancel()
 	if err := cfg.Store.CheckSchema(ctx); err != nil {
 		return nil, fmt.Errorf("checking database schema: %w", err)

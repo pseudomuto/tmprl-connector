@@ -99,6 +99,16 @@ func TestLoadExplainsTheRemovedIssuersFile(t *testing.T) {
 		"identityadmin.v1.IdentityAdminService")
 }
 
+func TestLoadExplainsTheRemovedSharedIssuers(t *testing.T) {
+	t.Parallel()
+
+	_, err := config.Load(strings.NewReader(
+		minimalConfig(t) + "oidc:\n  sharedIssuers: [https://accounts.google.com]\n"))
+
+	require.ErrorContains(t, err, "oidc.sharedIssuers: was removed: issuers are no longer exclusive to an "+
+		"account; delete this key")
+}
+
 func TestLoadRequiresDex(t *testing.T) {
 	t.Parallel()
 
