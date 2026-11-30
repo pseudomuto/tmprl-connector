@@ -2,7 +2,7 @@
 
 **Who:** an account admin at the customer (a user whose token carries the admin role claim on their account's
 identity provider).
-**Result:** a service account certificate that authenticates to the data plane, and the operator running in the
+**Result:** a site certificate that authenticates to the data plane, and the operator running in the
 customer's cluster with a `Site` for it.
 
 > [!IMPORTANT]
@@ -32,38 +32,38 @@ You also need:
 - `kubectl` and `helm` access to the cluster the operator runs in;
 - `openssl`, `jq`, and [`buf`](https://buf.build/docs/installation/).
 
-## 1. Issue a service account certificate
+## 1. Issue a site certificate
 
-A service account is the operator's identity on the data plane. Its name is a DNS label (lowercase letters, digits,
-and hyphens, at most 63 characters); naming it after the operator's Kubernetes ServiceAccount, e.g.
-`tmprl-connector`, keeps things easy to trace.
+The certificate is your site's identity on the data plane, and the operator in the site's cluster presents it. The
+site's ID is a DNS label (lowercase letters, digits, and hyphens, at most 63 characters), e.g. `my-site`. Use the same
+ID for the `Site` you create in step 5.
 
 Generate the key on your own machine. Only a certificate signing request (CSR) leaves it:
 
 ```sh
-openssl ecparam -name prime256v1 -genkey -noout -out sa-key.pem
-openssl req -new -key sa-key.pem -subj "/CN=tmprl-connector" -out sa.csr
+openssl ecparam -name prime256v1 -genkey -noout -out site-key.pem
+openssl req -new -key site-key.pem -subj "/CN=my-site" -out site.csr
 ```
 
 Ask the control plane to sign it. Proto JSON encodes the CSR (a bytes field) as base64:
 
 ```sh
-jq -n --arg csr "$(base64 <sa.csr | tr -d '\n')" '{name: "tmprl-connector", csr: $csr}' >req.json
+jq -n --arg csr "$(base64 <site.csr | tr -d '\n')" '{name: "my-site", csr: $csr}' >req.json
 
 buf curl --protocol grpc -H "Authorization: Bearer $TOKEN" --reflect-header '*' \
   -d @req.json "$CP/serviceaccounts.v1.ServiceAccountsService/IssueCertificate" >resp.json
 
-jq -r '.certificate.chain' resp.json | base64 -d >sa.pem
+jq -r '.certificate.chain' resp.json | base64 -d >site.pem
 jq -r '.certificate.notAfter' resp.json
 ```
 
-`sa.pem` holds the leaf followed by the issuing CA: present the whole file as the client certificate. The server sets
-the certificate's identity itself, from your token's account and the `name` you passed; anything else in the CSR is
-ignored.
+`site.pem` holds the leaf followed by the issuing CA: present the whole file as the client certificate. The server sets
+the certificate's identity itself, from your token's account and the site ID you passed as `name`; anything else in
+the CSR is ignored.
 
 Errors:
 
-- `PermissionDenied`: your token isn't an account admin's, or the service account or account is on the platform's
+- `PermissionDenied`: your token isn't an account admin's, or the site or account is on the platform's
   denylist (the message says which).
 - `InvalidArgument`: the CSR isn't a valid PEM-encoded request, or its key is too weak (use ECDSA P-256 or stronger,
   or RSA 2048 or stronger).
@@ -73,21 +73,21 @@ Errors:
 `Register` is safe to call while it's a stub, so it makes a good check that the data plane accepts the certificate:
 
 ```sh
-buf curl --protocol grpc --cacert ca.pem --cert sa.pem --key sa-key.pem \
+buf curl --protocol grpc --cacert ca.pem --cert site.pem --key site-key.pem \
   -d '{"id": "my-site"}' "$DP/sites.v1.SitesService/Register"
 ```
 
 An empty response (`{}`) means the data plane verified the chain and took your account from it. `Unauthenticated`
-means the chain didn't verify, e.g. `sa.pem` is missing the issuing CA, or the certificate expired.
+means the chain didn't verify, e.g. `site.pem` is missing the issuing CA, or the certificate expired.
 
 ## 3. Store the certificate in the cluster
 
 ```sh
 kubectl create namespace tmprl-system
-kubectl -n tmprl-system create secret tls tmprl-connector-sa --cert=sa.pem --key=sa-key.pem
+kubectl -n tmprl-system create secret tls tmprl-connector-site --cert=site.pem --key=site-key.pem
 ```
 
-Delete `sa-key.pem` from your machine once it's in the Secret.
+Delete `site-key.pem` from your machine once it's in the Secret.
 
 > [!NOTE]
 > **(Not implemented yet)** The operator will read this Secret to call the data plane, and renew the certificate
@@ -137,7 +137,7 @@ kubectl get site my-site -o jsonpath='{.status.conditions[?(@.type=="Ready")].st
 
 ## Revoking access
 
-- **Lost or leaked key:** ask your platform admin to deny the whole service account
-  (`service-account k3x9q/tmprl-connector`). Denying only the certificate's fingerprint isn't enough, since a holder
-  of the key could renew it. Then issue a certificate for a new service account name; the denied name stays denied.
+- **Lost or leaked key:** ask your platform admin to deny the whole site (`site k3x9q/my-site`). Denying only the
+  certificate's fingerprint isn't enough, since a holder of the key could renew it. Then issue a certificate for a new
+  site ID; the denied ID stays denied.
 - **Removing the site:** delete the `Site` resource. **(Not implemented yet)** this will also deregister it.

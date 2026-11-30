@@ -25,13 +25,13 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev run` | Run the operator against your current kubeconfig context |
 | `dev up` / `dev down` | Install the tools, and create (or delete) the local kind cluster's infrastructure (see [Local cluster](#local-cluster)) |
 | `dev tilt` | Deploy our services into the kind cluster from `dev up` and redeploy them as the code changes |
-| `dev curl` | Call the cluster's data plane with `buf curl` using the dev client cert (a service account) |
-| `dev curl-sa` | Like `dev curl`, but sends a service account assertion signed by the client cert's key instead of using mTLS |
+| `dev curl` | Call the cluster's data plane with `buf curl` using the dev client cert (a site) |
+| `dev curl-sa` | Like `dev curl`, but sends a site assertion signed by the client cert's key instead of using mTLS |
 | `dev curl-admin` | Call the cluster's control plane as a global admin, for APIs such as `accounts.v1.AccountsService` |
 | `dev token` | Print an ID token from the cluster's broker Dex for a dev user, e.g. `dev token --account devacct --user member` (see [Authentication and tenants](#authentication-and-tenants)) |
 | `dev seed` | Create the dev account and its connector to the upstream Dex, record both in `hack/cluster/.certs/devacct.env`, and print the account's ID (safe to re-run) |
 | `dev dex-api` | Call the cluster's Dex gRPC API with `buf curl` and the control plane's client cert, e.g. `dev dex-api https://localhost:15557/api.Dex/ListConnectors` |
-| `dev issue-sa` | Issue a cert for a service account in the dev account through the cluster's control plane as an account admin |
+| `dev issue-sa` | Issue a cert for a site in the dev account through the cluster's control plane as an account admin |
 | `dev test` | Run the tests, including envtest-based controller tests. Pass `./paths` to limit which packages run |
 | `dev generate` | Regenerate protobuf code, deepcopy code, CRDs, and RBAC, and sync them into the Helm chart |
 | `dev migrate:diff` | Generate the next control plane migration from `controlplane/db/schema.sql`, e.g. `dev migrate:diff add_sites` |
@@ -60,11 +60,11 @@ controlplane/          The control plane (users), self-contained:
   internal/dex/          Accounts' identity providers in the Dex broker, over Dex's gRPC API
   internal/store/        The control plane's records in Postgres: internal/dbq/ is sqlc's generated query code,
                          storetest/ has the test helpers
-dataplane/             The data plane (service accounts), laid out the same way as controlplane/
+dataplane/             The data plane (sites), laid out the same way as controlplane/
 internal/server/       gRPC server plumbing shared by the API servers (TLS, interceptors, authorization, health)
 internal/identity/     Client trust (root CAs, denylist, verifying the Dex broker's tokens) and tenant identity
 charts/                Helm charts: tmprl-connector (the operator) and tmprl-connector-api (the API planes)
-hack/devassertion/     Mints service account assertions for local dev (`dev curl-sa`)
+hack/devassertion/     Mints site assertions for local dev (`dev curl-sa`)
 hack/cluster/          kind config plus dev-only manifests: infra/ (applied by `dev up`) and app/ (deployed by Tilt)
 ```
 
@@ -209,15 +209,15 @@ There are two API servers, each multi-tenant and each serving exactly one kind o
   claims and `requireRoleClaim` to the chart's values, so manage any other platform provider through the API. For a
   Google provider, build a group from the `hd` claim (`groupsFromClaims`) and require a role claim on it: any Google
   user can sign in to your client, so without one the provider admits everyone. The control plane never asks for a
-  client certificate (a client that has one configured never sends it) and rejects service account assertions, so it
-  works behind any TLS-terminating proxy.
-- **The data plane serves service accounts**, such as the operator running in a customer's cluster. They authenticate
-  with a client certificate whose chain is **leaf -> issuing CA -> root**; we hold every CA key. The leaf carries the
-  identity: a `tmprl://accounts/<account-id>` URI SAN and a `tmprl://service-accounts/<name>` URI SAN. Intermediates
-  carry none, and leaves issued directly by the root are rejected. The certificate is presented over mTLS or, where
-  mTLS can't reach the server (e.g. behind a TLS-terminating proxy), in a **service account assertion**: a bearer JWT
-  with `typ` `tmprl-sa+jwt`, signed by the leaf's key, with the leaf and issuing CA in `x5c`. Assertions are enabled by
-  `--sa-assertion-audience` and checked on every RPC. Users' tokens are always rejected, as is a request with both a
+  client certificate (a client that has one configured never sends it) and rejects site assertions, so it works
+  behind any TLS-terminating proxy.
+- **The data plane serves sites**, through the operator running in each site's cluster. They authenticate with a
+  client certificate whose chain is **leaf -> issuing CA -> root**; we hold every CA key. The leaf carries the
+  identity: a `tmprl://accounts/<account-id>` URI SAN and a `tmprl://sites/<id>` URI SAN. Intermediates carry none, and
+  leaves issued directly by the root are rejected. The certificate is presented over mTLS or, where mTLS can't reach
+  the server (e.g. behind a TLS-terminating proxy), in a **site assertion**: a bearer JWT with `typ` `tmprl-site+jwt`,
+  signed by the leaf's key, with the leaf and issuing CA in `x5c`. Assertions are enabled by
+  `--site-assertion-audience` and checked on every RPC. Users' tokens are always rejected, as is a request with both a
   client certificate and a bearer token.
 
 A bearer token's `typ` header alone decides whether it's an assertion or a user's token. Handlers get the caller from
@@ -268,13 +268,13 @@ buf curl --protocol grpc --cacert hack/cluster/.certs/root.pem --reflect-header 
 dev dex-api https://localhost:15557/api.Dex/ListConnectors
 ```
 
-Service account certificates are signed by the issuing CA (the control plane's `serviceAccounts.caCert` /
-`serviceAccounts.caKey` config keys, the data plane's `--sa-issuing-ca-cert-file` / `--sa-issuing-ca-key-file`), which
-both servers hold. They're short-lived (24 hours by default; `serviceAccounts.certLifetime` / `--sa-cert-lifetime`): an account admin issues a
-service account's first certificate with the control plane's
-`serviceaccounts.v1.ServiceAccountsService/IssueCertificate`, and the service account renews its own with the data
-plane's `certificates.v1.CertificatesService/Renew` before it expires. Both send a CSR, so the private key never leaves
-the client. In the cluster:
+Site certificates are signed by the issuing CA (the control plane's `serviceAccounts.caCert` / `serviceAccounts.caKey`
+config keys, the data plane's `--site-issuing-ca-cert-file` / `--site-issuing-ca-key-file`), which both servers hold.
+They're short-lived (24 hours by default; `serviceAccounts.certLifetime` / `--site-cert-lifetime`): an account admin
+issues a site's first certificate with the control plane's
+`serviceaccounts.v1.ServiceAccountsService/IssueCertificate`, and the site renews its own with the data plane's
+`certificates.v1.CertificatesService/Renew` before it expires. Both send a CSR, so the private key never leaves the
+client. In the cluster:
 
 ```sh
 dev issue-sa ci   # writes hack/cluster/.certs/ci.pem and hack/cluster/.certs/ci-key.pem
@@ -283,9 +283,9 @@ buf curl --protocol grpc --cacert hack/cluster/.certs/root.pem \
   -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
 ```
 
-To call the data plane without mTLS, as a client behind a TLS-terminating proxy would, `dev curl-sa` sends a service
-account assertion signed by the dev client cert's key. `hack/devassertion` mints one from any cert and key; the
-cluster's data plane sets `--sa-assertion-audience` to `https://localhost:19443`, the URL you call it at.
+To call the data plane without mTLS, as a client behind a TLS-terminating proxy would, `dev curl-sa` sends a site
+assertion signed by the dev client cert's key. `hack/devassertion` mints one from any cert and key; the cluster's data
+plane sets `--site-assertion-audience` to `https://localhost:19443`, the URL you call it at.
 
 ```sh
 dev curl-sa -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesService/Register
@@ -295,7 +295,7 @@ go run ./hack/devassertion --cert hack/cluster/.certs/ci.pem --key hack/cluster/
 
 To revoke without rotating the root, add a line to the denylist, which both servers load (the control plane's
 `denylistFile` config key, the data plane's `--denylist-file`):
-`account <account-id>` cuts off a whole account, `service-account <account-id>/<name>` one service account, and a
+`account <account-id>` cuts off a whole account, `site <account-id>/<id>` one site, and a
 SHA-256 fingerprint one certificate (a leaf or an issuing CA). Neither server signs certificates for a denied identity.
 The data plane re-reads the root bundle and denylist every 10 seconds, independently, so a bad edit to one can't block
 changes to the other. New connections from a denied client are refused right away, and assertions are re-checked on
@@ -307,7 +307,7 @@ cluster, edit the `tmprl-connector-api-denylist` ConfigMap (or set `denylist.ent
 
 ```sh
 kubectl --context kind-tmprl-connector -n tmprl-system patch configmap tmprl-connector-api-denylist --type merge \
-  -p '{"data":{"denied.txt":"service-account devacct/dev-client\n"}}'
+  -p '{"data":{"denied.txt":"site devacct/dev-client\n"}}'
 ```
 
 ### Local cluster

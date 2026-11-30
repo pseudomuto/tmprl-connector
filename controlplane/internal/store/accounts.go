@@ -30,7 +30,7 @@ const (
 
 // Account is a tenant: the control plane's record of an account.
 type Account struct {
-	// ID never changes; it appears in service account certificates.
+	// ID never changes; it appears in site certificates.
 	ID string
 
 	// Name is for display; it isn't unique.

@@ -97,7 +97,7 @@ func TestServerAuthorizesCallers(t *testing.T) {
 		},
 		{
 			// The server never asks for it, so the certificate isn't even sent.
-			name:               "a service account's client certificate",
+			name:               "a site's client certificate",
 			cert:               true,
 			wantAccounts:       codes.Unauthenticated,
 			wantIssue:          codes.Unauthenticated,
@@ -105,7 +105,7 @@ func TestServerAuthorizesCallers(t *testing.T) {
 			wantAdminProviders: codes.Unauthenticated,
 		},
 		{
-			name:               "a service account assertion",
+			name:               "a site assertion",
 			token:              assertion,
 			wantAccounts:       codes.Unauthenticated,
 			wantIssue:          codes.Unauthenticated,

@@ -1,6 +1,6 @@
 // Command controlplane runs the control plane API server: the one users call,
 // with ID tokens from the Dex broker, to manage accounts and their identity
-// providers and issue service accounts' first certificates. It never asks for
+// providers and issue sites' first certificates. It never asks for
 // client certificates, so it works behind any TLS-terminating proxy.
 //
 // The serve command reads its settings from a YAML file (see the config

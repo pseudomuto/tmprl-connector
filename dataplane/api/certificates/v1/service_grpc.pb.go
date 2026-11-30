@@ -26,18 +26,17 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// CertificatesService renews the client certificates service accounts use to
-// authenticate to the data plane. A service account's first certificate is
-// issued by an account admin through the control plane's
+// CertificatesService renews the client certificates sites use to
+// authenticate to the data plane. A site's first certificate is issued by an
+// account admin through the control plane's
 // serviceaccounts.v1.ServiceAccountsService.
 //
-// Certificates are short-lived, so a service account renews its own before
-// it expires. Revoking a service account (or its account) in the server's
-// denylist stops both its current certificates and renewal.
+// Certificates are short-lived, so a site renews its own before it expires.
+// Revoking a site (or its account) in the server's denylist stops both its
+// current certificates and renewal.
 type CertificatesServiceClient interface {
-	// Renew signs a new certificate for the calling service account, with the
-	// same identity and a new key. Only service accounts may call it, and only
-	// for themselves.
+	// Renew signs a new certificate for the calling site, with the same
+	// identity and a new key. Only sites may call it, and only for themselves.
 	Renew(ctx context.Context, in *RenewRequest, opts ...grpc.CallOption) (*RenewResponse, error)
 }
 
@@ -63,18 +62,17 @@ func (c *certificatesServiceClient) Renew(ctx context.Context, in *RenewRequest,
 // All implementations must embed UnimplementedCertificatesServiceServer
 // for forward compatibility.
 //
-// CertificatesService renews the client certificates service accounts use to
-// authenticate to the data plane. A service account's first certificate is
-// issued by an account admin through the control plane's
+// CertificatesService renews the client certificates sites use to
+// authenticate to the data plane. A site's first certificate is issued by an
+// account admin through the control plane's
 // serviceaccounts.v1.ServiceAccountsService.
 //
-// Certificates are short-lived, so a service account renews its own before
-// it expires. Revoking a service account (or its account) in the server's
-// denylist stops both its current certificates and renewal.
+// Certificates are short-lived, so a site renews its own before it expires.
+// Revoking a site (or its account) in the server's denylist stops both its
+// current certificates and renewal.
 type CertificatesServiceServer interface {
-	// Renew signs a new certificate for the calling service account, with the
-	// same identity and a new key. Only service accounts may call it, and only
-	// for themselves.
+	// Renew signs a new certificate for the calling site, with the same
+	// identity and a new key. Only sites may call it, and only for themselves.
 	Renew(context.Context, *RenewRequest) (*RenewResponse, error)
 	mustEmbedUnimplementedCertificatesServiceServer()
 }

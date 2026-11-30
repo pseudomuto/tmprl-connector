@@ -1,12 +1,11 @@
 // Package api implements the control plane: the API server users
-// call to manage accounts and their identity providers, and to issue service
-// accounts' first certificates.
+// call to manage accounts and their identity providers, and to issue sites'
+// first certificates.
 //
 // It serves only users, authenticated by ID tokens from the Dex broker
 // (identity.BrokerVerifier). It never asks for client certificates and
-// rejects service account assertions, so it works behind any
-// TLS-terminating proxy. Service accounts, such as the operator, use the data
-// plane instead.
+// rejects site assertions, so it works behind any TLS-terminating proxy.
+// Sites, through the operator in their clusters, use the data plane instead.
 //
 // Accounts' identity providers are Dex connectors. The identity services
 // manage them through the dex package, holding the account's lock

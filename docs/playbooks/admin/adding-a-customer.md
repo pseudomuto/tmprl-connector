@@ -39,7 +39,7 @@ buf curl --protocol grpc -H "Authorization: Bearer $TOKEN" --reflect-header '*' 
 ```
 
 Note `account.id` from the response (5 lowercase letters and digits, e.g. `k3x9q`). The server assigns it and it never
-changes: it ends up in the customer's service account certificates. Until step 2, the account has no users.
+changes: it ends up in the customer's site certificates. Until step 2, the account has no users.
 
 ## 2. Register its identity provider
 
@@ -149,7 +149,7 @@ Send the customer:
 
    This is a soft delete: the control plane drops the account's providers at the next reload, so its users stop
    authenticating. Its connectors and client stay in Dex.
-2. Deleting doesn't revoke certificates. To cut off its service accounts too, add `account k3x9q` to the denylist
+2. Deleting doesn't revoke certificates. To cut off its sites too, add `account k3x9q` to the denylist
    (`denylist.entries` or the ConfigMap `denylist.existingConfigMap` names). Both planes reload it every
    `trustReloadInterval`.
 

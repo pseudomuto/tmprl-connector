@@ -22,7 +22,7 @@ const (
 )
 
 // An Account is a tenant of the control plane. Every site and client belongs to
-// exactly one account. A service account proves which one through the
+// exactly one account. A site proves which one through the
 // tmprl://accounts/<account-id> URI SAN on its certificate; a user, through
 // the identity provider registered for the account.
 type Account struct {
@@ -187,8 +187,7 @@ type Account_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	// The account's ID, assigned by the server when the account is created. It's
-	// the same ID that appears in service account certificates, so it never
-	// changes.
+	// the same ID that appears in site certificates, so it never changes.
 	Id *string
 	// A human-readable name for display. Not unique, and can be changed.
 	Name *string

@@ -100,7 +100,7 @@ type Config struct {
 	OIDCHTTPClient *http.Client
 
 	// DenylistFile optionally lists identities issuance must refuse, one per
-	// line: "account <account-id>" or "service-account <account-id>/<name>"
+	// line: "account <account-id>" or "site <account-id>/<id>"
 	// (fingerprint entries are accepted but only matter to the data plane).
 	// Reloaded every TrustReloadInterval.
 	DenylistFile string
@@ -115,7 +115,7 @@ type Config struct {
 
 	// ServiceAccountCertLifetime is how long issued certificates are valid,
 	// capped at the issuing CA's expiry. Defaults to
-	// server.DefaultServiceAccountCertLifetime when zero.
+	// server.DefaultSiteCertLifetime when zero.
 	ServiceAccountCertLifetime time.Duration
 
 	// DexCallTimeout bounds each identity provider RPC's work in Dex,

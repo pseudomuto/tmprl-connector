@@ -7,10 +7,10 @@ command, the project layout, and which files are generated. This file only adds 
 
 A Kubernetes operator (`operator/`) plus two multi-tenant gRPC API servers built on `internal/server`:
 
-- the control plane (`controlplane/`), which users call with OIDC bearer tokens to manage accounts and issue service
-  accounts' first certificates;
-- the data plane (`dataplane/`), which service accounts such as the operator call with their client certificates (over
-  mTLS or as signed assertions) to register sites and renew their certificates.
+- the control plane (`controlplane/`), which users call with OIDC bearer tokens to manage accounts and issue sites'
+  first certificates;
+- the data plane (`dataplane/`), which sites (through the operator in each site's cluster) call with their client
+  certificates (over mTLS or as signed assertions) to register and renew their certificates.
 
 Identity and trust live in `internal/identity`.
 
@@ -42,7 +42,7 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   `dex.NewSource`), reloading all three, and deriving the `Tenant` from a verified chain or bearer token. Its `doc.go`
   describes the model and how each plane wires it up.
 - `internal/server` owns the gRPC server plumbing every API server shares: TLS, connection limits, the interceptor
-  chain, `Policy` authorization, health and reflection, and the service account `CertificateSigner`. It hosts no
+  chain, `Policy` authorization, health and reflection, and the site `CertificateSigner`. It hosts no
   services and makes no trust decisions; a `Plane` supplies those. `servertest` has its test helpers.
 - Each plane's directory is self-contained: `api/` holds its protos and generated code, `cmd/server` its binary, and
   `internal/api` its server. `controlplane/internal/api` and `dataplane/internal/api` each own their server's `Config`,
@@ -74,12 +74,11 @@ maintainer, not a drive-by fix.
 - Each plane accepts exactly one principal kind. The control plane serves only users: it authenticates with
   `identity.NewUserAuthenticator` and its TLS config is `tls.NoClientCert` with no trust hooks, so it never requests,
   verifies, or derives identity from a client certificate, and it works behind any L7 proxy. The data plane serves only
-  service accounts: it authenticates with `identity.NewServiceAccountAuthenticator`, never loads a `BrokerVerifier`, and
-  its TLS config is `RequireAndVerifyClientCert`, or `VerifyClientCertIfGiven` when `--sa-assertion-audience` enables
-  assertions. `server.New` rejects any other `ClientAuth` and requires a `TrustStore` exactly when client certificates
-  are verified.
-- The auth method fixes the principal kind. A service account authenticates with its client certificate, either over
-  mTLS or as a service account assertion: a bearer JWT with `typ` `tmprl-sa+jwt`, signed by the leaf's key, carrying
+  sites: it authenticates with `identity.NewSiteAuthenticator`, never loads a `BrokerVerifier`, and its TLS config is
+  `RequireAndVerifyClientCert`, or `VerifyClientCertIfGiven` when `--site-assertion-audience` enables assertions.
+  `server.New` rejects any other `ClientAuth` and requires a `TrustStore` exactly when client certificates are verified.
+- The auth method fixes the principal kind. A site authenticates with its client certificate, either over mTLS or as a
+  site assertion: a bearer JWT with `typ` `tmprl-site+jwt`, signed by the leaf's key, carrying
   `[leaf, issuing CA]` in `x5c`. Every other bearer token is a user. Only the `typ` header decides which kind a bearer
   token is, and the token must then pass that kind's verifier in full. On the data plane, a request with a client
   certificate and any bearer token, or with neither, is rejected.
@@ -89,25 +88,25 @@ maintainer, not a drive-by fix.
   audience, it lives at most 5 minutes, and its claims never carry identity.
 - A client chain (mTLS or an assertion's `x5c`) must be exactly leaf -> issuing CA -> root. Leaves issued by the root
   are rejected. We hold every CA key.
-- For service accounts, the identity comes only from the leaf: exactly one `tmprl://accounts/<account-id>` URI SAN and
-  exactly one `tmprl://service-accounts/<name>` URI SAN (which must pass `identity.ValidateServiceAccountName`). Any
-  other `tmprl://` URI on a leaf is rejected.
+- For sites, the identity comes only from the leaf: exactly one `tmprl://accounts/<account-id>` URI SAN and exactly one
+  `tmprl://sites/<id>` URI SAN (which must pass `identity.ValidateSiteID`). Any other `tmprl://` URI on a leaf is
+  rejected, including the retired `tmprl://service-accounts/<name>`.
 - Intermediates carry no identity. One with any `tmprl://` URI SAN is rejected, and certificates never grant roles.
 - The denylist revokes by certificate fingerprint (leaf or issuing CA), `account <account-id>`, or
-  `service-account <account-id>/<name>`. Identity entries are what stop a revoked service account from renewing. It's
+  `site <account-id>/<id>`. Identity entries are what stop a revoked site from renewing. It's
   checked at every data plane TLS handshake, on every RPC authenticated by an assertion, and before either plane signs a
   certificate. The control plane loads it on its own (`identity.Denylist`), with no root bundle.
 - Only `serviceaccounts.v1.ServiceAccountsService.IssueCertificate` (control plane, account admins) and
-  `certificates.v1.CertificatesService.Renew` (data plane, the calling service account, keeping its identity) mint
-  service account certificates. Both go through `server.CertificateSigner` and `identity.CertificateIssuer`, which sets
+  `certificates.v1.CertificatesService.Renew` (data plane, the calling site, keeping its identity) mint site
+  certificates. Both go through `server.CertificateSigner` and `identity.CertificateIssuer`, which sets
   every identity field itself (a CSR only contributes its public key). Neither takes an account ID from the request, and
   both refuse identities the denylist blocks. Both planes hold the issuing CA key.
 - Each plane's access rules are its `policy` (an `server.Policy`) in `controlplane/internal/api/server.go` and
   `dataplane/internal/api/server.go`. `Tenant` applies to every tenant-scoped service (`identity.RequireAccount` on the
-  control plane, `identity.RequireServiceAccount` on the data plane), and `MethodRules` add per-method rules on top. A
+  control plane, `identity.RequireSite` on the data plane), and `MethodRules` add per-method rules on top. A
   service listed in `MethodRules` denies any method without a rule.
 - A service is served by exactly one plane, and its protos live under that plane's directory (`controlplane/`,
-  `dataplane/`). Don't serve user-facing APIs on the data plane or service-account-facing ones on the control plane, and
+  `dataplane/`). Don't serve user-facing APIs on the data plane or site-facing ones on the control plane, and
   don't import the other plane's messages.
 - For users, `iss` must be the configured Dex issuer, and the account comes only from the Dex client named by the
   token's single `aud` (`acct-<account-id>`), never from a claim. The token's `federated_claims.connector_id` must be a

@@ -21,7 +21,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Certificate is an issued service account certificate.
+// Certificate is an issued site certificate.
 type Certificate struct {
 	state                  protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Chain       []byte                 `protobuf:"bytes,1,opt,name=chain"`

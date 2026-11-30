@@ -7,7 +7,7 @@ import "google/protobuf/timestamp.proto";
 option features.default_symbol_visibility = STRICT;
 option go_package = "github.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1;certificates";
 
-// Certificate is an issued service account certificate.
+// Certificate is an issued site certificate.
 export message Certificate {
   // The PEM-encoded chain to present as the client certificate: the leaf,
   // then the issuing CA.

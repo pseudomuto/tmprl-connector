@@ -22,7 +22,7 @@ You need:
 2. **A separate Postgres database and role for Dex**, which only Dex uses. Dex creates its own tables.
 3. **A PKI** with this shape, since client chains must be exactly leaf -> issuing CA -> root:
    - a root CA;
-   - an issuing CA signed by the root, which signs service account certificates. Both planes hold its key;
+   - an issuing CA signed by the root, which signs site certificates. Both planes hold its key;
    - a serving certificate for each plane's hostname.
 4. **A CA dedicated to Dex's gRPC API**, signing Dex's gRPC serving certificate and the control plane's client
    certificate, and nothing else. Dex checks a client certificate's chain but not its name, so any certificate this CA
@@ -153,7 +153,7 @@ cert-manager or external-secrets can create all of these.
 >   ca:
 >     secretName: tmprl-root-ca
 > ---
-> # Signs service account certificates through the API servers. It must
+> # Signs site certificates through the API servers. It must
 > # carry no tmprl:// URI SANs: the data plane rejects any intermediate that
 > # does.
 > apiVersion: cert-manager.io/v1
@@ -229,7 +229,7 @@ cert-manager or external-secrets can create all of these.
 
 > [!WARNING]
 > **Don't create a cert-manager `Issuer` from `tmprl-issuing-ca` outside local dev.** It would let anyone who can
-> create a `Certificate` in the namespace mint a service account certificate for any account. Service account
+> create a `Certificate` in the namespace mint a site certificate for any account. Site
 > certificates come only from the API (`IssueCertificate`, then `Renew`), which sets the identity itself and checks the
 > denylist. And never issue client certificates straight from `tmprl-root`: the data plane rejects leaves signed by the
 > root.
@@ -322,7 +322,7 @@ dataplane:
   clientCA:
     secretName: tmprl-root-ca
     key: tls.crt # the root's own Secret; use ca.crt for a CA chain Secret
-  # Optional: accept signed service account assertions, for clients behind a
+  # Optional: accept signed site assertions, for clients behind a
   # TLS-terminating proxy. Use a value unique to this data plane.
   # assertionAudience: https://dp.example.com
 
@@ -449,7 +449,7 @@ about a minute of the Secret changing.
 >   the renewed CA.
 > - **Root**: if the renewed root has a new key, every existing client chain stops verifying, because the data plane
 >   trusts only the bundle in `dataplane.clientCA`. Give the root a long `duration` and plan its rotation: put the old
->   and new roots in one bundle Secret, re-issue the issuing CA from the new root, let service accounts renew, then
+>   and new roots in one bundle Secret, re-issue the issuing CA from the new root, let sites renew, then
 >   drop the old root.
 
 ## If global admins are locked out
