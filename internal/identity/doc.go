@@ -6,33 +6,33 @@
 // There are two kinds of credential, and the kind fixes the principal's
 // kind:
 //
-//   - A client certificate makes the caller a service account
+//   - A client certificate makes the caller a site
 //     (PrincipalSite), such as the controller running in a
 //     customer's cluster. It's presented over mTLS, or, where mTLS can't
-//     reach the server (e.g. behind a TLS-terminating proxy), in a service
-//     account assertion sent as a bearer token.
+//     reach the server (e.g. behind a TLS-terminating proxy), in a site
+//     assertion sent as a bearer token.
 //   - Any other bearer token, an ID token from the identity broker (Dex),
 //     makes the caller a user (PrincipalUser).
 //
 // Each server accepts only one kind: the control plane serves users and the
-// data plane serves service accounts (NewUserAuthenticator and
+// data plane serves sites (NewUserAuthenticator and
 // NewSiteAuthenticator). A bearer token's typ header alone decides
 // which kind it claims to be: a typ of SiteAssertionType is an
 // assertion and anything else a user's token, and the token must then pass
 // that kind's verifier in full. A request that presents a client certificate
 // and a bearer token is rejected, as is one with neither.
 //
-// # Service accounts
+// # Sites
 //
 // Client certificates must chain leaf -> issuing CA -> root. We hold every
 // key, so the leaf carries the identity: exactly one
 // tmprl://accounts/<account-id> URI SAN and exactly one
-// tmprl://service-accounts/<name> URI SAN. Intermediates carry no identity;
+// tmprl://sites/<id> URI SAN. Intermediates carry no identity;
 // one with any tmprl URI SAN (such as an old per-account intermediate or a
 // role) is rejected outright, so it fails loudly instead of silently changing
 // meaning.
 //
-// A service account assertion is a compact JWT the service account signs with
+// A site assertion is a compact JWT the site signs with
 // its leaf's key. Its header carries the leaf and issuing CA in x5c, and
 // AssertionVerifier gives that chain the same checks as a TLS client chain
 // (the current roots, the shape and identity rules, and the denylist) before
@@ -45,9 +45,9 @@
 // field itself, so a CSR can only contribute its public key; callers decide
 // who may obtain which identity.
 //
-// Service accounts are never admins. The denylist revokes a certificate by
-// fingerprint (a leaf or an issuing CA), a whole account, or one service
-// account. Revoking by identity matters because service accounts renew their
+// Sites are never admins. The denylist revokes a certificate by
+// fingerprint (a leaf or an issuing CA), a whole account, or one site.
+// Revoking by identity matters because sites renew their
 // own certificates, so denying only one certificate's fingerprint wouldn't
 // stop its renewals.
 //
@@ -92,7 +92,7 @@
 // pieces that kind needs. internal/server does the gRPC plumbing; a server
 // supplies these through its server.Plane.
 //
-// A server for service accounts (the data plane) uses a TrustStore during
+// A server for sites (the data plane) uses a TrustStore during
 // the TLS handshake. It supplies the current root CAs (ConfigForClient),
 // rejects certificate chains that have the wrong shape or identity URIs or
 // that the denylist blocks (VerifyConnection), and reloads the root bundle

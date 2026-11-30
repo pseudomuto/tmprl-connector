@@ -43,7 +43,7 @@ func TestCertificateIssuerIssue(t *testing.T) {
 	t.Run("the leaf carries exactly the requested identity", func(t *testing.T) {
 		t.Parallel()
 
-		require.Equal(t, []string{"tmprl://accounts/acmeco", "tmprl://service-accounts/ci"}, uriStrings(leaf.URIs))
+		require.Equal(t, []string{"tmprl://accounts/acmeco", "tmprl://sites/ci"}, uriStrings(leaf.URIs))
 		require.Equal(t, "ci", leaf.Subject.CommonName)
 
 		tenant, err := identity.TenantFromPeer(peerWithChains(t.Context(), []*x509.Certificate{leaf, issuing.Cert, root.Cert}))
@@ -107,7 +107,7 @@ func TestCertificateIssuerIgnoresCSRRequests(t *testing.T) {
 	require.NoError(t, err)
 	leaf := parseChain(t, got.ChainPEM)[0]
 
-	require.Equal(t, []string{"tmprl://accounts/acmeco", "tmprl://service-accounts/ci"}, uriStrings(leaf.URIs))
+	require.Equal(t, []string{"tmprl://accounts/acmeco", "tmprl://sites/ci"}, uriStrings(leaf.URIs))
 	require.Empty(t, leaf.DNSNames)
 	require.False(t, leaf.IsCA)
 	require.Equal(t, "ci", leaf.Subject.CommonName)
@@ -188,7 +188,7 @@ func TestCertificateIssuerRejects(t *testing.T) {
 			csr: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: block.Bytes}),
 		},
 		{name: "an invalid account ID", csr: csr, account: "Acme-Co", sa: "ci", wantErr: "invalid account ID"},
-		{name: "an invalid service account name", csr: csr, account: "acmeco", sa: "CI_1", wantErr: "invalid service account name"},
+		{name: "an invalid site ID", csr: csr, account: "acmeco", sa: "CI_1", wantErr: "invalid site ID"},
 	}
 
 	for _, tt := range tests {

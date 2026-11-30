@@ -58,7 +58,7 @@ func TestAssertionVerifier(t *testing.T) {
 	// Duplicate alg keys: the last one wins in encoding/json.
 	x5cJSON := `["` + b64(svc.Certificate[0]) + `","` + b64(svc.Certificate[1]) + `"]`
 	dupAlg := identitytest.SignJWS(t, svc.PrivateKey.(*ecdsa.PrivateKey), "ES256",
-		[]byte(`{"alg":"none","alg":"ES256","typ":"tmprl-sa+jwt","x5c":`+x5cJSON+`}`),
+		[]byte(`{"alg":"none","alg":"ES256","typ":"tmprl-site+jwt","x5c":`+x5cJSON+`}`),
 		[]byte(`{"aud":"`+assertionAudience+`","iat":`+strconv.FormatInt(now.Unix(), 10)+
 			`,"exp":`+strconv.FormatInt(now.Add(time.Minute).Unix(), 10)+`}`))
 
@@ -75,7 +75,7 @@ func TestAssertionVerifier(t *testing.T) {
 	server := issuing.IssueServer(t)
 	viaIdentityIntermediate := root.NewIntermediate(t, "claims identity", identitytest.AccountURI("acmeco")).
 		IssueSite(t, "acmeco", "svc")
-	noServiceAccount := issuing.IssueClient(t, "svc", identitytest.AccountURI("acmeco"))
+	noSite := issuing.IssueClient(t, "svc", identitytest.AccountURI("acmeco"))
 
 	dir := t.TempDir()
 	rootsFile := filepath.Join(dir, "roots.pem")
@@ -85,7 +85,7 @@ func TestAssertionVerifier(t *testing.T) {
 		identitytest.Fingerprint(deniedIssuing.Cert),
 		identitytest.Fingerprint(deniedLeaf.Leaf),
 		"account globex",
-		"service-account acmeco/revoked",
+		"site acmeco/revoked",
 	}, "\n")), 0o600))
 	ts, err := identity.NewTrustStore(rootsFile, denyFile, testr.New(t))
 	require.NoError(t, err)
@@ -104,27 +104,27 @@ func TestAssertionVerifier(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name:  "a P-256 leaf signing with ES256 is its service account",
+			name:  "a P-256 leaf signing with ES256 is its site",
 			token: identitytest.SignAssertion(t, svc, assertionAudience, nil, nil),
 			want:  wantSvc,
 		},
 		{
-			name:  "a P-384 leaf signing with ES384 is its service account",
+			name:  "a P-384 leaf signing with ES384 is its site",
 			token: identitytest.SignAssertion(t, p384, assertionAudience, nil, nil),
 			want:  wantSvc,
 		},
 		{
-			name:  "an Ed25519 leaf signing with EdDSA is its service account",
+			name:  "an Ed25519 leaf signing with EdDSA is its site",
 			token: identitytest.SignAssertion(t, ed, assertionAudience, nil, nil),
 			want:  wantSvc,
 		},
 		{
-			name:  "an RSA leaf signing with RS256 is its service account",
+			name:  "an RSA leaf signing with RS256 is its site",
 			token: identitytest.SignAssertion(t, rsa2048, assertionAudience, nil, nil),
 			want:  wantSvc,
 		},
 		{
-			name:  "an RSA leaf signing with PS256 is its service account",
+			name:  "an RSA leaf signing with PS256 is its site",
 			token: identitytest.SignAssertion(t, rsa2048, assertionAudience, map[string]any{"alg": "PS256"}, nil),
 			want:  wantSvc,
 		},
@@ -136,7 +136,7 @@ func TestAssertionVerifier(t *testing.T) {
 		{
 			name: "typ is case-insensitive with an optional application/ prefix",
 			token: identitytest.SignAssertion(t, svc, assertionAudience,
-				map[string]any{"typ": "Application/TMPRL-SA+JWT"}, nil),
+				map[string]any{"typ": "Application/TMPRL-SITE+JWT"}, nil),
 			want: wantSvc,
 		},
 		{
@@ -266,9 +266,9 @@ func TestAssertionVerifier(t *testing.T) {
 			wantErr: "only leaves carry identity",
 		},
 		{
-			name:    "a leaf without a service account is rejected",
-			token:   identitytest.SignAssertion(t, noServiceAccount, assertionAudience, nil, nil),
-			wantErr: "no tmprl://service-accounts/<name> URI SAN",
+			name:    "a leaf without a site is rejected",
+			token:   identitytest.SignAssertion(t, noSite, assertionAudience, nil, nil),
+			wantErr: "no tmprl://sites/<id> URI SAN",
 		},
 		{
 			name:    "a denied leaf is rejected",
@@ -286,9 +286,9 @@ func TestAssertionVerifier(t *testing.T) {
 			wantErr: `account "globex" is denied`,
 		},
 		{
-			name:    "a denied service account is rejected",
+			name:    "a denied site is rejected",
 			token:   identitytest.SignAssertion(t, deniedSA, assertionAudience, nil, nil),
-			wantErr: `service account "acmeco/revoked" is denied`,
+			wantErr: `site "acmeco/revoked" is denied`,
 		},
 		{
 			name:    "another audience is rejected",
@@ -370,7 +370,7 @@ func TestAssertionVerifier(t *testing.T) {
 		{
 			name:    "another typ is rejected",
 			token:   identitytest.SignAssertion(t, svc, assertionAudience, map[string]any{"typ": "JWT"}, nil),
-			wantErr: `typ "JWT" isn't "tmprl-sa+jwt"`,
+			wantErr: `typ "JWT" isn't "tmprl-site+jwt"`,
 		},
 		{
 			name:    "a missing typ is rejected",

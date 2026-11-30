@@ -27,7 +27,7 @@ import (
 // see denylist edits quickly.
 const testReload = 20 * time.Millisecond
 
-// mtlsPlane is a plane that only accepts service accounts over mTLS, trusting
+// mtlsPlane is a plane that only accepts sites over mTLS, trusting
 // env's root and the denylist in denyFile (none when empty). It hosts no
 // services of its own, so tests use health and reflection as probe RPCs.
 func mtlsPlane(t *testing.T, env *servertest.Env, denyFile string) server.Plane {

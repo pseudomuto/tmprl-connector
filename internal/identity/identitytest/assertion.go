@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// SignAssertion returns a service account assertion for cert, signed with its
+// SignAssertion returns a site assertion for cert, signed with its
 // private key. By default the header has alg (matching the key), typ
 // (identity.SiteAssertionType), and x5c (cert's chain), and the
 // claims have aud, iat (now), and exp (a minute from now).

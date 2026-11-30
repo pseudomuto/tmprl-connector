@@ -103,7 +103,7 @@ func (iss *Issuer) Mint(t testing.TB, claims map[string]any) string {
 
 // MintWithHeader is Mint with extra protected header parameters (alg ES256
 // and kid are always set), e.g. a typ or x5c to check that the server doesn't
-// mistake an IdP's token for a service account assertion.
+// mistake an IdP's token for a site assertion.
 func (iss *Issuer) MintWithHeader(t testing.TB, header, claims map[string]any) string {
 	t.Helper()
 

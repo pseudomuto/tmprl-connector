@@ -23,7 +23,7 @@ import (
 const (
 	// SiteAssertionType is the JWT typ header that marks a bearer token as a
 	// site assertion. Any other bearer token is a user's.
-	SiteAssertionType = "tmprl-sa+jwt"
+	SiteAssertionType = "tmprl-site+jwt"
 
 	// MaxAssertionLifetime is the longest an assertion may live (exp - iat).
 	// It bounds how long a leaked assertion can be replayed.
@@ -43,8 +43,8 @@ const (
 )
 
 type (
-	// AssertionVerifier verifies service account assertions: compact JWTs a
-	// service account signs with its certificate's key and sends as a bearer
+	// AssertionVerifier verifies site assertions: compact JWTs a
+	// site signs with its certificate's key and sends as a bearer
 	// token, for when mTLS isn't possible (e.g. behind a TLS-terminating
 	// proxy).
 	//
@@ -82,13 +82,13 @@ func NewAssertionVerifier(trust *TrustStore, audience string) (*AssertionVerifie
 	return &AssertionVerifier{trust: trust, audience: audience}, nil
 }
 
-// Verify checks rawToken and returns the service account it authenticates.
+// Verify checks rawToken and returns the site it authenticates.
 // The Tenant is the same one an mTLS connection with the leaf would get: a
-// service account with no roles.
+// site with no roles.
 func (v *AssertionVerifier) Verify(rawToken string) (Tenant, error) {
 	t, err := v.verify(rawToken, time.Now())
 	if err != nil {
-		return Tenant{}, fmt.Errorf("service account assertion: %w", err)
+		return Tenant{}, fmt.Errorf("site assertion: %w", err)
 	}
 	return t, nil
 }
@@ -166,7 +166,7 @@ func (v *AssertionVerifier) checkClaims(payload []byte, now time.Time) error {
 	return nil
 }
 
-// isAssertionType reports whether typ marks a service account assertion. Per
+// isAssertionType reports whether typ marks a site assertion. Per
 // RFC 7515 section 4.1.9 it's compared case-insensitively, with an optional
 // "application/" prefix.
 func isAssertionType(typ string) bool {

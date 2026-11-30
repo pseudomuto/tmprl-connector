@@ -16,7 +16,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/server"
 )
 
-// policy is who may call what, once authenticated. Only service accounts can
+// policy is who may call what, once authenticated. Only sites can
 // authenticate to the data plane at all; requiring one again here keeps that
 // true even if the authenticator changes. CertificatesService mints
 // identities, so each of its RPCs has its own rule.
@@ -40,14 +40,14 @@ type Config struct {
 	// ClientCAFile is the PEM bundle of root CAs for client certificates.
 	// Clients must present a chain of exactly leaf -> issuing CA -> root,
 	// where the leaf carries its identity as tmprl://accounts/<account-id>
-	// and tmprl://service-accounts/<name> URI SANs. Several roots can be
+	// and tmprl://sites/<id> URI SANs. Several roots can be
 	// listed side by side (e.g. during root rotation). Reloaded every
 	// TrustReloadInterval. Required.
 	ClientCAFile string
 
 	// DenylistFile optionally lists client certificates and identities to
 	// reject, one per line: SHA-256 fingerprints (a leaf or an issuing CA),
-	// "account <account-id>", or "service-account <account-id>/<name>".
+	// "account <account-id>", or "site <account-id>/<id>".
 	// Reloaded every TrustReloadInterval.
 	DenylistFile string
 
@@ -89,7 +89,7 @@ type Config struct {
 // trust files are missing or invalid.
 func NewServer(cfg Config) (*server.Server, error) {
 	if cfg.ClientCAFile == "" {
-		return nil, errors.New("ClientCAFile is required: the data plane authenticates service accounts by certificate")
+		return nil, errors.New("ClientCAFile is required: the data plane authenticates sites by certificate")
 	}
 
 	trust, err := identity.NewTrustStore(cfg.ClientCAFile, cfg.DenylistFile, cfg.Logger.WithName("trust"))
@@ -117,7 +117,7 @@ func NewServer(cfg Config) (*server.Server, error) {
 	if cfg.SiteAssertionAudience != "" {
 		assertions, err = identity.NewAssertionVerifier(trust, cfg.SiteAssertionAudience)
 		if err != nil {
-			return nil, fmt.Errorf("configuring service account assertions: %w", err)
+			return nil, fmt.Errorf("configuring site assertions: %w", err)
 		}
 		clientAuth = tls.VerifyClientCertIfGiven
 	}
@@ -130,7 +130,7 @@ func NewServer(cfg Config) (*server.Server, error) {
 	if issuer != nil {
 		background = append(background, func(ctx context.Context) error {
 			if err := issuer.Start(ctx); err != nil {
-				return fmt.Errorf("watching service account issuing CA: %w", err)
+				return fmt.Errorf("watching site issuing CA: %w", err)
 			}
 			return nil
 		})

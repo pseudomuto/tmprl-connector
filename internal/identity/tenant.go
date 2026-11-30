@@ -21,7 +21,7 @@ const (
 	// PrincipalSite is a site: the operator running in a customer's cluster,
 	// authenticated by its client certificate, over mTLS or as a site
 	// assertion (see AssertionVerifier).
-	PrincipalSite PrincipalKind = "service-account"
+	PrincipalSite PrincipalKind = "site"
 
 	// PrincipalUser is a person, authenticated by a bearer token from an
 	// identity provider.
@@ -29,8 +29,8 @@ const (
 )
 
 // Roles a tenant can hold. Each is a single bit, so a Role value can also be
-// a set of them (see Tenant.Roles). Only users' tokens grant roles; service
-// accounts never hold any.
+// a set of them (see Tenant.Roles). Only users' tokens grant roles; sites
+// never hold any.
 const (
 	// RoleMember is held by every user of an account.
 	RoleMember Role = 1 << iota
@@ -50,9 +50,9 @@ const (
 
 type (
 	// Tenant is who's making an RPC: the account they act for, their roles,
-	// and the principal (service account or user) behind the call.
+	// and the principal (site or user) behind the call.
 	Tenant struct {
-		// AccountID identifies the account. For a service account it comes
+		// AccountID identifies the account. For a site it comes
 		// from the tmprl://accounts/<account-id> URI SAN on the client's
 		// leaf certificate; for a user, from the account of the broker
 		// client their token was issued to. Global admins belong to
@@ -74,17 +74,17 @@ type (
 		// Kind is what sort of principal this is.
 		Kind PrincipalKind
 
-		// Name identifies the principal. For a service account it's the name
-		// from the leaf's tmprl://service-accounts/<name> URI SAN; for a user
+		// Name identifies the principal. For a site it's the site ID from
+		// the leaf's tmprl://sites/<id> URI SAN; for a user
 		// it's the token's subject.
 		Name string
 
 		// Email is the user's email address, when their token has one. It's
-		// always empty for service accounts.
+		// always empty for sites.
 		Email string
 	}
 
-	// PrincipalKind distinguishes service accounts from users.
+	// PrincipalKind distinguishes sites from users.
 	PrincipalKind string
 
 	// Role is a role, or a set of roles combined with |.
@@ -126,7 +126,7 @@ func TenantFromContext(ctx context.Context) (Tenant, bool) {
 
 // NewUserAuthenticator returns an Authenticator that accepts only users:
 // bearer tokens that tokens verifies. It rejects any verified client
-// certificate chain and any service account assertion, so a server that
+// certificate chain and any site assertion, so a server that
 // serves only users stays that way even if its TLS config were changed to
 // request client certificates. Rejections are logged to logger at V(1).
 func NewUserAuthenticator(tokens UserTokenVerifier, logger logr.Logger) *Authenticator {
@@ -195,14 +195,14 @@ func (r Role) String() string {
 // Authenticate is the auth interceptor's AuthFunc. It identifies the caller
 // and stores the Tenant in the context:
 //
-//   - A verified client certificate chain makes the caller a service account
+//   - A verified client certificate chain makes the caller a site
 //     (see TenantFromPeer).
 //   - Otherwise an "authorization: Bearer <token>" header is required. Its
 //     typ header alone decides how it's verified: a token whose typ is
-//     SiteAssertionType is a service account assertion, verified by
+//     SiteAssertionType is a site assertion, verified by
 //     the AssertionVerifier, and any other token is a user's, verified by the
 //     UserTokenVerifier. Either way the token must then pass that verifier in
-//     full, so an IdP can't mint a service account and a certificate can't
+//     full, so an IdP can't mint a site and a certificate can't
 //     become a user.
 //
 // A request with a client certificate and a bearer token is rejected, so it's
@@ -267,13 +267,13 @@ func (a *Authenticator) authenticate(ctx context.Context) (Tenant, error) {
 		if a.assertions == nil {
 			if a.certificates {
 				return Tenant{}, rejected(
-					"service account assertions aren't accepted by this server; use a client certificate", nil)
+					"site assertions aren't accepted by this server; use a client certificate", nil)
 			}
-			return Tenant{}, rejected("service account assertions aren't accepted by this server", nil)
+			return Tenant{}, rejected("site assertions aren't accepted by this server", nil)
 		}
 		t, err := a.assertions.Verify(token)
 		if err != nil {
-			return Tenant{}, rejected("invalid service account assertion", err)
+			return Tenant{}, rejected("invalid site assertion", err)
 		}
 		return t, nil
 	}
@@ -335,7 +335,7 @@ func RequireAccount(ctx context.Context) error {
 }
 
 // RequireAccountAdmin returns nil if the RPC's tenant is an admin of its
-// account. Only users can be account admins, so service accounts are denied
+// account. Only users can be account admins, so sites are denied
 // with codes.PermissionDenied. Global admins are admins of PlatformAccountID,
 // so they pass, scoped to that account. It fails closed the same way as
 // RequireGlobalAdmin.
@@ -362,7 +362,7 @@ func RequireSite(ctx context.Context) error {
 	}
 
 	if t.Principal.Kind != PrincipalSite || t.AccountID == "" {
-		return status.Errorf(codes.PermissionDenied, "%s %q is not a service account", t.Principal.Kind, t.Principal.Name)
+		return status.Errorf(codes.PermissionDenied, "%s %q is not a site", t.Principal.Kind, t.Principal.Name)
 	}
 
 	return nil

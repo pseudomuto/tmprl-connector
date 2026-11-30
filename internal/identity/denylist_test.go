@@ -26,7 +26,7 @@ func TestNewDenylist(t *testing.T) {
 		{name: "no file denies nothing", file: ""},
 		{
 			name:       "a valid file is loaded",
-			file:       writeTestFile(t, dir, "valid.txt", "service-account acmeco/svc\n"),
+			file:       writeTestFile(t, dir, "valid.txt", "site acmeco/svc\n"),
 			wantDenied: true,
 		},
 		{name: "a missing file is an error", file: filepath.Join(dir, "missing.txt"), wantErr: "reading denylist"},
@@ -96,6 +96,20 @@ func TestDenylistRun(t *testing.T) {
 
 			require.True(t, d.IsDenied("acmeco", "svc"))
 			require.Equal(t, 1, logs.count("parsing denylist"), "a persistent failure is logged once")
+		})
+	})
+
+	t.Run("an old service-account entry keeps the previous denylist", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			d, file, logs := start(t, "site acmeco/svc\n")
+			writeTestFile(t, filepath.Dir(file), "denied.txt", "service-account acmeco/svc\naccount globex\n")
+			tick()
+
+			require.True(t, d.IsDenied("acmeco", "svc"))
+			require.False(t, d.IsDenied("globex", "svc"), "the rejected file must not be applied")
+			require.Equal(t, 1, logs.count("parsing denylist"))
 		})
 	})
 

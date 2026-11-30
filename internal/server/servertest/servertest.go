@@ -18,8 +18,8 @@ import (
 )
 
 // Env is a root CA, a server certificate it issued, and an issuing CA for
-// service accounts, with the server's files written to disk. Its account
-// client is the "acme" service account in "acmeco".
+// sites, with the server's files written to disk. Its account
+// client is the "acme" site in "acmeco".
 type Env struct {
 	Root    *identitytest.CA
 	Issuing *identitytest.CA
@@ -89,7 +89,7 @@ func (e *Env) Config(t testing.TB) server.Config {
 	}
 }
 
-// AccountClient issues a client certificate for the "acme" service account
+// AccountClient issues a client certificate for the "acme" site
 // in "acmeco" from the env's issuing CA.
 func (e *Env) AccountClient(t testing.TB) *tls.Certificate {
 	t.Helper()
@@ -109,7 +109,7 @@ func (e *Env) ClientTLS(cert *tls.Certificate) *tls.Config {
 }
 
 // IssuingCAFiles writes the env's issuing CA certificate and key to a temp dir
-// and returns their paths, for servers that sign service account
+// and returns their paths, for servers that sign site
 // certificates.
 func (e *Env) IssuingCAFiles(t testing.TB) (certFile, keyFile string) {
 	t.Helper()

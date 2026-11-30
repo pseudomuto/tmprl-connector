@@ -25,8 +25,8 @@ import (
 const assertionAudience = "https://localhost:9443"
 
 // The trust and authorization rules themselves are tested in identity and
-// server. These tests check that the data plane is wired to serve service
-// accounts only, over mTLS or assertions, with its trust hooks installed.
+// server. These tests check that the data plane is wired to serve sites only,
+// over mTLS or assertions, with its trust hooks installed.
 
 func TestServerServesRegisterOverMTLS(t *testing.T) {
 	t.Parallel()
@@ -62,9 +62,9 @@ func TestServerAuthorizesCallers(t *testing.T) {
 		wantRegister codes.Code
 		wantRenew    codes.Code
 	}{
-		{name: "a service account over mTLS", cert: true, wantRegister: codes.OK, wantRenew: codes.OK},
+		{name: "a site over mTLS", cert: true, wantRegister: codes.OK, wantRenew: codes.OK},
 		{
-			name: "a service account assertion",
+			name: "a site assertion",
 			token: func(t *testing.T) string {
 				return identitytest.SignAssertion(t, *env.AccountClient(t), assertionAudience, nil, nil)
 			},
@@ -145,14 +145,14 @@ func TestServerValidatesRequests(t *testing.T) {
 	require.Equal(t, "id", violations.GetViolations()[0].GetField().GetElements()[0].GetFieldName())
 }
 
-func TestServerRejectsDeniedServiceAccount(t *testing.T) {
+func TestServerRejectsDeniedSite(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
 	otherLeaf := env.Issuing.IssueSite(t, "acmeco", "other")
 
 	cfg := config(t, env)
-	cfg.DenylistFile = writeFile(t, "denied.txt", "service-account acmeco/acme\n")
+	cfg.DenylistFile = writeFile(t, "denied.txt", "site acmeco/acme\n")
 	addr := startServer(t, cfg)
 
 	requireRejected(t, servertest.Dial(t, addr, env.ClientTLS(env.AccountClient(t))))
@@ -236,7 +236,7 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 				c.SiteAssertionAudience = " aud "
 				return c
 			},
-			wantErr: "configuring service account assertions",
+			wantErr: "configuring site assertions",
 		},
 	}
 
@@ -266,7 +266,7 @@ func config(t *testing.T, env *servertest.Env) api.Config {
 }
 
 // withIssuance returns cfg with env's issuing CA configured for renewing
-// service account certificates.
+// site certificates.
 func withIssuance(t *testing.T, env *servertest.Env, cfg api.Config) api.Config {
 	t.Helper()
 

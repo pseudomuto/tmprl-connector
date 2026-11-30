@@ -41,7 +41,7 @@ func AccountURI(accountID string) string {
 
 // SiteURI returns the URI SAN that names a client leaf's site.
 func SiteURI(id string) string {
-	return "tmprl://service-accounts/" + id
+	return "tmprl://sites/" + id
 }
 
 // NewRoot creates a self-signed root CA.

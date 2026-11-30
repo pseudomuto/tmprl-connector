@@ -34,7 +34,7 @@ func TestServerIssuesServiceAccountCertificates(t *testing.T) {
 	require.NoError(t, err)
 
 	cert := servertest.IssuedTLSCertificate(t, resp.GetCertificate().GetChain(), key)
-	require.Equal(t, []string{"tmprl://accounts/acmeco", "tmprl://service-accounts/ci"}, servertest.URIStrings(cert.Leaf))
+	require.Equal(t, []string{"tmprl://accounts/acmeco", "tmprl://sites/ci"}, servertest.URIStrings(cert.Leaf))
 	require.Equal(t, cert.Leaf.NotAfter, resp.GetCertificate().GetNotAfter().AsTime())
 
 	// The control plane doesn't accept client certificates, so check the
@@ -58,7 +58,7 @@ func TestServerRefusesIssuanceForDeniedIdentities(t *testing.T) {
 	env := servertest.NewEnv(t)
 	broker := servertest.NewBroker(t)
 	cfg := withIssuance(t, env, config(t, env, broker))
-	cfg.DenylistFile = writeFile(t, "denied.txt", "service-account acmeco/ci\n")
+	cfg.DenylistFile = writeFile(t, "denied.txt", "site acmeco/ci\n")
 	addr := startServer(t, cfg)
 
 	client := serviceaccounts.NewServiceAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))

@@ -37,14 +37,14 @@ func TestServerLogsRejectedCertificates(t *testing.T) {
 	cfg := env.Config(t)
 	cfg.Logger = logs.logger()
 	denyFile := filepath.Join(t.TempDir(), "denied.txt")
-	require.NoError(t, os.WriteFile(denyFile, []byte("service-account acmeco/acme\n"), 0o600))
+	require.NoError(t, os.WriteFile(denyFile, []byte("site acmeco/acme\n"), 0o600))
 	addr := startServer(t, cfg, mtlsPlane(t, env, denyFile))
 
-	t.Run("a denied service account", func(t *testing.T) {
+	t.Run("a denied site", func(t *testing.T) {
 		requireRejected(t, servertest.Dial(t, addr, env.ClientTLS(env.AccountClient(t))))
 
 		logs.requireLine(t, `"level"=0`, `"msg"="rejected client certificate"`, `"peer"="127.0.0.1:`,
-			`service account \"acmeco/acme\" is denied`, `"subject"="acme"`, `"serial"=`, `"fingerprint"=`, `"notAfter"=`)
+			`site \"acmeco/acme\" is denied`, `"subject"="acme"`, `"serial"=`, `"fingerprint"=`, `"notAfter"=`)
 	})
 
 	t.Run("an expired certificate", func(t *testing.T) {

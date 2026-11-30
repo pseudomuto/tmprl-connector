@@ -63,9 +63,9 @@ func TestTenantFromPeer(t *testing.T) {
 	leaf := func(uris ...string) *x509.Certificate {
 		return issuing.IssueClient(t, "test", uris...).Leaf
 	}
-	// withSA and withAccount complete a leaf's identity so a case can focus
+	// withSite and withAccount complete a leaf's identity so a case can focus
 	// on one URI.
-	withSA := func(uris ...string) *x509.Certificate {
+	withSite := func(uris ...string) *x509.Certificate {
 		return leaf(append(uris, identitytest.SiteURI("svc"))...)
 	}
 	withAccount := func(uris ...string) *x509.Certificate {
@@ -80,7 +80,7 @@ func TestTenantFromPeer(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name:   "the leaf carries the account and service account",
+			name:   "the leaf carries the account and site",
 			chains: [][]*x509.Certificate{chain(acmeLeaf, issuing.Cert, root.Cert)},
 			want: identity.Tenant{
 				AccountID: "acme123",
@@ -101,7 +101,7 @@ func TestTenantFromPeer(t *testing.T) {
 		{
 			name: "non-tmprl URI SANs are ignored",
 			chains: [][]*x509.Certificate{chain(
-				withSA("spiffe://cluster/ns/sa/ctl", identitytest.AccountURI("acmeco")),
+				withSite("spiffe://cluster/ns/sa/ctl", identitytest.AccountURI("acmeco")),
 				intermediate("https://example.com"), root.Cert,
 			)},
 			want: identity.Tenant{
@@ -126,63 +126,68 @@ func TestTenantFromPeer(t *testing.T) {
 		},
 		{
 			name:    "a leaf without an account URI",
-			chains:  [][]*x509.Certificate{chain(withSA(), issuing.Cert, root.Cert)},
+			chains:  [][]*x509.Certificate{chain(withSite(), issuing.Cert, root.Cert)},
 			wantErr: "has no tmprl://accounts/<account-id> URI SAN",
 		},
 		{
 			name:    "a leaf with two account URIs",
-			chains:  [][]*x509.Certificate{chain(withSA(identitytest.AccountURI("acmeco"), identitytest.AccountURI("globex")), issuing.Cert, root.Cert)},
+			chains:  [][]*x509.Certificate{chain(withSite(identitytest.AccountURI("acmeco"), identitytest.AccountURI("globex")), issuing.Cert, root.Cert)},
 			wantErr: "has 2 account URI SANs",
 		},
 		{
-			name:    "a leaf without a service account URI",
+			name:    "a leaf without a site URI",
 			chains:  [][]*x509.Certificate{chain(withAccount(), issuing.Cert, root.Cert)},
-			wantErr: "has no tmprl://service-accounts/<name> URI SAN",
+			wantErr: "has no tmprl://sites/<id> URI SAN",
 		},
 		{
-			name:    "a leaf with two service account URIs",
+			name:    "a leaf with two site URIs",
 			chains:  [][]*x509.Certificate{chain(withAccount(identitytest.SiteURI("a"), identitytest.SiteURI("b")), issuing.Cert, root.Cert)},
-			wantErr: "has 2 service account URI SANs",
+			wantErr: "has 2 site URI SANs",
 		},
 		{
 			name:    "an account URI with an invalid account ID",
-			chains:  [][]*x509.Certificate{chain(withSA("tmprl://accounts/Acme-Co"), issuing.Cert, root.Cert)},
+			chains:  [][]*x509.Certificate{chain(withSite("tmprl://accounts/Acme-Co"), issuing.Cert, root.Cert)},
 			wantErr: "invalid account ID",
 		},
 		{
 			name:    "an account URI with a nested path",
-			chains:  [][]*x509.Certificate{chain(withSA("tmprl://accounts/acme/extra"), issuing.Cert, root.Cert)},
+			chains:  [][]*x509.Certificate{chain(withSite("tmprl://accounts/acme/extra"), issuing.Cert, root.Cert)},
 			wantErr: "malformed account URI",
 		},
 		{
 			name:    "an account URI with empty account ID",
-			chains:  [][]*x509.Certificate{chain(withSA("tmprl://accounts/"), issuing.Cert, root.Cert)},
+			chains:  [][]*x509.Certificate{chain(withSite("tmprl://accounts/"), issuing.Cert, root.Cert)},
 			wantErr: "malformed account URI",
 		},
 		{
 			name:    "an account URI with a port",
-			chains:  [][]*x509.Certificate{chain(withSA("tmprl://accounts:8443/acmeco"), issuing.Cert, root.Cert)},
+			chains:  [][]*x509.Certificate{chain(withSite("tmprl://accounts:8443/acmeco"), issuing.Cert, root.Cert)},
 			wantErr: "malformed account URI",
 		},
 		{
-			name:    "a service account URI with an invalid name",
+			name:    "a site URI with an invalid name",
 			chains:  [][]*x509.Certificate{chain(withAccount(identitytest.SiteURI("Ctl_1")), issuing.Cert, root.Cert)},
-			wantErr: "invalid service account name",
+			wantErr: "invalid site ID",
 		},
 		{
-			name:    "a service account URI with a nested path",
-			chains:  [][]*x509.Certificate{chain(withAccount("tmprl://service-accounts/ns/ctl"), issuing.Cert, root.Cert)},
-			wantErr: "malformed service account URI",
+			name:    "a site URI with a nested path",
+			chains:  [][]*x509.Certificate{chain(withAccount("tmprl://sites/ns/ctl"), issuing.Cert, root.Cert)},
+			wantErr: "malformed site URI",
 		},
 		{
-			name:    "a service account URI with a query",
-			chains:  [][]*x509.Certificate{chain(withAccount("tmprl://service-accounts/ctl?x=1"), issuing.Cert, root.Cert)},
-			wantErr: "malformed service account URI",
+			name:    "a site URI with a query",
+			chains:  [][]*x509.Certificate{chain(withAccount("tmprl://sites/ctl?x=1"), issuing.Cert, root.Cert)},
+			wantErr: "malformed site URI",
 		},
 		{
-			name:    "a service account URI with user info",
-			chains:  [][]*x509.Certificate{chain(withAccount("tmprl://u@service-accounts/ctl"), issuing.Cert, root.Cert)},
-			wantErr: "malformed service account URI",
+			name:    "a site URI with user info",
+			chains:  [][]*x509.Certificate{chain(withAccount("tmprl://u@sites/ctl"), issuing.Cert, root.Cert)},
+			wantErr: "malformed site URI",
+		},
+		{
+			name:    "the old service account URI is rejected",
+			chains:  [][]*x509.Certificate{chain(withAccount("tmprl://service-accounts/svc"), issuing.Cert, root.Cert)},
+			wantErr: `unexpected URI SAN "tmprl://service-accounts/svc"`,
 		},
 		{
 			name:    "an unknown tmprl URI on the leaf",
@@ -238,7 +243,7 @@ func TestVerifyConnection(t *testing.T) {
 		identitytest.Fingerprint(issuingOld.Cert),
 		identitytest.Fingerprint(stolenLeaf),
 		"account globex",
-		"service-account acmeco/revoked",
+		"site acmeco/revoked",
 	}, "\n")+"\n")
 	ts, err := identity.NewTrustStore(rootsFile, denyFile, testr.New(t))
 	require.NoError(t, err)
@@ -262,7 +267,7 @@ func TestVerifyConnection(t *testing.T) {
 			wantErr: "no verified client certificate chain",
 		},
 		{
-			name:   "an allowed service account",
+			name:   "an allowed site",
 			chains: [][]*x509.Certificate{chain(acmeLeaf, issuing.Cert, root.Cert)},
 		},
 		{
@@ -289,12 +294,12 @@ func TestVerifyConnection(t *testing.T) {
 			wantErr: `account "globex" is denied`,
 		},
 		{
-			name:    "a denied service account",
+			name:    "a denied site",
 			chains:  [][]*x509.Certificate{chain(revokedLeaf, issuing.Cert, root.Cert)},
-			wantErr: `service account "acmeco/revoked" is denied`,
+			wantErr: `site "acmeco/revoked" is denied`,
 		},
 		{
-			name:   "the same service account name in another account",
+			name:   "the same site name in another account",
 			chains: [][]*x509.Certificate{chain(initechRevokedLeaf, issuing.Cert, root.Cert)},
 		},
 		{
@@ -342,7 +347,7 @@ func TestIsDenied(t *testing.T) {
 	dir := t.TempDir()
 	rootsFile := filepath.Join(dir, "roots.pem")
 	identitytest.WriteCAs(t, rootsFile, root)
-	denyFile := writeTestFile(t, dir, "denied.txt", "account globex\nservice-account acmeco/revoked\n")
+	denyFile := writeTestFile(t, dir, "denied.txt", "account globex\nsite acmeco/revoked\n")
 	ts, err := identity.NewTrustStore(rootsFile, denyFile, testr.New(t))
 	require.NoError(t, err)
 
@@ -352,9 +357,9 @@ func TestIsDenied(t *testing.T) {
 		sa      string
 		want    bool
 	}{
-		{name: "an allowed service account", account: "acmeco", sa: "svc"},
-		{name: "a denied service account", account: "acmeco", sa: "revoked", want: true},
-		{name: "any service account in a denied account", account: "globex", sa: "svc", want: true},
+		{name: "an allowed site", account: "acmeco", sa: "svc"},
+		{name: "a denied site", account: "acmeco", sa: "revoked", want: true},
+		{name: "any site in a denied account", account: "globex", sa: "svc", want: true},
 		{name: "a denied name in another account", account: "initech", sa: "revoked"},
 	}
 
@@ -455,14 +460,15 @@ func TestDenylistFormats(t *testing.T) {
 			wantDenied: "denied certificate",
 		},
 		{name: "an account", data: "account acmeco\n", wantDenied: `account "acmeco" is denied`},
-		{name: "a service account", data: "service-account acmeco/svc # leaked\n", wantDenied: `service account "acmeco/svc" is denied`},
-		{name: "another account's service account", data: "service-account globex/svc\n"},
+		{name: "a site", data: "site acmeco/svc # leaked\n", wantDenied: `site "acmeco/svc" is denied`},
+		{name: "another account's site", data: "site globex/svc\n"},
 		{name: "not hex", data: "not-a-fingerprint\n", wantErr: "line 1"},
 		{name: "SHA-1 length", data: "\n" + fp[:40] + "\n", wantErr: "line 2"},
 		{name: "an invalid account ID", data: "account Acme-Co\n", wantErr: "invalid account ID"},
 		{name: "an account entry with extra fields", data: "account acmeco extra\n", wantErr: "want `account <account-id>`"},
-		{name: "a service account without a name", data: "service-account acmeco\n", wantErr: "want `service-account <account-id>/<name>`"},
-		{name: "a service account with an invalid name", data: "service-account acmeco/Bad_Name\n", wantErr: "invalid service account name"},
+		{name: "the old service-account keyword", data: "service-account acmeco/svc\n", wantErr: "line 1"},
+		{name: "a site without a name", data: "site acmeco\n", wantErr: "want `site <account-id>/<id>`"},
+		{name: "a site with an invalid name", data: "site acmeco/Bad_Name\n", wantErr: "invalid site ID"},
 	}
 
 	for _, tt := range tests {

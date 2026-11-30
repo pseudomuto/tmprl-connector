@@ -42,7 +42,7 @@ func TestNewCertificateIssuer(t *testing.T) {
 			name:     "a missing file is an error",
 			certFile: filepath.Join(t.TempDir(), "missing.pem"),
 			keyFile:  keyFile,
-			wantErr:  "loading service account issuing CA",
+			wantErr:  "loading site issuing CA",
 		},
 	}
 
@@ -70,7 +70,7 @@ func TestCertificateSigner(t *testing.T) {
 	require.NoError(t, err)
 
 	denylist, err := identity.NewDenylist(
-		writeFile(t, "denied.txt", "service-account acmeco/revoked\naccount globex\n"), testr.New(t))
+		writeFile(t, "denied.txt", "site acmeco/revoked\naccount globex\n"), testr.New(t))
 	require.NoError(t, err)
 	signer := server.NewCertificateSigner(issuer, denylist, testr.New(t))
 
@@ -99,17 +99,17 @@ func TestCertificateSigner(t *testing.T) {
 			ctx:      func(t *testing.T) context.Context { return callerContext(t, "acmeco") },
 			sa:       "ci",
 			csr:      csr,
-			wantURIs: []string{"tmprl://accounts/acmeco", "tmprl://service-accounts/ci"},
+			wantURIs: []string{"tmprl://accounts/acmeco", "tmprl://sites/ci"},
 		},
 		{
-			name:     "refuses a denied service account",
+			name:     "refuses a denied site",
 			ctx:      func(t *testing.T) context.Context { return callerContext(t, "acmeco") },
 			sa:       "revoked",
 			csr:      csr,
 			wantCode: codes.PermissionDenied,
 		},
 		{
-			name:     "refuses a service account in a denied account",
+			name:     "refuses a site in a denied account",
 			ctx:      func(t *testing.T) context.Context { return callerContext(t, "globex") },
 			sa:       "ci",
 			csr:      csr,

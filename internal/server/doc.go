@@ -1,8 +1,8 @@
 // Package server is the gRPC server plumbing shared by the API servers:
 // TLS, connection limits, the interceptor chain (tenant logging, panic
 // recovery, authentication, authorization, request validation), health and
-// reflection, the unauthenticated HTTP health handler, and the service
-// account certificate signer.
+// reflection, the unauthenticated HTTP health handler, and the site
+// certificate signer.
 //
 // It hosts no business services and makes no trust decisions of its own. A
 // Plane supplies those: its TLS client auth mode and trust store, its

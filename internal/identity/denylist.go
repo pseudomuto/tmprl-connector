@@ -18,15 +18,15 @@ import (
 const (
 	// Denylist identity entry keywords.
 	denyAccountKeyword = "account"
-	denySiteKeyword    = "service-account"
+	denySiteKeyword    = "site"
 )
 
 type (
 	// Denylist holds the revocation list and reloads it from disk.
 	//
 	// It revokes by certificate fingerprint (a leaf or an issuing CA), by
-	// account, or by service account. Identity entries matter because service
-	// accounts renew their own certificates: denying only a stolen leaf's
+	// account, or by site. Identity entries matter because sites renew
+	// their own certificates: denying only a stolen leaf's
 	// fingerprint wouldn't stop the certificates it renews into.
 	//
 	// A reload that fails keeps the last good version, so a broken edit can
@@ -80,7 +80,7 @@ func (d *Denylist) Run(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// IsDenied reports whether the denylist blocks the named service account,
+// IsDenied reports whether the denylist blocks the named site,
 // either directly or through its account. Issuance uses it to refuse
 // certificates for revoked identities.
 func (d *Denylist) IsDenied(accountID, name string) bool {
@@ -122,7 +122,7 @@ func (d *Denylist) reload() (bool, error) {
 }
 
 // checkChains returns an error if any certificate in chains is denied by
-// fingerprint, or if t's service account or account is denied.
+// fingerprint, or if t's site or account is denied.
 func (d *denySnapshot) checkChains(t Tenant, chains [][]*x509.Certificate) error {
 	for _, chain := range chains {
 		for _, cert := range chain {
@@ -134,14 +134,14 @@ func (d *denySnapshot) checkChains(t Tenant, chains [][]*x509.Certificate) error
 	return d.checkIdentity(t.AccountID, t.Principal.Name)
 }
 
-// checkIdentity returns an error if the service account, or its whole
+// checkIdentity returns an error if the site, or its whole
 // account, is denied.
 func (d *denySnapshot) checkIdentity(accountID, name string) error {
 	if contains(d.accounts, accountID) {
 		return fmt.Errorf("account %q is denied", accountID)
 	}
 	if id := accountID + "/" + name; contains(d.sites, id) {
-		return fmt.Errorf("service account %q is denied", id)
+		return fmt.Errorf("site %q is denied", id)
 	}
 	return nil
 }
@@ -150,7 +150,7 @@ func (d *denySnapshot) checkIdentity(accountID, name string) error {
 // are skipped. An entry is one of:
 //
 //   - account <account-id>
-//   - service-account <account-id>/<name>
+//   - site <account-id>/<id>
 //   - a SHA-256 certificate fingerprint. Colons, case, and a leading
 //     "<label>=" are ignored, so `openssl x509 -noout -fingerprint -sha256`
 //     output can be pasted as-is.
@@ -180,7 +180,7 @@ func parseDenylist(data []byte) (*denySnapshot, error) {
 		case denySiteKeyword:
 			accountID, name, ok := strings.Cut(fieldAt(fields, 1), "/")
 			if len(fields) != 2 || !ok {
-				return nil, fmt.Errorf("line %d: want `service-account <account-id>/<name>`", i+1)
+				return nil, fmt.Errorf("line %d: want `site <account-id>/<id>`", i+1)
 			}
 			if err := ValidateAccountID(accountID); err != nil {
 				return nil, fmt.Errorf("line %d: %w", i+1, err)

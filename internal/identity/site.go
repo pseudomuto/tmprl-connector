@@ -21,7 +21,7 @@ var siteIDPattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 func ValidateSiteID(id string) error {
 	if len(id) > maxSiteIDLength || !siteIDPattern.MatchString(id) {
 		return fmt.Errorf(
-			"invalid service account name %q: want a DNS label of 1 to %d lowercase letters, digits, and hyphens",
+			"invalid site ID %q: want a DNS label of 1 to %d lowercase letters, digits, and hyphens",
 			id, maxSiteIDLength,
 		)
 	}

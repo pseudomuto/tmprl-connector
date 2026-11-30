@@ -21,7 +21,7 @@ func TestServerWithoutAssertionAudienceRequiresCertificates(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	addr := startServer(t, config(t, env)) // no ServiceAccountAssertionAudience
+	addr := startServer(t, config(t, env)) // no SiteAssertionAudience
 
 	ctx := servertest.TokenContext(t, identitytest.SignAssertion(t, *env.AccountClient(t), assertionAudience, nil, nil))
 	_, err := sites.NewSitesServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil))).
@@ -50,7 +50,7 @@ func TestServerRechecksDenylistPerRPCForAssertions(t *testing.T) {
 	}
 	require.NoError(t, register())
 
-	require.NoError(t, os.WriteFile(cfg.DenylistFile, []byte("service-account acmeco/acme\n"), 0o600))
+	require.NoError(t, os.WriteFile(cfg.DenylistFile, []byte("site acmeco/acme\n"), 0o600))
 	require.Eventually(t, func() bool {
 		return status.Code(register()) == codes.Unauthenticated
 	}, 2*time.Second, 20*time.Millisecond)

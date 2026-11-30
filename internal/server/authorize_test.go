@@ -73,7 +73,7 @@ func TestPolicyStreamInterceptor(t *testing.T) {
 			wantCode: codes.PermissionDenied,
 		},
 		{
-			name:     "a global-admin-only stream denies a service account",
+			name:     "a global-admin-only stream denies a site",
 			policy:   policy(identity.RequireAccount),
 			method:   "/admin.v1.AdminService/Watch",
 			wantCode: codes.PermissionDenied,

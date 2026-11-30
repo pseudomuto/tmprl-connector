@@ -34,7 +34,7 @@ const (
 var ErrInvalidCSR = errors.New("invalid certificate signing request")
 
 type (
-	// CertificateIssuer signs service account certificates with the issuing
+	// CertificateIssuer signs site certificates with the issuing
 	// CA. It sets every identity field itself: a CSR only contributes its
 	// public key, so a caller can't ask for another account, extra SANs, or a
 	// CA certificate.
@@ -46,7 +46,7 @@ type (
 		lifetime time.Duration
 	}
 
-	// IssuedCertificate is a signed service account certificate.
+	// IssuedCertificate is a signed site certificate.
 	IssuedCertificate struct {
 		// ChainPEM is the leaf followed by the issuing CA, the chain a client
 		// presents.
@@ -85,7 +85,7 @@ func (ci *CertificateIssuer) Start(ctx context.Context) error {
 	return ci.ca.Start(ctx)
 }
 
-// Issue signs a certificate for the service account name in accountID, for
+// Issue signs a certificate for the site ID in accountID, for
 // the public key in csrPEM. Errors caused by the CSR wrap ErrInvalidCSR.
 //
 // Callers must decide whether the caller may have this identity; Issue only

@@ -23,7 +23,7 @@ const (
 
 	tmprlURIScheme = "tmprl"
 	accountURIHost = "accounts"
-	siteURIHost    = "service-accounts"
+	siteURIHost    = "sites"
 )
 
 type (
@@ -32,12 +32,12 @@ type (
 	//
 	// Client certificates must chain leaf -> issuing CA -> root. We hold every
 	// key, so the leaf carries the identity: its account in a
-	// tmprl://accounts/<account-id> URI SAN and its service account in a
-	// tmprl://service-accounts/<name> URI SAN. Intermediates carry none.
+	// tmprl://accounts/<account-id> URI SAN and its site in a
+	// tmprl://sites/<id> URI SAN. Intermediates carry none.
 	//
 	// The denylist revokes by certificate fingerprint (a leaf or an issuing
-	// CA), by account, or by service account. Identity entries matter because
-	// service accounts renew their own certificates: denying only a stolen
+	// CA), by account, or by site. Identity entries matter because
+	// sites renew their own certificates: denying only a stolen
 	// leaf's fingerprint wouldn't stop the certificates it renews into.
 	//
 	// The root bundle and denylist reload independently, each keeping its own
@@ -162,7 +162,7 @@ func (ts *TrustStore) verifyConnection(cs tls.ConnectionState) error {
 }
 
 // verifyClientChain gives a client chain presented outside a TLS handshake
-// (a service account assertion's x5c) the checks a TLS client chain gets:
+// (a site assertion's x5c) the checks a TLS client chain gets:
 // verification against the current roots for client auth, the chain shape and
 // identity rules, and the denylist. issuing is the only intermediate
 // considered. It reads the current roots and denylist on every call, so a
@@ -191,7 +191,7 @@ func (ts *TrustStore) verifyClientChain(leaf, issuing *x509.Certificate, now tim
 	return tenant, nil
 }
 
-// IsDenied reports whether the denylist blocks the named service account,
+// IsDenied reports whether the denylist blocks the named site,
 // either directly or through its account. Issuance uses it to refuse
 // certificates for revoked identities.
 func (ts *TrustStore) IsDenied(accountID, name string) bool {
@@ -221,7 +221,7 @@ func (ts *TrustStore) reloadRoots() (bool, error) {
 // tenantFromChains derives the client's tenant from its verified chains. Every
 // chain must be exactly leaf -> issuing CA -> root, and no intermediate may
 // carry identity. The identity comes from the leaf, which every verified chain
-// shares, and the principal is always a service account.
+// shares, and the principal is always a site.
 func tenantFromChains(chains [][]*x509.Certificate) (Tenant, error) {
 	if len(chains) == 0 {
 		return Tenant{}, errors.New("no verified client certificate chain")
@@ -263,8 +263,8 @@ func checkNoIdentity(cert *x509.Certificate) error {
 	return nil
 }
 
-// identityFromLeaf returns the account ID and service account name from a
-// leaf's tmprl://accounts/<account-id> and tmprl://service-accounts/<name> URI
+// identityFromLeaf returns the account ID and site ID from a
+// leaf's tmprl://accounts/<account-id> and tmprl://sites/<id> URI
 // SANs. Exactly one of each is required, and any other tmprl URI is rejected.
 // Other schemes (e.g. SPIFFE IDs) are ignored.
 func identityFromLeaf(cert *x509.Certificate) (string, string, error) {
@@ -302,10 +302,10 @@ func identityFromLeaf(cert *x509.Certificate) (string, string, error) {
 	}
 	if len(names) != 1 {
 		if len(names) == 0 {
-			return "", "", fmt.Errorf("client certificate %q has no %s://%s/<name> URI SAN",
+			return "", "", fmt.Errorf("client certificate %q has no %s://%s/<id> URI SAN",
 				cert.Subject.CommonName, tmprlURIScheme, siteURIHost)
 		}
-		return "", "", fmt.Errorf("client certificate %q has %d service account URI SANs, want exactly 1",
+		return "", "", fmt.Errorf("client certificate %q has %d site URI SANs, want exactly 1",
 			cert.Subject.CommonName, len(names))
 	}
 
@@ -326,11 +326,11 @@ func parseAccountURI(u *url.URL) (string, error) {
 func parseSiteURI(u *url.URL) (string, error) {
 	name, ok := singleSegmentPath(u, siteURIHost)
 	if !ok {
-		return "", fmt.Errorf("malformed service account URI %q, want %s://%s/<name>",
+		return "", fmt.Errorf("malformed site URI %q, want %s://%s/<id>",
 			u, tmprlURIScheme, siteURIHost)
 	}
 	if err := ValidateSiteID(name); err != nil {
-		return "", fmt.Errorf("service account URI %q: %w", u, err)
+		return "", fmt.Errorf("site URI %q: %w", u, err)
 	}
 	return name, nil
 }

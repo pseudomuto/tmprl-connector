@@ -13,10 +13,10 @@ import (
 )
 
 // CertificatesService implements the certificates.v1.CertificatesService gRPC
-// API: service accounts renew their own certificates.
+// API: sites renew their own certificates.
 //
 // The server only registers it when an issuing CA is configured, and only
-// service accounts can reach it. Renew keeps the caller's identity, taken
+// sites can reach it. Renew keeps the caller's identity, taken
 // from its tenant, never from the request.
 //
 // Requests are validated by the server's protovalidate interceptor before
@@ -27,7 +27,7 @@ type CertificatesService struct {
 	signer *server.CertificateSigner
 }
 
-// Renew signs a new certificate for the calling service account, with the
+// Renew signs a new certificate for the calling site, with the
 // same account and name.
 func (s *CertificatesService) Renew(ctx context.Context, req *certificates.RenewRequest) (*certificates.RenewResponse, error) {
 	t, ok := identity.TenantFromContext(ctx)

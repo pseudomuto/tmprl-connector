@@ -14,7 +14,7 @@ import (
 )
 
 // The signing rules themselves are tested in server and identity. These
-// tests check that a service account renews into its own identity, and that
+// tests check that a site renews into its own identity, and that
 // the renewed certificate works.
 
 func TestServerRenewsTheCallersIdentity(t *testing.T) {
@@ -29,14 +29,14 @@ func TestServerRenewsTheCallersIdentity(t *testing.T) {
 	require.NoError(t, err)
 
 	renewed := servertest.IssuedTLSCertificate(t, resp.GetCertificate().GetChain(), key)
-	require.Equal(t, []string{"tmprl://accounts/acmeco", "tmprl://service-accounts/acme"}, servertest.URIStrings(renewed.Leaf))
+	require.Equal(t, []string{"tmprl://accounts/acmeco", "tmprl://sites/acme"}, servertest.URIStrings(renewed.Leaf))
 	require.Equal(t, renewed.Leaf.NotAfter, resp.GetCertificate().GetNotAfter().AsTime())
 
 	// The renewed certificate works on its own.
 	requireAccepted(t, servertest.Dial(t, addr, env.ClientTLS(&renewed)))
 }
 
-func TestServerRenewsTheAssertingServiceAccountsIdentity(t *testing.T) {
+func TestServerRenewsTheAssertingSitesIdentity(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
@@ -51,7 +51,7 @@ func TestServerRenewsTheAssertingServiceAccountsIdentity(t *testing.T) {
 	require.NoError(t, err)
 
 	renewed := servertest.IssuedTLSCertificate(t, resp.GetCertificate().GetChain(), key)
-	require.Equal(t, []string{"tmprl://accounts/acmeco", "tmprl://service-accounts/acme"}, servertest.URIStrings(renewed.Leaf))
+	require.Equal(t, []string{"tmprl://accounts/acmeco", "tmprl://sites/acme"}, servertest.URIStrings(renewed.Leaf))
 
 	// The renewed certificate works in an assertion of its own.
 	ctx = servertest.TokenContext(t, identitytest.SignAssertion(t, renewed, assertionAudience, nil, nil))

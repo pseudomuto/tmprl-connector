@@ -58,6 +58,9 @@ func TestAuthenticator(t *testing.T) {
 	assertions, err := identity.NewAssertionVerifier(ts, assertionAudience)
 	require.NoError(t, err)
 	assertion := identitytest.SignAssertion(t, svc, assertionAudience, nil, nil)
+	// Signed like an assertion, but with the typ service accounts used
+	// before they were sites. Only typ decides the kind, so it's a user's.
+	oldTyped := identitytest.SignAssertion(t, svc, assertionAudience, map[string]any{"typ": "tmprl-sa+jwt"}, nil)
 
 	// Broker-signed tokens that look like assertions in one way or another.
 	idpTyped := env.broker.MintWithHeader(t, map[string]any{"typ": identity.SiteAssertionType},
@@ -145,10 +148,10 @@ func TestAuthenticator(t *testing.T) {
 			name:    "an IdP token with the assertion typ is verified as an assertion and rejected",
 			authn:   identity.NewSiteAuthenticator(assertions, logr.Discard()),
 			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+idpTyped) },
-			wantErr: "invalid service account assertion",
+			wantErr: "invalid site assertion",
 		},
 		{
-			name:  "an IdP token carrying a service account's x5c is still a user",
+			name:  "an IdP token carrying a site's x5c is still a user",
 			authn: identity.NewUserAuthenticator(tokens, logr.Discard()),
 			ctx:   func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+idpWithX5C) },
 			want:  wantUser,
@@ -172,34 +175,40 @@ func TestAuthenticator(t *testing.T) {
 			wantErr: "client certificates aren't accepted",
 		},
 		{
-			name:    "a user authenticator rejects a service account assertion",
+			name:    "a user authenticator rejects a site assertion",
 			authn:   identity.NewUserAuthenticator(tokens, logr.Discard()),
 			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+assertion) },
-			wantErr: "service account assertions aren't accepted",
+			wantErr: "site assertions aren't accepted",
 		},
 		{
-			name:  "a service account authenticator accepts a client certificate",
+			name:  "a site authenticator accepts a client certificate",
 			authn: identity.NewSiteAuthenticator(assertions, logr.Discard()),
 			ctx:   func(t *testing.T) context.Context { return tlsPeer(t.Context(), chains) },
 			want:  wantSvc,
 		},
 		{
-			name:  "a service account authenticator accepts an assertion",
+			name:  "a site authenticator accepts an assertion",
 			authn: identity.NewSiteAuthenticator(assertions, logr.Discard()),
 			ctx:   func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+assertion) },
 			want:  wantSvc,
 		},
 		{
-			name:    "a service account authenticator rejects a user's token",
+			name:    "a site authenticator rejects a user's token",
 			authn:   identity.NewSiteAuthenticator(assertions, logr.Discard()),
 			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+token) },
 			wantErr: "user bearer tokens aren't accepted",
 		},
 		{
-			name:    "a service account authenticator without assertions rejects assertions",
+			name:    "a site authenticator rejects the old tmprl-sa+jwt typ as a user's token",
+			authn:   identity.NewSiteAuthenticator(assertions, logr.Discard()),
+			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+oldTyped) },
+			wantErr: "user bearer tokens aren't accepted",
+		},
+		{
+			name:    "a site authenticator without assertions rejects assertions",
 			authn:   identity.NewSiteAuthenticator(nil, logr.Discard()),
 			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+assertion) },
-			wantErr: "service account assertions aren't accepted",
+			wantErr: "site assertions aren't accepted",
 		},
 	}
 
@@ -294,8 +303,8 @@ func TestRequireGlobalAdmin(t *testing.T) {
 			wantCode: codes.PermissionDenied,
 		},
 		{
-			name:     "a service account is denied",
-			ctx:      serviceAccountContext,
+			name:     "a site is denied",
+			ctx:      siteContext,
 			wantCode: codes.PermissionDenied,
 		},
 		{
@@ -336,8 +345,8 @@ func TestRequireAccount(t *testing.T) {
 			wantCode: codes.OK,
 		},
 		{
-			name:     "a service account is allowed",
-			ctx:      serviceAccountContext,
+			name:     "a site is allowed",
+			ctx:      siteContext,
 			wantCode: codes.OK,
 		},
 		{
@@ -383,8 +392,8 @@ func TestRequireAccountAdmin(t *testing.T) {
 			wantCode: codes.OK,
 		},
 		{
-			name:     "a service account is denied",
-			ctx:      serviceAccountContext,
+			name:     "a site is denied",
+			ctx:      siteContext,
 			wantCode: codes.PermissionDenied,
 		},
 		{
@@ -404,6 +413,15 @@ func TestRequireAccountAdmin(t *testing.T) {
 	}
 }
 
+func TestPrincipalKinds(t *testing.T) {
+	t.Parallel()
+
+	// The kinds appear in logs and errors, so their values are part of the
+	// wire format.
+	require.Equal(t, identity.PrincipalKind("site"), identity.PrincipalSite)
+	require.Equal(t, identity.PrincipalKind("user"), identity.PrincipalUser)
+}
+
 func TestRequireSite(t *testing.T) {
 	t.Parallel()
 
@@ -415,8 +433,8 @@ func TestRequireSite(t *testing.T) {
 		wantCode codes.Code
 	}{
 		{
-			name:     "a service account is allowed",
-			ctx:      serviceAccountContext,
+			name:     "a site is allowed",
+			ctx:      siteContext,
 			wantCode: codes.OK,
 		},
 		{
@@ -446,9 +464,8 @@ func TestRequireSite(t *testing.T) {
 	}
 }
 
-// serviceAccountContext returns a context authenticated as an mTLS service
-// account.
-func serviceAccountContext(t *testing.T) context.Context {
+// siteContext returns a context authenticated as an mTLS site.
+func siteContext(t *testing.T) context.Context {
 	t.Helper()
 
 	root := identitytest.NewRoot(t, "root")
@@ -505,8 +522,8 @@ func TestNewUserAuthenticatorAcceptsAnyVerifier(t *testing.T) {
 		Roles:     identity.RoleMember,
 		Principal: identity.Principal{Kind: identity.PrincipalUser, Name: "u1"},
 	}
-	// Authenticate reads the JWT header to tell users from service
-	// accounts before any verifier runs, so the tokens must be JWT-shaped.
+	// Authenticate reads the JWT header to tell users from sites before any
+	// verifier runs, so the tokens must be JWT-shaped.
 	const (
 		good = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ1MSJ9.Z29vZA"
 		bad  = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ1MSJ9.YmFk"
