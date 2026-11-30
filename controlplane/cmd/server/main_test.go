@@ -144,7 +144,7 @@ func TestBootstrapIsIdempotent(t *testing.T) {
 		OIDC: dex.OIDCConnector{
 			Issuer:               platformIssuer,
 			ClientID:             "tmprl",
-			Scopes:               []string{"openid", "email", "groups"},
+			Scopes:               []string{"openid", "profile", "email", "groups"},
 			InsecureEnableGroups: true,
 		},
 		RequireRoleClaim: true,

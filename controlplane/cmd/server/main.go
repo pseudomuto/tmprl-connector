@@ -191,9 +191,11 @@ func newCommand(log *logr.Logger) *cli.Command {
 						Usage: "Claim that grants global admin, as name=value. Repeat for more. At least one is required.",
 					},
 					&cli.StringSliceFlag{
-						Name:  "platform-scopes",
-						Usage: "Scopes Dex requests from the upstream.",
-						Value: []string{"openid", "email", "groups"},
+						Name: "platform-scopes",
+						Usage: "Scopes Dex requests from the upstream. Keep profile: Dex's OIDC connector " +
+							"rejects a sign-in whose upstream token has no name claim, which most " +
+							"upstreams only send for it.",
+						Value: []string{"openid", "profile", "email", "groups"},
 					},
 					&cli.BoolFlag{
 						Name:  "platform-insecure-enable-groups",
