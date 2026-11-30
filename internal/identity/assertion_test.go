@@ -319,13 +319,13 @@ func TestAssertionVerifier(t *testing.T) {
 		{
 			name: "a lifetime over 5 minutes is rejected",
 			token: identitytest.SignAssertion(t, svc, assertionAudience, nil,
-				map[string]any{"exp": now.Add(6 * time.Minute).Unix()}),
+				map[string]any{"iat": now.Unix(), "exp": now.Add(6 * time.Minute).Unix()}),
 			wantErr: "lifetime (exp - iat) is 6m0s",
 		},
 		{
 			name: "exp before iat is rejected",
 			token: identitytest.SignAssertion(t, svc, assertionAudience, nil,
-				map[string]any{"exp": now.Add(-time.Second).Unix()}),
+				map[string]any{"iat": now.Unix(), "exp": now.Add(-time.Second).Unix()}),
 			wantErr: "lifetime (exp - iat) is -1s",
 		},
 		{
