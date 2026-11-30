@@ -2,8 +2,9 @@
 {{- if not (or .Values.dataplane.enabled .Values.controlplane.enabled) }}
 {{- fail "enable dataplane.enabled and/or controlplane.enabled: this release would deploy nothing" }}
 {{- end }}
-{{- /* The control plane's OIDC issuers moved from the chart to its database. */ -}}
-{{- $removed := "identity providers now live in the control plane's database. Set controlplane.bootstrap.platform for the platform provider and register the others through identityadmin.v1.IdentityAdminService; see \"Upgrading to database identity providers\" in .github/CONTRIBUTING.md" -}}
+{{- /* Removed values fail with what replaced them, not silently. */ -}}
+{{- $upgrading := "see \"Upgrading to the Dex broker\" in .github/CONTRIBUTING.md" -}}
+{{- $removed := printf "identity providers now live in the Dex broker. Set controlplane.dex and controlplane.bootstrap.platform for the platform connector and register the others through identityadmin.v1.IdentityAdminService; %s" $upgrading -}}
 {{- with .Values.controlplane.oidc }}
 {{- if .issuers }}
 {{- fail (printf "controlplane.oidc.issuers was removed: %s" $removed) }}
@@ -12,9 +13,9 @@
 {{- fail (printf "controlplane.oidc.existingConfigMap was removed: %s" $removed) }}
 {{- end }}
 {{- if .sharedIssuers }}
-{{- fail "controlplane.oidc.sharedIssuers was removed: users sign in through Dex, which fronts every account's identity provider. Drop the value; see docs/playbooks/admin/initial-deployment.md" }}
+{{- fail (printf "controlplane.oidc.sharedIssuers was removed: users sign in through Dex, which fronts every account's identity provider. Drop the value; %s" $upgrading) }}
 {{- end }}
 {{- end }}
 {{- if .Values.controlplane.bootstrap.platform.audience }}
-{{- fail "controlplane.bootstrap.platform.audience was removed: Dex signs in at the platform issuer as an OAuth client. Set controlplane.bootstrap.platform.clientId and clientSecret.secretName instead" }}
+{{- fail (printf "controlplane.bootstrap.platform.audience was removed: Dex signs in at the platform issuer as an OAuth client. Set controlplane.bootstrap.platform.clientId and clientSecret.secretName instead; %s" $upgrading) }}
 {{- end }}

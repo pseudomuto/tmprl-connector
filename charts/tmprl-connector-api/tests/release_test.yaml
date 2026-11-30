@@ -21,7 +21,7 @@ tests:
     template: templates/validate.yaml
     asserts:
       - failedTemplate:
-          errorPattern: "controlplane.oidc.issuers was removed: identity providers now live in the control plane's database"
+          errorPattern: "controlplane.oidc.issuers was removed: identity providers now live in the Dex broker.*Upgrading to the Dex broker"
 
   - it: fails an upgrade that still sets the removed OIDC issuers ConfigMap
     set:
@@ -30,7 +30,7 @@ tests:
     template: templates/validate.yaml
     asserts:
       - failedTemplate:
-          errorPattern: "controlplane.oidc.existingConfigMap was removed: identity providers now live in the control plane's database"
+          errorPattern: "controlplane.oidc.existingConfigMap was removed: identity providers now live in the Dex broker.*Upgrading to the Dex broker"
 
   - it: fails a release that still sets oidc.sharedIssuers
     set:
@@ -39,7 +39,7 @@ tests:
     template: templates/validate.yaml
     asserts:
       - failedTemplate:
-          errorPattern: "controlplane.oidc.sharedIssuers was removed: .*Dex"
+          errorPattern: "controlplane.oidc.sharedIssuers was removed: .*Upgrading to the Dex broker"
 
   - it: fails a release that still sets bootstrap.platform.audience
     set:
@@ -48,7 +48,7 @@ tests:
     template: templates/validate.yaml
     asserts:
       - failedTemplate:
-          errorPattern: "controlplane.bootstrap.platform.audience was removed: .*clientId"
+          errorPattern: "controlplane.bootstrap.platform.audience was removed: .*clientId.*Upgrading to the Dex broker"
 
   - it: renders the denylist entries one per line for the data plane alone
     set:
