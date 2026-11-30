@@ -141,7 +141,7 @@ up() {
 
 cluster "$cluster" is up. Run \`dev tilt\` to deploy and live-update our services:
   control plane   https://localhost:18443   (users: dev curl-admin ...)
-  data plane      https://localhost:19443   (service accounts: dev curl ..., dev curl-sa ...)
+  data plane      https://localhost:19443   (sites: dev curl ..., dev curl-sa ...)
   temporal        localhost:7233, UI at http://localhost:8233
   dex API         dev dex-api https://localhost:15557/api.Dex/ListConnectors
 

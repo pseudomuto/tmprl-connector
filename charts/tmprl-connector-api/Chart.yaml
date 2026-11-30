@@ -1,7 +1,7 @@
 apiVersion: v2
 name: tmprl-connector-api
 description: >-
-  The tmprl-connector API servers: the data plane, which service accounts such
+  The tmprl-connector API servers: the data plane, which sites such
   as the operator call, and the control plane, which users call. Enable
   either or both.
 type: application

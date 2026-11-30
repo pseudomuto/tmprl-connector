@@ -2,7 +2,7 @@
 {{- $dp := .Values.dataplane -}}
 {{- $name := include "tmprl-connector-api.componentName" (dict "ctx" . "component" "dataplane") -}}
 {{- $tlsSecret := required "dataplane.tls.secretName is required when the data plane is enabled: it only serves TLS" $dp.tls.secretName -}}
-{{- $clientCASecret := required "dataplane.clientCA.secretName is required when the data plane is enabled: it authenticates service accounts by client certificate" $dp.clientCA.secretName -}}
+{{- $clientCASecret := required "dataplane.clientCA.secretName is required when the data plane is enabled: it authenticates sites by client certificate" $dp.clientCA.secretName -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -38,12 +38,12 @@ spec:
             - --trust-reload-interval={{ .Values.trustReloadInterval }}
             - --shutdown-timeout={{ .Values.shutdownTimeout }}
             {{- with $dp.assertionAudience }}
-            - --sa-assertion-audience={{ . }}
+            - --site-assertion-audience={{ . }}
             {{- end }}
             {{- if .Values.issuingCA.secretName }}
-            - --sa-issuing-ca-cert-file=/etc/tmprl/issuing-ca/tls.crt
-            - --sa-issuing-ca-key-file=/etc/tmprl/issuing-ca/tls.key
-            - --sa-cert-lifetime={{ .Values.issuingCA.certLifetime }}
+            - --site-issuing-ca-cert-file=/etc/tmprl/issuing-ca/tls.crt
+            - --site-issuing-ca-key-file=/etc/tmprl/issuing-ca/tls.key
+            - --site-cert-lifetime={{ .Values.issuingCA.certLifetime }}
             {{- end }}
             {{- range $dp.extraArgs }}
             - {{ . | quote }}

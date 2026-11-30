@@ -55,7 +55,7 @@ tests:
       dataplane.enabled: true
       denylist.entries:
         - account globex
-        - service-account acmeco/ci
+        - site acmeco/ci
     template: templates/denylist-configmap.yaml
     asserts:
       - equal:
@@ -65,7 +65,7 @@ tests:
           path: data["denied.txt"]
           value: |
             account globex
-            service-account acmeco/ci
+            site acmeco/ci
 
   - it: renders an empty denylist for the control plane alone
     set:

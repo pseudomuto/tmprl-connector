@@ -1,7 +1,7 @@
-// Command dataplane runs the data plane API server: the one service accounts,
-// such as the operator, call with their client certificates (over mTLS or as
-// signed assertions) to register sites and renew their certificates. It never
-// accepts users' bearer tokens.
+// Command dataplane runs the data plane API server: the one each site's
+// operator calls with the site's client certificate (over mTLS or as a signed
+// assertion) to register the site and renew its certificate. It never accepts
+// users' bearer tokens.
 package main
 
 import (
@@ -37,23 +37,23 @@ func main() {
 	flag.StringVar(&cfg.KeyFile, "tls-key-file", "", "Server TLS private key (PEM). Reloaded when it changes. Required.")
 	flag.StringVar(&cfg.ClientCAFile, "tls-client-ca-file", "",
 		"Root CA bundle (PEM) for client certificates. Clients must present leaf -> issuing CA -> root, with the leaf's "+
-			"identity in tmprl://accounts/<account-id> and tmprl://service-accounts/<name> URI SANs. Reloaded periodically. "+
+			"identity in tmprl://accounts/<account-id> and tmprl://sites/<id> URI SANs. Reloaded periodically. "+
 			"Required.")
-	flag.StringVar(&cfg.SiteAssertionAudience, "sa-assertion-audience", "",
-		"Optional audience (aud) for service account assertions: JWTs a service account signs with its certificate's "+
+	flag.StringVar(&cfg.SiteAssertionAudience, "site-assertion-audience", "",
+		"Optional audience (aud) for site assertions: JWTs a site signs with its certificate's "+
 			"key and sends as a bearer token instead of using mTLS, e.g. behind a TLS-terminating proxy. Use a value "+
 			"unique to this data plane, such as its public URL. When set, client certificates become optional at the "+
 			"handshake.")
 	flag.StringVar(&cfg.DenylistFile, "denylist-file", "",
 		"Optional file of client certificates and identities to reject, one per line: SHA-256 fingerprints (a leaf or "+
-			"an issuing CA), `account <account-id>`, or `service-account <account-id>/<name>`. Reloaded periodically.")
-	flag.StringVar(&cfg.SiteCACertFile, "sa-issuing-ca-cert-file", "",
-		"Optional issuing CA certificate (PEM) for signing renewed service account certificates. Set with "+
-			"--sa-issuing-ca-key-file to serve certificates.v1.CertificatesService. Reloaded when it changes.")
-	flag.StringVar(&cfg.SiteCAKeyFile, "sa-issuing-ca-key-file", "",
-		"Private key (PEM) for --sa-issuing-ca-cert-file.")
-	flag.DurationVar(&cfg.SiteCertLifetime, "sa-cert-lifetime", server.DefaultSiteCertLifetime,
-		"How long renewed service account certificates are valid, capped at the issuing CA's expiry.")
+			"an issuing CA), `account <account-id>`, or `site <account-id>/<id>`. Reloaded periodically.")
+	flag.StringVar(&cfg.SiteCACertFile, "site-issuing-ca-cert-file", "",
+		"Optional issuing CA certificate (PEM) for signing renewed site certificates. Set with "+
+			"--site-issuing-ca-key-file to serve certificates.v1.CertificatesService. Reloaded when it changes.")
+	flag.StringVar(&cfg.SiteCAKeyFile, "site-issuing-ca-key-file", "",
+		"Private key (PEM) for --site-issuing-ca-cert-file.")
+	flag.DurationVar(&cfg.SiteCertLifetime, "site-cert-lifetime", server.DefaultSiteCertLifetime,
+		"How long renewed site certificates are valid, capped at the issuing CA's expiry.")
 	flag.DurationVar(&cfg.TrustReloadInterval, "trust-reload-interval", identity.DefaultTrustReloadInterval,
 		"How often to re-read --tls-client-ca-file and --denylist-file.")
 	flag.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", server.DefaultShutdownTimeout,

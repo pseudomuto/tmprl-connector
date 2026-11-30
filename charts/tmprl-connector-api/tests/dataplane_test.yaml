@@ -79,7 +79,7 @@ tests:
     asserts:
       - contains:
           path: spec.template.spec.containers[0].args
-          content: --sa-assertion-audience=https://dataplane.example.com
+          content: --site-assertion-audience=https://dataplane.example.com
 
   - it: signs renewals with the issuing CA when one is configured
     set:
@@ -91,10 +91,10 @@ tests:
     asserts:
       - contains:
           path: spec.template.spec.containers[0].args
-          content: --sa-issuing-ca-cert-file=/etc/tmprl/issuing-ca/tls.crt
+          content: --site-issuing-ca-cert-file=/etc/tmprl/issuing-ca/tls.crt
       - contains:
           path: spec.template.spec.containers[0].args
-          content: --sa-cert-lifetime=12h
+          content: --site-cert-lifetime=12h
       - contains:
           path: spec.template.spec.volumes
           content:

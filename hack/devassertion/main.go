@@ -1,5 +1,5 @@
-// Command devassertion prints a service account assertion: a short-lived JWT
-// a service account signs with its certificate's key and sends as a bearer
+// Command devassertion prints a site assertion: a short-lived JWT
+// a site signs with its certificate's key and sends as a bearer
 // token instead of using mTLS (see identity.AssertionVerifier). Never use it
 // outside local dev.
 //
@@ -12,7 +12,7 @@
 // it. Every certificate in it goes into x5c as is, so the server decides
 // whether the chain is acceptable. --key is the leaf's private key (PEM: SEC
 // 1, PKCS #1, or PKCS #8). --aud must match the server's
-// --sa-assertion-audience.
+// --site-assertion-audience.
 package main
 
 import (
@@ -39,7 +39,7 @@ import (
 func main() {
 	certFile := flag.String("cert", "", "Client certificate chain (PEM): the leaf, then its issuing CA. Required.")
 	keyFile := flag.String("key", "", "The leaf's private key (PEM). Required.")
-	aud := flag.String("aud", "", "Audience; must match the server's --sa-assertion-audience. Required.")
+	aud := flag.String("aud", "", "Audience; must match the server's --site-assertion-audience. Required.")
 	lifetime := flag.Duration("lifetime", time.Minute,
 		fmt.Sprintf("How long the assertion is valid, at most %s.", identity.MaxAssertionLifetime))
 	flag.Parse()

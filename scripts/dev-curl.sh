@@ -3,7 +3,7 @@
 # Needs `dev up` (which exports the certs to $CLUSTER_CERTS_DIR, default hack/cluster/.certs) and `dev tilt`.
 #
 #   scripts/dev-curl.sh client <buf curl args...>   data plane, as devacct/dev-client with its mTLS cert
-#   scripts/dev-curl.sh sa     <buf curl args...>   data plane, as devacct/dev-client with a service account assertion
+#   scripts/dev-curl.sh sa     <buf curl args...>   data plane, as devacct/dev-client with a site assertion
 #                                                  signed by its cert's key and no client cert
 #   scripts/dev-curl.sh admin  <buf curl args...>   control plane, as a global admin with a platform token
 #
@@ -25,7 +25,7 @@ case "$mode" in
     exec buf curl --protocol grpc --cacert "$dir/root.pem" --cert "$dir/client.pem" --key "$dir/client-key.pem" "$@"
     ;;
   sa)
-    # Must match the data plane's --sa-assertion-audience: its URL as clients see it.
+    # Must match the data plane's --site-assertion-audience: its URL as clients see it.
     token="$(go run ./hack/devassertion --cert "$dir/client.pem" --key "$dir/client-key.pem" \
       --aud https://localhost:19443)"
     # --reflect-header sends the token with buf's reflection requests too, which also need auth.

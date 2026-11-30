@@ -5,7 +5,7 @@
 # places (e.g. separate clusters or namespaces), install the chart once per
 # plane with only that plane enabled.
 
-# The CA that signs service account certificates: the control plane's
+# The CA that signs site certificates: the control plane's
 # IssueCertificate and the data plane's Renew. Optional; without it neither
 # plane serves those RPCs and the key needn't be in the cluster.
 issuingCA:
@@ -17,7 +17,7 @@ issuingCA:
 # Identities and certificates to reject, loaded by both planes: the data plane
 # rejects denied client certificates and identities, and neither plane signs a
 # certificate for a denied identity. One entry per line, e.g.
-# `account <account-id>`, `service-account <account-id>/<name>`, or a SHA-256
+# `account <account-id>`, `site <account-id>/<id>`, or a SHA-256
 # certificate fingerprint.
 denylist:
   entries: []
@@ -33,7 +33,7 @@ trustReloadInterval: 10s
 # How long a server waits for in-flight RPCs on shutdown.
 shutdownTimeout: 30s
 
-# The data plane, for service accounts (mTLS or signed assertions).
+# The data plane, for sites (mTLS or signed assertions).
 dataplane:
   enabled: false
 
@@ -58,8 +58,8 @@ dataplane:
     # Secret's chain or tls.crt for the root's own Secret.
     key: ca.crt
 
-  # Enables service account assertions (bearer JWTs signed by a service
-  # account's certificate key), for clients behind a TLS-terminating proxy.
+  # Enables site assertions (bearer JWTs signed by a site's certificate key),
+  # for clients behind a TLS-terminating proxy.
   # It's the aud they must carry: a value unique to this data plane, such as
   # its public URL. Empty disables them, so client certificates are required at
   # the TLS handshake.
