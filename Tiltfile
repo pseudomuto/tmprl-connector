@@ -1,9 +1,9 @@
 # Deploys our services into the local kind cluster and keeps them up to date as
 # the code changes: the control plane (and its database migrations), the data
-# plane, the dev OIDC issuers, the broker Dex (from Dex's own chart) and the
-# upstream Dex that plays a customer's IdP, and the operator. `dev up` creates
-# the cluster and its static infrastructure (cert-manager, the PKI, Temporal,
-# Postgres) first; see scripts/dev-cluster.sh.
+# plane, the broker Dex (from Dex's own chart) and the upstream Dex that plays
+# a customer's IdP, and the operator. `dev up` creates the cluster and its
+# static infrastructure (cert-manager, the PKI, Temporal, Postgres) first; see
+# scripts/dev-cluster.sh.
 #
 #   dev tilt      tilt up: deploy, then rebuild and redeploy on every change
 #   tilt ci       deploy once and exit when everything is ready (or fails)
