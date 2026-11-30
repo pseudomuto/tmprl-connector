@@ -14,7 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1"
-	"github.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/api"
 	cpconfig "github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
@@ -195,7 +195,7 @@ func TestModuleStopsServingWhenTheAppStops(t *testing.T) {
 	}
 }
 
-func TestModuleServesServiceAccountsOnlyWithAnIssuingCA(t *testing.T) {
+func TestModuleServesSitesOnlyWithAnIssuingCA(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -203,7 +203,7 @@ func TestModuleServesServiceAccountsOnlyWithAnIssuingCA(t *testing.T) {
 		withCA   bool
 		wantCode codes.Code
 	}{
-		{name: "with a serviceAccounts block, issuance is served", withCA: true, wantCode: codes.OK},
+		{name: "with a serviceAccounts block, sites are served", withCA: true, wantCode: codes.OK},
 		{name: "without one, it isn't", withCA: false, wantCode: codes.Unimplemented},
 	}
 
@@ -224,10 +224,8 @@ func TestModuleServesServiceAccountsOnlyWithAnIssuingCA(t *testing.T) {
 			app.RequireStart()
 			t.Cleanup(app.RequireStop)
 
-			csr, _ := identitytest.NewCSR(t)
-			_, err := serviceaccounts.NewServiceAccountsServiceClient(servertest.Dial(t, cfg.Listener.Addr, env.ClientTLS(nil))).
-				IssueCertificate(servertest.TokenContext(t, users.accountAdmin),
-					serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
+			_, err := sites.NewSitesServiceClient(servertest.Dial(t, cfg.Listener.Addr, env.ClientTLS(nil))).
+				ListSites(servertest.TokenContext(t, users.accountAdmin), sites.ListSitesRequest_builder{}.Build())
 
 			require.Equal(t, tt.wantCode, status.Code(err), "err: %v", err)
 		})

@@ -1,0 +1,294 @@
+package api_test
+
+import (
+	"context"
+	"crypto/x509"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
+	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
+	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
+)
+
+// The store's rules are tested in store, and the signing rules in server and
+// identity. These tests check that the control plane serves sites to account
+// admins, scoped to their account, and only issues certificates for sites
+// that exist.
+
+func TestServerManagesSites(t *testing.T) {
+	t.Parallel()
+
+	client, ctx := sitesClient(t, servertest.NewEnv(t))
+
+	created, err := client.CreateSite(ctx, sites.CreateSiteRequest_builder{Id: new("edge-1"), Description: new("Edge")}.Build())
+	require.NoError(t, err)
+	require.Equal(t, "edge-1", created.GetSite().GetId())
+	require.Equal(t, "Edge", created.GetSite().GetDescription())
+	require.True(t, created.GetSite().HasCreatedAt())
+	require.True(t, created.GetSite().HasUpdatedAt())
+
+	got, err := client.GetSite(ctx, sites.GetSiteRequest_builder{Id: new("edge-1")}.Build())
+	require.NoError(t, err)
+	require.Equal(t, "Edge", got.GetSite().GetDescription())
+
+	list, err := client.ListSites(ctx, sites.ListSitesRequest_builder{}.Build())
+	require.NoError(t, err)
+	require.Len(t, list.GetSites(), 1)
+	require.Equal(t, "edge-1", list.GetSites()[0].GetId())
+
+	updated, err := client.UpdateSite(ctx, sites.UpdateSiteRequest_builder{Id: new("edge-1"), Description: new("Edge, us-east-1")}.Build())
+	require.NoError(t, err)
+	require.Equal(t, "Edge, us-east-1", updated.GetSite().GetDescription())
+
+	deleted, err := client.DeleteSite(ctx, sites.DeleteSiteRequest_builder{Id: new("edge-1")}.Build())
+	require.NoError(t, err)
+	require.Equal(t, "edge-1", deleted.GetSite().GetId())
+
+	_, err = client.GetSite(ctx, sites.GetSiteRequest_builder{Id: new("edge-1")}.Build())
+	require.Equal(t, codes.NotFound, status.Code(err), "error: %v", err)
+}
+
+func TestServerRejectsDuplicateSites(t *testing.T) {
+	t.Parallel()
+
+	client, ctx := sitesClient(t, servertest.NewEnv(t))
+	createSite(t, client, ctx, "edge-1")
+
+	_, err := client.CreateSite(ctx, sites.CreateSiteRequest_builder{Id: new("edge-1")}.Build())
+	require.Equal(t, codes.AlreadyExists, status.Code(err), "error: %v", err)
+}
+
+func TestServerScopesSitesToTheCallersAccount(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	broker := servertest.NewBroker(t)
+	addr := startServer(t, withIssuance(t, env, config(t, env, broker)))
+	client := sites.NewSitesServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
+	acme := servertest.TokenContext(t, broker.AccountAdmin(t))
+	createSite(t, client, acme, "edge-1")
+
+	// A global admin is an admin of the platform account, so acmeco's site
+	// isn't there for it.
+	platform := servertest.TokenContext(t, broker.GlobalAdmin(t))
+	csr, _ := identitytest.NewCSR(t)
+	calls := map[string]func() error{
+		"GetSite": func() error {
+			_, err := client.GetSite(platform, sites.GetSiteRequest_builder{Id: new("edge-1")}.Build())
+			return err
+		},
+		"UpdateSite": func() error {
+			_, err := client.UpdateSite(platform, sites.UpdateSiteRequest_builder{Id: new("edge-1"), Description: new("x")}.Build())
+			return err
+		},
+		"DeleteSite": func() error {
+			_, err := client.DeleteSite(platform, sites.DeleteSiteRequest_builder{Id: new("edge-1")}.Build())
+			return err
+		},
+		"IssueCertificate": func() error {
+			_, err := client.IssueCertificate(platform, sites.IssueCertificateRequest_builder{SiteId: new("edge-1"), Csr: csr}.Build())
+			return err
+		},
+	}
+	for name, call := range calls {
+		require.Equal(t, codes.NotFound, status.Code(call()), "%s on another account's site", name)
+	}
+
+	list, err := client.ListSites(platform, sites.ListSitesRequest_builder{}.Build())
+	require.NoError(t, err)
+	require.Empty(t, list.GetSites())
+
+	got, err := client.GetSite(acme, sites.GetSiteRequest_builder{Id: new("edge-1")}.Build())
+	require.NoError(t, err, "acmeco's site is untouched")
+	require.Empty(t, got.GetSite().GetDescription())
+}
+
+func TestServerIssuesCertificatesOnlyForExistingSites(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	client, ctx := sitesClient(t, env)
+	csr, key := identitytest.NewCSR(t)
+	issue := func() (*sites.IssueCertificateResponse, error) {
+		return client.IssueCertificate(ctx, sites.IssueCertificateRequest_builder{SiteId: new("edge-1"), Csr: csr}.Build())
+	}
+
+	_, err := issue()
+	require.Equal(t, codes.NotFound, status.Code(err), "before the site exists: %v", err)
+
+	createSite(t, client, ctx, "edge-1")
+	resp, err := issue()
+	require.NoError(t, err)
+
+	cert := servertest.IssuedTLSCertificate(t, resp.GetCertificate().GetChain(), key)
+	require.Equal(t, []string{"tmprl://accounts/acmeco", "tmprl://sites/edge-1"}, servertest.URIStrings(cert.Leaf))
+	require.Equal(t, cert.Leaf.NotAfter, resp.GetCertificate().GetNotAfter().AsTime())
+
+	// The control plane doesn't accept client certificates, so check the
+	// chain is one the data plane would: client auth, through the issuing
+	// CA, to the root.
+	issuing, err := x509.ParseCertificate(cert.Certificate[1])
+	require.NoError(t, err)
+	intermediates := x509.NewCertPool()
+	intermediates.AddCert(issuing)
+	_, err = cert.Leaf.Verify(x509.VerifyOptions{
+		Roots:         identitytest.Pool(env.Root),
+		Intermediates: intermediates,
+		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	})
+	require.NoError(t, err)
+
+	_, err = client.DeleteSite(ctx, sites.DeleteSiteRequest_builder{Id: new("edge-1")}.Build())
+	require.NoError(t, err)
+	_, err = issue()
+	require.Equal(t, codes.NotFound, status.Code(err), "after the site is deleted: %v", err)
+}
+
+func TestServerRequiresAnAccountAdminForSites(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	broker := servertest.NewBroker(t)
+	addr := startServer(t, withIssuance(t, env, config(t, env, broker)))
+	client := sites.NewSitesServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
+	user := servertest.TokenContext(t, broker.AccountUser(t))
+	csr, _ := identitytest.NewCSR(t)
+
+	calls := map[string]func() error{
+		"CreateSite": func() error {
+			_, err := client.CreateSite(user, sites.CreateSiteRequest_builder{Id: new("edge-1")}.Build())
+			return err
+		},
+		"GetSite": func() error {
+			_, err := client.GetSite(user, sites.GetSiteRequest_builder{Id: new("edge-1")}.Build())
+			return err
+		},
+		"ListSites": func() error {
+			_, err := client.ListSites(user, sites.ListSitesRequest_builder{}.Build())
+			return err
+		},
+		"UpdateSite": func() error {
+			_, err := client.UpdateSite(user, sites.UpdateSiteRequest_builder{Id: new("edge-1"), Description: new("x")}.Build())
+			return err
+		},
+		"DeleteSite": func() error {
+			_, err := client.DeleteSite(user, sites.DeleteSiteRequest_builder{Id: new("edge-1")}.Build())
+			return err
+		},
+		"IssueCertificate": func() error {
+			_, err := client.IssueCertificate(user, sites.IssueCertificateRequest_builder{SiteId: new("edge-1"), Csr: csr}.Build())
+			return err
+		},
+	}
+	for name, call := range calls {
+		err := call()
+		require.Equal(t, codes.PermissionDenied, status.Code(err), "%s: %v", name, err)
+	}
+}
+
+func TestServerRefusesIssuanceForDeniedSites(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	broker := servertest.NewBroker(t)
+	cfg := withIssuance(t, env, config(t, env, broker))
+	cfg.DenylistFile = writeFile(t, "denied.txt", "site acmeco/ci\n")
+	addr := startServer(t, cfg)
+
+	client := sites.NewSitesServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
+	ctx := servertest.TokenContext(t, broker.AccountAdmin(t))
+	createSite(t, client, ctx, "ci")
+	createSite(t, client, ctx, "other")
+	csr, _ := identitytest.NewCSR(t)
+
+	_, err := client.IssueCertificate(ctx, sites.IssueCertificateRequest_builder{SiteId: new("ci"), Csr: csr}.Build())
+	require.Equal(t, codes.PermissionDenied, status.Code(err), "denied site: %v", err)
+
+	_, err = client.IssueCertificate(ctx, sites.IssueCertificateRequest_builder{SiteId: new("other"), Csr: csr}.Build())
+	require.NoError(t, err, "another site in the same account")
+}
+
+func TestServerReloadsTheDenylistForIssuance(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	broker := servertest.NewBroker(t)
+	cfg := withIssuance(t, env, config(t, env, broker))
+	cfg.DenylistFile = writeFile(t, "denied.txt", "")
+	cfg.TrustReloadInterval = 20 * time.Millisecond
+	addr := startServer(t, cfg)
+
+	client := sites.NewSitesServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil)))
+	ctx := servertest.TokenContext(t, broker.AccountAdmin(t))
+	createSite(t, client, ctx, "ci")
+	issue := func() error {
+		csr, _ := identitytest.NewCSR(t)
+		_, err := client.IssueCertificate(ctx, sites.IssueCertificateRequest_builder{SiteId: new("ci"), Csr: csr}.Build())
+		return err
+	}
+	require.NoError(t, issue())
+
+	require.NoError(t, os.WriteFile(cfg.DenylistFile, []byte("account acmeco\n"), 0o600))
+	require.Eventually(t, func() bool {
+		return status.Code(issue()) == codes.PermissionDenied
+	}, 2*time.Second, 20*time.Millisecond)
+}
+
+func TestServerRejectsInvalidCSRs(t *testing.T) {
+	t.Parallel()
+
+	client, ctx := sitesClient(t, servertest.NewEnv(t))
+	createSite(t, client, ctx, "ci")
+
+	_, err := client.IssueCertificate(ctx, sites.IssueCertificateRequest_builder{SiteId: new("ci"), Csr: []byte("not a csr")}.Build())
+	require.Equal(t, codes.InvalidArgument, status.Code(err), "error: %v", err)
+}
+
+func TestServerWithoutIssuingCADoesNotServeSites(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	broker := servertest.NewBroker(t)
+	addr := startServer(t, config(t, env, broker)) // no issuing CA
+
+	_, err := sites.NewSitesServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil))).
+		ListSites(servertest.TokenContext(t, broker.AccountAdmin(t)), sites.ListSitesRequest_builder{}.Build())
+
+	require.Equal(t, codes.Unimplemented, status.Code(err), "error: %v", err)
+}
+
+// sitesClient starts a control plane with an issuing CA and returns a sites
+// client and a context authenticated as an acmeco account admin.
+func sitesClient(t *testing.T, env *servertest.Env) (sites.SitesServiceClient, context.Context) {
+	t.Helper()
+
+	broker := servertest.NewBroker(t)
+	addr := startServer(t, withIssuance(t, env, config(t, env, broker)))
+
+	return sites.NewSitesServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil))),
+		servertest.TokenContext(t, broker.AccountAdmin(t))
+}
+
+// createSite creates a site with the given ID, failing the test if it can't.
+func createSite(t *testing.T, client sites.SitesServiceClient, ctx context.Context, id string) {
+	t.Helper()
+
+	_, err := client.CreateSite(ctx, sites.CreateSiteRequest_builder{Id: new(id)}.Build())
+	require.NoError(t, err)
+}
+
+// writeFile writes contents to name in a fresh temp dir and returns its path.
+func writeFile(t *testing.T, name, contents string) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
+	return path
+}

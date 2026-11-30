@@ -16,7 +16,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1"
 	identityv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
-	"github.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
@@ -30,7 +30,7 @@ const startupCheckTimeout = 10 * time.Second
 
 // policy is who may call what, once authenticated. AccountsService and
 // IdentityAdminService act on the account ID in the request, so only global
-// admins may call them. ServiceAccountsService mints identities and
+// admins may call them. SitesService mints identities and
 // IdentityService decides who can sign in to the caller's account, so each of
 // their RPCs needs an account admin.
 var policy = server.Policy{
@@ -47,8 +47,13 @@ var policy = server.Policy{
 			identityv1.IdentityService_UpdateProvider_FullMethodName: identity.RequireAccountAdmin,
 			identityv1.IdentityService_DeleteProvider_FullMethodName: identity.RequireAccountAdmin,
 		},
-		serviceaccounts.ServiceAccountsService_ServiceDesc.ServiceName: {
-			serviceaccounts.ServiceAccountsService_IssueCertificate_FullMethodName: identity.RequireAccountAdmin,
+		sites.SitesService_ServiceDesc.ServiceName: {
+			sites.SitesService_CreateSite_FullMethodName:       identity.RequireAccountAdmin,
+			sites.SitesService_GetSite_FullMethodName:          identity.RequireAccountAdmin,
+			sites.SitesService_ListSites_FullMethodName:        identity.RequireAccountAdmin,
+			sites.SitesService_UpdateSite_FullMethodName:       identity.RequireAccountAdmin,
+			sites.SitesService_DeleteSite_FullMethodName:       identity.RequireAccountAdmin,
+			sites.SitesService_IssueCertificate_FullMethodName: identity.RequireAccountAdmin,
 		},
 	},
 }
@@ -107,7 +112,7 @@ type Config struct {
 
 	// ServiceAccountCACertFile and ServiceAccountCAKeyFile are the issuing CA
 	// (PEM) that signs service account certificates. Set both to serve
-	// serviceaccounts.v1.ServiceAccountsService; with neither, it isn't
+	// sites.v1.SitesService; with neither, it isn't
 	// served and the key needn't be online. Rotated files are picked up
 	// without a restart.
 	ServiceAccountCACertFile string
@@ -249,8 +254,10 @@ func NewServer(cfg Config) (*server.Server, error) {
 				identityv1.RegisterIdentityServiceServer(srv, &IdentityService{providers: providers})
 				identityadmin.RegisterIdentityAdminServiceServer(srv, &IdentityAdminService{providers: providers})
 				if issuer != nil {
-					serviceaccounts.RegisterServiceAccountsServiceServer(srv, &ServiceAccountsService{
-						signer: server.NewCertificateSigner(issuer, denylist, cfg.Logger.WithName("serviceaccounts")),
+					sites.RegisterSitesServiceServer(srv, &SitesService{
+						store:  cfg.Store,
+						signer: server.NewCertificateSigner(issuer, denylist, cfg.Logger.WithName("sites")),
+						logger: cfg.Logger.WithName("sites"),
 					})
 				}
 			},

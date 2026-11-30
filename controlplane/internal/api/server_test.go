@@ -17,7 +17,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1"
 	identityv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
-	"github.com/pseudomuto/tmprl-connector/controlplane/api/serviceaccounts/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/api"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex/dextest"
@@ -58,7 +58,7 @@ func TestServerAuthorizesCallers(t *testing.T) {
 		cert               bool
 		token              string
 		wantAccounts       codes.Code
-		wantIssue          codes.Code
+		wantSites          codes.Code
 		wantProviders      codes.Code
 		wantAdminProviders codes.Code
 	}{
@@ -66,7 +66,7 @@ func TestServerAuthorizesCallers(t *testing.T) {
 			name:               "an account user",
 			token:              broker.AccountUser(t),
 			wantAccounts:       codes.PermissionDenied,
-			wantIssue:          codes.PermissionDenied,
+			wantSites:          codes.PermissionDenied,
 			wantProviders:      codes.PermissionDenied,
 			wantAdminProviders: codes.PermissionDenied,
 		},
@@ -74,7 +74,7 @@ func TestServerAuthorizesCallers(t *testing.T) {
 			name:               "an account admin",
 			token:              broker.AccountAdmin(t),
 			wantAccounts:       codes.PermissionDenied,
-			wantIssue:          codes.OK,
+			wantSites:          codes.OK,
 			wantProviders:      codes.OK,
 			wantAdminProviders: codes.PermissionDenied,
 		},
@@ -84,14 +84,14 @@ func TestServerAuthorizesCallers(t *testing.T) {
 			name:               "a global admin",
 			token:              broker.GlobalAdmin(t),
 			wantAccounts:       codes.OK,
-			wantIssue:          codes.OK,
+			wantSites:          codes.OK,
 			wantProviders:      codes.OK,
 			wantAdminProviders: codes.OK,
 		},
 		{
 			name:               "neither a certificate nor a token",
 			wantAccounts:       codes.Unauthenticated,
-			wantIssue:          codes.Unauthenticated,
+			wantSites:          codes.Unauthenticated,
 			wantProviders:      codes.Unauthenticated,
 			wantAdminProviders: codes.Unauthenticated,
 		},
@@ -100,7 +100,7 @@ func TestServerAuthorizesCallers(t *testing.T) {
 			name:               "a site's client certificate",
 			cert:               true,
 			wantAccounts:       codes.Unauthenticated,
-			wantIssue:          codes.Unauthenticated,
+			wantSites:          codes.Unauthenticated,
 			wantProviders:      codes.Unauthenticated,
 			wantAdminProviders: codes.Unauthenticated,
 		},
@@ -108,7 +108,7 @@ func TestServerAuthorizesCallers(t *testing.T) {
 			name:               "a site assertion",
 			token:              assertion,
 			wantAccounts:       codes.Unauthenticated,
-			wantIssue:          codes.Unauthenticated,
+			wantSites:          codes.Unauthenticated,
 			wantProviders:      codes.Unauthenticated,
 			wantAdminProviders: codes.Unauthenticated,
 		},
@@ -132,10 +132,8 @@ func TestServerAuthorizesCallers(t *testing.T) {
 			_, err := accounts.NewAccountsServiceClient(conn).Create(ctx, accounts.CreateRequest_builder{Name: new("Acme Corp")}.Build())
 			require.Equal(t, tt.wantAccounts, status.Code(err), "AccountsService error: %v", err)
 
-			csr, _ := identitytest.NewCSR(t)
-			_, err = serviceaccounts.NewServiceAccountsServiceClient(conn).
-				IssueCertificate(ctx, serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
-			require.Equal(t, tt.wantIssue, status.Code(err), "IssueCertificate error: %v", err)
+			_, err = sites.NewSitesServiceClient(conn).ListSites(ctx, sites.ListSitesRequest_builder{}.Build())
+			require.Equal(t, tt.wantSites, status.Code(err), "SitesService error: %v", err)
 
 			_, err = identityv1.NewIdentityServiceClient(conn).ListProviders(ctx, identityv1.ListProvidersRequest_builder{}.Build())
 			require.Equal(t, tt.wantProviders, status.Code(err), "IdentityService error: %v", err)
@@ -157,9 +155,8 @@ func TestServerIgnoresAClientCertificateAlongsideAToken(t *testing.T) {
 	// A data plane client would reject this pair; the control plane never
 	// sees the certificate, so only the token counts.
 	conn := servertest.Dial(t, addr, env.ClientTLS(env.AccountClient(t)))
-	csr, _ := identitytest.NewCSR(t)
-	_, err := serviceaccounts.NewServiceAccountsServiceClient(conn).IssueCertificate(
-		servertest.TokenContext(t, broker.AccountAdmin(t)), serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
+	_, err := sites.NewSitesServiceClient(conn).ListSites(
+		servertest.TokenContext(t, broker.AccountAdmin(t)), sites.ListSitesRequest_builder{}.Build())
 
 	require.NoError(t, err)
 }
@@ -182,9 +179,8 @@ func TestServerLogsTokenCallers(t *testing.T) {
 	}, funcr.Options{})
 	addr := startServer(t, cfg)
 
-	csr, _ := identitytest.NewCSR(t)
-	_, err := serviceaccounts.NewServiceAccountsServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil))).IssueCertificate(
-		servertest.TokenContext(t, broker.AccountAdmin(t)), serviceaccounts.IssueCertificateRequest_builder{Name: new("ci"), Csr: csr}.Build())
+	_, err := sites.NewSitesServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil))).ListSites(
+		servertest.TokenContext(t, broker.AccountAdmin(t)), sites.ListSitesRequest_builder{}.Build())
 	require.NoError(t, err)
 
 	want := []string{
@@ -198,7 +194,7 @@ func TestServerLogsTokenCallers(t *testing.T) {
 		defer mu.Unlock()
 		for _, line := range lines {
 			if !strings.Contains(line, `"msg"="finished call"`) ||
-				!strings.Contains(line, "serviceaccounts.v1.ServiceAccountsService") {
+				!strings.Contains(line, "sites.v1.SitesService") {
 				continue
 			}
 			for _, w := range want {
@@ -449,8 +445,8 @@ func acmeOwner(t *testing.T, broker *servertest.Broker, connectorID string) stri
 		map[string]any{"sub": "owner", "groups": []string{"owners"}})
 }
 
-// withIssuance returns cfg with env's issuing CA configured for issuing
-// service account certificates.
+// withIssuance returns cfg with env's issuing CA configured for issuing site
+// certificates.
 func withIssuance(t *testing.T, env *servertest.Env, cfg api.Config) api.Config {
 	t.Helper()
 
