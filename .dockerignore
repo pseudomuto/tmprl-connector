@@ -5,6 +5,5 @@
 !operator/
 !controlplane/
 !dataplane/
-!hack/devoidc/
 !internal/
 **/*_test.go

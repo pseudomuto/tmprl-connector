@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Manages the local kind cluster's static infrastructure, backing the kind cluster dependency in dev.yaml: the cluster
 # itself, a local image registry, cert-manager, and hack/cluster/infra (the namespace, the throwaway PKI, a Temporal
-# dev server, the control plane's Postgres, and the platform connector's client secret). Our own
-# services (both API planes, the dev OIDC issuers, and the operator) are deployed and kept up to date by Tilt instead
-# (see the Tiltfile and `dev tilt`).
+# dev server, the control plane's Postgres, and the platform connector's client secret). Our own services (both API
+# planes and the operator) are deployed and kept up to date by Tilt instead (see the Tiltfile and `dev tilt`).
 #
 #   scripts/dev-cluster.sh met    exit 0 when everything below is in place (always, in CI, which never needs a cluster)
 #   scripts/dev-cluster.sh up     create the cluster if needed and apply the infrastructure; idempotent
@@ -31,18 +30,6 @@ reg_port="5001"
 reg_hosts_dir="/etc/containerd/certs.d/localhost:$reg_port"
 
 kc() { kubectl --context "$context" "$@"; }
-
-# ensure_signing_key creates the devoidc signing key Secret once. cert-manager can't make a bare key, and regenerating
-# it would invalidate every token minted so far.
-ensure_signing_key() {
-  kc -n "$ns" get secret devoidc-signing-key >/dev/null 2>&1 && return
-
-  local tmp
-  tmp="$(mktemp -d)"
-  openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/oidc-key.pem"
-  kc -n "$ns" create secret generic devoidc-signing-key --from-file=oidc-key.pem="$tmp/oidc-key.pem"
-  rm -rf "$tmp"
-}
 
 # ensure_registry starts the registry, aliases localhost:$reg_port on every node to it (localhost inside a node isn't
 # the host's), puts it on the cluster's network, and advertises it with the standard local-registry-hosting ConfigMap,
@@ -93,7 +80,7 @@ export_secret() {
 }
 
 # met reports whether the infrastructure is up: the cluster (with the data plane's port mapping), the registry,
-# cert-manager, the PKI, the signing key, Temporal, Postgres (with Dex's database Secret), the platform client Secret,
+# cert-manager, the PKI, Temporal, Postgres (with Dex's database Secret), the platform client Secret,
 # and the exported certs.
 # `certificate --all` can't tell that a newly added Certificate was never applied, so new exported certs and Secrets
 # must be checked here too, or an existing cluster never picks them up. It's quiet, since dev runs it on every `dev up`.
@@ -109,7 +96,6 @@ met() {
     kc -n kube-public get configmap local-registry-hosting >/dev/null 2>&1 &&
     kc -n cert-manager wait --for=condition=Available deployment --all --timeout=5s >/dev/null 2>&1 &&
     kc -n "$ns" wait --for=condition=Ready certificate --all --timeout=5s >/dev/null 2>&1 &&
-    kc -n "$ns" get secret devoidc-signing-key >/dev/null 2>&1 &&
     kc -n "$ns" wait --for=condition=Available deployment/temporal --timeout=5s >/dev/null 2>&1 &&
     kc -n "$ns" wait --for=condition=Available deployment/postgres --timeout=5s >/dev/null 2>&1 &&
     kc -n "$ns" get secret dex-database >/dev/null 2>&1 &&
@@ -137,7 +123,6 @@ up() {
     --version "$cert_manager_version" --set crds.enabled=true --wait
 
   kc apply -k hack/cluster/infra
-  ensure_signing_key
 
   kc -n "$ns" wait --for=condition=Ready certificate --all --timeout=2m
   kc -n "$ns" rollout status deployment/temporal --timeout=3m

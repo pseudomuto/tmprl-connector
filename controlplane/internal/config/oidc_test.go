@@ -32,7 +32,7 @@ func TestOIDCValidate(t *testing.T) {
 		},
 		{
 			name: "private hosts may be hostnames or IP literals",
-			o:    config.OIDC{AllowedPrivateHosts: []string{"devoidc.tmprl-system.svc", "idp", "10.0.0.5", "::1"}},
+			o:    config.OIDC{AllowedPrivateHosts: []string{"idp.tmprl-system.svc", "idp", "10.0.0.5", "::1"}},
 		},
 		{
 			name:    "an empty private host is invalid",

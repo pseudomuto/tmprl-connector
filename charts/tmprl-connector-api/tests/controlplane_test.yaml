@@ -142,14 +142,14 @@ tests:
 
   - it: allows fetching from the configured private OIDC hosts
     set:
-      controlplane.oidc.allowedPrivateHosts: [devoidc.tmprl-system.svc, idp.internal]
+      controlplane.oidc.allowedPrivateHosts: [idp.tmprl-system.svc, idp.internal]
     documentSelector:
       path: metadata.name
       value: tmprl-connector-api-controlplane-config
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: "(?m)^oidc:\n  allowedPrivateHosts:\n  - devoidc.tmprl-system.svc\n  - idp.internal$"
+          pattern: "(?m)^oidc:\n  allowedPrivateHosts:\n  - idp.tmprl-system.svc\n  - idp.internal$"
 
   - it: allows no private OIDC hosts by default
     documentSelector:

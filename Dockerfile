@@ -2,7 +2,7 @@
 
 # One build stage per binary, so BuildKit only compiles what the requested
 # target needs. Targets: operator (the default, so it must stay last),
-# controlplane, dataplane, and devoidc (local dev only, see hack/devoidc).
+# controlplane, and dataplane.
 
 FROM golang:1.27 AS base
 
@@ -54,17 +54,6 @@ COPY dataplane/ dataplane/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags="$LDFLAGS" -o /out/dataplane ./dataplane/cmd/server
-
-FROM base AS build-devoidc
-COPY hack/ hack/
-RUN --mount=type=cache,target=/go/pkg/mod \
-    --mount=type=cache,target=/root/.cache/go-build \
-    go build -trimpath -o /out/devoidc ./hack/devoidc
-
-FROM gcr.io/distroless/static:nonroot AS devoidc
-COPY --from=build-devoidc /out/devoidc /devoidc
-USER 65532:65532
-ENTRYPOINT ["/devoidc"]
 
 FROM gcr.io/distroless/static:nonroot AS controlplane
 COPY --from=build-controlplane /out/controlplane /controlplane

@@ -2,9 +2,9 @@
 # requires (leaf -> issuing CA -> root):
 #
 #   dev-root      self-signed root; signs the servers' certs (the planes,
-#                 devoidc, both Dexes' web endpoints) and the issuing CA. The
-#                 data plane trusts it for client certs, and the control plane
-#                 for reaching devoidc and Dex.
+#                 both Dexes' web endpoints) and the issuing CA. The data plane
+#                 trusts it for client certs, and the control plane for
+#                 reaching Dex.
 #   issuing-ca    issues client leaves, both here (dev-client) and through the
 #                 control plane's ServiceAccountsService and the data plane's
 #                 CertificatesService. Carries no identity.
@@ -119,27 +119,6 @@ spec:
     - localhost
   ipAddresses:
     - 127.0.0.1
-  usages:
-    - digital signature
-    - server auth
-  issuerRef:
-    kind: Issuer
-    name: dev-root
----
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  name: devoidc
-spec:
-  commonName: devoidc
-  secretName: devoidc-tls
-  privateKey:
-    algorithm: ECDSA
-    size: 256
-  dnsNames:
-    - devoidc
-    - devoidc.tmprl-system.svc
-    - devoidc.tmprl-system.svc.cluster.local
   usages:
     - digital signature
     - server auth

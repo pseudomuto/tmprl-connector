@@ -44,7 +44,7 @@ health:
   addr: :8081
 oidc:
   caFile: ` + oidcCA + `
-  allowedPrivateHosts: [devoidc.tmprl-system.svc]
+  allowedPrivateHosts: [idp.tmprl-system.svc]
 dex:
   issuer: https://dex.example.com
   grpcAddr: dex.tmprl-system.svc:5557
@@ -72,7 +72,7 @@ shutdownTimeout: 25s
 		Health:      config.Listener{Addr: ":8081"},
 		OIDC: config.OIDC{
 			CAFile:              oidcCA,
-			AllowedPrivateHosts: []string{"devoidc.tmprl-system.svc"},
+			AllowedPrivateHosts: []string{"idp.tmprl-system.svc"},
 		},
 		Dex: config.Dex{
 			Issuer:            "https://dex.example.com",

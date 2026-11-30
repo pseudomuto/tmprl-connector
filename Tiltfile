@@ -35,7 +35,6 @@ def image(ref, target, extra_deps):
 
 image("tmprl-controlplane", "controlplane", ["controlplane"])
 image("tmprl-dataplane", "dataplane", ["dataplane"])
-image("tmprl-devoidc", "devoidc", ["hack/devoidc"])
 image("tmprl-connector", "operator", ["operator"])
 
 # The broker Dex, from Dex's own chart (https://github.com/dexidp/helm-charts),
@@ -69,7 +68,6 @@ k8s_yaml(helm(
 ))
 k8s_yaml("operator/config/samples/site.yaml")
 
-k8s_resource("devoidc", labels = ["identity"])
 k8s_resource("dex", labels = ["identity"])
 k8s_resource("upstream-dex", labels = ["identity"])
 # helm() renders the chart like `helm template`, so the migration Job's Helm

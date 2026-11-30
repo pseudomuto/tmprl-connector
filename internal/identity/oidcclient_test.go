@@ -36,7 +36,7 @@ func TestOIDCHTTPClientRefusesInternalDestinations(t *testing.T) {
 		{name: "IPv6 link-local", url: "https://[fe80::1]/"},
 		{name: "IPv6 unique local", url: "https://[fc00::1]/"},
 		{name: "IPv4-mapped IPv6 loopback", url: "https://[::ffff:127.0.0.1]/"},
-		{name: "allowlisting another host doesn't help", url: "https://10.0.0.1/", allowed: []string{"devoidc.example"}},
+		{name: "allowlisting another host doesn't help", url: "https://10.0.0.1/", allowed: []string{"idp.example"}},
 	}
 
 	for _, tt := range tests {

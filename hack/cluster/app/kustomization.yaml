@@ -1,13 +1,12 @@
 # The identity providers in the kind environment, deployed and kept up to date
-# by Tilt (see the Tiltfile): the dev OIDC issuers, the upstream Dex that plays
-# a customer's IdP, and the broker Dex's NetworkPolicy (Dex itself comes from
-# dex/dex with ../dex-values.yaml). The API planes come from
+# by Tilt (see the Tiltfile): the upstream Dex that plays a customer's IdP,
+# and the broker Dex's NetworkPolicy (Dex itself comes from dex/dex with
+# ../dex-values.yaml). The API planes come from
 # charts/tmprl-connector-api with ../api-values.yaml. They rely on the
 # infrastructure in ../infra, which `dev up` applies. Dev only.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: tmprl-system
 resources:
-  - devoidc.yaml
   - upstream-dex.yaml
   - dex-networkpolicy.yaml
