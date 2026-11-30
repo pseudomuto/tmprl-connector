@@ -51,7 +51,7 @@ commands:
         -t tmprl-connector:latest "$@" .
 
   token:
-    desc: Print a bearer token from the cluster's dev OIDC issuers (e.g. `dev token --issuer devacct --groups tmprl-owners`)
+    desc: Print an ID token from the cluster's broker Dex for a dev user (e.g. `dev token --account devacct --user member`; needs `dev seed` for devacct)
     run: scripts/dev-token.sh "$@"
 
   curl:
@@ -75,7 +75,7 @@ commands:
     run: scripts/dev-dex-api.sh "$@"
 
   seed:
-    desc: Create the "Dev account" and register devoidc's /devacct issuer for it, then print its ID (safe to re-run)
+    desc: Create the "Dev account" and its connector to the upstream Dex, record both in hack/cluster/.certs/devacct.env, and print its ID (safe to re-run)
     run: scripts/dev-seed.sh "$@"
 
   tilt:

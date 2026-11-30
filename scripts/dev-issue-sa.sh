@@ -20,9 +20,16 @@ trap 'rm -rf "$tmp"' EXIT
 openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/key.pem"
 openssl req -new -key "$tmp/key.pem" -subj "/CN=$name" -out "$tmp/csr.pem"
 
-# An account admin token from devoidc's devacct issuer, which `dev seed` registers for the dev account (see
-# hack/devoidc and scripts/dev-seed.sh). The control plane takes the account from that registration.
-token="$(scripts/dev-token.sh --issuer devacct --sub dev-owner --groups tmprl-owners)"
+# An account admin token for the dev account, which `dev seed` creates and records in devacct.env. The control
+# plane takes the account from the token's client, never the request.
+if [[ ! -f $dir/devacct.env ]]; then
+  echo "error: no dev account in $dir/devacct.env; run \`dev seed\` first" >&2
+  exit 1
+fi
+# shellcheck source=/dev/null
+source "$dir/devacct.env"
+account="${DEVACCT_ID:?DEVACCT_ID missing from $dir/devacct.env; run \`dev seed\` again}"
+token="$(scripts/dev-token.sh --account devacct --user owner)"
 
 # Proto JSON encodes bytes fields as base64.
 jq -n --arg name "$name" --arg csr "$(base64 <"$tmp/csr.pem" | tr -d '\n')" '{name: $name, csr: $csr}' >"$tmp/req.json"
@@ -38,10 +45,6 @@ grep -q "BEGIN CERTIFICATE" "$tmp/chain.pem" || {
   cat "$tmp/resp.json" >&2
   exit 1
 }
-
-# The dev account's ID is assigned by the server; the leaf's account URI SAN says which it is.
-account="$(openssl x509 -in "$tmp/chain.pem" -noout -text | grep -o 'tmprl://accounts/[a-z0-9]*' | head -n 1)"
-account="${account#tmprl://accounts/}"
 
 install -m 600 "$tmp/key.pem" "$dir/$name-key.pem"
 install -m 644 "$tmp/chain.pem" "$dir/$name.pem"

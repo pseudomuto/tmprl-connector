@@ -32,7 +32,7 @@ case "$mode" in
     exec buf curl --protocol grpc --cacert "$dir/root.pem" -H "Authorization: Bearer $token" --reflect-header '*' "$@"
     ;;
   admin)
-    token="$(scripts/dev-token.sh --issuer platform)"
+    token="$(scripts/dev-token.sh --account platform)"
     exec buf curl --protocol grpc --cacert "$dir/root.pem" -H "Authorization: Bearer $token" --reflect-header '*' "$@"
     ;;
   *)

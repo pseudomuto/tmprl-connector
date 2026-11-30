@@ -1,69 +1,104 @@
 #!/usr/bin/env bash
-# Seeds the kind cluster's control plane with the dev account, backing `dev seed`: as a global admin, it creates an
-# account named "Dev account" and registers devoidc's /devacct issuer for it through
-# identityadmin.v1.IdentityAdminService, with groups=tmprl-owners granting account admin. Account IDs are assigned by
-# the server, so it prints the one it got. Needs `dev up` and `dev tilt`.
+# Seeds the kind cluster's control plane with the dev account, backing
+# `dev seed`: as a global admin, it creates an account named "Dev account" and
+# its connector to the upstream Dex (hack/cluster/app/upstream-dex.yaml)
+# through identityadmin.v1.IdentityAdminService, with groups=tmprl-owners
+# granting account admin. The server assigns both IDs, so it records them in
+# $CLUSTER_CERTS_DIR/devacct.env (default hack/cluster/.certs), where
+# `dev token --account devacct` finds them, and prints the account's ID. Needs
+# `dev up` and `dev tilt`.
 #
 #   scripts/dev-seed.sh [addr]
 #
-# Safe to re-run. It first asks the control plane, as a devacct account admin, which account the issuer belongs to,
-# and only prints that account's ID when there is one. The control plane reloads its providers every
-# trustReloadInterval (10 seconds by default), so a new registration takes up to that long to accept devacct tokens.
+# Safe to re-run: when devacct.env names an account and connector the control
+# plane still has, it only prints the account's ID.
 set -euo pipefail
 
 addr="${1:-https://localhost:18443}"
 dir="${CLUSTER_CERTS_DIR:-hack/cluster/.certs}"
+env_file="$dir/devacct.env"
 
-# Must match hack/devoidc's issuer URL and audience.
-issuer="https://devoidc.tmprl-system.svc:8444/devacct"
-audience="tmprl-connector"
+# The upstream Dex's issuer and the client the broker signs in through there.
+issuer="https://upstream-dex.tmprl-system.svc:5554"
+client_id="tmprl-broker"
+client_secret="dev-broker-secret"
 
 if [[ ! -f $dir/root.pem ]]; then
   echo "error: no cluster certs in $dir; run \`dev up\` (and \`dev tilt\` for the services) first" >&2
   exit 1
 fi
 
-# call <token> <service/method> <request JSON>
+admin="$(scripts/dev-token.sh --account platform)"
+
+# call <service/method>: calls the control plane as the global admin with the
+# request JSON on stdin.
 call() {
-  buf curl --protocol grpc --cacert "$dir/root.pem" -H "Authorization: Bearer $1" --reflect-header '*' \
-    -d "$3" "$addr/$2"
+  buf curl --protocol grpc --cacert "$dir/root.pem" -H "Authorization: Bearer $admin" --reflect-header '*' \
+    -d @- "$addr/$1"
 }
 
-# A devacct token only authenticates once the issuer is registered, and then the providers it lists carry the
-# account's ID.
-owner="$(scripts/dev-token.sh --issuer devacct --sub dev-owner --groups tmprl-owners)"
-if resp="$(call "$owner" identity.v1.IdentityService/ListProviders '{}' 2>/dev/null)"; then
-  id="$(jq -r '.providers[0].accountId // empty' <<<"$resp")"
-  if [[ -n $id ]]; then
-    echo "already seeded: the dev account is $id"
+if [[ -f $env_file ]]; then
+  # shellcheck source=/dev/null
+  source "$env_file"
+  req="$(jq -n --arg acct "${DEVACCT_ID:-}" --arg id "${DEVACCT_CONNECTOR:-}" '{accountId: $acct, id: $id}')"
+  if out="$(call identityadmin.v1.IdentityAdminService/GetProvider <<<"$req" 2>&1)"; then
+    # GetProvider still finds the connector of a deleted account, whose
+    # tokens the control plane rejects, so make sure the account works too.
+    owner="$(scripts/dev-token.sh --account devacct --user owner)"
+    if ! out="$(buf curl --protocol grpc --cacert "$dir/root.pem" -H "Authorization: Bearer $owner" \
+      --reflect-header '*' -d '{}' "$addr/identity.v1.IdentityService/ListProviders" 2>&1)"; then
+      echo "error: the dev account $DEVACCT_ID in $env_file exists, but its owner can't call the control plane:" >&2
+      echo "$out" >&2
+      echo "hint: if it was deleted, restore it with \`dev curl-admin -d '{\"id\": \"$DEVACCT_ID\"}'" \
+        "https://localhost:18443/accounts.v1.AccountsService/Undelete\`, or remove $env_file to seed a new one" >&2
+      exit 1
+    fi
+    echo "$DEVACCT_ID"
     exit 0
   fi
+  # Only a dev account that's gone is seeded again. Anything else could mean
+  # it still exists, and seeding would leave a second one behind.
+  if ! grep -q '"code": *"not_found"' <<<"$out"; then
+    echo "error: checking the dev account in $env_file failed:" >&2
+    echo "$out" >&2
+    exit 1
+  fi
+  echo "the dev account in $env_file is gone; seeding a new one" >&2
 fi
 
-admin="$(scripts/dev-token.sh --issuer platform)"
-id="$(call "$admin" accounts.v1.AccountsService/Create '{"name": "Dev account"}' | jq -r '.account.id')"
+id="$(call accounts.v1.AccountsService/Create <<<'{"name": "Dev account"}' | jq -r '.account.id // empty')"
+if [[ -z $id ]]; then
+  echo "error: the control plane's AccountsService/Create response has no account ID" >&2
+  exit 1
+fi
 
-req="$(jq -n --arg id "$id" --arg issuer "$issuer" --arg aud "$audience" '{
-  accountId: $id,
+req="$(jq -n --arg acct "$id" --arg issuer "$issuer" --arg client "$client_id" --arg secret "$client_secret" '{
+  accountId: $acct,
   spec: {
-    issuer: $issuer,
-    audience: $aud,
+    name: "Dev upstream",
+    oidc: {issuer: $issuer, clientId: $client, clientSecret: $secret, insecureEnableGroups: true},
     roleClaims: [{name: "groups", value: "tmprl-owners", role: "ROLE_ADMIN"}]
   }
 }')"
-if ! out="$(call "$admin" identityadmin.v1.IdentityAdminService/CreateProvider "$req" 2>&1)"; then
-  if grep -qi 'already.exists' <<<"$out"; then
-    # An earlier run registered the issuer, but the control plane hasn't reloaded it yet. Don't leave the account
-    # this run just created behind as a second dev account.
-    call "$admin" accounts.v1.AccountsService/Delete "$(jq -n --arg id "$id" '{id: $id}')" >/dev/null
-    echo "already seeded: the devacct issuer is registered, but the control plane hasn't loaded it yet." \
-      "Re-run \`dev seed\` in a few seconds to print the dev account's ID."
-    exit 0
-  fi
-
-  echo "registering the devacct issuer for account $id failed:" >&2
+if ! out="$(call identityadmin.v1.IdentityAdminService/CreateProvider <<<"$req" 2>&1)"; then
+  echo "error: creating the dev account's connector failed:" >&2
+  echo "$out" >&2
+  # Don't leave an account without a connector behind for the next run to
+  # duplicate.
+  call accounts.v1.AccountsService/Delete <<<"$(jq -n --arg id "$id" '{id: $id}')" >/dev/null
+  echo "deleted account $id" >&2
+  exit 1
+fi
+connector="$(jq -r '.provider.id // empty' <<<"$out")"
+if [[ -z $connector ]]; then
+  echo "error: the control plane's CreateProvider response for account $id has no provider ID:" >&2
   echo "$out" >&2
   exit 1
 fi
 
-echo "seeded: the dev account is $id. devacct tokens reach it within trustReloadInterval (10 seconds by default)."
+(
+  umask 077
+  printf 'DEVACCT_ID=%s\nDEVACCT_CONNECTOR=%s\n' "$id" "$connector" >"$env_file"
+)
+chmod 600 "$env_file"
+echo "$id"
