@@ -28,8 +28,9 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev curl` | Call the cluster's data plane with `buf curl` using the dev client cert (a service account) |
 | `dev curl-sa` | Like `dev curl`, but sends a service account assertion signed by the client cert's key instead of using mTLS |
 | `dev curl-admin` | Call the cluster's control plane as a global admin, for APIs such as `accounts.v1.AccountsService` |
-| `dev token` | Print a bearer token from the cluster's dev OIDC issuers, e.g. `dev token --issuer devacct --groups tmprl-owners` |
-| `dev seed` | Create the dev account, register devoidc's `/devacct` issuer for it, and print its ID (safe to re-run) |
+| `dev token` | Print an ID token from the cluster's broker Dex for a dev user, e.g. `dev token --account devacct --user member` (see [Authentication and tenants](#authentication-and-tenants)) |
+| `dev seed` | Create the dev account and its connector to the upstream Dex, record both in `hack/cluster/.certs/devacct.env`, and print the account's ID (safe to re-run) |
+| `dev dex-api` | Call the cluster's Dex gRPC API with `buf curl` and the control plane's client cert, e.g. `dev dex-api https://localhost:15557/api.Dex/ListConnectors` |
 | `dev issue-sa` | Issue a cert for a service account in the dev account through the cluster's control plane as an account admin |
 | `dev test` | Run the tests, including envtest-based controller tests. Pass `./paths` to limit which packages run |
 | `dev generate` | Regenerate protobuf code, deepcopy code, CRDs, and RBAC, and sync them into the Helm chart |
@@ -56,13 +57,13 @@ controlplane/          The control plane (users), self-contained:
   db/                    Desired database schema (schema.sql), the migrations generated from it, and the
                          store's queries (queries/)
   internal/api/          Server wiring (Config, NewServer, policy) and service implementations
+  internal/dex/          Accounts' identity providers in the Dex broker, over Dex's gRPC API
   internal/store/        The control plane's records in Postgres: internal/dbq/ is sqlc's generated query code,
                          storetest/ has the test helpers
 dataplane/             The data plane (service accounts), laid out the same way as controlplane/
 internal/server/       gRPC server plumbing shared by the API servers (TLS, interceptors, authorization, health)
-internal/identity/     Client trust (root CAs, denylist, OIDC providers) and tenant identity
+internal/identity/     Client trust (root CAs, denylist, verifying the Dex broker's tokens) and tenant identity
 charts/                Helm charts: tmprl-connector (the operator) and tmprl-connector-api (the API planes)
-hack/devoidc/          Throwaway OIDC issuer for the kind cluster (`dev token`)
 hack/devassertion/     Mints service account assertions for local dev (`dev curl-sa`)
 hack/cluster/          kind config plus dev-only manifests: infra/ (applied by `dev up`) and app/ (deployed by Tilt)
 ```
@@ -192,17 +193,22 @@ dev curl -d '{"id": "gcp-us-east1-001"}' https://localhost:19443/sites.v1.SitesS
 
 There are two API servers, each multi-tenant and each serving exactly one kind of caller:
 
-- **The control plane serves users.** Every RPC needs a bearer token from an OpenID Connect identity provider
-  registered in its database. Each account registers its own providers, and a token's account is the one its `iss` and
-  `aud` match, never a claim in the token. Providers are unique by `(issuer, audience)`. The server refuses to start
-  until `controlplane bootstrap` has created the platform account and its provider (the chart runs it as a Job;
-  see `controlplane.bootstrap`). The chart owns that provider: every `helm install` and `helm upgrade` resets its
-  role claims and `require_role_claim` to the chart's values, so manage any other platform provider through the API.
-  An account admin can't register an issuer another account already uses, unless it's listed in the control plane's
-  `oidc.sharedIssuers` (the chart's `controlplane.oidc.sharedIssuers`); a global admin can share any other issuer
-  through `identityadmin.v1.IdentityAdminService`. Don't register a Google provider
-  (`https://accounts.google.com`) for an account unless you check the `hd` claim: any Google user can get a token for
-  your audience, so without a role claim on `hd` the provider admits everyone. The control plane never asks for a
+- **The control plane serves users.** Every RPC needs a bearer token from [Dex](https://dexidp.io), the broker that
+  fronts every account's upstream identity provider; the control plane trusts no other issuer (`dex.issuer` in its
+  config, the chart's `controlplane.dex.issuer`). Dex also stores the identity providers: each is a Dex connector
+  (ID `<account-id>.<random>`), and each account has one Dex client (`acct-<account-id>`) whose `allowedConnectors`
+  lists exactly that account's connectors. The control plane manages both through Dex's gRPC API, over mTLS with a
+  client certificate from a CA dedicated to that API, and polls Dex for them every `trustReloadInterval`. A token's
+  account comes only from the client in its single `aud`, never from a claim, and its
+  `federated_claims.connector_id` must be one of that client's connectors. Clients must request the `federated:id` scope, or Dex leaves that
+  claim out and the token is rejected. The connector's role claims (on `groups`, `email`, or `email_verified`, the
+  claims Dex passes through) then grant roles, and with `requireRoleClaim` a user who matches none is rejected by the
+  control plane, even though Dex issued the token. The server refuses to start until `controlplane bootstrap` has
+  created the platform account and its connector, `platform.bootstrap` (the chart runs it as a Job; see
+  `controlplane.bootstrap`). The chart owns that connector: every `helm install` and `helm upgrade` resets its role
+  claims and `requireRoleClaim` to the chart's values, so manage any other platform provider through the API. For a
+  Google provider, build a group from the `hd` claim (`groupsFromClaims`) and require a role claim on it: any Google
+  user can sign in to your client, so without one the provider admits everyone. The control plane never asks for a
   client certificate (a client that has one configured never sends it) and rejects service account assertions, so it
   works behind any TLS-terminating proxy.
 - **The data plane serves service accounts**, such as the operator running in a customer's cluster. They authenticate
@@ -224,29 +230,42 @@ only `/healthz` and `/readyz` and carries no data.
 
 There are two kinds of admin, and certificates grant neither:
 
-- **Account admins** own one account. An account's registration can name a claim (e.g. `groups` contains
+- **Account admins** own one account. An account's identity provider can name a claim (e.g. `groups` contains
   `tmprl-owners`) that makes a user an account admin.
 - **Global admins** manage the platform itself, e.g. `accounts.v1.AccountsService`. They come only from an admin role
   on the platform account's providers (the one `controlplane bootstrap` registers, plus any a global admin adds), so no
   customer's identity provider can grant it. The platform account can't be deleted. Global admins belong to the
   platform account, so they can call tenant-scoped APIs only as that account.
 
-The cluster has a throwaway PKI and OIDC setup. `dev up` exports its root and a `devacct/dev-client` client cert to
-`hack/cluster/.certs/` (gitignored), and `dev curl` uses that client cert against the data plane. For tokens, the dev
-OIDC issuers (`hack/devoidc`) serve a `platform` issuer, which the bootstrap Job registers for the platform account,
-and a `devacct` issuer. Account IDs are assigned by the server, so `devacct` isn't an account ID: `dev seed` creates
-the "Dev account" and registers the `devacct` issuer for it, and prints the ID it got. Until it's run (and the
-control plane has reloaded its providers, within `trustReloadInterval`, 10 seconds by default), `devacct` tokens are
-rejected.
-`dev curl-admin` calls the control plane as a global admin, and `dev token` mints other tokens to use with plain
-`buf curl`; both mint inside the devoidc pod, so the signing key never leaves the cluster. Pass `--reflect-header '*'`
-so buf's reflection requests carry the token too.
+The cluster has a throwaway PKI and identity setup. `dev up` exports its root and a `devacct/dev-client` client cert to
+`hack/cluster/.certs/` (gitignored), and `dev curl` uses that client cert against the data plane. For users, `dev tilt`
+runs a broker Dex (the `dex` release, from `hack/cluster/dex-values.yaml`) and an upstream Dex
+(`hack/cluster/app/upstream-dex.yaml`) that plays the customers' identity provider, with static users whose password is
+`password`:
+
+| `dev token --user` | Upstream user | Groups | Use with |
+| --- | --- | --- | --- |
+| `platform-admin` | `platform-admin@example.com` | `tmprl-platform-admins` | `--account platform`: a global admin |
+| `owner` | `owner@devacct.example.com` | `tmprl-owners` | `--account devacct`: an account admin |
+| `member` | `member@devacct.example.com` | none | `--account devacct`: a member |
+
+The bootstrap Job registers the platform's connector to the upstream Dex. Account IDs are assigned by the server, so
+`devacct` isn't an account ID: `dev seed` creates the "Dev account" and its connector to the upstream Dex, where
+`groups` containing `tmprl-owners` grants account admin, and records both IDs in `hack/cluster/.certs/devacct.env`
+for `dev token`. `--user` defaults to `platform-admin` for the platform and `owner` for the dev account.
+
+`dev token` signs the user in at the upstream Dex with the password grant, then trades that token at the broker for one
+issued to the account's client (token exchange), requesting `openid federated:id groups email`. `dev curl-admin` calls
+the control plane with a platform token, and `dev token` prints tokens to use with plain `buf curl`. Pass
+`--reflect-header '*'` so buf's reflection requests carry the token too. `dev dex-api` calls Dex's gRPC API with the
+control plane's client cert, e.g. to see the connectors the API created.
 
 ```sh
 dev curl-admin -d '{"name": "Acme"}' https://localhost:18443/accounts.v1.AccountsService/Create
 buf curl --protocol grpc --cacert hack/cluster/.certs/root.pem --reflect-header '*' \
-  -H "Authorization: Bearer $(dev token --issuer devacct --groups tmprl-owners)" \
-  -d '{"name": "ci", "csr": "..."}' https://localhost:18443/serviceaccounts.v1.ServiceAccountsService/IssueCertificate
+  -H "Authorization: Bearer $(dev token --account devacct --user owner)" \
+  -d '{}' https://localhost:18443/identity.v1.IdentityService/ListProviders
+dev dex-api https://localhost:15557/api.Dex/ListConnectors
 ```
 
 Service account certificates are signed by the issuing CA (the control plane's `serviceAccounts.caCert` /
@@ -298,16 +317,17 @@ each part changes:
 
 - **`dev up` creates the cluster and its static infrastructure**: a local image registry (`kind-registry` on
   `localhost:5001`, which Tilt pushes to instead of loading whole images into the node), cert-manager, the throwaway
-  PKI, and a Temporal dev server (`hack/cluster/infra/`, via `scripts/dev-cluster.sh`). It's a custom dependency in
+  PKI, a Temporal dev server, Postgres (for the control plane and, in its own database, the broker Dex), and the
+  platform connector's client secret (`hack/cluster/infra/`, via `scripts/dev-cluster.sh`). It's a custom dependency in
   `dev.yaml`, so `dev up` only does the work when something's missing, and `dev down` deletes the cluster and the
   registry. CI skips it, since it never needs a cluster. Docker has to be running. After changing
   `hack/cluster/infra/`, run `scripts/dev-cluster.sh up` to apply it to an existing cluster.
 - **`dev tilt` deploys our services and keeps them up to date**: the control plane and data plane (from the
-  `tmprl-connector-api` chart with `hack/cluster/api-values.yaml`), the dev OIDC issuers (`hack/cluster/app/`), and
-  the operator (from the `tmprl-connector` chart, with the sample Site applied). It runs
-  `tilt up` with the `Tiltfile`, which rebuilds and redeploys whatever you change, and shows each service's status and
-  logs at http://localhost:10350. Stopping it leaves everything deployed. `tilt ci` deploys once and exits when
-  everything's ready.
+  `tmprl-connector-api` chart with `hack/cluster/api-values.yaml`), the broker Dex (from Dex's own chart, `dex/dex`,
+  with `hack/cluster/dex-values.yaml`) and its NetworkPolicy, the upstream Dex (`hack/cluster/app/`), and the operator
+  (from the `tmprl-connector` chart, with the sample Site applied). It runs `tilt up` with the `Tiltfile`, which
+  rebuilds and redeploys whatever you change, and shows each service's status and logs at http://localhost:10350.
+  Stopping it leaves everything deployed. `tilt ci` deploys once and exits when everything's ready.
 
 ```sh
 dev up
@@ -327,25 +347,48 @@ dev down
 - **PKI:** cert-manager issues the chain shape the data plane requires (root, issuing CA, `devacct/dev-client` leaf).
   That leaf's account ID, `devacct`, is fixed in `hack/cluster/infra/` and isn't the seeded dev account; use
   `dev issue-sa` for a certificate in the dev account.
-  `dev up` exports the root and the client cert to `hack/cluster/.certs/` for the `dev curl` helpers. Tokens are
-  minted inside the devoidc pod, so the signing key never leaves the cluster.
+  A separate CA, `dex-api-ca`, signs only Dex's gRPC serving cert and the control plane's client cert for it. `dev up`
+  exports the root, the client cert, and the Dex API client cert to `hack/cluster/.certs/` for the `dev curl` helpers
+  and `dev dex-api`.
+- **Dex:** the broker trusts the dev root through `SSL_CERT_FILE`, only in kind, to reach the upstream Dex. Its API
+  is only reachable from the control plane's pods, so `dev token` and `dev dex-api` go through `kubectl port-forward`,
+  which bypasses the NetworkPolicy but not mTLS.
 - **Trust config** lives in the `tmprl-connector-api-denylist` ConfigMap (both planes) in `tmprl-system`, rendered from
-  `hack/cluster/api-values.yaml`; identity providers are in the control plane's database (the platform one comes from
-  the bootstrap Job, the rest from `dev seed`). The servers pick up edits within about a minute; Tilt reapplies the
-  chart when it starts or its values change, which resets local edits.
+  `hack/cluster/api-values.yaml`; identity providers are connectors in the broker Dex (the platform one comes from
+  the bootstrap Job, the rest from `dev seed` or the API). The servers pick up edits within about a minute; Tilt
+  reapplies the chart when it starts or its values change, which resets local edits.
+- **Postgres** keeps its data in an emptyDir, so a restart wipes the control plane's records and Dex's connectors.
+  `scripts/dev-cluster.sh up` prints how to recover: restart Postgres, then Dex, then Tilt, so the migrations and
+  bootstrap run again, then `dev seed` (it notices the dev account is gone and seeds a new one).
 - Every command pins the `kind-tmprl-connector` context, and the `Tiltfile` refuses any other, so your current
   kubeconfig context is never touched.
 
-### Upgrading to database identity providers
+### Upgrading to the Dex broker
 
 Identity providers used to come from an issuers file (the chart's `controlplane.oidc.issuers` or
-`controlplane.oidc.existingConfigMap`, and the server's `oidc.issuersFile`). They now live in the control plane's
-database, and the chart and server refuse the old settings rather than ignore them. To upgrade:
+`controlplane.oidc.existingConfigMap`, and the server's `oidc.issuersFile`), and later from the control plane's
+database. Now Dex is the only issuer the control plane trusts, and the identity providers live in Dex as connectors.
+The chart and server refuse the old settings rather than ignore them, and none of the old providers carry over:
 
-1. Remove `controlplane.oidc.issuers` and `controlplane.oidc.existingConfigMap` from your values.
-2. Set `controlplane.bootstrap.platform` to your old platform issuer, audience, and admin claims. The bootstrap Job
-   creates the platform account and its provider on the next `helm upgrade`, after the migrations.
-3. Once it's running, register each account's old issuer as a global admin through
-   `identityadmin.v1.IdentityAdminService.CreateProvider`.
-4. If an identity provider runs in the cluster (or anywhere on a private address), add its hostname to
-   `controlplane.oidc.allowedPrivateHosts`: the server refuses to fetch from internal addresses otherwise.
+| Removed | Replaced by |
+| --- | --- |
+| `controlplane.oidc.issuers`, `controlplane.oidc.existingConfigMap` (server: `oidc.issuersFile`) | Connectors in Dex, created through the API |
+| `controlplane.oidc.sharedIssuers` (server: `oidc.sharedIssuers`) | Nothing: issuers are no longer exclusive to an account |
+| `controlplane.bootstrap.platform.audience` | `controlplane.bootstrap.platform.clientId` and `clientSecret` |
+| The `identity_providers` table | Dex's storage; a migration drops the table |
+
+Dropping the table means this isn't a rolling upgrade: the old release's pods read the table the migration drops. To
+upgrade:
+
+1. Write down each account's providers (`identityadmin.v1.IdentityAdminService/ListProviders` on the old release),
+   since the migration drops them.
+2. Deploy Dex and its NetworkPolicy, and create the new Secrets: see `docs/playbooks/admin/initial-deployment.md`.
+3. Update your values: remove the keys above; set `controlplane.dex` (with `ignoredConnectors: [local]` for Dex's
+   placeholder connector); and set `controlplane.bootstrap.platform`'s `issuer`, `clientId`, `clientSecret`, and
+   `adminClaims` for an OAuth client at the platform's upstream whose redirect URI is `<dex issuer>/callback`.
+4. Scale the control plane to zero.
+5. `helm upgrade`. Its Jobs apply the migrations and bootstrap the platform connector in Dex, then the control plane
+   scales back up.
+6. As a global admin, recreate each account's providers through `identityadmin.v1.IdentityAdminService/CreateProvider`.
+   Each needs an OAuth client at the customer's identity provider with `<dex issuer>/callback` as its redirect URI,
+   and that client's secret; see `docs/playbooks/admin/adding-a-customer.md`.

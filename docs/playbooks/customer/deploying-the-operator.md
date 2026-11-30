@@ -19,13 +19,16 @@ customer's cluster with a `Site` for it.
 
 From your platform admin (see [adding a new customer](../admin/adding-a-customer.md)):
 
-- your account ID, e.g. `k3x9q`;
-- the control plane URL (`$CP`) and the data plane URL (`$DP`);
+- your account ID, e.g. `k3x9q`, and your Dex client ID, `acct-k3x9q`;
+- the control plane URL (`$CP`), the data plane URL (`$DP`), and the Dex broker's issuer URL;
 - the CA certificate the data plane's serving certificate chains to, if it isn't publicly trusted (`ca.pem` below).
 
 You also need:
 
-- an account admin token (`$TOKEN`) from your identity provider;
+- an account admin token (`$TOKEN`). It comes from the Dex broker, not straight from your identity provider: sign in
+  through Dex as your client, `acct-k3x9q`, requesting the scopes `openid federated:id groups email`. The control plane
+  rejects a token requested without `federated:id`, and `groups` and `email` carry the claims your role claims match.
+  See [Conventions](../README.md#conventions) for ways to get one;
 - `kubectl` and `helm` access to the cluster the operator runs in;
 - `openssl`, `jq`, and [`buf`](https://buf.build/docs/installation/).
 

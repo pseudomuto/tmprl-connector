@@ -1,0 +1,106 @@
+# Example NetworkPolicy for the broker Dex. It's required: see
+# initial-deployment.md. Apply it in Dex's namespace (a policy only applies in
+# its own), and replace:
+#
+#   - dex-namespace and the podSelector's instance label with Dex's namespace
+#     and release name;
+#   - tmprl-system and tmprl with the control plane's namespace and release
+#     name;
+#   - the database rule with wherever Dex's Postgres runs.
+#
+# It's the kind cluster's hack/cluster/app/dex-networkpolicy.yaml without the
+# dev-only parts, plus the extra egress excepts production needs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dex
+  namespace: dex-namespace
+spec:
+  # dex/dex's selector labels. If these stop matching, the policy selects
+  # nothing and fails open, silently.
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: dex
+      app.kubernetes.io/instance: dex
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # The gRPC API (connectors and clients) only from the control plane and
+    # its bootstrap Job, which registers the platform connector.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tmprl-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tmprl-connector-api
+              app.kubernetes.io/instance: tmprl
+              app.kubernetes.io/component: controlplane
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tmprl-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tmprl-connector-api
+              app.kubernetes.io/instance: tmprl
+              app.kubernetes.io/component: controlplane-bootstrap
+      ports:
+        - {port: 5557, protocol: TCP}
+    # The web endpoint (discovery, keys, login, tokens) and telemetry (which
+    # kubelet probes) from anywhere. Nothing reaches the chart's plain HTTP
+    # port, 5556.
+    - ports:
+        - {port: 5554, protocol: TCP}
+        - {port: 5558, protocol: TCP}
+  egress:
+    # DNS only through cluster DNS.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # Customers' identity providers, which Dex fetches at URLs they choose,
+    # including the token, keys, and userinfo endpoints their discovery
+    # documents name, which nothing else checks. Anywhere except loopback,
+    # private, link-local (cloud metadata), CGNAT, unspecified, multicast,
+    # and reserved addresses, plus the ranges that can reach those
+    # indirectly: NAT64 (64:ff9b::/96), 6to4 (2002::/16), and benchmarking
+    # (198.18.0.0/15). That's more than the control plane's own pre-write
+    # issuer check refuses, which is why this rule is required. Assumes the
+    # pod and service CIDRs are private.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 198.18.0.0/15
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+        - ipBlock:
+            cidr: ::/0
+            except:
+              - ::/128
+              - ::1/128
+              - 64:ff9b::/96
+              - 2002::/16
+              - fc00::/7
+              - fe80::/10
+              - ff00::/8
+    # Dex's database. For a database outside the cluster, use an ipBlock with
+    # its address instead.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+      ports:
+        - {port: 5432, protocol: TCP}
