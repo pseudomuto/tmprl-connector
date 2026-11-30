@@ -52,7 +52,7 @@ func TestServerAuthorizesCallers(t *testing.T) {
 	env := servertest.NewEnv(t)
 	broker := servertest.NewBroker(t)
 	cfg := withIssuance(t, env, config(t, env))
-	cfg.ServiceAccountAssertionAudience = assertionAudience
+	cfg.SiteAssertionAudience = assertionAudience
 	addr := startServer(t, cfg)
 
 	tests := []struct {
@@ -149,7 +149,7 @@ func TestServerRejectsDeniedServiceAccount(t *testing.T) {
 	t.Parallel()
 
 	env := servertest.NewEnv(t)
-	otherLeaf := env.Issuing.IssueServiceAccount(t, "acmeco", "other")
+	otherLeaf := env.Issuing.IssueSite(t, "acmeco", "other")
 
 	cfg := config(t, env)
 	cfg.DenylistFile = writeFile(t, "denied.txt", "service-account acmeco/acme\n")
@@ -168,7 +168,7 @@ func TestServerAcceptsClientsUnderRotatedRoot(t *testing.T) {
 	addr := startServer(t, cfg)
 
 	newRoot := identitytest.NewRoot(t, "new root")
-	newLeaf := newRoot.NewIssuingCA(t, "new issuing").IssueServiceAccount(t, "initech", "initech")
+	newLeaf := newRoot.NewIssuingCA(t, "new issuing").IssueSite(t, "initech", "initech")
 	// The client must trust whichever root signed the server cert, which is
 	// still the old one.
 	newClient := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: identitytest.Pool(env.Root), Certificates: []tls.Certificate{newLeaf}}
@@ -225,7 +225,7 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 			name: "an issuing CA certificate without its key",
 			cfg: func(c api.Config) api.Config {
 				c = withIssuance(t, env, c)
-				c.ServiceAccountCAKeyFile = ""
+				c.SiteCAKeyFile = ""
 				return c
 			},
 			wantErr: "must be set together",
@@ -233,7 +233,7 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 		{
 			name: "an assertion audience with surrounding whitespace",
 			cfg: func(c api.Config) api.Config {
-				c.ServiceAccountAssertionAudience = " aud "
+				c.SiteAssertionAudience = " aud "
 				return c
 			},
 			wantErr: "configuring service account assertions",
@@ -270,7 +270,7 @@ func config(t *testing.T, env *servertest.Env) api.Config {
 func withIssuance(t *testing.T, env *servertest.Env, cfg api.Config) api.Config {
 	t.Helper()
 
-	cfg.ServiceAccountCACertFile, cfg.ServiceAccountCAKeyFile = env.IssuingCAFiles(t)
+	cfg.SiteCACertFile, cfg.SiteCAKeyFile = env.IssuingCAFiles(t)
 	return cfg
 }
 

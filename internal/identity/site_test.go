@@ -9,7 +9,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
-func TestValidateServiceAccountName(t *testing.T) {
+func TestValidateSiteID(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -37,7 +37,7 @@ func TestValidateServiceAccountName(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := identity.ValidateServiceAccountName(tt.sa)
+			err := identity.ValidateSiteID(tt.sa)
 			if tt.wantErr {
 				require.Error(t, err)
 				return

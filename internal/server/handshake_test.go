@@ -48,7 +48,7 @@ func TestServerLogsRejectedCertificates(t *testing.T) {
 	})
 
 	t.Run("an expired certificate", func(t *testing.T) {
-		leaf := env.Issuing.IssueExpiredServiceAccount(t, "acmeco", "lapsed")
+		leaf := env.Issuing.IssueExpiredSite(t, "acmeco", "lapsed")
 		requireRejected(t, servertest.Dial(t, addr, env.ClientTLS(&leaf)))
 
 		logs.requireLine(t, `"level"=0`, `"msg"="rejected client certificate"`, `expired`, `"subject"="lapsed"`)
@@ -56,7 +56,7 @@ func TestServerLogsRejectedCertificates(t *testing.T) {
 
 	t.Run("a certificate from an untrusted root, sent anyway", func(t *testing.T) {
 		other := identitytest.NewRoot(t, "other root").NewIssuingCA(t, "other issuing")
-		leaf := other.IssueServiceAccount(t, "acmeco", "stranger")
+		leaf := other.IssueSite(t, "acmeco", "stranger")
 
 		// A Go client won't send a certificate the server's CA list doesn't
 		// cover; force it, as some other TLS clients do.

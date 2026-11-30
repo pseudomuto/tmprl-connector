@@ -97,9 +97,9 @@ func TestPolicyStreamInterceptor(t *testing.T) {
 			t.Parallel()
 
 			ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{
-				VerifiedChains: [][]*x509.Certificate{{issuing.IssueServiceAccount(t, "acmeco", "svc").Leaf, issuing.Cert, root.Cert}},
+				VerifiedChains: [][]*x509.Certificate{{issuing.IssueSite(t, "acmeco", "svc").Leaf, issuing.Cert, root.Cert}},
 			}}})
-			ctx, err := identity.NewServiceAccountAuthenticator(nil, logr.Discard()).Authenticate(ctx)
+			ctx, err := identity.NewSiteAuthenticator(nil, logr.Discard()).Authenticate(ctx)
 			require.NoError(t, err)
 
 			handled := false

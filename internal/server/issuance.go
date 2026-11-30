@@ -35,7 +35,7 @@ type (
 // NewCertificateIssuer loads the service account issuing CA from certFile and
 // keyFile. It returns nil, and no error, when neither is set, meaning the
 // server doesn't issue certificates; setting only one is an error. A zero
-// lifetime means DefaultServiceAccountCertLifetime.
+// lifetime means DefaultSiteCertLifetime.
 func NewCertificateIssuer(certFile, keyFile string, lifetime time.Duration) (*identity.CertificateIssuer, error) {
 	if (certFile == "") != (keyFile == "") {
 		return nil, errors.New("the service account issuing CA's certificate and key files must be set together")
@@ -45,7 +45,7 @@ func NewCertificateIssuer(certFile, keyFile string, lifetime time.Duration) (*id
 	}
 
 	if lifetime == 0 {
-		lifetime = DefaultServiceAccountCertLifetime
+		lifetime = DefaultSiteCertLifetime
 	}
 
 	issuer, err := identity.NewCertificateIssuer(certFile, keyFile, lifetime)

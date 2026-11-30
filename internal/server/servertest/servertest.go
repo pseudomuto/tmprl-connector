@@ -94,7 +94,7 @@ func (e *Env) Config(t testing.TB) server.Config {
 func (e *Env) AccountClient(t testing.TB) *tls.Certificate {
 	t.Helper()
 
-	cert := e.Issuing.IssueServiceAccount(t, "acmeco", "acme")
+	cert := e.Issuing.IssueSite(t, "acmeco", "acme")
 	return &cert
 }
 

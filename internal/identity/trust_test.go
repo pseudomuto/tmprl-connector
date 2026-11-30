@@ -54,8 +54,8 @@ func TestTenantFromPeer(t *testing.T) {
 	root := identitytest.NewRoot(t, "root")
 	issuing := root.NewIssuingCA(t, "issuing")
 	other := root.NewIssuingCA(t, "other issuing")
-	acmeLeaf := issuing.IssueServiceAccount(t, "acme123", "svc").Leaf
-	rootLeaf := root.IssueServiceAccount(t, "acme123", "svc").Leaf
+	acmeLeaf := issuing.IssueSite(t, "acme123", "svc").Leaf
+	rootLeaf := root.IssueSite(t, "acme123", "svc").Leaf
 
 	intermediate := func(uris ...string) *x509.Certificate {
 		return root.NewIntermediate(t, "test", uris...).Cert
@@ -66,7 +66,7 @@ func TestTenantFromPeer(t *testing.T) {
 	// withSA and withAccount complete a leaf's identity so a case can focus
 	// on one URI.
 	withSA := func(uris ...string) *x509.Certificate {
-		return leaf(append(uris, identitytest.ServiceAccountURI("svc"))...)
+		return leaf(append(uris, identitytest.SiteURI("svc"))...)
 	}
 	withAccount := func(uris ...string) *x509.Certificate {
 		return leaf(append(uris, identitytest.AccountURI("acmeco"))...)
@@ -84,7 +84,7 @@ func TestTenantFromPeer(t *testing.T) {
 			chains: [][]*x509.Certificate{chain(acmeLeaf, issuing.Cert, root.Cert)},
 			want: identity.Tenant{
 				AccountID: "acme123",
-				Principal: identity.Principal{Kind: identity.PrincipalServiceAccount, Name: "svc"},
+				Principal: identity.Principal{Kind: identity.PrincipalSite, Name: "svc"},
 			},
 		},
 		{
@@ -95,7 +95,7 @@ func TestTenantFromPeer(t *testing.T) {
 			},
 			want: identity.Tenant{
 				AccountID: "acme123",
-				Principal: identity.Principal{Kind: identity.PrincipalServiceAccount, Name: "svc"},
+				Principal: identity.Principal{Kind: identity.PrincipalSite, Name: "svc"},
 			},
 		},
 		{
@@ -106,7 +106,7 @@ func TestTenantFromPeer(t *testing.T) {
 			)},
 			want: identity.Tenant{
 				AccountID: "acmeco",
-				Principal: identity.Principal{Kind: identity.PrincipalServiceAccount, Name: "svc"},
+				Principal: identity.Principal{Kind: identity.PrincipalSite, Name: "svc"},
 			},
 		},
 		{
@@ -121,7 +121,7 @@ func TestTenantFromPeer(t *testing.T) {
 		},
 		{
 			name:    "a role URI on the leaf",
-			chains:  [][]*x509.Certificate{chain(withAccount(identitytest.ServiceAccountURI("svc"), "tmprl://roles/admin"), issuing.Cert, root.Cert)},
+			chains:  [][]*x509.Certificate{chain(withAccount(identitytest.SiteURI("svc"), "tmprl://roles/admin"), issuing.Cert, root.Cert)},
 			wantErr: `unexpected URI SAN "tmprl://roles/admin"`,
 		},
 		{
@@ -141,7 +141,7 @@ func TestTenantFromPeer(t *testing.T) {
 		},
 		{
 			name:    "a leaf with two service account URIs",
-			chains:  [][]*x509.Certificate{chain(withAccount(identitytest.ServiceAccountURI("a"), identitytest.ServiceAccountURI("b")), issuing.Cert, root.Cert)},
+			chains:  [][]*x509.Certificate{chain(withAccount(identitytest.SiteURI("a"), identitytest.SiteURI("b")), issuing.Cert, root.Cert)},
 			wantErr: "has 2 service account URI SANs",
 		},
 		{
@@ -166,7 +166,7 @@ func TestTenantFromPeer(t *testing.T) {
 		},
 		{
 			name:    "a service account URI with an invalid name",
-			chains:  [][]*x509.Certificate{chain(withAccount(identitytest.ServiceAccountURI("Ctl_1")), issuing.Cert, root.Cert)},
+			chains:  [][]*x509.Certificate{chain(withAccount(identitytest.SiteURI("Ctl_1")), issuing.Cert, root.Cert)},
 			wantErr: "invalid service account name",
 		},
 		{
@@ -186,7 +186,7 @@ func TestTenantFromPeer(t *testing.T) {
 		},
 		{
 			name:    "an unknown tmprl URI on the leaf",
-			chains:  [][]*x509.Certificate{chain(withAccount(identitytest.ServiceAccountURI("svc"), "tmprl://users/ada"), issuing.Cert, root.Cert)},
+			chains:  [][]*x509.Certificate{chain(withAccount(identitytest.SiteURI("svc"), "tmprl://users/ada"), issuing.Cert, root.Cert)},
 			wantErr: `unexpected URI SAN "tmprl://users/ada"`,
 		},
 		{
@@ -223,13 +223,13 @@ func TestVerifyConnection(t *testing.T) {
 	root := identitytest.NewRoot(t, "root")
 	issuing := root.NewIssuingCA(t, "issuing")
 	issuingOld := root.NewIssuingCA(t, "issuing old")
-	acmeLeaf := issuing.IssueServiceAccount(t, "acmeco", "svc").Leaf
-	stolenLeaf := issuing.IssueServiceAccount(t, "acmeco", "ci").Leaf
-	oldLeaf := issuingOld.IssueServiceAccount(t, "acmeco", "svc").Leaf
-	globexLeaf := issuing.IssueServiceAccount(t, "globex", "svc").Leaf
-	revokedLeaf := issuing.IssueServiceAccount(t, "acmeco", "revoked").Leaf
-	initechRevokedLeaf := issuing.IssueServiceAccount(t, "initech", "revoked").Leaf
-	rootLeaf := root.IssueServiceAccount(t, "acmeco", "svc").Leaf
+	acmeLeaf := issuing.IssueSite(t, "acmeco", "svc").Leaf
+	stolenLeaf := issuing.IssueSite(t, "acmeco", "ci").Leaf
+	oldLeaf := issuingOld.IssueSite(t, "acmeco", "svc").Leaf
+	globexLeaf := issuing.IssueSite(t, "globex", "svc").Leaf
+	revokedLeaf := issuing.IssueSite(t, "acmeco", "revoked").Leaf
+	initechRevokedLeaf := issuing.IssueSite(t, "initech", "revoked").Leaf
+	rootLeaf := root.IssueSite(t, "acmeco", "svc").Leaf
 
 	dir := t.TempDir()
 	rootsFile := filepath.Join(dir, "roots.pem")
@@ -372,7 +372,7 @@ func TestNewTrustStore(t *testing.T) {
 
 	root := identitytest.NewRoot(t, "root")
 	issuing := root.NewIssuingCA(t, "issuing")
-	acmeChain := []*x509.Certificate{issuing.IssueServiceAccount(t, "acmeco", "svc").Leaf, issuing.Cert, root.Cert}
+	acmeChain := []*x509.Certificate{issuing.IssueSite(t, "acmeco", "svc").Leaf, issuing.Cert, root.Cert}
 
 	dir := t.TempDir()
 	rootsFile := filepath.Join(dir, "roots.pem")
@@ -426,7 +426,7 @@ func TestDenylistFormats(t *testing.T) {
 
 	root := identitytest.NewRoot(t, "root")
 	issuing := root.NewIssuingCA(t, "issuing")
-	acmeChain := []*x509.Certificate{issuing.IssueServiceAccount(t, "acmeco", "svc").Leaf, issuing.Cert, root.Cert}
+	acmeChain := []*x509.Certificate{issuing.IssueSite(t, "acmeco", "svc").Leaf, issuing.Cert, root.Cert}
 
 	fp := identitytest.Fingerprint(issuing.Cert)
 	// The format `openssl x509 -noout -fingerprint -sha256` prints.
@@ -646,7 +646,7 @@ func TestRun(t *testing.T) {
 			h := startRun(t)
 			v, err := identity.NewAssertionVerifier(h.ts, "aud")
 			require.NoError(t, err)
-			token := identitytest.SignAssertion(t, h.issuing.IssueServiceAccount(t, "acmeco", "svc"), "aud", nil, nil)
+			token := identitytest.SignAssertion(t, h.issuing.IssueSite(t, "acmeco", "svc"), "aud", nil, nil)
 			_, err = v.Verify(token)
 			require.NoError(t, err)
 
@@ -665,7 +665,7 @@ func TestRun(t *testing.T) {
 			h := startRun(t)
 			v, err := identity.NewAssertionVerifier(h.ts, "aud")
 			require.NoError(t, err)
-			token := identitytest.SignAssertion(t, h.issuing.IssueServiceAccount(t, "acmeco", "svc"), "aud", nil, nil)
+			token := identitytest.SignAssertion(t, h.issuing.IssueSite(t, "acmeco", "svc"), "aud", nil, nil)
 			_, err = v.Verify(token)
 			require.NoError(t, err)
 
@@ -767,7 +767,7 @@ func newRunHarness(t *testing.T) *runHarness {
 	h := &runHarness{root: identitytest.NewRoot(t, "root")}
 	h.issuing = h.root.NewIssuingCA(t, "issuing")
 	h.acmeConn = tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{
-		{h.issuing.IssueServiceAccount(t, "acmeco", "svc").Leaf, h.issuing.Cert, h.root.Cert},
+		{h.issuing.IssueSite(t, "acmeco", "svc").Leaf, h.issuing.Cert, h.root.Cert},
 	}}
 
 	dir := t.TempDir()

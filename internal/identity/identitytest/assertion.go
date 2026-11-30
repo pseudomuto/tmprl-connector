@@ -21,7 +21,7 @@ import (
 
 // SignAssertion returns a service account assertion for cert, signed with its
 // private key. By default the header has alg (matching the key), typ
-// (identity.ServiceAccountAssertionType), and x5c (cert's chain), and the
+// (identity.SiteAssertionType), and x5c (cert's chain), and the
 // claims have aud, iat (now), and exp (a minute from now).
 //
 // header and claims are merged over those defaults, and a key set to nil is
@@ -42,7 +42,7 @@ func SignAssertion(t testing.TB, cert tls.Certificate, audience string, header, 
 	now := time.Now()
 	h := merge(map[string]any{
 		"alg": defaultAlg(t, key.Public()),
-		"typ": identity.ServiceAccountAssertionType,
+		"typ": identity.SiteAssertionType,
 		"x5c": x5c,
 	}, header)
 	c := merge(map[string]any{

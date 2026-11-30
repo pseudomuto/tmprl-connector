@@ -21,10 +21,10 @@ import (
 // true even if the authenticator changes. CertificatesService mints
 // identities, so each of its RPCs has its own rule.
 var policy = server.Policy{
-	Tenant: identity.RequireServiceAccount,
+	Tenant: identity.RequireSite,
 	MethodRules: map[string]map[string]func(context.Context) error{
 		certificates.CertificatesService_ServiceDesc.ServiceName: {
-			certificates.CertificatesService_Renew_FullMethodName: identity.RequireServiceAccount,
+			certificates.CertificatesService_Renew_FullMethodName: identity.RequireSite,
 		},
 	},
 }
@@ -51,27 +51,27 @@ type Config struct {
 	// Reloaded every TrustReloadInterval.
 	DenylistFile string
 
-	// ServiceAccountAssertionAudience optionally lets service accounts
-	// authenticate with a bearer token instead of mTLS, e.g. behind a
-	// TLS-terminating proxy: a JWT they sign with their certificate's key
-	// (see identity.AssertionVerifier). It's the aud the assertions must
+	// SiteAssertionAudience optionally lets sites authenticate with a
+	// bearer token instead of mTLS, e.g. behind a TLS-terminating proxy: a
+	// JWT they sign with their certificate's key (see
+	// identity.AssertionVerifier). It's the aud the assertions must
 	// carry, so use a value unique to this server, such as its public URL.
 	// When it's set, client certificates become optional at the TLS handshake
 	// and every RPC needs a certificate or an assertion.
-	ServiceAccountAssertionAudience string
+	SiteAssertionAudience string
 
-	// ServiceAccountCACertFile and ServiceAccountCAKeyFile are the issuing CA
-	// (PEM) that signs renewed service account certificates. Set both to
+	// SiteCACertFile and SiteCAKeyFile are the issuing CA (PEM) that signs
+	// renewed site certificates. Set both to
 	// serve certificates.v1.CertificatesService; with neither, it isn't
 	// served and the key needn't be online. The CA should chain to a root in
 	// ClientCAFile. Rotated files are picked up without a restart.
-	ServiceAccountCACertFile string
-	ServiceAccountCAKeyFile  string
+	SiteCACertFile string
+	SiteCAKeyFile  string
 
-	// ServiceAccountCertLifetime is how long renewed certificates are valid,
+	// SiteCertLifetime is how long renewed certificates are valid,
 	// capped at the issuing CA's expiry. Defaults to
-	// server.DefaultServiceAccountCertLifetime when zero.
-	ServiceAccountCertLifetime time.Duration
+	// server.DefaultSiteCertLifetime when zero.
+	SiteCertLifetime time.Duration
 
 	// TrustReloadInterval is how often ClientCAFile and DenylistFile are
 	// re-read. Defaults to identity.DefaultTrustReloadInterval when zero.
@@ -114,8 +114,8 @@ func NewServer(cfg Config) (*server.Server, error) {
 	// the other per RPC.
 	clientAuth := tls.RequireAndVerifyClientCert
 	var assertions *identity.AssertionVerifier
-	if cfg.ServiceAccountAssertionAudience != "" {
-		assertions, err = identity.NewAssertionVerifier(trust, cfg.ServiceAccountAssertionAudience)
+	if cfg.SiteAssertionAudience != "" {
+		assertions, err = identity.NewAssertionVerifier(trust, cfg.SiteAssertionAudience)
 		if err != nil {
 			return nil, fmt.Errorf("configuring service account assertions: %w", err)
 		}
@@ -123,7 +123,7 @@ func NewServer(cfg Config) (*server.Server, error) {
 	}
 
 	issuer, err := server.NewCertificateIssuer(
-		cfg.ServiceAccountCACertFile, cfg.ServiceAccountCAKeyFile, cfg.ServiceAccountCertLifetime)
+		cfg.SiteCACertFile, cfg.SiteCAKeyFile, cfg.SiteCertLifetime)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +146,7 @@ func NewServer(cfg Config) (*server.Server, error) {
 		server.Plane{
 			ClientAuth:    clientAuth,
 			Trust:         trust,
-			Authenticator: identity.NewServiceAccountAuthenticator(assertions, cfg.Logger.WithName("auth")),
+			Authenticator: identity.NewSiteAuthenticator(assertions, cfg.Logger.WithName("auth")),
 			Policy:        policy,
 			Register: func(srv grpc.ServiceRegistrar) {
 				sites.RegisterSitesServiceServer(srv, &SitesService{})

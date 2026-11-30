@@ -15,13 +15,13 @@ import (
 )
 
 // Principal kinds. The auth method fixes the kind: a client certificate, over
-// mTLS or in a service account assertion, is always a service account, and
-// any other bearer token always identifies a user.
+// mTLS or in a site assertion, is always a site, and any other bearer token
+// always identifies a user.
 const (
-	// PrincipalServiceAccount is a workload, such as the controller in a
-	// customer's cluster, authenticated by its client certificate: over mTLS,
-	// or as a service account assertion (see AssertionVerifier).
-	PrincipalServiceAccount PrincipalKind = "service-account"
+	// PrincipalSite is a site: the operator running in a customer's cluster,
+	// authenticated by its client certificate, over mTLS or as a site
+	// assertion (see AssertionVerifier).
+	PrincipalSite PrincipalKind = "service-account"
 
 	// PrincipalUser is a person, authenticated by a bearer token from an
 	// identity provider.
@@ -133,11 +133,11 @@ func NewUserAuthenticator(tokens UserTokenVerifier, logger logr.Logger) *Authent
 	return &Authenticator{tokens: tokens, logger: logger}
 }
 
-// NewServiceAccountAuthenticator returns an Authenticator that accepts only
-// service accounts: client certificates over mTLS and, when assertions isn't
-// nil, service account assertions. It rejects users' bearer tokens.
+// NewSiteAuthenticator returns an Authenticator that accepts only sites:
+// client certificates over mTLS and, when assertions isn't nil, site
+// assertions. It rejects users' bearer tokens.
 // Rejections are logged to logger at V(1).
-func NewServiceAccountAuthenticator(assertions *AssertionVerifier, logger logr.Logger) *Authenticator {
+func NewSiteAuthenticator(assertions *AssertionVerifier, logger logr.Logger) *Authenticator {
 	return &Authenticator{assertions: assertions, certificates: true, logger: logger}
 }
 
@@ -199,7 +199,7 @@ func (r Role) String() string {
 //     (see TenantFromPeer).
 //   - Otherwise an "authorization: Bearer <token>" header is required. Its
 //     typ header alone decides how it's verified: a token whose typ is
-//     ServiceAccountAssertionType is a service account assertion, verified by
+//     SiteAssertionType is a service account assertion, verified by
 //     the AssertionVerifier, and any other token is a user's, verified by the
 //     UserTokenVerifier. Either way the token must then pass that verifier in
 //     full, so an IdP can't mint a service account and a certificate can't
@@ -352,16 +352,16 @@ func RequireAccountAdmin(ctx context.Context) error {
 	return nil
 }
 
-// RequireServiceAccount returns nil if the RPC's caller is a service account
-// (authenticated by its client certificate, over mTLS or as an assertion). Users are denied with
+// RequireSite returns nil if the RPC's caller is a site (authenticated by its
+// client certificate, over mTLS or as an assertion). Users are denied with
 // codes.PermissionDenied. It fails closed the same way as RequireGlobalAdmin.
-func RequireServiceAccount(ctx context.Context) error {
+func RequireSite(ctx context.Context) error {
 	t, ok := TenantFromContext(ctx)
 	if !ok {
 		return status.Error(codes.Unauthenticated, "no authenticated tenant")
 	}
 
-	if t.Principal.Kind != PrincipalServiceAccount || t.AccountID == "" {
+	if t.Principal.Kind != PrincipalSite || t.AccountID == "" {
 		return status.Errorf(codes.PermissionDenied, "%s %q is not a service account", t.Principal.Kind, t.Principal.Name)
 	}
 

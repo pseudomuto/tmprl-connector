@@ -35,7 +35,7 @@ func TestServerRechecksDenylistPerRPCForAssertions(t *testing.T) {
 
 	env := servertest.NewEnv(t)
 	cfg := config(t, env)
-	cfg.ServiceAccountAssertionAudience = assertionAudience
+	cfg.SiteAssertionAudience = assertionAudience
 	cfg.TrustReloadInterval = 20 * time.Millisecond
 	cfg.DenylistFile = writeFile(t, "denied.txt", "")
 	addr := startServer(t, cfg)

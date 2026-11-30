@@ -17,8 +17,8 @@ import (
 
 const (
 	// Denylist identity entry keywords.
-	denyAccountKeyword        = "account"
-	denyServiceAccountKeyword = "service-account"
+	denyAccountKeyword = "account"
+	denySiteKeyword    = "service-account"
 )
 
 type (
@@ -46,10 +46,10 @@ type (
 	}
 
 	denySnapshot struct {
-		fingerprints    map[string]struct{} // lowercase hex SHA-256 fingerprints of any cert in a chain
-		accounts        map[string]struct{} // account IDs
-		serviceAccounts map[string]struct{} // "<account-id>/<name>"
-		raw             []byte              // file contents, to detect changes
+		fingerprints map[string]struct{} // lowercase hex SHA-256 fingerprints of any cert in a chain
+		accounts     map[string]struct{} // account IDs
+		sites        map[string]struct{} // "<account-id>/<name>"
+		raw          []byte              // file contents, to detect changes
 	}
 )
 
@@ -140,7 +140,7 @@ func (d *denySnapshot) checkIdentity(accountID, name string) error {
 	if contains(d.accounts, accountID) {
 		return fmt.Errorf("account %q is denied", accountID)
 	}
-	if id := accountID + "/" + name; contains(d.serviceAccounts, id) {
+	if id := accountID + "/" + name; contains(d.sites, id) {
 		return fmt.Errorf("service account %q is denied", id)
 	}
 	return nil
@@ -156,9 +156,9 @@ func (d *denySnapshot) checkIdentity(accountID, name string) error {
 //     output can be pasted as-is.
 func parseDenylist(data []byte) (*denySnapshot, error) {
 	d := &denySnapshot{
-		fingerprints:    make(map[string]struct{}),
-		accounts:        make(map[string]struct{}),
-		serviceAccounts: make(map[string]struct{}),
+		fingerprints: make(map[string]struct{}),
+		accounts:     make(map[string]struct{}),
+		sites:        make(map[string]struct{}),
 	}
 
 	for i, line := range strings.Split(string(data), "\n") {
@@ -177,7 +177,7 @@ func parseDenylist(data []byte) (*denySnapshot, error) {
 				return nil, fmt.Errorf("line %d: %w", i+1, err)
 			}
 			d.accounts[fields[1]] = struct{}{}
-		case denyServiceAccountKeyword:
+		case denySiteKeyword:
 			accountID, name, ok := strings.Cut(fieldAt(fields, 1), "/")
 			if len(fields) != 2 || !ok {
 				return nil, fmt.Errorf("line %d: want `service-account <account-id>/<name>`", i+1)
@@ -185,10 +185,10 @@ func parseDenylist(data []byte) (*denySnapshot, error) {
 			if err := ValidateAccountID(accountID); err != nil {
 				return nil, fmt.Errorf("line %d: %w", i+1, err)
 			}
-			if err := ValidateServiceAccountName(name); err != nil {
+			if err := ValidateSiteID(name); err != nil {
 				return nil, fmt.Errorf("line %d: %w", i+1, err)
 			}
-			d.serviceAccounts[accountID+"/"+name] = struct{}{}
+			d.sites[accountID+"/"+name] = struct{}{}
 		default:
 			fp, err := parseFingerprint(line)
 			if err != nil {

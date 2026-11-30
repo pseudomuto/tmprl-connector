@@ -43,7 +43,7 @@ func TestAuthenticator(t *testing.T) {
 
 	root := identitytest.NewRoot(t, "root")
 	issuing := root.NewIssuingCA(t, "issuing")
-	svc := issuing.IssueServiceAccount(t, "acmeco", "svc")
+	svc := issuing.IssueSite(t, "acmeco", "svc")
 	leaf := svc.Leaf
 	chains := [][]*x509.Certificate{{leaf, issuing.Cert, root.Cert}}
 
@@ -60,7 +60,7 @@ func TestAuthenticator(t *testing.T) {
 	assertion := identitytest.SignAssertion(t, svc, assertionAudience, nil, nil)
 
 	// Broker-signed tokens that look like assertions in one way or another.
-	idpTyped := env.broker.MintWithHeader(t, map[string]any{"typ": identity.ServiceAccountAssertionType},
+	idpTyped := env.broker.MintWithHeader(t, map[string]any{"typ": identity.SiteAssertionType},
 		brokerClaims("acmeco", "acmeco.okta", "u1", nil))
 	idpWithX5C := env.broker.MintWithHeader(t, map[string]any{"x5c": []string{
 		base64.StdEncoding.EncodeToString(svc.Certificate[0]),
@@ -69,7 +69,7 @@ func TestAuthenticator(t *testing.T) {
 
 	wantSvc := identity.Tenant{
 		AccountID: "acmeco",
-		Principal: identity.Principal{Kind: identity.PrincipalServiceAccount, Name: "svc"},
+		Principal: identity.Principal{Kind: identity.PrincipalSite, Name: "svc"},
 	}
 	wantUser := identity.Tenant{
 		AccountID: "acmeco",
@@ -93,13 +93,13 @@ func TestAuthenticator(t *testing.T) {
 	}{
 		{
 			name:    "a client certificate and a bearer token together are rejected",
-			authn:   identity.NewServiceAccountAuthenticator(assertions, logr.Discard()),
+			authn:   identity.NewSiteAuthenticator(assertions, logr.Discard()),
 			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), chains), "Bearer "+token) },
 			wantErr: "both a client certificate and an authorization header",
 		},
 		{
 			name:    "a client certificate and an assertion together are rejected",
-			authn:   identity.NewServiceAccountAuthenticator(assertions, logr.Discard()),
+			authn:   identity.NewSiteAuthenticator(assertions, logr.Discard()),
 			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), chains), "Bearer "+assertion) },
 			wantErr: "both a client certificate and an authorization header",
 		},
@@ -143,7 +143,7 @@ func TestAuthenticator(t *testing.T) {
 		},
 		{
 			name:    "an IdP token with the assertion typ is verified as an assertion and rejected",
-			authn:   identity.NewServiceAccountAuthenticator(assertions, logr.Discard()),
+			authn:   identity.NewSiteAuthenticator(assertions, logr.Discard()),
 			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+idpTyped) },
 			wantErr: "invalid service account assertion",
 		},
@@ -179,25 +179,25 @@ func TestAuthenticator(t *testing.T) {
 		},
 		{
 			name:  "a service account authenticator accepts a client certificate",
-			authn: identity.NewServiceAccountAuthenticator(assertions, logr.Discard()),
+			authn: identity.NewSiteAuthenticator(assertions, logr.Discard()),
 			ctx:   func(t *testing.T) context.Context { return tlsPeer(t.Context(), chains) },
 			want:  wantSvc,
 		},
 		{
 			name:  "a service account authenticator accepts an assertion",
-			authn: identity.NewServiceAccountAuthenticator(assertions, logr.Discard()),
+			authn: identity.NewSiteAuthenticator(assertions, logr.Discard()),
 			ctx:   func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+assertion) },
 			want:  wantSvc,
 		},
 		{
 			name:    "a service account authenticator rejects a user's token",
-			authn:   identity.NewServiceAccountAuthenticator(assertions, logr.Discard()),
+			authn:   identity.NewSiteAuthenticator(assertions, logr.Discard()),
 			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+token) },
 			wantErr: "user bearer tokens aren't accepted",
 		},
 		{
 			name:    "a service account authenticator without assertions rejects assertions",
-			authn:   identity.NewServiceAccountAuthenticator(nil, logr.Discard()),
+			authn:   identity.NewSiteAuthenticator(nil, logr.Discard()),
 			ctx:     func(t *testing.T) context.Context { return withAuth(tlsPeer(t.Context(), nil), "Bearer "+assertion) },
 			wantErr: "service account assertions aren't accepted",
 		},
@@ -404,7 +404,7 @@ func TestRequireAccountAdmin(t *testing.T) {
 	}
 }
 
-func TestRequireServiceAccount(t *testing.T) {
+func TestRequireSite(t *testing.T) {
 	t.Parallel()
 
 	env := newBrokerEnv(t)
@@ -440,7 +440,7 @@ func TestRequireServiceAccount(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := identity.RequireServiceAccount(tt.ctx(t))
+			err := identity.RequireSite(tt.ctx(t))
 			require.Equal(t, tt.wantCode, status.Code(err), "error: %v", err)
 		})
 	}
@@ -454,9 +454,9 @@ func serviceAccountContext(t *testing.T) context.Context {
 	root := identitytest.NewRoot(t, "root")
 	issuing := root.NewIssuingCA(t, "issuing")
 	ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{
-		VerifiedChains: [][]*x509.Certificate{{issuing.IssueServiceAccount(t, "acmeco", "svc").Leaf, issuing.Cert, root.Cert}},
+		VerifiedChains: [][]*x509.Certificate{{issuing.IssueSite(t, "acmeco", "svc").Leaf, issuing.Cert, root.Cert}},
 	}}})
-	ctx, err := identity.NewServiceAccountAuthenticator(nil, logr.Discard()).Authenticate(ctx)
+	ctx, err := identity.NewSiteAuthenticator(nil, logr.Discard()).Authenticate(ctx)
 	require.NoError(t, err)
 	return ctx
 }

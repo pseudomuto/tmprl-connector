@@ -71,7 +71,7 @@ func mint(certFile, keyFile, aud string, lifetime time.Duration) (string, error)
 	}
 
 	opts := (&jose.SignerOptions{}).
-		WithType(identity.ServiceAccountAssertionType).
+		WithType(identity.SiteAssertionType).
 		WithHeader("x5c", x5c)
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: key}, opts)
 	if err != nil {

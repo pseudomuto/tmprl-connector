@@ -41,7 +41,7 @@ func TestServerRenewsTheAssertingServiceAccountsIdentity(t *testing.T) {
 
 	env := servertest.NewEnv(t)
 	cfg := withIssuance(t, env, config(t, env))
-	cfg.ServiceAccountAssertionAudience = assertionAudience
+	cfg.SiteAssertionAudience = assertionAudience
 	addr := startServer(t, cfg)
 	conn := servertest.Dial(t, addr, env.ClientTLS(nil))
 

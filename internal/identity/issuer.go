@@ -94,7 +94,7 @@ func (ci *CertificateIssuer) Issue(csrPEM []byte, accountID, name string) (Issue
 	if err := ValidateAccountID(accountID); err != nil {
 		return IssuedCertificate{}, err
 	}
-	if err := ValidateServiceAccountName(name); err != nil {
+	if err := ValidateSiteID(name); err != nil {
 		return IssuedCertificate{}, err
 	}
 
@@ -133,7 +133,7 @@ func (ci *CertificateIssuer) Issue(csrPEM []byte, accountID, name string) (Issue
 		IsCA:                  false,
 		URIs: []*url.URL{
 			{Scheme: tmprlURIScheme, Host: accountURIHost, Path: "/" + accountID},
-			{Scheme: tmprlURIScheme, Host: serviceAccountURIHost, Path: "/" + name},
+			{Scheme: tmprlURIScheme, Host: siteURIHost, Path: "/" + name},
 		},
 	}
 

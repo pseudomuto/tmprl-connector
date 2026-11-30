@@ -39,7 +39,7 @@ func mtlsPlane(t *testing.T, env *servertest.Env, denyFile string) server.Plane 
 	return server.Plane{
 		ClientAuth:    tls.RequireAndVerifyClientCert,
 		Trust:         trust,
-		Authenticator: identity.NewServiceAccountAuthenticator(nil, logr.Discard()),
+		Authenticator: identity.NewSiteAuthenticator(nil, logr.Discard()),
 		Policy:        server.Policy{Tenant: identity.RequireAccount},
 		Background: []func(context.Context) error{
 			func(ctx context.Context) error {

@@ -30,12 +30,12 @@ func TestAssertionVerifier(t *testing.T) {
 
 	root := identitytest.NewRoot(t, "root")
 	issuing := root.NewIssuingCA(t, "issuing")
-	svc := issuing.IssueServiceAccount(t, "acmeco", "svc")
-	p384 := issuing.IssueServiceAccountWithKey(t, "acmeco", "svc", newECKey(t, elliptic.P384()))
-	ed := issuing.IssueServiceAccountWithKey(t, "acmeco", "svc", newEd25519Key(t))
-	rsa2048 := issuing.IssueServiceAccountWithKey(t, "acmeco", "svc", newRSAKey(t, 2048))
-	p521 := issuing.IssueServiceAccountWithKey(t, "acmeco", "svc", newECKey(t, elliptic.P521()))
-	rsa1024 := issuing.IssueServiceAccountWithKey(t, "acmeco", "svc", newRSAKey(t, 1024))
+	svc := issuing.IssueSite(t, "acmeco", "svc")
+	p384 := issuing.IssueSiteWithKey(t, "acmeco", "svc", newECKey(t, elliptic.P384()))
+	ed := issuing.IssueSiteWithKey(t, "acmeco", "svc", newEd25519Key(t))
+	rsa2048 := issuing.IssueSiteWithKey(t, "acmeco", "svc", newRSAKey(t, 2048))
+	p521 := issuing.IssueSiteWithKey(t, "acmeco", "svc", newECKey(t, elliptic.P521()))
+	rsa1024 := issuing.IssueSiteWithKey(t, "acmeco", "svc", newRSAKey(t, 1024))
 	now := time.Now()
 
 	// The victim's public chain with an attacker's key.
@@ -63,18 +63,18 @@ func TestAssertionVerifier(t *testing.T) {
 			`,"exp":`+strconv.FormatInt(now.Add(time.Minute).Unix(), 10)+`}`))
 
 	deniedIssuing := root.NewIssuingCA(t, "denied issuing")
-	viaDeniedIssuing := deniedIssuing.IssueServiceAccount(t, "acmeco", "svc")
-	deniedLeaf := issuing.IssueServiceAccount(t, "acmeco", "ci")
-	deniedAccount := issuing.IssueServiceAccount(t, "globex", "svc")
-	deniedSA := issuing.IssueServiceAccount(t, "acmeco", "revoked")
+	viaDeniedIssuing := deniedIssuing.IssueSite(t, "acmeco", "svc")
+	deniedLeaf := issuing.IssueSite(t, "acmeco", "ci")
+	deniedAccount := issuing.IssueSite(t, "globex", "svc")
+	deniedSA := issuing.IssueSite(t, "acmeco", "revoked")
 
 	otherRoot := identitytest.NewRoot(t, "other root")
-	untrusted := otherRoot.NewIssuingCA(t, "other issuing").IssueServiceAccount(t, "acmeco", "svc")
-	rootLeaf := root.IssueServiceAccount(t, "acmeco", "svc")
-	expired := issuing.IssueExpiredServiceAccount(t, "acmeco", "svc")
+	untrusted := otherRoot.NewIssuingCA(t, "other issuing").IssueSite(t, "acmeco", "svc")
+	rootLeaf := root.IssueSite(t, "acmeco", "svc")
+	expired := issuing.IssueExpiredSite(t, "acmeco", "svc")
 	server := issuing.IssueServer(t)
 	viaIdentityIntermediate := root.NewIntermediate(t, "claims identity", identitytest.AccountURI("acmeco")).
-		IssueServiceAccount(t, "acmeco", "svc")
+		IssueSite(t, "acmeco", "svc")
 	noServiceAccount := issuing.IssueClient(t, "svc", identitytest.AccountURI("acmeco"))
 
 	dir := t.TempDir()
@@ -94,7 +94,7 @@ func TestAssertionVerifier(t *testing.T) {
 
 	wantSvc := identity.Tenant{
 		AccountID: "acmeco",
-		Principal: identity.Principal{Kind: identity.PrincipalServiceAccount, Name: "svc"},
+		Principal: identity.Principal{Kind: identity.PrincipalSite, Name: "svc"},
 	}
 
 	tests := []struct {

@@ -39,10 +39,9 @@ func AccountURI(accountID string) string {
 	return "tmprl://accounts/" + accountID
 }
 
-// ServiceAccountURI returns the URI SAN that names a client leaf's service
-// account.
-func ServiceAccountURI(name string) string {
-	return "tmprl://service-accounts/" + name
+// SiteURI returns the URI SAN that names a client leaf's site.
+func SiteURI(id string) string {
+	return "tmprl://service-accounts/" + id
 }
 
 // NewRoot creates a self-signed root CA.
@@ -169,8 +168,8 @@ func (ca *CA) IssueServer(t testing.TB) tls.Certificate {
 // includes every intermediate between the leaf and the root, so a TLS client
 // sends what the server needs to verify it.
 //
-// The leaf gets exactly the given URI SANs, so it has no service account
-// unless one is passed. Use IssueServiceAccount for a leaf the server accepts;
+// The leaf gets exactly the given URI SANs, so it has no site unless one is
+// passed. Use IssueSite for a leaf the server accepts;
 // use this to test rejection paths.
 func (ca *CA) IssueClient(t testing.TB, commonName string, uris ...string) tls.Certificate {
 	t.Helper()
@@ -184,30 +183,29 @@ func (ca *CA) IssueClient(t testing.TB, commonName string, uris ...string) tls.C
 	})
 }
 
-// IssueServiceAccount issues a client certificate for the named service
-// account in accountID (an AccountURI and a ServiceAccountURI SAN on the
-// leaf), which is the shape the server accepts.
-func (ca *CA) IssueServiceAccount(t testing.TB, accountID, name string) tls.Certificate {
+// IssueSite issues a client certificate for site siteID in accountID (an
+// AccountURI and a SiteURI SAN on the leaf), which is the shape the server
+// accepts.
+func (ca *CA) IssueSite(t testing.TB, accountID, siteID string) tls.Certificate {
 	t.Helper()
 
-	return ca.IssueClient(t, name, AccountURI(accountID), ServiceAccountURI(name))
+	return ca.IssueClient(t, siteID, AccountURI(accountID), SiteURI(siteID))
 }
 
-// IssueServiceAccountWithKey is IssueServiceAccount for a leaf with the given
-// key, e.g. an Ed25519 or RSA key where IssueServiceAccount always uses ECDSA
-// P-256.
-func (ca *CA) IssueServiceAccountWithKey(t testing.TB, accountID, name string, key crypto.Signer) tls.Certificate {
+// IssueSiteWithKey is IssueSite for a leaf with the given key, e.g. an
+// Ed25519 or RSA key where IssueSite always uses ECDSA P-256.
+func (ca *CA) IssueSiteWithKey(t testing.TB, accountID, siteID string, key crypto.Signer) tls.Certificate {
 	t.Helper()
 
-	return ca.issueLeafWithKey(t, serviceAccountTemplate(t, accountID, name), key)
+	return ca.issueLeafWithKey(t, siteTemplate(t, accountID, siteID), key)
 }
 
-// IssueExpiredServiceAccount is IssueServiceAccount for a certificate that
-// expired a minute ago, as a client whose renewal lapsed would present.
-func (ca *CA) IssueExpiredServiceAccount(t testing.TB, accountID, name string) tls.Certificate {
+// IssueExpiredSite is IssueSite for a certificate that expired a minute ago,
+// as a client whose renewal lapsed would present.
+func (ca *CA) IssueExpiredSite(t testing.TB, accountID, siteID string) tls.Certificate {
 	t.Helper()
 
-	tmpl := serviceAccountTemplate(t, accountID, name)
+	tmpl := siteTemplate(t, accountID, siteID)
 	tmpl.NotBefore = time.Now().Add(-time.Hour)
 	tmpl.NotAfter = time.Now().Add(-time.Minute)
 	return ca.issueLeaf(t, tmpl)
@@ -272,14 +270,14 @@ func writeFile(t testing.TB, path string, data []byte) {
 	require.NoError(t, os.WriteFile(path, data, 0o600))
 }
 
-// serviceAccountTemplate is the leaf template IssueServiceAccount uses.
-func serviceAccountTemplate(t testing.TB, accountID, name string) *x509.Certificate {
+// siteTemplate is the leaf template IssueSite uses.
+func siteTemplate(t testing.TB, accountID, siteID string) *x509.Certificate {
 	t.Helper()
 
 	return &x509.Certificate{
-		Subject:     pkix.Name{CommonName: name},
+		Subject:     pkix.Name{CommonName: siteID},
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-		URIs:        parseURIs(t, AccountURI(accountID), ServiceAccountURI(name)),
+		URIs:        parseURIs(t, AccountURI(accountID), SiteURI(siteID)),
 	}
 }
 

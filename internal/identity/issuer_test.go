@@ -50,7 +50,7 @@ func TestCertificateIssuerIssue(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, identity.Tenant{
 			AccountID: "acmeco",
-			Principal: identity.Principal{Kind: identity.PrincipalServiceAccount, Name: "ci"},
+			Principal: identity.Principal{Kind: identity.PrincipalSite, Name: "ci"},
 		}, tenant)
 	})
 
@@ -222,7 +222,7 @@ func TestNewCertificateIssuer(t *testing.T) {
 
 	root := identitytest.NewRoot(t, "root")
 	dir := t.TempDir()
-	leafCert, leafKey := identitytest.WriteKeyPair(t, dir, "leaf", root.NewIssuingCA(t, "issuing").IssueServiceAccount(t, "acmeco", "ci"))
+	leafCert, leafKey := identitytest.WriteKeyPair(t, dir, "leaf", root.NewIssuingCA(t, "issuing").IssueSite(t, "acmeco", "ci"))
 
 	tests := []struct {
 		name     string

@@ -29,7 +29,7 @@ func FuzzServiceAccountNameRuleMatchesIdentity(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, name string) {
 		protoErr := protovalidate.Validate(serviceaccounts.IssueCertificateRequest_builder{Name: new(name), Csr: []byte("x")}.Build())
-		identityErr := identity.ValidateServiceAccountName(name)
+		identityErr := identity.ValidateSiteID(name)
 
 		require.Equal(t, identityErr == nil, protoErr == nil,
 			"rules disagree on %q: proto: %v, identity: %v", name, protoErr, identityErr)

@@ -21,9 +21,9 @@ const (
 	// are re-read.
 	DefaultTrustReloadInterval = 10 * time.Second
 
-	tmprlURIScheme        = "tmprl"
-	accountURIHost        = "accounts"
-	serviceAccountURIHost = "service-accounts"
+	tmprlURIScheme = "tmprl"
+	accountURIHost = "accounts"
+	siteURIHost    = "service-accounts"
 )
 
 type (
@@ -245,7 +245,7 @@ func tenantFromChains(chains [][]*x509.Certificate) (Tenant, error) {
 
 	return Tenant{
 		AccountID: accountID,
-		Principal: Principal{Kind: PrincipalServiceAccount, Name: name},
+		Principal: Principal{Kind: PrincipalSite, Name: name},
 	}, nil
 }
 
@@ -281,8 +281,8 @@ func identityFromLeaf(cert *x509.Certificate) (string, string, error) {
 				return "", "", fmt.Errorf("client certificate %q: %w", cert.Subject.CommonName, err)
 			}
 			accounts = append(accounts, id)
-		case serviceAccountURIHost:
-			name, err := parseServiceAccountURI(u)
+		case siteURIHost:
+			name, err := parseSiteURI(u)
 			if err != nil {
 				return "", "", fmt.Errorf("client certificate %q: %w", cert.Subject.CommonName, err)
 			}
@@ -303,7 +303,7 @@ func identityFromLeaf(cert *x509.Certificate) (string, string, error) {
 	if len(names) != 1 {
 		if len(names) == 0 {
 			return "", "", fmt.Errorf("client certificate %q has no %s://%s/<name> URI SAN",
-				cert.Subject.CommonName, tmprlURIScheme, serviceAccountURIHost)
+				cert.Subject.CommonName, tmprlURIScheme, siteURIHost)
 		}
 		return "", "", fmt.Errorf("client certificate %q has %d service account URI SANs, want exactly 1",
 			cert.Subject.CommonName, len(names))
@@ -323,13 +323,13 @@ func parseAccountURI(u *url.URL) (string, error) {
 	return id, nil
 }
 
-func parseServiceAccountURI(u *url.URL) (string, error) {
-	name, ok := singleSegmentPath(u, serviceAccountURIHost)
+func parseSiteURI(u *url.URL) (string, error) {
+	name, ok := singleSegmentPath(u, siteURIHost)
 	if !ok {
 		return "", fmt.Errorf("malformed service account URI %q, want %s://%s/<name>",
-			u, tmprlURIScheme, serviceAccountURIHost)
+			u, tmprlURIScheme, siteURIHost)
 	}
-	if err := ValidateServiceAccountName(name); err != nil {
+	if err := ValidateSiteID(name); err != nil {
 		return "", fmt.Errorf("service account URI %q: %w", u, err)
 	}
 	return name, nil

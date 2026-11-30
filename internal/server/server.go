@@ -29,10 +29,9 @@ const (
 	// finish before forcing the server to stop.
 	DefaultShutdownTimeout = 30 * time.Second
 
-	// DefaultServiceAccountCertLifetime is how long issued service account
-	// certificates are valid. They're short-lived because service accounts
-	// renew their own.
-	DefaultServiceAccountCertLifetime = 24 * time.Hour
+	// DefaultSiteCertLifetime is how long issued site certificates are
+	// valid. They're short-lived because sites renew their own.
+	DefaultSiteCertLifetime = 24 * time.Hour
 )
 
 type (

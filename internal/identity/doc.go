@@ -7,7 +7,7 @@
 // kind:
 //
 //   - A client certificate makes the caller a service account
-//     (PrincipalServiceAccount), such as the controller running in a
+//     (PrincipalSite), such as the controller running in a
 //     customer's cluster. It's presented over mTLS, or, where mTLS can't
 //     reach the server (e.g. behind a TLS-terminating proxy), in a service
 //     account assertion sent as a bearer token.
@@ -16,8 +16,8 @@
 //
 // Each server accepts only one kind: the control plane serves users and the
 // data plane serves service accounts (NewUserAuthenticator and
-// NewServiceAccountAuthenticator). A bearer token's typ header alone decides
-// which kind it claims to be: a typ of ServiceAccountAssertionType is an
+// NewSiteAuthenticator). A bearer token's typ header alone decides
+// which kind it claims to be: a typ of SiteAssertionType is an
 // assertion and anything else a user's token, and the token must then pass
 // that kind's verifier in full. A request that presents a client certificate
 // and a bearer token is rejected, as is one with neither.
@@ -97,7 +97,7 @@
 // rejects certificate chains that have the wrong shape or identity URIs or
 // that the denylist blocks (VerifyConnection), and reloads the root bundle
 // and denylist from disk (Run). Its Authenticator, from
-// NewServiceAccountAuthenticator, rejects users' tokens:
+// NewSiteAuthenticator, rejects users' tokens:
 //
 //	ts, err := identity.NewTrustStore(rootsFile, denyFile, logger)
 //	// ...
@@ -113,7 +113,7 @@
 //	tlsConfig := base.Clone()
 //	tlsConfig.GetConfigForClient = ts.ConfigForClient(base)
 //	go ts.Run(ctx, identity.DefaultTrustReloadInterval)
-//	authn := identity.NewServiceAccountAuthenticator(assertions, logger)
+//	authn := identity.NewSiteAuthenticator(assertions, logger)
 //
 // A server for users (the control plane) never asks for client certificates,
 // and its Authenticator, from NewUserAuthenticator, rejects any it's given

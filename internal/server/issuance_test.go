@@ -76,11 +76,11 @@ func TestCertificateSigner(t *testing.T) {
 
 	// callerContext is an RPC context authenticated as accountID/svc.
 	callerContext := func(t *testing.T, accountID string) context.Context {
-		leaf := env.Issuing.IssueServiceAccount(t, accountID, "svc").Leaf
+		leaf := env.Issuing.IssueSite(t, accountID, "svc").Leaf
 		ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{
 			VerifiedChains: [][]*x509.Certificate{{leaf, env.Issuing.Cert, env.Root.Cert}},
 		}}})
-		ctx, err := identity.NewServiceAccountAuthenticator(nil, logr.Discard()).Authenticate(ctx)
+		ctx, err := identity.NewSiteAuthenticator(nil, logr.Discard()).Authenticate(ctx)
 		require.NoError(t, err)
 		return ctx
 	}

@@ -21,9 +21,9 @@ import (
 )
 
 const (
-	// ServiceAccountAssertionType is the JWT typ header that marks a bearer
-	// token as a service account assertion. Any other bearer token is a user's.
-	ServiceAccountAssertionType = "tmprl-sa+jwt"
+	// SiteAssertionType is the JWT typ header that marks a bearer token as a
+	// site assertion. Any other bearer token is a user's.
+	SiteAssertionType = "tmprl-sa+jwt"
 
 	// MaxAssertionLifetime is the longest an assertion may live (exp - iat).
 	// It bounds how long a leaked assertion can be replayed.
@@ -49,7 +49,7 @@ type (
 	// proxy).
 	//
 	// An assertion's protected header has exactly alg, typ
-	// (ServiceAccountAssertionType), and x5c: the leaf and its issuing CA. The
+	// (SiteAssertionType), and x5c: the leaf and its issuing CA. The
 	// chain gets the checks a TLS client chain gets (the current roots, the
 	// chain shape and identity rules, and the denylist) before its key is used
 	// to check the signature, with alg bound to the key's type. The claims must
@@ -105,7 +105,7 @@ func (v *AssertionVerifier) verify(rawToken string, now time.Time) (Tenant, erro
 		return Tenant{}, err
 	}
 	if !isAssertionType(h.Typ) {
-		return Tenant{}, fmt.Errorf("typ %q isn't %q", h.Typ, ServiceAccountAssertionType)
+		return Tenant{}, fmt.Errorf("typ %q isn't %q", h.Typ, SiteAssertionType)
 	}
 
 	leaf, issuing, err := parseX5C(h.X5C)
@@ -173,7 +173,7 @@ func isAssertionType(typ string) bool {
 	if len(typ) >= len("application/") && strings.EqualFold(typ[:len("application/")], "application/") {
 		typ = typ[len("application/"):]
 	}
-	return strings.EqualFold(typ, ServiceAccountAssertionType)
+	return strings.EqualFold(typ, SiteAssertionType)
 }
 
 // peekType returns a bearer token's typ header without verifying anything, to
