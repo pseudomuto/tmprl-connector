@@ -15,3 +15,11 @@ type Account struct {
 	UpdatedAt time.Time
 	DeletedAt *time.Time
 }
+
+type Site struct {
+	AccountID   string
+	ID          string
+	Description string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}

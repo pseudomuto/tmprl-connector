@@ -25,6 +25,9 @@ var (
 	// be changed until it's undeleted.
 	ErrAccountDeleted = errors.New("account is deleted")
 
+	// ErrAlreadyExists means a record with the same key already exists.
+	ErrAlreadyExists = errors.New("already exists")
+
 	// ErrNotFound means the record asked for doesn't exist.
 	ErrNotFound = errors.New("not found")
 
