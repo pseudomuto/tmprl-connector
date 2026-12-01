@@ -61,8 +61,10 @@ func DefaultPath() (string, error) {
 	return filepath.Join(home, ".config", "tmprl", "ctl.yaml"), nil
 }
 
-// Load reads the contexts file. A missing file is an empty File. It fails,
-// naming the file, if others can read it or it doesn't parse.
+// Load reads the contexts file. A missing file, or one that's empty or only
+// whitespace, is an empty File: neither holds a context, so nothing is lost by
+// starting over. It fails, naming the file, if others can read it or it
+// doesn't parse.
 func Load(path string) (*File, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -173,7 +175,10 @@ func (f *File) Remove(name string) error {
 }
 
 // save writes f to path through a 0600 temp file in the same directory and a
-// rename, so readers never see a partial file.
+// rename, so readers never see a partial file. It then syncs the directory so
+// the rename itself survives a crash: otherwise a crash right after a token
+// refresh could bring back the old file, whose refresh token Dex has already
+// rotated away.
 func save(path string, f *File) error {
 	data, err := yaml.Marshal(f)
 	if err != nil {
@@ -208,5 +213,20 @@ func save(path string, f *File) error {
 		return cleanup(fmt.Errorf("replacing config file %s: %w", path, err))
 	}
 
-	return nil
+	return syncDir(filepath.Dir(path))
+}
+
+// syncDir fsyncs dir, making a rename into it durable.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("opening config directory %s to sync it: %w", dir, err)
+	}
+
+	if err := d.Sync(); err != nil {
+		_ = d.Close()
+		return fmt.Errorf("syncing config directory %s: %w", dir, err)
+	}
+
+	return d.Close()
 }

@@ -90,6 +90,18 @@ func TestFile(t *testing.T) {
 		require.Equal(t, &config.File{}, got)
 	})
 
+	t.Run("an empty or whitespace-only file loads empty", func(t *testing.T) {
+		t.Parallel()
+		for _, data := range []string{"", " \n\t\n"} {
+			path := filepath.Join(t.TempDir(), "ctl.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+
+			got, err := config.Load(path)
+			require.NoError(t, err)
+			require.Equal(t, &config.File{}, got)
+		}
+	})
+
 	t.Run("a group-readable file is refused with the chmod fix", func(t *testing.T) {
 		t.Parallel()
 		path := filepath.Join(t.TempDir(), "ctl.yaml")
@@ -131,6 +143,60 @@ func TestFile(t *testing.T) {
 
 		_, err = os.Stat(path)
 		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+
+	t.Run("a failed update leaves no temporary files", func(t *testing.T) {
+		t.Parallel()
+
+		tests := []struct {
+			name string
+			fn   func(path string) func(*config.File) error
+		}{
+			{
+				name: "fn fails",
+				fn: func(string) func(*config.File) error {
+					return func(f *config.File) error {
+						f.Put(sample("a"))
+						return fmt.Errorf("boom")
+					}
+				},
+			},
+			{
+				name: "the save fails",
+				// A non-empty directory where the file goes makes the
+				// rename in save fail after the temp file is written.
+				fn: func(path string) func(*config.File) error {
+					return func(f *config.File) error {
+						f.Put(sample("a"))
+						if err := os.Remove(path); err != nil {
+							return err
+						}
+						if err := os.Mkdir(path, 0o700); err != nil {
+							return err
+						}
+						return os.WriteFile(filepath.Join(path, "x"), nil, 0o600)
+					}
+				},
+			},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				path := filepath.Join(dir, "ctl.yaml")
+				require.NoError(t, config.Update(path, func(f *config.File) error {
+					f.Put(sample("existing"))
+					return nil
+				}))
+
+				require.Error(t, config.Update(path, tt.fn(path)))
+
+				tmps, err := filepath.Glob(filepath.Join(dir, "*.tmp-*"))
+				require.NoError(t, err)
+				require.Empty(t, tmps)
+			})
+		}
 	})
 
 	t.Run("concurrent updates don't lose writes", func(t *testing.T) {

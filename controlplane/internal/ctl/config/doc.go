@@ -10,6 +10,6 @@
 // Callers that change the file, and anything that refreshes a token (Dex
 // rotates refresh tokens, so a stale one is useless), go through Update, which
 // holds an exclusive lock across load, change, and save so concurrent ctl
-// processes serialize. ctl targets darwin and linux (the lock is
-// syscall.Flock).
+// processes serialize. ctl targets darwin and linux: the lock is
+// syscall.Flock, built only for unix, so the package doesn't build elsewhere.
 package config
