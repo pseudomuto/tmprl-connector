@@ -5,9 +5,11 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -84,6 +86,10 @@ type (
 		Logger logr.Logger
 	}
 
+	// logWriter adapts a logr.Logger to the io.Writer a log.Logger wants,
+	// for http.Server.ErrorLog.
+	logWriter struct{ logger logr.Logger }
+
 	// runParams is what run needs from the graph.
 	runParams struct {
 		fx.In
@@ -95,6 +101,12 @@ type (
 		Logger     logr.Logger
 	}
 )
+
+// Write logs p, trimmed of its trailing newline, as one message.
+func (w logWriter) Write(p []byte) (int, error) {
+	w.logger.Info(strings.TrimSpace(string(p)))
+	return len(p), nil
+}
 
 // provideDex dials Dex's API from the config's dex block. Connectors may
 // name the same in-cluster issuers the OIDC client may fetch from
@@ -161,16 +173,6 @@ func run(p runParams) {
 
 	p.Lifecycle.Append(fx.Hook{
 		OnStart: func(context.Context) error {
-			// Built first, so a bad auth block fails before any port opens.
-			var (
-				authCerts *certwatcher.CertWatcher
-				err       error
-			)
-			auth, authCerts, err = newAuthServer(p.Config, p.Logger.WithName("auth"))
-			if err != nil {
-				return err
-			}
-
 			lis, err := net.Listen("tcp", p.Config.Listener.Addr)
 			if err != nil {
 				return fmt.Errorf("listening on %s: %w", p.Config.Listener.Addr, err)
@@ -187,6 +189,18 @@ func run(p runParams) {
 				_ = lis.Close()
 				_ = healthLis.Close()
 				return fmt.Errorf("listening for logins on %s: %w", p.Config.Auth.Listener.Addr, err)
+			}
+
+			// Built once the ports are open: the certificate watcher holds
+			// a file watcher that only its Start releases, so it must not
+			// exist on any path that returns before starting it.
+			var authCerts *certwatcher.CertWatcher
+			auth, authCerts, err = newAuthServer(p.Config, p.Logger.WithName("auth"))
+			if err != nil {
+				_ = lis.Close()
+				_ = healthLis.Close()
+				_ = authLis.Close()
+				return err
 			}
 
 			health = &http.Server{Handler: p.Server.HealthHandler(), ReadHeaderTimeout: healthReadHeaderTimeout}
@@ -296,7 +310,10 @@ func newAuthServer(cfg *config.Config, logger logr.Logger) (*http.Server, *certw
 	}
 
 	return &http.Server{
-		Handler:           handler,
+		Handler: handler,
+		// TLS handshake failures from scanners are routine on a public
+		// port, so they're logged at a low level rather than to stderr.
+		ErrorLog:          log.New(logWriter{logger.V(1)}, "", 0),
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: certs.GetCertificate},
 		ReadHeaderTimeout: authReadHeaderTimeout,
 		ReadTimeout:       authReadTimeout,

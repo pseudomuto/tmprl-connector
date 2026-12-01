@@ -113,6 +113,42 @@ func TestModuleServesTheAuthListener(t *testing.T) {
 	})
 }
 
+func TestModuleServesTheConfiguredAuthCertificate(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	authEnv := servertest.NewEnv(t)
+	broker := servertest.NewBroker(t)
+	cfg := moduleConfig(t, env, broker)
+	cfg.Auth.Listener.KeyFile = authEnv.ServerKeyFile
+	cfg.Auth.Listener.CertFile = authEnv.ServerCertFile
+	deps, _ := moduleDeps(t, cfg, broker)
+	app := fxtest.New(t, deps, api.Module)
+	app.RequireStart()
+	t.Cleanup(app.RequireStop)
+
+	// Trusting only authEnv's CA proves the chain too, but the peer
+	// certificate is compared so it can't pass by a shared CA.
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: authEnv.ClientTLS(nil)}}
+	t.Cleanup(client.CloseIdleConnections)
+
+	resp, err := client.Get("https://" + cfg.Auth.Listener.Addr + "/.well-known/tmprl-configuration")
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	pemBytes, err := os.ReadFile(authEnv.ServerCertFile)
+	require.NoError(t, err)
+	block, _ := pem.Decode(pemBytes)
+	require.NotNil(t, block)
+	require.Equal(t, block.Bytes, resp.TLS.PeerCertificates[0].Raw)
+
+	apiPEM, err := os.ReadFile(env.ServerCertFile)
+	require.NoError(t, err)
+	apiBlock, _ := pem.Decode(apiPEM)
+	require.NotNil(t, apiBlock)
+	require.NotEqual(t, apiBlock.Bytes, resp.TLS.PeerCertificates[0].Raw, "the API listener's certificate was served")
+}
+
 func TestModuleAuthenticatesAgainstTheBroker(t *testing.T) {
 	t.Parallel()
 
