@@ -167,12 +167,14 @@ controlplane:
       key: ca.crt
     # Hostnames (exact match) the server may fetch discovery documents and
     # keys from even though they resolve to loopback, private, link-local, or
-    # CGNAT addresses, e.g. an in-cluster identity provider. List
-    # dex.webUrl's host: the server fetches Dex's keys from it. Every other
-    # issuer must resolve to a public address, so one registered through the
-    # API can't reach the cluster's network. Bootstrap also uses it
-    # (--dex-allowed-private-host), and so does the connector issuer check on
-    # every CreateProvider: a listed host is open to any account's admins.
+    # CGNAT addresses, e.g. an in-cluster identity provider. Don't list
+    # dex.webUrl's host: the server fetches Dex's keys from it without that,
+    # and listing it doesn't let connectors use it (Dex's own hosts are
+    # always refused as issuers). Every other issuer must resolve to a public
+    # address, so one registered through the API can't reach the cluster's
+    # network. Bootstrap also uses it (--dex-allowed-private-host), and so
+    # does the connector issuer check on every CreateProvider: a listed host
+    # is open to any account's admins.
     allowedPrivateHosts: []
 
   # The Postgres database holding the control plane's records: a Secret whose
@@ -187,8 +189,9 @@ controlplane:
   # Creates the platform account and its Dex connector (`controlplane
   # bootstrap`) in a Job that Helm runs after the migrations, before every
   # install and upgrade. It's idempotent for the same issuer. Required unless
-  # you bootstrap another way. It uses dex.apiClient and oidc.allowedPrivateHosts
-  # to reach Dex.
+  # you bootstrap another way. It uses dex.apiClient to reach Dex, and
+  # dex.issuer, dex.webUrl, and oidc.allowedPrivateHosts to check the
+  # platform issuer.
   #
   # The chart owns this connector: every install and upgrade resets its role
   # claims to these values, discarding changes made through the API. Manage

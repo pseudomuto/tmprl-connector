@@ -24,7 +24,9 @@ type Dex struct {
 	// webUrl, e.g. https://dex.tmprl-system.svc:5554/auth). The auth
 	// listener proxies logins to it, and the signing keys are fetched from
 	// it, since the public Issuer isn't reachable from inside the cluster.
-	// It must be https with the path /auth.
+	// Its host may resolve to a private address for that key fetch without
+	// being in oidc.allowedPrivateHosts. It must be https with the path
+	// /auth.
 	WebURL string `yaml:"webUrl"`
 
 	// GRPCAddr is the host:port of Dex's gRPC API (key grpcAddr).

@@ -372,17 +372,18 @@ controlplane:
       adminClaims:
         - groups=tmprl-platform-admins
   oidc:
-    # Hosts that may resolve to private addresses: dex.webUrl's host, where
-    # the control plane fetches Dex's keys, and any in-cluster upstream issuer.
-    allowedPrivateHosts: [dex.dex.svc]
+    # Hosts that may resolve to private addresses: any in-cluster upstream
+    # issuer. dex.webUrl's host needn't be listed.
+    allowedPrivateHosts: []
 ```
 
 The control plane verifies tokens with keys it fetches from `controlplane.dex.webUrl` plus `/keys`, Dex's in-cluster
-endpoint, so it never needs to reach the public issuer (no split DNS). It refuses private addresses unless the host is
-in `controlplane.oidc.allowedPrivateHosts`, so list `controlplane.dex.webUrl`'s host there, or every call fails with
-`Unauthenticated`. It also needs to trust the certificate Dex serves at `controlplane.dex.webUrl`
-(`controlplane.oidc.ca`, if it isn't publicly trusted). Tokens must still carry `controlplane.dex.issuer` as their
-issuer. The bootstrap Job gets the same Dex settings and private hosts as the server, so they can't disagree.
+endpoint, so it never needs to reach the public issuer (no split DNS). That host is allowed to resolve to a private
+address for the key fetch alone, so don't list it in `controlplane.oidc.allowedPrivateHosts`. It also needs to trust the
+certificate Dex serves at `controlplane.dex.webUrl` (`controlplane.oidc.ca`, if it isn't publicly trusted). Tokens must
+still carry `controlplane.dex.issuer` as their issuer. The bootstrap Job gets the same Dex settings and private hosts as
+the server, so they can't disagree. No connector, the bootstrap one included, may use Dex's own hosts
+(`controlplane.dex.issuer`'s or `controlplane.dex.webUrl`'s) as its issuer, even if they're listed.
 
 An in-cluster upstream issuer needs two more things. Dex's own egress must reach it, so add an explicit egress rule for
 it to the NetworkPolicy (see `dex-networkpolicy.example.yaml`, where the private ranges are blocked); listing the host
@@ -488,6 +489,7 @@ controlplane bootstrap \
   --platform-issuer https://ops-idp.example.com \
   --platform-client-id tmprl-broker \
   --platform-admin-claim groups=tmprl-platform-admins \
-  --dex-issuer https://cp.example.com/auth --dex-grpc-addr dex.dex.svc:5557 \
+  --dex-issuer https://cp.example.com/auth --dex-web-url https://dex.dex.svc:5554/auth \
+  --dex-grpc-addr dex.dex.svc:5557 \
   --dex-ca-file ca.crt --dex-cert-file tls.crt --dex-key-file tls.key
 ```

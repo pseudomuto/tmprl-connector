@@ -39,11 +39,13 @@ type OIDC struct {
 
 	// AllowedPrivateHosts are hostnames (or IP literals), matched exactly,
 	// that may resolve to loopback, private, link-local, or CGNAT addresses
-	// (key allowedPrivateHosts). It covers two things: fetching Dex's
-	// discovery document and keys from an in-cluster Dex, and connectors
-	// whose issuer is an in-cluster identity provider. Every other host must
-	// resolve to a public address, so an issuer registered through the API
-	// can't point Dex at the cluster's own network.
+	// (key allowedPrivateHosts). It covers two things: the broker
+	// verifier's fetches, and connectors whose issuer is an in-cluster
+	// identity provider. Every other host must resolve to a public address,
+	// so an issuer registered through the API can't point Dex at the
+	// cluster's own network. Dex.WebURL's host needn't be listed: the
+	// verifier may fetch keys from it regardless, and connectors may never
+	// use Dex's own hosts, listed or not.
 	AllowedPrivateHosts []string `yaml:"allowedPrivateHosts"`
 
 	// RemovedIssuersFile is the retired issuersFile key. It's only decoded

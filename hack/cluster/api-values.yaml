@@ -63,11 +63,11 @@ controlplane:
     ca:
       secretName: dev-root-ca
       key: tls.crt
-    # Both Dexes run in the cluster, so their addresses are private. The
-    # upstream is also named upstream-dex.localtest.me, which resolves to
-    # 127.0.0.1 on the host and to the Service through CoreDNS in the cluster.
+    # The upstream Dex runs in the cluster, so its addresses are private. It's
+    # also named upstream-dex.localtest.me, which resolves to 127.0.0.1 on the
+    # host and to the Service through CoreDNS in the cluster. The broker Dex's
+    # web host (dex.webUrl) needn't be listed: its keys are fetched without it.
     allowedPrivateHosts:
-      - dex.tmprl-system.svc
       - upstream-dex.tmprl-system.svc
       - upstream-dex.localtest.me
   service:
