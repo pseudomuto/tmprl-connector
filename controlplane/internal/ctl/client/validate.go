@@ -44,6 +44,9 @@ func validate(v protovalidate.Validator, req any) error {
 
 	if valErr, ok := errors.AsType[*protovalidate.ValidationError](err); ok {
 		st := status.New(codes.InvalidArgument, err.Error())
+		// If the details can't be attached, send the plain InvalidArgument
+		// rather than fail differently. Deliberate parity with the server's
+		// interceptor, so a request fails the same way on either side.
 		if withDetails, detErr := st.WithDetails(valErr.ToProto()); detErr == nil {
 			st = withDetails
 		}

@@ -6,16 +6,19 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 
+	"buf.build/go/protovalidate"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/client"
@@ -108,6 +111,64 @@ func TestClient(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "Bearer tok", fake.auth.Load())
 		require.EqualValues(t, 1, fake.calls.Load())
+	})
+}
+
+func TestDial(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a missing CA file is an error", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := client.Dial("127.0.0.1:1", filepath.Join(t.TempDir(), "nope.pem"), &countingCreds{})
+		require.ErrorContains(t, err, "reading CA file")
+	})
+
+	t.Run("a CA file with no PEM certificates is an error", func(t *testing.T) {
+		t.Parallel()
+
+		caFile := filepath.Join(t.TempDir(), "ca.pem")
+		require.NoError(t, os.WriteFile(caFile, []byte("not pem"), 0o600))
+
+		_, err := client.Dial("127.0.0.1:1", caFile, &countingCreds{})
+		require.ErrorContains(t, err, "no PEM certificates")
+	})
+
+	t.Run("nil credentials are an error", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := client.Dial("127.0.0.1:1", "", nil)
+		require.ErrorContains(t, err, "credentials")
+	})
+}
+
+// brokenValidator fails with an error that isn't a validation error, like a
+// rule that doesn't compile.
+type brokenValidator struct{}
+
+func (brokenValidator) Validate(proto.Message, ...protovalidate.ValidationOption) error {
+	return errors.New("compiling rules: bad CEL")
+}
+
+func TestValidationInterceptor(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a broken validator fails with Internal and never invokes", func(t *testing.T) {
+		t.Parallel()
+
+		invoked := false
+		err := client.ValidationInterceptor(brokenValidator{})(
+			t.Context(), "/sites.v1.SitesService/CreateSite",
+			sites.CreateSiteRequest_builder{Id: new("good-id")}.Build(), nil, nil,
+			func(context.Context, string, any, any, *grpc.ClientConn, ...grpc.CallOption) error {
+				invoked = true
+				return nil
+			},
+		)
+
+		require.Equal(t, codes.Internal, status.Code(err))
+		require.ErrorContains(t, err, "bad CEL")
+		require.False(t, invoked)
 	})
 }
 
