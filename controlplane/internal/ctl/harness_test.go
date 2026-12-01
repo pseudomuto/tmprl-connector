@@ -83,6 +83,7 @@ type (
 		requests []Req
 		resp     Resp
 		err      error
+		fn       func(Req) (Resp, error)
 		set      bool
 	}
 
@@ -258,7 +259,16 @@ func (c *call[Req, Resp]) Respond(resp Resp) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.resp, c.err, c.set = resp, nil, true
+	c.resp, c.err, c.fn, c.set = resp, nil, nil, true
+}
+
+// RespondWith makes the RPC return what fn computes from the request, for
+// responses that depend on it (such as a certificate for a CSR's key).
+func (c *call[Req, Resp]) RespondWith(fn func(Req) (Resp, error)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.fn, c.err, c.set = fn, nil, true
 }
 
 // Fail makes the RPC return a gRPC error.
@@ -266,7 +276,7 @@ func (c *call[Req, Resp]) Fail(code codes.Code, msg string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.err, c.set = status.Error(code, msg), true
+	c.err, c.fn, c.set = status.Error(code, msg), nil, true
 }
 
 // Requests returns the requests the RPC received, in order.
@@ -285,6 +295,9 @@ func (c *call[Req, Resp]) serve(req Req) (Resp, error) {
 	if !c.set {
 		var zero Resp
 		return zero, status.Error(codes.Unimplemented, "the fake has no response for this RPC")
+	}
+	if c.fn != nil {
+		return c.fn(req)
 	}
 	return c.resp, c.err
 }

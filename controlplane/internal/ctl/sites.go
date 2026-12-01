@@ -66,6 +66,7 @@ func (e Env) sitesSubcommands() []*cli.Command {
 			},
 			Action: e.deleteSite,
 		},
+		e.issueCertificateCommand(),
 	}
 }
 
