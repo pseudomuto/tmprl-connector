@@ -28,9 +28,9 @@ type Auth struct {
 // Validate checks a and reports every problem at once, as a validate.Errors
 // whose paths are the YAML keys: Listener must pass its own Validate (addr
 // is required; key and cert must be set together or not at all, since a
-// missing pair falls back to the API listener's), PublicURL is required and must be an https URL with a host
-// and no path, query, fragment, or user info, and GRPCAddress is required and
-// must be a host:port.
+// missing pair falls back to the API listener's), PublicURL is required and
+// must be an https URL with a host and no path, query, fragment, or user
+// info, and GRPCAddress is required and must be a host:port.
 func (a *Auth) Validate() error {
 	return validate.Validate("",
 		validate.Nested("", &a.Listener),

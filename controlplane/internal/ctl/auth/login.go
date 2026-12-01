@@ -84,17 +84,6 @@ type (
 	}
 )
 
-// VerifyIDToken checks raw against the issuer (discovered with client): its
-// signature, issuer, expiry, that its audience is the account's Dex client,
-// and, when nonce isn't empty, its nonce. It returns the token's expiry.
-func VerifyIDToken(ctx context.Context, client *http.Client, issuer, account, raw, nonce string) (time.Time, error) {
-	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, client), issuer)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("discovering issuer %s: %w", issuer, err)
-	}
-	return verifyIDToken(ctx, provider, account, raw, nonce)
-}
-
 // OpenBrowser opens url in the user's browser with open on darwin and
 // xdg-open on linux. It doesn't wait for the browser.
 func OpenBrowser(url string) error {
