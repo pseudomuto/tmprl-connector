@@ -35,7 +35,7 @@ type (
 		// Context is the name of the context to use.
 		Context string
 		// Login logs in again when the token can't be refreshed and
-		// Interactive is set.
+		// Interactive is set. Required when Interactive is.
 		Login Loginer
 		// Interactive says a user is there to log in. Without one, a token
 		// that can't be refreshed is a *LoginRequiredError.
@@ -123,6 +123,12 @@ func (s *Session) IDToken(ctx context.Context) (string, error) {
 		// Another process may have refreshed while this one waited for
 		// the lock.
 		if !s.usable(c.Token) {
+			// Dex rotates the refresh token on every refresh and the old
+			// one is spent. If the refresh succeeds but its ID token
+			// doesn't verify, or saving fails after this returns, the
+			// rotated token is lost: the file keeps the spent one, so
+			// the next refresh is refused and falls back to a login.
+			// That's recoverable, unlike saving an unverified token.
 			tok, err := s.tryRefresh(ctx, c)
 			if errors.Is(err, errLoginNeeded) {
 				stale = *c
@@ -183,9 +189,13 @@ func (s *Session) CredentialsErr() error {
 }
 
 // login logs in again for c, or returns a *LoginRequiredError when no one
-// is there to.
+// is there to. An interactive session without a Loginer is a wiring bug, not
+// an expired login, so it's an error of its own.
 func (s *Session) login(ctx context.Context, c config.Context) (config.Token, error) {
-	if !s.Interactive || s.Login == nil {
+	if s.Interactive && s.Login == nil {
+		return config.Token{}, errors.New("logging in again: Session.Login is required when Interactive is set")
+	}
+	if !s.Interactive {
 		return config.Token{}, &LoginRequiredError{
 			Context: c.Name,
 			Account: c.Account,

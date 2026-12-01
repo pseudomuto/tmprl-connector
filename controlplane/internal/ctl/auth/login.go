@@ -57,6 +57,7 @@ type (
 	// flow with PKCE, redirected to a loopback listener.
 	BrowserLogin struct {
 		// Out receives the authorization URL to visit. Never tokens.
+		// Required: without it the user couldn't see where to log in.
 		Out io.Writer
 		// Open opens a URL in a browser. When nil, the URL is only
 		// printed.
@@ -113,6 +114,9 @@ func OpenBrowser(url string) error {
 // response has no ID token, or the ID token doesn't verify for the account
 // with this login's nonce. The listener is closed when it returns.
 func (b BrowserLogin) Login(ctx context.Context, p LoginParams) (config.Token, error) {
+	if b.Out == nil {
+		return config.Token{}, errors.New("logging in: BrowserLogin.Out is required")
+	}
 	if p.HTTPClient == nil {
 		return config.Token{}, errors.New("logging in: LoginParams.HTTPClient is required")
 	}

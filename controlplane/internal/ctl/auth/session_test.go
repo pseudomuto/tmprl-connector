@@ -177,6 +177,17 @@ func TestSession(t *testing.T) {
 		require.Equal(t, "old", s.saved(t).IDToken)
 	})
 
+	t.Run("an interactive session without a Loginer is a wiring error", func(t *testing.T) {
+		t.Parallel()
+		s := newSessionSetup(t, fakeDexOptions{}, config.Token{IDToken: "old", Expiry: time.Now().Add(-time.Minute)})
+
+		_, err := s.session(nil, true).IDToken(t.Context())
+		require.ErrorContains(t, err, "Session.Login is required when Interactive is set")
+		var lre *auth.LoginRequiredError
+		require.False(t, errors.As(err, &lre))
+		require.Equal(t, "old", s.saved(t).IDToken)
+	})
+
 	t.Run("the config file isn't locked while the user logs in", func(t *testing.T) {
 		t.Parallel()
 		s := newSessionSetup(t, fakeDexOptions{}, config.Token{IDToken: "old", Expiry: time.Now().Add(-time.Minute)})

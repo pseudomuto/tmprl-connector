@@ -51,6 +51,18 @@ func TestBrowserLogin(t *testing.T) {
 		requireClosed(t, redirect)
 	})
 
+	t.Run("a login without Out fails before discovery or binding", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeDex(t, fakeDexOptions{})
+		opened := false
+		open := func(string) error { opened = true; return nil }
+
+		_, err := auth.BrowserLogin{Open: open}.Login(t.Context(), params(f))
+		require.ErrorContains(t, err, "BrowserLogin.Out is required")
+		require.False(t, opened)
+		require.Nil(t, f.AuthParams())
+	})
+
 	t.Run("a callback with the wrong state fails the login", func(t *testing.T) {
 		t.Parallel()
 		f := newFakeDex(t, fakeDexOptions{})
