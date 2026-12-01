@@ -279,7 +279,8 @@ func TestRunProvidesTheConfig(t *testing.T) {
 		return p
 	}
 	doc := "addr: :8443\ndatabaseUrl: postgres://x\n" +
-		"dex:\n  issuer: https://dex.example.com\n  grpcAddr: dex.tmprl-system.svc:5557\n" +
+		"auth:\n  addr: :8444\n  publicUrl: https://cp.example.com\n  grpcAddress: cp.example.com:443\n" +
+		"dex:\n  issuer: https://cp.example.com/auth\n  webUrl: https://dex.tmprl-system.svc:5554/auth\n  grpcAddr: dex.tmprl-system.svc:5557\n" +
 		"  caFile: " + file("dex-ca.pem") + "\n  certFile: " + file("dex.crt") + "\n  keyFile: " + file("dex.key") + "\n"
 	require.NoError(t, os.WriteFile(path, []byte(doc), 0o600))
 

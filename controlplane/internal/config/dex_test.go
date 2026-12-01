@@ -25,6 +25,7 @@ func TestDexValidate(t *testing.T) {
 	valid := func() config.Dex {
 		return config.Dex{
 			Issuer:            "https://dex.example.com",
+			WebURL:            "https://dex.tmprl-system.svc:5554/auth",
 			GRPCAddr:          "dex.tmprl-system.svc:5557",
 			CAFile:            caFile,
 			CertFile:          certFile,
@@ -55,6 +56,21 @@ func TestDexValidate(t *testing.T) {
 			name:    "an http issuer is invalid",
 			change:  func(d *config.Dex) { d.Issuer = "http://dex.example.com" },
 			wantErr: `issuer: issuer "http://dex.example.com" must be an https URL without user info, query, or fragment`,
+		},
+		{
+			name:    "a missing webUrl is invalid",
+			change:  func(d *config.Dex) { d.WebURL = "" },
+			wantErr: "webUrl: is required",
+		},
+		{
+			name:    "an http webUrl is invalid",
+			change:  func(d *config.Dex) { d.WebURL = "http://dex.tmprl-system.svc:5556/auth" },
+			wantErr: `webUrl: "http://dex.tmprl-system.svc:5556/auth" must be an https URL with the path /auth`,
+		},
+		{
+			name:    "a webUrl with the path / is invalid",
+			change:  func(d *config.Dex) { d.WebURL = "https://dex.tmprl-system.svc:5554/" },
+			wantErr: `webUrl: "https://dex.tmprl-system.svc:5554/" must be an https URL with the path /auth`,
 		},
 		{
 			name:    "a missing grpcAddr is invalid",

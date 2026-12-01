@@ -2,14 +2,19 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/go-logr/logr"
 	"go.uber.org/fx"
+	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
+
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/authhttp"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
@@ -23,6 +28,19 @@ const (
 	// It matches server.ListenAndServe's.
 	healthReadHeaderTimeout = 5 * time.Second
 
+	// authReadHeaderTimeout bounds how long the auth listener waits for a
+	// request's headers.
+	authReadHeaderTimeout = 5 * time.Second
+
+	// authReadTimeout and authWriteTimeout bound a whole request and its
+	// response on the auth listener, which is public and unauthenticated.
+	authReadTimeout  = 30 * time.Second
+	authWriteTimeout = 30 * time.Second
+
+	// authIdleTimeout bounds how long an idle keep-alive connection stays
+	// open on the auth listener.
+	authIdleTimeout = 120 * time.Second
+
 	// dexDialTimeout bounds connecting to Dex's API and checking its version
 	// at startup.
 	dexDialTimeout = 10 * time.Second
@@ -35,7 +53,8 @@ const (
 // version checked, when the graph is built, and closed when the app stops.
 //
 // The server starts listening, on Config.Listener.Addr for gRPC and
-// Config.Health.Addr for health checks, when the app starts, so a port
+// Config.Health.Addr for health checks, and Config.Auth.Listener.Addr for
+// logins (see authhttp), when the app starts, so a port
 // that's taken fails startup rather than failing later. When the app stops,
 // the server drains gracefully (up to Config.ShutdownTimeout) and health
 // checks keep answering, with /readyz reporting 503, until the drain ends.
@@ -112,6 +131,7 @@ func provideServer(p serverParams) (*server.Server, error) {
 		CertFile:                p.Config.Listener.CertFile,
 		KeyFile:                 p.Config.Listener.KeyFile,
 		BrokerIssuer:            p.Config.Dex.Issuer,
+		BrokerKeysURL:           p.Config.Dex.WebURL + "/keys",
 		OIDCCAFile:              p.Config.OIDC.CAFile,
 		OIDCAllowedPrivateHosts: p.Config.OIDC.AllowedPrivateHosts,
 		DenylistFile:            p.Config.DenylistFile,
@@ -132,13 +152,25 @@ func provideServer(p serverParams) (*server.Server, error) {
 // run serves the server for the app's lifetime; see Module.
 func run(p runParams) {
 	var (
-		cancel context.CancelFunc
-		health *http.Server
-		done   = make(chan struct{})
+		cancel     context.CancelFunc
+		cancelAuth context.CancelFunc
+		health     *http.Server
+		auth       *http.Server
+		done       = make(chan struct{})
 	)
 
 	p.Lifecycle.Append(fx.Hook{
 		OnStart: func(context.Context) error {
+			// Built first, so a bad auth block fails before any port opens.
+			var (
+				authCerts *certwatcher.CertWatcher
+				err       error
+			)
+			auth, authCerts, err = newAuthServer(p.Config, p.Logger.WithName("auth"))
+			if err != nil {
+				return err
+			}
+
 			lis, err := net.Listen("tcp", p.Config.Listener.Addr)
 			if err != nil {
 				return fmt.Errorf("listening on %s: %w", p.Config.Listener.Addr, err)
@@ -150,10 +182,33 @@ func run(p runParams) {
 				return fmt.Errorf("listening for health checks on %s: %w", p.Config.Health.Addr, err)
 			}
 
+			authLis, err := net.Listen("tcp", p.Config.Auth.Listener.Addr)
+			if err != nil {
+				_ = lis.Close()
+				_ = healthLis.Close()
+				return fmt.Errorf("listening for logins on %s: %w", p.Config.Auth.Listener.Addr, err)
+			}
+
 			health = &http.Server{Handler: p.Server.HealthHandler(), ReadHeaderTimeout: healthReadHeaderTimeout}
 			go func() {
 				if err := health.Serve(healthLis); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					p.Logger.Error(err, "health check server exited")
+				}
+			}()
+
+			// The certificate watcher reloads the auth pair for the app's
+			// lifetime, not the start hook's.
+			var authCtx context.Context
+			authCtx, cancelAuth = context.WithCancel(context.Background())
+			go func() {
+				if err := authCerts.Start(authCtx); err != nil {
+					p.Logger.Error(err, "auth certificate watcher exited")
+				}
+			}()
+			go func() {
+				tlsLis := tls.NewListener(authLis, auth.TLSConfig)
+				if err := auth.Serve(tlsLis); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					p.Logger.Error(err, "auth server exited")
 				}
 			}()
 
@@ -171,13 +226,18 @@ func run(p runParams) {
 
 			p.Logger.Info("serving gRPC", "address", lis.Addr().String())
 			p.Logger.Info("serving health checks", "address", healthLis.Addr().String())
+			p.Logger.Info("serving auth", "address", authLis.Addr().String())
 			return nil
 		},
 		OnStop: func(ctx context.Context) error {
 			cancel()
 			// Health checks stay up until the drain ends, so /readyz reports
 			// 503 throughout it.
-			defer func() { _ = health.Close() }()
+			defer func() {
+				_ = health.Close()
+				_ = auth.Close()
+				cancelAuth()
+			}()
 
 			select {
 			case <-done:
@@ -187,4 +247,54 @@ func run(p runParams) {
 			}
 		},
 	})
+}
+
+// newAuthServer builds the auth listener's HTTP server and the watcher that
+// reloads its certificate; the caller starts the watcher and serves the
+// server over a TLS listener using the server's TLSConfig. The handler is
+// authhttp's, mounted directly rather than under a ServeMux, since a mux
+// would clean or redirect paths before the handler's own canonical-path
+// check. The certificate is the auth block's pair, or the API listener's.
+func newAuthServer(cfg *config.Config, logger logr.Logger) (*http.Server, *certwatcher.CertWatcher, error) {
+	dexURL, err := url.Parse(cfg.Dex.WebURL)
+	if err != nil {
+		return nil, nil, fmt.Errorf("parsing dex.webUrl: %w", err)
+	}
+
+	pool, err := rootPool(cfg.OIDC.CAFile)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}
+
+	handler, err := authhttp.NewHandler(authhttp.Config{
+		DexURL:    dexURL,
+		Transport: transport,
+		Discovery: authhttp.Discovery{Issuer: cfg.Dex.Issuer, GRPCAddress: cfg.Auth.GRPCAddress},
+		Logger:    logger,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("building the auth handler: %w", err)
+	}
+
+	certFile, keyFile := cfg.Auth.Listener.CertFile, cfg.Auth.Listener.KeyFile
+	if certFile == "" || keyFile == "" {
+		certFile, keyFile = cfg.Listener.CertFile, cfg.Listener.KeyFile
+	}
+
+	certs, err := certwatcher.New(certFile, keyFile)
+	if err != nil {
+		return nil, nil, fmt.Errorf("loading the auth certificate: %w", err)
+	}
+
+	return &http.Server{
+		Handler:           handler,
+		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: certs.GetCertificate},
+		ReadHeaderTimeout: authReadHeaderTimeout,
+		ReadTimeout:       authReadTimeout,
+		WriteTimeout:      authWriteTimeout,
+		IdleTimeout:       authIdleTimeout,
+	}, certs, nil
 }

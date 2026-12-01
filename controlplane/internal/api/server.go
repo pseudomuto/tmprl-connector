@@ -298,24 +298,36 @@ func checkPlatformClient(ctx context.Context, d *dex.Client) error {
 // identity.NewOIDCHTTPClient trusting the system roots plus the CAs in
 // caFile, when it's set, and allowing allowedPrivateHosts.
 func newOIDCHTTPClient(caFile string, allowedPrivateHosts []string) (*http.Client, error) {
-	var pool *x509.CertPool
-	if caFile != "" {
-		pem, err := os.ReadFile(caFile)
-		if err != nil {
-			return nil, fmt.Errorf("reading OIDC CA file: %w", err)
-		}
-
-		pool, err = x509.SystemCertPool()
-		if err != nil {
-			return nil, fmt.Errorf("loading system root CAs: %w", err)
-		}
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("no PEM certificates found in OIDC CA file %s", caFile)
-		}
+	pool, err := rootPool(caFile)
+	if err != nil {
+		return nil, err
 	}
 
 	return identity.NewOIDCHTTPClient(identity.OIDCClientConfig{
 		RootCAs:             pool,
 		AllowedPrivateHosts: allowedPrivateHosts,
 	}), nil
+}
+
+// rootPool returns the system roots plus the CAs in caFile, or nil (meaning
+// the system roots alone) when caFile is empty.
+func rootPool(caFile string) (*x509.CertPool, error) {
+	if caFile == "" {
+		return nil, nil
+	}
+
+	pem, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("reading OIDC CA file: %w", err)
+	}
+
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		return nil, fmt.Errorf("loading system root CAs: %w", err)
+	}
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("no PEM certificates found in OIDC CA file %s", caFile)
+	}
+
+	return pool, nil
 }

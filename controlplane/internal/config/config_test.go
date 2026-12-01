@@ -45,8 +45,15 @@ health:
 oidc:
   caFile: ` + oidcCA + `
   allowedPrivateHosts: [idp.tmprl-system.svc]
+auth:
+  addr: :8444
+  key: ` + keyFile + `
+  cert: ` + certFile + `
+  publicUrl: https://cp.example.com
+  grpcAddress: cp.example.com:443
 dex:
-  issuer: https://dex.example.com
+  issuer: https://cp.example.com/auth
+  webUrl: https://dex.tmprl-system.svc:5554/auth
   grpcAddr: dex.tmprl-system.svc:5557
   caFile: ` + dexCA + `
   certFile: ` + dexCert + `
@@ -74,8 +81,14 @@ shutdownTimeout: 25s
 			CAFile:              oidcCA,
 			AllowedPrivateHosts: []string{"idp.tmprl-system.svc"},
 		},
+		Auth: config.Auth{
+			Listener:    config.Listener{Addr: ":8444", KeyFile: keyFile, CertFile: certFile},
+			PublicURL:   "https://cp.example.com",
+			GRPCAddress: "cp.example.com:443",
+		},
 		Dex: config.Dex{
-			Issuer:            "https://dex.example.com",
+			Issuer:            "https://cp.example.com/auth",
+			WebURL:            "https://dex.tmprl-system.svc:5554/auth",
 			GRPCAddr:          "dex.tmprl-system.svc:5557",
 			CAFile:            dexCA,
 			CertFile:          dexCert,
@@ -167,6 +180,7 @@ func TestConfigValidateChecksTheAPISettings(t *testing.T) {
 			Listener:    config.Listener{Addr: ":8443"},
 			DatabaseURL: "postgres://x",
 			Health:      config.Listener{Addr: ":8081"},
+			Auth:        validAuth(),
 			Dex:         validDex(t),
 		}
 	}
@@ -259,7 +273,7 @@ func TestLoadRejectsAnInvalidConfig(t *testing.T) {
 	require.True(t, errors.As(err, &verrs), "err: %v", err)
 	// Field is the leaf key; the dex ones are nested under dex (their
 	// messages carry the full path, see TestConfigValidate).
-	require.Equal(t, []string{"addr", "key", "databaseUrl", "issuer", "grpcAddr", "caFile", "certFile", "keyFile"}, slices.Map(verrs, validate.Error.Field))
+	require.Equal(t, []string{"addr", "key", "databaseUrl", "addr", "publicUrl", "grpcAddress", "issuer", "webUrl", "grpcAddr", "caFile", "certFile", "keyFile"}, slices.Map(verrs, validate.Error.Field))
 }
 
 func TestLoadRejectsANestedListener(t *testing.T) {
@@ -300,6 +314,7 @@ func TestLoadFile(t *testing.T) {
 				Listener:    config.Listener{Addr: ":8443"},
 				DatabaseURL: "postgres://x",
 				Health:      config.Listener{Addr: config.DefaultHealthAddr},
+				Auth:        validAuth(),
 				Dex:         validDex(t),
 			},
 		},
@@ -346,6 +361,7 @@ func TestConfigValidate(t *testing.T) {
 		Listener:    config.Listener{Addr: ":8443"},
 		DatabaseURL: "postgres://x",
 		Health:      config.Listener{Addr: ":8081"},
+		Auth:        validAuth(),
 		Dex:         validDex(t),
 	}
 	require.NoError(t, valid.Validate())
@@ -359,12 +375,55 @@ func TestConfigValidate(t *testing.T) {
 		"addr: is not a valid host:port",
 		"health.addr: is not a valid host:port",
 		"databaseUrl: is required",
+		"auth.addr: is not a valid host:port",
+		"auth.publicUrl: is required",
+		"auth.grpcAddress: is required",
 		`dex.issuer: issuer "" must be an https URL without user info, query, or fragment`,
+		"dex.webUrl: is required",
 		"dex.grpcAddr: is required",
 		"dex.caFile: is required",
 		"dex.certFile: is required",
 		"dex.keyFile: is required",
 	}, slices.Map(verrs, validate.Error.Error))
+}
+
+func TestConfigValidateChecksTheDexIssuerAgainstTheAuthURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		issuer  string
+		wantErr string // empty when valid
+	}{
+		{name: "the issuer is the public URL plus /auth", issuer: "https://cp.example.com/auth"},
+		{
+			name:    "dex issuer must match the auth public URL",
+			issuer:  "https://dex.example/auth",
+			wantErr: `dex.issuer: must be auth.publicUrl + "/auth" (https://cp.example.com/auth)`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := config.Config{
+				Listener:    config.Listener{Addr: ":8443"},
+				DatabaseURL: "postgres://x",
+				Health:      config.Listener{Addr: ":8081"},
+				Auth:        validAuth(),
+				Dex:         validDex(t),
+			}
+			c.Dex.Issuer = tt.issuer
+			err := c.Validate()
+
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.EqualError(t, err, tt.wantErr)
+		})
+	}
 }
 
 // minimalConfig returns the smallest valid config document; tests append the
@@ -374,8 +433,11 @@ func minimalConfig(t *testing.T) string {
 
 	d := validDex(t)
 
+	a := validAuth()
+
 	return "addr: :8443\ndatabaseUrl: postgres://x\n" +
-		"dex:\n  issuer: " + d.Issuer + "\n  grpcAddr: " + d.GRPCAddr + "\n" +
+		"auth:\n  addr: " + a.Listener.Addr + "\n  publicUrl: " + a.PublicURL + "\n  grpcAddress: " + a.GRPCAddress + "\n" +
+		"dex:\n  issuer: " + d.Issuer + "\n  webUrl: " + d.WebURL + "\n  grpcAddr: " + d.GRPCAddr + "\n" +
 		"  caFile: " + d.CAFile + "\n  certFile: " + d.CertFile + "\n  keyFile: " + d.KeyFile + "\n"
 }
 
@@ -399,7 +461,8 @@ func validDex(t *testing.T) config.Dex {
 		return path
 	}
 	d := config.Dex{
-		Issuer:   "https://dex.example.com",
+		Issuer:   "https://cp.example.com/auth",
+		WebURL:   "https://dex.tmprl-system.svc:5554/auth",
 		GRPCAddr: "dex.tmprl-system.svc:5557",
 		CAFile:   file("dex-ca.pem"),
 		CertFile: file("dex.crt"),
@@ -408,4 +471,14 @@ func validDex(t *testing.T) config.Dex {
 	dexBlocks.Store(t, d)
 
 	return d
+}
+
+// validAuth returns a valid Auth block, the one minimalConfig's document
+// decodes to. Its public URL agrees with validDex's issuer.
+func validAuth() config.Auth {
+	return config.Auth{
+		Listener:    config.Listener{Addr: ":8444"},
+		PublicURL:   "https://cp.example.com",
+		GRPCAddress: "cp.example.com:443",
+	}
 }

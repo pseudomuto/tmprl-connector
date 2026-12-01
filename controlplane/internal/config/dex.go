@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 
 	"github.com/pseudomuto/go/validate"
 
@@ -18,6 +19,13 @@ type Dex struct {
 	// Issuer is Dex's issuer URL (key issuer). It must be an https URL: the
 	// control plane verifies users' tokens against it.
 	Issuer string `yaml:"issuer"`
+
+	// WebURL is Dex's in-cluster web endpoint, with the issuer path (key
+	// webUrl, e.g. https://dex.tmprl-system.svc:5554/auth). The auth
+	// listener proxies logins to it, and the signing keys are fetched from
+	// it, since the public Issuer isn't reachable from inside the cluster.
+	// It must be https with the path /auth.
+	WebURL string `yaml:"webUrl"`
 
 	// GRPCAddr is the host:port of Dex's gRPC API (key grpcAddr).
 	GRPCAddr string `yaml:"grpcAddr"`
@@ -42,13 +50,15 @@ type Dex struct {
 
 // Validate checks d and reports every problem at once, as a validate.Errors
 // whose paths are the YAML keys: Issuer must be an issuer URL the verifier
-// would accept (identity.ValidateIssuerURL), GRPCAddr is required and must be
+// would accept (identity.ValidateIssuerURL), WebURL is required and must be
+// an https URL with the path /auth, GRPCAddr is required and must be
 // a host:port, CAFile, CertFile, and KeyFile are required and must exist, and
 // IgnoredConnectors must be unique and can't include an account's connector
 // ID.
 func (d *Dex) Validate() error {
 	return validate.Validate("",
 		validate.Field("issuer", d.Issuer, identity.ValidateIssuerURL),
+		validate.Field("webUrl", d.WebURL, validate.Required[string](), dexWebURL()),
 		validate.Field("grpcAddr", d.GRPCAddr, validate.Required[string](), hostPort()),
 		validate.Field("caFile", d.CAFile, validate.Required[string](), fileExists()),
 		validate.Field("certFile", d.CertFile, validate.Required[string](), fileExists()),
@@ -58,6 +68,25 @@ func (d *Dex) Validate() error {
 			return validate.Field("", id, notAccountConnector())
 		}),
 	)
+}
+
+// dexWebURL checks that a string is an https URL with a host and exactly the
+// path /auth, and no query, fragment, or user info. An empty string passes,
+// so Required reports it alone.
+func dexWebURL() validate.Check[string] {
+	return func(s string) error {
+		if s == "" {
+			return nil
+		}
+
+		u, err := url.Parse(s)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.Path != "/auth" ||
+			u.RawPath != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.User != nil {
+			return fmt.Errorf("%q must be an https URL with the path /auth", s)
+		}
+
+		return nil
+	}
 }
 
 // hostPort checks that a string is a host:port with both parts non-empty. An

@@ -27,6 +27,7 @@ func TestFromFileProvidesTheLoadedConfig(t *testing.T) {
 		Listener:    config.Listener{Addr: ":8443"},
 		DatabaseURL: "postgres://x",
 		Health:      config.Listener{Addr: config.DefaultHealthAddr},
+		Auth:        validAuth(),
 		Dex:         validDex(t),
 	}, got)
 }

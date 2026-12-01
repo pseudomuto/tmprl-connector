@@ -1,8 +1,14 @@
 package api_test
 
 import (
+	"encoding/json"
+	"encoding/pem"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/go-logr/logr"
@@ -55,6 +61,56 @@ func TestModuleServesTheAPIAndHealthChecks(t *testing.T) {
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
+}
+
+func TestModuleServesTheAuthListener(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	broker := servertest.NewBroker(t)
+	cfg := moduleConfig(t, env, broker)
+	deps, _ := moduleDeps(t, cfg, broker)
+	app := fxtest.New(t, deps, api.Module)
+	app.RequireStart()
+	t.Cleanup(app.RequireStop)
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: env.ClientTLS(nil)}}
+	t.Cleanup(client.CloseIdleConnections)
+
+	t.Run("the auth listener serves the discovery document", func(t *testing.T) {
+		t.Parallel()
+
+		resp, err := client.Get("https://" + cfg.Auth.Listener.Addr + "/.well-known/tmprl-configuration")
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		var doc map[string]string
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&doc))
+		require.Equal(t, map[string]string{"issuer": cfg.Dex.Issuer, "grpcAddress": cfg.Auth.GRPCAddress}, doc)
+	})
+
+	t.Run("the auth listener proxies login paths to Dex over a trusted connection", func(t *testing.T) {
+		t.Parallel()
+
+		resp, err := client.Get("https://" + cfg.Auth.Listener.Addr + "/auth/.well-known/openid-configuration")
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Equal(t, "dex discovery", string(body))
+	})
+
+	t.Run("the auth listener doesn't serve the gRPC API's paths", func(t *testing.T) {
+		t.Parallel()
+
+		resp, err := client.Get("https://" + cfg.Auth.Listener.Addr + "/accounts.v1.AccountsService/Create")
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+
+		require.Equal(t, http.StatusNotFound, resp.StatusCode)
+	})
 }
 
 func TestModuleAuthenticatesAgainstTheBroker(t *testing.T) {
@@ -154,6 +210,11 @@ func TestModuleFailsToStartWhenAPortIsTaken(t *testing.T) {
 			take:    func(c *cpconfig.Config) string { return c.Health.Addr },
 			wantMsg: "listening for health checks on",
 		},
+		{
+			name:    "the auth port",
+			take:    func(c *cpconfig.Config) string { return c.Auth.Listener.Addr },
+			wantMsg: "listening for logins on",
+		},
 	}
 
 	for _, tt := range tests {
@@ -186,7 +247,7 @@ func TestModuleStopsServingWhenTheAppStops(t *testing.T) {
 	app.RequireStart()
 	app.RequireStop()
 
-	for _, addr := range []string{cfg.Listener.Addr, cfg.Health.Addr} {
+	for _, addr := range []string{cfg.Listener.Addr, cfg.Health.Addr, cfg.Auth.Listener.Addr} {
 		conn, err := net.Dial("tcp", addr)
 		if err == nil {
 			_ = conn.Close()
@@ -232,6 +293,50 @@ func TestModuleServesSitesOnlyWithAnIssuingCA(t *testing.T) {
 	}
 }
 
+// dexWeb is the stand-in for Dex's web endpoint.
+type dexWeb struct {
+	// url is the endpoint with Dex's issuer path, like dex.webUrl.
+	url string
+
+	// caFile trusts both the endpoint and the broker.
+	caFile string
+}
+
+// fakeDexWeb starts a TLS server playing Dex's in-cluster web endpoint, which
+// serves what the module needs of it under /auth: the signing keys (broker's)
+// and a discovery document. The module fetches keys from dex.webUrl + /keys,
+// so the broker, whose keys are at its root, can't be the web endpoint
+// itself.
+func fakeDexWeb(t *testing.T, broker *servertest.Broker) dexWeb {
+	t.Helper()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /auth/keys", func(w http.ResponseWriter, _ *http.Request) {
+		resp, err := broker.HTTPClient().Get(broker.Issuer() + "/keys")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		_, _ = io.Copy(w, resp.Body)
+	})
+	mux.HandleFunc("GET /auth/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("dex discovery"))
+	})
+	srv := httptest.NewTLSServer(mux)
+	t.Cleanup(srv.Close)
+
+	// The module trusts one CA file for the broker and for Dex's web
+	// endpoint, so it holds both certificates.
+	brokerCA, err := os.ReadFile(broker.CAFile(t))
+	require.NoError(t, err)
+	webCA := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	caFile := filepath.Join(t.TempDir(), "oidc-ca.pem")
+	require.NoError(t, os.WriteFile(caFile, append(brokerCA, webCA...), 0o600))
+
+	return dexWeb{url: srv.URL + "/auth", caFile: caFile}
+}
+
 // moduleConfig returns a config for api.Module serving on free local ports,
 // with env's server certificate. broker plays Dex for tokens, so its URL is
 // the dex block's issuer, while the dex block's API is the shared test
@@ -242,12 +347,20 @@ func moduleConfig(t *testing.T, env *servertest.Env, broker *servertest.Broker) 
 	t.Helper()
 
 	d := dextest.Config(t)
+	web := fakeDexWeb(t, broker)
 	return &cpconfig.Config{
 		Listener: cpconfig.Listener{Addr: freeAddr(t), KeyFile: env.ServerKeyFile, CertFile: env.ServerCertFile},
 		Health:   cpconfig.Listener{Addr: freeAddr(t)},
-		OIDC:     cpconfig.OIDC{CAFile: broker.CAFile(t), AllowedPrivateHosts: []string{"127.0.0.1"}},
+		Auth: cpconfig.Auth{
+			// No key or cert: it serves the API listener's pair.
+			Listener:    cpconfig.Listener{Addr: freeAddr(t)},
+			PublicURL:   "https://cp.example.com",
+			GRPCAddress: "cp.example.com:443",
+		},
+		OIDC: cpconfig.OIDC{CAFile: web.caFile, AllowedPrivateHosts: []string{"127.0.0.1"}},
 		Dex: cpconfig.Dex{
 			Issuer:            broker.Issuer(),
+			WebURL:            web.url,
 			GRPCAddr:          d.Addr,
 			CAFile:            d.CAFile,
 			CertFile:          d.CertFile,

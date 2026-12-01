@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/pseudomuto/go/validate"
@@ -30,6 +31,10 @@ type Config struct {
 	// Health is the health check listener (key health). Its Addr defaults
 	// to DefaultHealthAddr (see Default).
 	Health Listener `yaml:"health"`
+
+	// Auth is the auth listener, which serves the login discovery document
+	// and proxies logins to Dex (key auth). It's required.
+	Auth Auth `yaml:"auth"`
 
 	// OIDC configures how Dex's discovery document and keys are fetched, and
 	// which in-cluster issuers connectors may name (key oidc).
@@ -93,7 +98,7 @@ func (c *Config) Default() {
 }
 
 // Validate checks c and reports every problem at once, as a validate.Errors:
-// Listener, Health, OIDC, Dex, and IssuingCA (when set) must each pass
+// Listener, Health, Auth, OIDC, Dex, and IssuingCA (when set) must each pass
 // their own Validate, DatabaseURL is required, DenylistFile must exist if
 // set, and the durations can't be negative.
 //
@@ -107,11 +112,32 @@ func (c *Config) Validate() error {
 		validate.Nested("", &c.Listener),
 		validate.Nested("health", &c.Health),
 		validate.Field("databaseUrl", c.DatabaseURL, validate.Required[string]()),
+		validate.Nested("auth", &c.Auth),
 		validate.Nested("oidc", &c.OIDC),
 		validate.Nested("dex", &c.Dex),
+		validate.Group("dex", validate.Field("issuer", c.Dex.Issuer, c.issuerMatchesAuth())),
 		validate.Field("denylistFile", c.DenylistFile, fileExists()),
 		validate.When(c.IssuingCA != nil, validate.Nested("issuingCA", c.IssuingCA)),
 		validate.Field("trustReloadInterval", c.TrustReloadInterval, validate.GTE[time.Duration](0)),
 		validate.Field("shutdownTimeout", c.ShutdownTimeout, validate.GTE[time.Duration](0)),
 	)
+}
+
+// issuerMatchesAuth checks that the Dex issuer is the auth listener's public
+// URL plus /auth, since the listener serves Dex's login under that path. It
+// passes when either side is empty or the public URL is malformed, which
+// their own rules report.
+func (c *Config) issuerMatchesAuth() validate.Check[string] {
+	return func(issuer string) error {
+		if issuer == "" || c.Auth.PublicURL == "" || validatePublicURL(c.Auth.PublicURL) != nil {
+			return nil
+		}
+
+		want := strings.TrimSuffix(c.Auth.PublicURL, "/") + "/auth"
+		if issuer != want {
+			return fmt.Errorf("must be auth.publicUrl + \"/auth\" (%s)", want)
+		}
+
+		return nil
+	}
 }

@@ -62,6 +62,9 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 - `controlplane/internal/dex` owns accounts' identity providers, which live in Dex as connectors plus one client per
   account. Only it talks to Dex's gRPC API. Dex has no compare-and-swap, so callers hold the account's lock
   (`store.WithAccount`) around every write.
+- `controlplane/internal/authhttp` owns the control plane's auth listener handler: the login discovery document and a
+  reverse proxy to Dex for only the allowlisted login paths. It makes no trust decisions and talks to nothing but Dex's
+  web endpoint (`dex.webUrl`).
 - `internal/identity/identitytest` builds throwaway X.509 hierarchies and OIDC issuers for tests. Use it instead of
   hand-rolling certs or tokens.
 - `operator/internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls
@@ -169,6 +172,8 @@ maintainer, not a drive-by fix.
   `--health-bind-address` on the data plane) is unauthenticated plain HTTP for load balancers and kubelet probes. It
   only reports liveness and readiness; never add routes that reveal tenant, trust, or request data, and never serve it
   on the gRPC port.
+- The auth port (`authhttp`, `auth.addr`) is unauthenticated HTTPS. It serves only the discovery document and the
+  allowlisted Dex login paths, never Dex's API, the gRPC API, or routes revealing tenant, trust, or request data.
 - Handlers get the caller's account from `identity.TenantFromContext`. Don't derive it from request fields, except in
   the global-admin-only services below, whose RPCs act on the account named in the request.
 - Tenant-scoped RPCs require an account (the `policy.Tenant` rule), so a tenant with an empty account ID never reaches a
