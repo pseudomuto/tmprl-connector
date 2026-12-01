@@ -13,8 +13,6 @@ import (
 // printResult writes msg to w in format: "json" and "yaml" render the whole
 // message (fields at their zero value left out), and "table" calls table to
 // fill an aligned table.
-//
-//nolint:unused // used by the commands the following tasks add.
 func printResult(w io.Writer, format string, msg proto.Message, table func(*tabwriter.Writer)) error {
 	switch format {
 	case formatTable:

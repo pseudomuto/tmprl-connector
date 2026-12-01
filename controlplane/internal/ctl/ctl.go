@@ -83,6 +83,7 @@ func NewCommand(env Env) *cli.Command {
 			env.logoutCommand(),
 			env.useCommand(),
 			env.contextsCommand(),
+			env.sitesCommand(),
 		},
 	}
 }
@@ -91,8 +92,6 @@ func NewCommand(env Env) *cli.Command {
 // current one. The returned context is a copy, so commands can read it
 // without holding the config file. The connection's credentials come from a
 // session, which refreshes the token or logs in again when it needs to.
-//
-//nolint:unused // used by the commands the following tasks add.
 func (e Env) conn(_ context.Context, cmd *cli.Command) (*grpc.ClientConn, *config.Context, error) {
 	path, err := e.configPath(cmd)
 	if err != nil {
@@ -153,8 +152,6 @@ func (e Env) configPath(cmd *cli.Command) (string, error) {
 
 // resolve loads the contexts file and returns a copy of the context named by
 // --context, or else the current one.
-//
-//nolint:unused // used by conn.
 func (e Env) resolve(path string, cmd *cli.Command) (*config.Context, error) {
 	f, err := config.Load(path)
 	if err != nil {
