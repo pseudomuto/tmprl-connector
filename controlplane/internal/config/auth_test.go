@@ -38,10 +38,6 @@ func TestAuthValidate(t *testing.T) {
 			change: func(a *config.Auth) { a.PublicURL = "https://cp.example.com:8444" },
 		},
 		{
-			name:   "a public URL with a trailing slash is valid",
-			change: func(a *config.Auth) { a.PublicURL = "https://cp.example.com/" },
-		},
-		{
 			name: "a key and cert together are valid",
 			change: func(a *config.Auth) {
 				a.Listener.KeyFile, a.Listener.CertFile = pemFile, pemFile
@@ -81,6 +77,11 @@ func TestAuthValidate(t *testing.T) {
 			name:    "a public URL with a path is invalid",
 			change:  func(a *config.Auth) { a.PublicURL = "https://cp.example.com/x" },
 			wantErr: `publicUrl: "https://cp.example.com/x" must have no path`,
+		},
+		{
+			name:    "a public URL with a trailing slash is invalid",
+			change:  func(a *config.Auth) { a.PublicURL = "https://cp.example.com/" },
+			wantErr: `publicUrl: "https://cp.example.com/" must have no path`,
 		},
 		{
 			name:    "a public URL with a query is invalid",

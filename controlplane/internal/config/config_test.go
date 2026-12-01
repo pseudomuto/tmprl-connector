@@ -401,6 +401,11 @@ func TestConfigValidateChecksTheDexIssuerAgainstTheAuthURL(t *testing.T) {
 			issuer:  "https://dex.example/auth",
 			wantErr: `dex.issuer: must be auth.publicUrl + "/auth" (https://cp.example.com/auth)`,
 		},
+		{
+			name:    "an invalid issuer is reported once, not also as a mismatch",
+			issuer:  "http://cp.example.com/auth",
+			wantErr: `dex.issuer: issuer "http://cp.example.com/auth" must be an https URL without user info, query, or fragment`,
+		},
 	}
 
 	for _, tt := range tests {

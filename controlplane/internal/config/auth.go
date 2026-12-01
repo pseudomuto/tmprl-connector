@@ -55,15 +55,15 @@ func publicURL() validate.Check[string] {
 	}
 }
 
-// validatePublicURL accepts an https URL with a host, whose path is empty or
-// a single slash, and that has no query, fragment, or user info.
+// validatePublicURL accepts an https URL with a host and no path (not even
+// a single slash), query, fragment, or user info.
 func validatePublicURL(s string) error {
 	u, err := url.Parse(s)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
 		return fmt.Errorf("%q must be an https URL", s)
 	}
 
-	if (u.Path != "" && u.Path != "/") || u.RawPath != "" {
+	if u.Path != "" || u.RawPath != "" {
 		return fmt.Errorf("%q must have no path", s)
 	}
 

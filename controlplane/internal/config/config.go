@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/pseudomuto/go/validate"
 
+	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/serde"
 )
 
@@ -125,15 +125,16 @@ func (c *Config) Validate() error {
 
 // issuerMatchesAuth checks that the Dex issuer is the auth listener's public
 // URL plus /auth, since the listener serves Dex's login under that path. It
-// passes when either side is empty or the public URL is malformed, which
-// their own rules report.
+// passes when either side is empty or malformed, which their own rules
+// report, so one mistake isn't reported twice.
 func (c *Config) issuerMatchesAuth() validate.Check[string] {
 	return func(issuer string) error {
-		if issuer == "" || c.Auth.PublicURL == "" || validatePublicURL(c.Auth.PublicURL) != nil {
+		if issuer == "" || identity.ValidateIssuerURL(issuer) != nil ||
+			c.Auth.PublicURL == "" || validatePublicURL(c.Auth.PublicURL) != nil {
 			return nil
 		}
 
-		want := strings.TrimSuffix(c.Auth.PublicURL, "/") + "/auth"
+		want := c.Auth.PublicURL + "/auth"
 		if issuer != want {
 			return fmt.Errorf("must be auth.publicUrl + \"/auth\" (%s)", want)
 		}

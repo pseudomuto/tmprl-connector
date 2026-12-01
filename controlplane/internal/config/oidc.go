@@ -60,7 +60,8 @@ type OIDC struct {
 // Validate checks o and reports every problem at once, as a validate.Errors
 // whose paths are the YAML keys: CAFile must exist if set, every
 // AllowedPrivateHosts entry must be a hostname or IP literal, with no scheme,
-// port, or path, and the removed issuersFile and sharedIssuers keys must not be set.
+// port, or path, and the removed issuersFile and sharedIssuers keys must not
+// be set.
 func (o *OIDC) Validate() error {
 	return validate.Validate("",
 		validate.Field("caFile", o.CAFile, fileExists()),
