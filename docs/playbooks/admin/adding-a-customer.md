@@ -120,8 +120,9 @@ Errors:
 ## 3. Check it worked
 
 The control plane picks up the new provider right away on the replica that took the write, and on the others within
-`trustReloadInterval` (10 seconds by default). Then ask one of the customer's admins to sign in through `<auth publicUrl>/auth` (see
-[Conventions](../README.md#conventions); their client is `acct-k3x9q`) and list their providers with their own token:
+`trustReloadInterval` (10 seconds by default). Then ask one of the customer's admins to sign in through
+`<auth publicUrl>/auth` (see [Conventions](../README.md#conventions); their client is `acct-k3x9q`) and list their
+providers with their own token:
 
 ```sh
 buf curl --protocol grpc -H "Authorization: Bearer $CUSTOMER_TOKEN" --reflect-header '*' \

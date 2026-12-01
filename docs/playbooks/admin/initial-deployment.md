@@ -416,8 +416,8 @@ The control plane refuses to start until both have run, and refuses a Dex older 
 2. Both servers are ready. Their health ports serve `/readyz` (8081 for the control plane, 9081 for the data plane);
    the Pods' readiness probes use them.
 3. A global admin can call the control plane. Get a token for the platform account's client through the auth
-   listener (see [Conventions](../README.md#conventions)) as someone with the admin claim, then list the platform account's
-   providers:
+   listener (see [Conventions](../README.md#conventions)) as someone with the admin claim, then list the platform
+   account's providers:
 
    ```sh
    buf curl --protocol grpc -H "Authorization: Bearer $TOKEN" --reflect-header '*' \

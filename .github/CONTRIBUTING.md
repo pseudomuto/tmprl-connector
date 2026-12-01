@@ -352,6 +352,12 @@ dev down
   (`upstream-dex.localtest.me:25554`), Temporal on `localhost:7233`, and the Temporal UI on
   `http://localhost:8233`. kind only applies port mappings when it creates the cluster, so after they change, recreate
   it with `dev down && dev up`; `dev up` tells you when.
+- **`upstream-dex.localtest.me`:** public DNS resolves it to `127.0.0.1`, but DNS-rebinding protection (some routers,
+  Pi-hole, NextDNS, and corporate resolvers) drops public names that resolve to loopback. If `ctl login` can't resolve
+  it, add `127.0.0.1 upstream-dex.localtest.me` to `/etc/hosts`. The cluster doesn't need this; CoreDNS rewrites the
+  name there.
+- **Building `ctl`:** `go build ./controlplane/cmd/ctl` skips the version ldflags, so `ctl` reports no version or
+  commit. Use `dev build`, which sets them.
 - **PKI:** cert-manager issues the chain shape the data plane requires (root, issuing CA, `devacct/dev-client` leaf).
   That leaf's account ID, `devacct`, is fixed in `hack/cluster/infra/` and isn't the seeded dev account; use
   `dev issue-site` for a certificate in the dev account.

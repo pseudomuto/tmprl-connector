@@ -23,7 +23,8 @@ Customers are account admins: users whose token carries an admin role claim on t
 ## Conventions
 
 - Customer steps use `ctl`, the command line client for the control plane. Build it from a checkout of this repo with
-  `dev build` (it lands in `dist/ctl`) or `go build -o ctl ./controlplane/cmd/ctl`, and put it on your `PATH`.
+  `dev build` (it lands in `dist/ctl`) or `go build -o ctl ./controlplane/cmd/ctl`, and put it on your `PATH`. Prefer
+  `dev build`: a plain `go build` skips the version ldflags.
   `ctl --help` lists the commands: `login`, `logout`, `use`, `contexts`, `sites`, and `providers`.
 - `ctl login --account <account-id> --url <auth publicUrl>` signs you in through your browser and saves a context. The
   URL defaults to `https://localhost:18444` (the kind cluster), and `--ca-file` adds root certificates to trust when
