@@ -91,6 +91,26 @@ func TestBrowserLogin(t *testing.T) {
 		require.ErrorContains(t, err, "audience")
 	})
 
+	t.Run("an endpoint that isn't https fails the login before the browser opens", func(t *testing.T) {
+		t.Parallel()
+
+		tests := []struct{ field, want string }{
+			{field: "authorization_endpoint", want: "authorization endpoint"},
+			{field: "token_endpoint", want: "token endpoint"},
+		}
+		for _, tt := range tests {
+			f := newFakeDex(t, fakeDexOptions{HTTPEndpoint: tt.field})
+			opened := false
+			open := func(string) error { opened = true; return nil }
+
+			login := auth.BrowserLogin{Out: io.Discard, Open: open, Timeout: 5 * time.Second}
+			_, err := login.Login(t.Context(), params(f))
+			require.ErrorContains(t, err, tt.want)
+			require.ErrorContains(t, err, "must be https")
+			require.False(t, opened)
+		}
+	})
+
 	t.Run("the callback is reachable on ::1", func(t *testing.T) {
 		t.Parallel()
 		ln, err := net.Listen("tcp", "[::1]:0")

@@ -24,10 +24,13 @@ const (
 
 	httpTimeout      = 30 * time.Second
 	maxDiscoveryBody = 64 << 10
+	maxRedirects     = 10 // net/http's default
 )
 
 // HTTPClient returns the client ctl talks to the auth endpoint and Dex with:
-// the system roots plus, when caFile is set, the PEM certificates in it.
+// the system roots plus, when caFile is set, the PEM certificates in it. It
+// refuses to follow a redirect to anything but https, so a redirect can't send
+// a refresh token or authorization code over plaintext.
 func HTTPClient(caFile string) (*http.Client, error) {
 	pool, err := roots.Pool(caFile)
 	if err != nil {
@@ -37,18 +40,25 @@ func HTTPClient(caFile string) (*http.Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 
-	return &http.Client{Transport: transport, Timeout: httpTimeout}, nil
+	return &http.Client{Transport: transport, Timeout: httpTimeout, CheckRedirect: httpsRedirectsOnly}, nil
 }
 
 // Discover fetches the discovery document from the control plane's auth
-// endpoint at baseURL, which must be https. The result has an https issuer
-// and a host:port gRPC address.
+// endpoint at baseURL, which must be an https URL without user info, query,
+// or fragment, the same shape identity.ValidateIssuerURL requires of an
+// issuer. The result has an https issuer and a host:port gRPC address.
 func Discover(ctx context.Context, client *http.Client, baseURL string) (authhttp.Discovery, error) {
 	var doc authhttp.Discovery
 
 	u, err := url.Parse(baseURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return doc, fmt.Errorf("control plane URL %q must be an https URL", baseURL)
+	if err != nil {
+		return doc, fmt.Errorf("control plane URL %q must be an https URL: %w", baseURL, err)
+	}
+	if u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		// Redacted, so a password in the user info isn't echoed.
+		return doc, fmt.Errorf(
+			"control plane URL %q must be an https URL without user info, query, or fragment", u.Redacted(),
+		)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.JoinPath(authhttp.DiscoveryPath).String(), nil)
@@ -76,6 +86,18 @@ func Discover(ctx context.Context, client *http.Client, baseURL string) (authhtt
 	}
 
 	return doc, nil
+}
+
+// httpsRedirectsOnly is an http.Client CheckRedirect that refuses redirects
+// to anything but https, and otherwise keeps the default limit of 10.
+func httpsRedirectsOnly(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != "https" {
+		return fmt.Errorf("refusing redirect to non-https URL %s", req.URL.Redacted())
+	}
+	if len(via) >= maxRedirects {
+		return fmt.Errorf("stopped after %d redirects", maxRedirects)
+	}
+	return nil
 }
 
 func validateHostPort(addr string) error {

@@ -265,8 +265,10 @@ func refresh(ctx context.Context, client *http.Client, c *config.Context) (confi
 		return config.Token{}, fmt.Errorf("discovering issuer %s: %w", c.Issuer, err)
 	}
 
-	endpoint := provider.Endpoint()
-	endpoint.AuthStyle = oauth2.AuthStyleInParams // a public client has no secret
+	endpoint, err := httpsEndpoint(provider, c.Issuer)
+	if err != nil {
+		return config.Token{}, fmt.Errorf("refreshing the token for context %q: %w", c.Name, err)
+	}
 	cfg := &oauth2.Config{ClientID: dex.ClientID(c.Account), Endpoint: endpoint}
 
 	tok, err := cfg.TokenSource(ctx, &oauth2.Token{RefreshToken: c.Token.RefreshToken}).Token()

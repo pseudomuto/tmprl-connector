@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"runtime"
 	"strconv"
@@ -125,6 +126,11 @@ func (b BrowserLogin) Login(ctx context.Context, p LoginParams) (config.Token, e
 		return config.Token{}, fmt.Errorf("discovering issuer %s: %w", p.Issuer, err)
 	}
 
+	endpoint, err := httpsEndpoint(provider, p.Issuer)
+	if err != nil {
+		return config.Token{}, err
+	}
+
 	listeners, port, err := listenLoopback()
 	if err != nil {
 		return config.Token{}, err
@@ -135,8 +141,6 @@ func (b BrowserLogin) Login(ctx context.Context, p LoginParams) (config.Token, e
 		}
 	}()
 
-	endpoint := provider.Endpoint()
-	endpoint.AuthStyle = oauth2.AuthStyleInParams // a public client has no secret
 	results := make(chan loginResult, 1)
 	cb := &callback{
 		ctx:      ctx,
@@ -228,6 +232,26 @@ func (c *callback) handle(r *http.Request) (config.Token, error) {
 	}
 
 	return config.Token{IDToken: raw, RefreshToken: tok.RefreshToken, Expiry: expiry}, nil
+}
+
+// httpsEndpoint returns provider's OAuth endpoint for a public client, after
+// checking that its discovery document's authorization and token endpoints
+// are https: the token endpoint gets authorization codes and refresh tokens,
+// and the authorization endpoint the user's login.
+func httpsEndpoint(provider *oidc.Provider, issuer string) (oauth2.Endpoint, error) {
+	endpoint := provider.Endpoint()
+	for _, e := range []struct{ name, url string }{
+		{"authorization endpoint", endpoint.AuthURL},
+		{"token endpoint", endpoint.TokenURL},
+	} {
+		u, err := url.Parse(e.url)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			return oauth2.Endpoint{}, fmt.Errorf("issuer %s's %s %q must be https", issuer, e.name, e.url)
+		}
+	}
+
+	endpoint.AuthStyle = oauth2.AuthStyleInParams // a public client has no secret
+	return endpoint, nil
 }
 
 // listenLoopback listens on 127.0.0.1 on a free port, then on [::1] on the

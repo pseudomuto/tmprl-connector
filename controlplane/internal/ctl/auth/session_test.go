@@ -295,6 +295,25 @@ func TestSession(t *testing.T) {
 		require.Equal(t, "old", s.saved(t).IDToken)
 	})
 
+	t.Run("a token endpoint that isn't https is an error, not a refresh", func(t *testing.T) {
+		t.Parallel()
+		s := newSessionSetup(t, fakeDexOptions{HTTPEndpoint: "token_endpoint"}, config.Token{
+			IDToken: "old",
+			Expiry:  time.Now().Add(10 * time.Second),
+		})
+		s.setRefresh(t, s.dex.GrantRefresh())
+		login := &fakeLoginer{}
+
+		_, err := s.session(login, true).IDToken(t.Context())
+		require.ErrorContains(t, err, "token endpoint")
+		require.ErrorContains(t, err, "must be https")
+		var lre *auth.LoginRequiredError
+		require.False(t, errors.As(err, &lre))
+		require.Zero(t, login.calls)
+		require.Equal(t, "old", s.saved(t).IDToken)
+		require.Equal(t, "r1", s.saved(t).RefreshToken)
+	})
+
 	t.Run("an unknown context is an error", func(t *testing.T) {
 		t.Parallel()
 		s := newSessionSetup(t, fakeDexOptions{}, config.Token{IDToken: "fresh", Expiry: time.Now().Add(time.Hour)})

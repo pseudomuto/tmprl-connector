@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -57,6 +58,10 @@ type (
 		Audience string
 		// Refresh is how the refresh_token grant answers.
 		Refresh refreshBehavior
+		// HTTPEndpoint, when set, names a discovery document field
+		// (authorization_endpoint or token_endpoint) to advertise with
+		// http instead of https.
+		HTTPEndpoint string
 	}
 
 	// fakeDex is a TLS OpenID provider standing in for Dex: discovery and
@@ -109,6 +114,9 @@ func newFakeDex(t *testing.T, opts fakeDexOptions) *fakeDex {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", provider)
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		f.serveDiscovery(w, r, provider)
+	})
 	mux.HandleFunc("GET /auth", f.serveAuth)
 	mux.HandleFunc("POST /token", f.serveToken)
 
@@ -176,6 +184,29 @@ func (f *fakeDex) TokenCalls(grantType string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.tokenCalls[grantType]
+}
+
+// serveDiscovery serves provider's discovery document, with HTTPEndpoint's
+// field rewritten to http.
+func (f *fakeDex) serveDiscovery(w http.ResponseWriter, r *http.Request, provider http.Handler) {
+	rec := httptest.NewRecorder()
+	provider.ServeHTTP(rec, r)
+
+	var doc map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	f.mu.Lock()
+	field := f.opts.HTTPEndpoint
+	f.mu.Unlock()
+	if field != "" {
+		doc[field] = strings.Replace(doc[field].(string), "https://", "http://", 1)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(doc)
 }
 
 // serveAuth stands in for the user logging in: it redirects straight back to
