@@ -35,6 +35,10 @@ func main() {
 func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// The first signal cancels ctx. Restore the default handling then, so a
+	// second one kills the process even while it waits on something ctx
+	// can't interrupt, such as another process's lock on the config file.
+	context.AfterFunc(ctx, stop)
 
 	env := ctl.Env{
 		Stdin:       os.Stdin,

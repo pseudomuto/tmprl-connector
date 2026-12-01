@@ -22,6 +22,10 @@ import (
 // used as is. It covers clock skew and the time a request spends in flight.
 const reuseWindow = 30 * time.Second
 
+// errLoginNeeded says the token can't be refreshed, so the user has to log
+// in again. It never leaves IDToken.
+var errLoginNeeded = errors.New("login needed")
+
 type (
 	// Session gets ID tokens for one context in the config file, refreshing
 	// them, or logging in again, when they're about to expire.
@@ -80,10 +84,16 @@ func (e *LoginRequiredError) Error() string {
 // more seconds. A stored token that is gets returned as is. Otherwise, under
 // the config file's lock (so concurrent ctl processes refresh once and the
 // rest see the result), it uses the refresh token and saves what Dex
-// returns. When there's no refresh token or Dex rejects it, it logs in again
+// returns. When there's no refresh token or Dex refuses it, it logs in again
 // if Interactive, and otherwise returns a *LoginRequiredError. Any other
 // failure, such as Dex being unreachable, is returned as an error and
 // nothing is saved.
+//
+// The browser login runs without the lock, since it can take minutes and
+// every other ctl process would wait on it. Afterward the new token is saved
+// under the lock, replacing whatever the context holds by then, unless the
+// context now names another account or issuer (someone ran ctl login for it
+// meanwhile), which is an error.
 func (s *Session) IDToken(ctx context.Context) (string, error) {
 	// Most calls find a valid token, so check without the lock (and the
 	// write Update always makes) first. Saves are atomic renames, so this
@@ -100,7 +110,10 @@ func (s *Session) IDToken(ctx context.Context) (string, error) {
 		return c.Token.IDToken, nil
 	}
 
-	var raw string
+	var (
+		raw   string
+		stale config.Context // the context as it was when login was needed
+	)
 	err = config.Update(s.ConfigPath, func(f *config.File) error {
 		c, err := f.Get(s.Context)
 		if err != nil {
@@ -110,7 +123,10 @@ func (s *Session) IDToken(ctx context.Context) (string, error) {
 		// Another process may have refreshed while this one waited for
 		// the lock.
 		if !s.usable(c.Token) {
-			tok, err := s.renew(ctx, c)
+			tok, err := s.tryRefresh(ctx, c)
+			if errors.Is(err, errLoginNeeded) {
+				stale = *c
+			}
 			if err != nil {
 				return err
 			}
@@ -120,11 +136,32 @@ func (s *Session) IDToken(ctx context.Context) (string, error) {
 		raw = c.Token.IDToken
 		return nil
 	})
+	if !errors.Is(err, errLoginNeeded) {
+		return raw, err
+	}
+
+	tok, err := s.login(ctx, stale)
 	if err != nil {
 		return "", err
 	}
 
-	return raw, nil
+	err = config.Update(s.ConfigPath, func(f *config.File) error {
+		c, err := f.Get(s.Context)
+		if err != nil {
+			return err
+		}
+		if c.Account != stale.Account || c.Issuer != stale.Issuer {
+			return fmt.Errorf("context %q changed while logging in; run the command again", s.Context)
+		}
+
+		c.Token = tok
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+
+	return tok.IDToken, nil
 }
 
 // Credentials returns gRPC per-RPC credentials that send the session's ID
@@ -145,21 +182,9 @@ func (s *Session) CredentialsErr() error {
 	return s.credsErr
 }
 
-// renew refreshes c's token, falling back to a login (or a
-// *LoginRequiredError) when there's no refresh token or Dex rejects it.
-func (s *Session) renew(ctx context.Context, c *config.Context) (config.Token, error) {
-	client, err := HTTPClient(c.CAFile)
-	if err != nil {
-		return config.Token{}, fmt.Errorf("refreshing the token for context %q: %w", c.Name, err)
-	}
-
-	if c.Token.RefreshToken != "" {
-		tok, err := refresh(ctx, client, c)
-		if !isOAuthError(err) {
-			return tok, err
-		}
-	}
-
+// login logs in again for c, or returns a *LoginRequiredError when no one
+// is there to.
+func (s *Session) login(ctx context.Context, c config.Context) (config.Token, error) {
 	if !s.Interactive || s.Login == nil {
 		return config.Token{}, &LoginRequiredError{
 			Context: c.Name,
@@ -169,11 +194,35 @@ func (s *Session) renew(ctx context.Context, c *config.Context) (config.Token, e
 		}
 	}
 
+	client, err := HTTPClient(c.CAFile)
+	if err != nil {
+		return config.Token{}, fmt.Errorf("logging in again for context %q: %w", c.Name, err)
+	}
+
 	tok, err := s.Login.Login(ctx, LoginParams{Issuer: c.Issuer, Account: c.Account, HTTPClient: client})
 	if err != nil {
 		return config.Token{}, fmt.Errorf("logging in again for context %q: %w", c.Name, err)
 	}
 	return tok, nil
+}
+
+// tryRefresh refreshes c's token, or returns errLoginNeeded when there's no
+// refresh token or Dex refuses it.
+func (s *Session) tryRefresh(ctx context.Context, c *config.Context) (config.Token, error) {
+	if c.Token.RefreshToken == "" {
+		return config.Token{}, errLoginNeeded
+	}
+
+	client, err := HTTPClient(c.CAFile)
+	if err != nil {
+		return config.Token{}, fmt.Errorf("refreshing the token for context %q: %w", c.Name, err)
+	}
+
+	tok, err := refresh(ctx, client, c)
+	if isOAuthError(err) {
+		return config.Token{}, errLoginNeeded
+	}
+	return tok, err
 }
 
 func (s *Session) usable(tok config.Token) bool {

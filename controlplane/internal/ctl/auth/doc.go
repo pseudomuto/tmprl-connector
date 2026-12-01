@@ -16,5 +16,8 @@
 // ctl processes refresh once (Dex's refresh tokens are single use). When there
 // is no refresh token, or Dex refuses the refresh with an OAuth error, it logs
 // in again, or returns a LoginRequiredError when no one is there to log in.
-// Tokens are credentials: nothing here writes them to output or logs.
+// The login runs without the lock, which it would otherwise hold for as long
+// as the user takes in the browser, and its token is saved under the lock
+// afterward. Tokens are credentials: nothing here writes them to output or
+// logs.
 package auth

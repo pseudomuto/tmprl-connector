@@ -15,9 +15,12 @@ import (
 )
 
 type (
-	// fakeLoginer records Login calls and returns a fixed token.
+	// fakeLoginer records Login calls and returns a fixed token. During,
+	// when set, runs inside Login, as if the user were still in the browser,
+	// and its error is Login's.
 	fakeLoginer struct {
-		token config.Token
+		token  config.Token
+		during func() error
 
 		mu     sync.Mutex
 		calls  int
@@ -171,6 +174,60 @@ func TestSession(t *testing.T) {
 		require.ErrorAs(t, err, &lre)
 		require.Equal(t, `login for context "k3x9q" expired; run: ctl login --account k3x9q --ca-file `+s.ctx.CAFile, err.Error())
 		require.Zero(t, login.calls)
+		require.Equal(t, "old", s.saved(t).IDToken)
+	})
+
+	t.Run("the config file isn't locked while the user logs in", func(t *testing.T) {
+		t.Parallel()
+		s := newSessionSetup(t, fakeDexOptions{}, config.Token{IDToken: "old", Expiry: time.Now().Add(-time.Minute)})
+		login := &fakeLoginer{token: config.Token{IDToken: "logged-in", Expiry: time.Now().Add(time.Hour)}}
+		// Another ctl process changing the file while the browser is open.
+		login.during = func() error {
+			return updateUnlocked(s.path, func(f *config.File) error {
+				f.Put(config.Context{Name: "other", URL: auth.DefaultURL, Account: "other"})
+				return nil
+			})
+		}
+
+		tok, err := s.session(login, true).IDToken(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, "logged-in", tok)
+		require.Equal(t, "logged-in", s.saved(t).IDToken)
+
+		file, err := config.Load(s.path)
+		require.NoError(t, err)
+		_, err = file.Get("other")
+		require.NoError(t, err, "the other process's change was kept")
+	})
+
+	t.Run("a context that changed account during login isn't overwritten", func(t *testing.T) {
+		t.Parallel()
+		s := newSessionSetup(t, fakeDexOptions{}, config.Token{IDToken: "old", Expiry: time.Now().Add(-time.Minute)})
+		login := &fakeLoginer{token: config.Token{IDToken: "logged-in", Expiry: time.Now().Add(time.Hour)}}
+		login.during = func() error {
+			return updateUnlocked(s.path, func(f *config.File) error {
+				c, err := f.Get(account)
+				if err != nil {
+					return err
+				}
+				c.Account = "z9z9z"
+				c.Token = config.Token{IDToken: "theirs", Expiry: time.Now().Add(time.Hour)}
+				return nil
+			})
+		}
+
+		_, err := s.session(login, true).IDToken(t.Context())
+		require.ErrorContains(t, err, `context "k3x9q" changed while logging in`)
+		require.Equal(t, "theirs", s.saved(t).IDToken)
+	})
+
+	t.Run("a failed login saves nothing", func(t *testing.T) {
+		t.Parallel()
+		s := newSessionSetup(t, fakeDexOptions{}, config.Token{IDToken: "old", Expiry: time.Now().Add(-time.Minute)})
+		login := &fakeLoginer{during: func() error { return errors.New("access_denied: no role claim") }}
+
+		_, err := s.session(login, true).IDToken(t.Context())
+		require.ErrorContains(t, err, `logging in again for context "k3x9q": access_denied: no role claim`)
 		require.Equal(t, "old", s.saved(t).IDToken)
 	})
 
@@ -333,6 +390,11 @@ func (l *fakeLoginer) Login(_ context.Context, p auth.LoginParams) (config.Token
 	l.calls++
 	l.params = p
 
+	if l.during != nil {
+		if err := l.during(); err != nil {
+			return config.Token{}, err
+		}
+	}
 	return l.token, nil
 }
 
@@ -393,4 +455,19 @@ func (s *sessionSetup) saved(t *testing.T) config.Token {
 	require.NoError(t, err)
 
 	return c.Token
+}
+
+// updateUnlocked runs config.Update from another goroutine, standing in for
+// another ctl process, and fails instead of hanging if the file's lock stays
+// held.
+func updateUnlocked(path string, fn func(*config.File) error) error {
+	done := make(chan error, 1)
+	go func() { done <- config.Update(path, fn) }()
+
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		return errors.New("config.Update blocked: the lock is held during login")
+	}
 }
