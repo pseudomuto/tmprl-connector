@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -198,17 +199,26 @@ func (h *harness) run(args ...string) (stdout, stderr string, err error) {
 	h.t.Helper()
 
 	var out, errOut bytes.Buffer
-	cmd := ctl.NewCommand(ctl.Env{
-		Stdin:       h.Stdin,
-		Stdout:      &out,
-		Stderr:      &errOut,
-		ConfigPath:  h.ConfigPath,
-		Interactive: h.Interactive,
-		Login:       h.Login,
-	})
+	cmd := ctl.NewCommand(h.envWith(&out, &errOut))
 
 	err = cmd.Run(h.t.Context(), append([]string{"ctl"}, args...))
 	return out.String(), errOut.String(), err
+}
+
+// env returns the Env run uses, with discarded output.
+func (h *harness) env() ctl.Env {
+	return h.envWith(io.Discard, io.Discard)
+}
+
+func (h *harness) envWith(stdout, stderr io.Writer) ctl.Env {
+	return ctl.Env{
+		Stdin:       h.Stdin,
+		Stdout:      stdout,
+		Stderr:      stderr,
+		ConfigPath:  h.ConfigPath,
+		Interactive: h.Interactive,
+		Login:       h.Login,
+	}
 }
 
 // Authorizations returns the authorization metadata the fake services
@@ -363,6 +373,52 @@ func appendCA(t *testing.T, path string, srv *httptest.Server) string {
 	require.NoError(t, os.WriteFile(path, data, 0o600))
 
 	return path
+}
+
+func TestConn(t *testing.T) {
+	t.Parallel()
+
+	expire := func(t *testing.T, h *harness) {
+		t.Helper()
+		require.NoError(t, config.Update(h.ConfigPath, func(f *config.File) error {
+			c, err := f.Get(harnessAccount)
+			c.Token = config.Token{}
+			return err
+		}))
+	}
+
+	t.Run("an expired login surfaces as a LoginRequiredError, not a gRPC error", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		expire(t, h)
+		h.Sites.List.Respond(sitesv1.ListSitesResponse_builder{}.Build())
+
+		conn, _, err := ctl.ConnForTest(t.Context(), h.env())
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close() })
+
+		_, err = sitesv1.NewSitesServiceClient(conn).ListSites(t.Context(), sitesv1.ListSitesRequest_builder{}.Build())
+		var loginErr *auth.LoginRequiredError
+		require.ErrorAs(t, err, &loginErr)
+		require.Equal(t, harnessAccount, loginErr.Account)
+		require.Empty(t, h.Sites.List.Requests())
+	})
+
+	t.Run("an invalid request fails validation before any login", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		expire(t, h)
+		h.Interactive = true
+
+		conn, _, err := ctl.ConnForTest(t.Context(), h.env())
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close() })
+
+		_, err = sitesv1.NewSitesServiceClient(conn).GetSite(t.Context(), sitesv1.GetSiteRequest_builder{}.Build())
+		require.Equal(t, codes.InvalidArgument, status.Code(err))
+		require.Empty(t, h.Login.Calls())
+		require.Empty(t, h.Sites.Get.Requests())
+	})
 }
 
 func TestHarness(t *testing.T) {

@@ -49,6 +49,27 @@ func TestSession(t *testing.T) {
 		require.Zero(t, s.dex.TokenCalls("refresh_token"))
 	})
 
+	t.Run("CredentialsErr holds the last credentials error and clears on success", func(t *testing.T) {
+		t.Parallel()
+		s := newSessionSetup(t, fakeDexOptions{}, config.Token{IDToken: "old", Expiry: time.Now().Add(-time.Hour)})
+		sess := s.session(nil, false)
+		require.NoError(t, sess.CredentialsErr())
+
+		_, err := sess.Credentials().GetRequestMetadata(t.Context())
+		var loginErr *auth.LoginRequiredError
+		require.ErrorAs(t, err, &loginErr)
+		require.ErrorAs(t, sess.CredentialsErr(), &loginErr)
+
+		require.NoError(t, config.Update(s.path, func(f *config.File) error {
+			c, err := f.Get(account)
+			c.Token = config.Token{IDToken: "fresh", Expiry: time.Now().Add(time.Hour)}
+			return err
+		}))
+		_, err = sess.Credentials().GetRequestMetadata(t.Context())
+		require.NoError(t, err)
+		require.NoError(t, sess.CredentialsErr())
+	})
+
 	t.Run("the reuse window is measured from Now", func(t *testing.T) {
 		t.Parallel()
 		s := newSessionSetup(t, fakeDexOptions{}, config.Token{IDToken: "old", Expiry: time.Now().Add(time.Hour)})

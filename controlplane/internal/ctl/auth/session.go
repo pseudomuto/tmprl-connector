@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -36,6 +37,9 @@ type (
 		Interactive bool
 		// Now returns the current time. Nil means time.Now.
 		Now func() time.Time
+
+		mu       sync.Mutex
+		credsErr error
 	}
 
 	// LoginRequiredError says a context's token expired and can't be
@@ -121,6 +125,18 @@ func (s *Session) Credentials() credentials.PerRPCCredentials {
 	return perRPC{session: s}
 }
 
+// CredentialsErr returns the error the session's credentials returned for the
+// most recent RPC, or nil if that call succeeded (or there was none). gRPC
+// replaces a credentials error with an UNAUTHENTICATED status that doesn't
+// wrap it, so callers use this to recover the cause, such as a
+// *LoginRequiredError.
+func (s *Session) CredentialsErr() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.credsErr
+}
+
 // renew refreshes c's token, falling back to a login (or a
 // *LoginRequiredError) when there's no refresh token or Dex rejects it.
 func (s *Session) renew(ctx context.Context, c *config.Context) (config.Token, error) {
@@ -158,6 +174,11 @@ func (s *Session) usable(tok config.Token) bool {
 // GetRequestMetadata implements credentials.PerRPCCredentials.
 func (p perRPC) GetRequestMetadata(ctx context.Context, _ ...string) (map[string]string, error) {
 	tok, err := p.session.IDToken(ctx)
+
+	p.session.mu.Lock()
+	p.session.credsErr = err
+	p.session.mu.Unlock()
+
 	if err != nil {
 		return nil, err
 	}

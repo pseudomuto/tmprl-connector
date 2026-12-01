@@ -1,6 +1,7 @@
 package ctl_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -59,6 +60,23 @@ func TestContexts(t *testing.T) {
 		c, err := h.config().Get("m7p2w")
 		require.NoError(t, err)
 		require.Equal(t, h.CAFile, c.CAFile)
+	})
+
+	t.Run("a failed login saves nothing", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.Login.Err = errors.New("the user cancelled")
+		before, err := os.ReadFile(h.ConfigPath)
+		require.NoError(t, err)
+
+		_, _, err = h.run("login", "--account", "m7p2w", "--url", h.DiscoveryURL, "--ca-file", h.CAFile)
+		require.ErrorContains(t, err, "the user cancelled")
+
+		after, err := os.ReadFile(h.ConfigPath)
+		require.NoError(t, err)
+		require.Equal(t, string(before), string(after))
+		require.Equal(t, harnessAccount, h.config().CurrentContext)
+		require.Len(t, h.config().Contexts, 1)
 	})
 
 	t.Run("login --name keeps two contexts for one account", func(t *testing.T) {

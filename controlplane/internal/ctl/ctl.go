@@ -7,6 +7,8 @@ import (
 
 	"github.com/urfave/cli/v3"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/auth"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/client"
@@ -109,12 +111,34 @@ func (e Env) conn(_ context.Context, cmd *cli.Command) (*grpc.ClientConn, *confi
 		Interactive: e.Interactive,
 	}
 
-	conn, err := client.Dial(c.GRPCAddress, c.CAFile, session.Credentials())
+	conn, err := client.Dial(c.GRPCAddress, c.CAFile, session.Credentials(),
+		grpc.WithChainUnaryInterceptor(credentialsErrors(session)))
 	if err != nil {
 		return nil, nil, fmt.Errorf("connecting to the control plane for context %q: %w", c.Name, err)
 	}
 
 	return conn, c, nil
+}
+
+// credentialsErrors returns an interceptor that, when an RPC fails
+// UNAUTHENTICATED because the session's credentials failed (an expired
+// login with nobody to log in again, an unreadable config file), returns
+// that error instead of gRPC's status, which doesn't wrap its cause. So
+// commands return plain RPC errors and main prints the real reason.
+func credentialsErrors(session *auth.Session) grpc.UnaryClientInterceptor {
+	return func(
+		ctx context.Context, method string, req, reply any,
+		cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption,
+	) error {
+		err := invoker(ctx, method, req, reply, cc, opts...)
+		if status.Code(err) == codes.Unauthenticated {
+			if credsErr := session.CredentialsErr(); credsErr != nil {
+				return credsErr
+			}
+		}
+
+		return err
+	}
 }
 
 // configPath returns the contexts file: --config (or $TMPRL_CTL_CONFIG), else
