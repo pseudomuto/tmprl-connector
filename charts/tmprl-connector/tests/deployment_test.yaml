@@ -110,6 +110,8 @@ tests:
           content: --dataplane-ca-file=/etc/tmprl/dataplane-ca/ca.crt
       - notExists:
           path: spec.template.spec.volumes
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts
 
   - it: mounts the data plane's CA when one is configured
     set:
@@ -120,13 +122,18 @@ tests:
     asserts:
       - contains:
           path: spec.template.spec.containers[0].args
-          content: --dataplane-ca-file=/etc/tmprl/dataplane-ca/tls.crt
+          content: --dataplane-ca-file=/etc/tmprl/dataplane-ca/ca.crt
+      # Only the CA certificate is projected: a CA Secret often holds the CA's
+      # private key too, which must not reach the operator.
       - contains:
           path: spec.template.spec.volumes
           content:
             name: dataplane-ca
             secret:
               secretName: dp-ca
+              items:
+                - key: tls.crt
+                  path: ca.crt
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
           content:

@@ -29,8 +29,8 @@ spec:
             - --health-probe-bind-address=:{{ .Values.probes.port }}
             - --metrics-bind-address=:{{ .Values.metrics.port }}
             - --dataplane-address={{ required "dataplane.address is required: the operator sends heartbeats and renews certificates there" .Values.dataplane.address }}
-            {{- with .Values.dataplane.ca.secretName }}
-            - --dataplane-ca-file=/etc/tmprl/dataplane-ca/{{ $.Values.dataplane.ca.key }}
+            {{- if .Values.dataplane.ca.secretName }}
+            - --dataplane-ca-file=/etc/tmprl/dataplane-ca/ca.crt
             {{- end }}
           env:
             - name: POD_NAMESPACE
@@ -67,11 +67,17 @@ spec:
               mountPath: /etc/tmprl/dataplane-ca
               readOnly: true
           {{- end }}
-      {{- with .Values.dataplane.ca.secretName }}
+      {{- with .Values.dataplane.ca }}
+      {{- if .secretName }}
       volumes:
+        # Only the CA certificate: a CA Secret often holds its private key too.
         - name: dataplane-ca
           secret:
-            secretName: {{ . }}
+            secretName: {{ .secretName }}
+            items:
+              - key: {{ required "dataplane.ca.key is required with dataplane.ca.secretName" .key }}
+                path: ca.crt
+      {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
