@@ -200,6 +200,65 @@ func TestIssueCertificate(t *testing.T) {
 		require.NoFileExists(t, filepath.Join(dir, "site-key.pem"))
 	})
 
+	t.Run("a garbage chain writes nothing", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.Sites.Issue.RespondWith(func(*sitesv1.IssueCertificateRequest) (*sitesv1.IssueCertificateResponse, error) {
+			return sitesv1.IssueCertificateResponse_builder{
+				Certificate: sitesv1.Certificate_builder{Chain: []byte("not a chain")}.Build(),
+			}.Build(), nil
+		})
+		dir := t.TempDir()
+
+		_, _, err := h.run("sites", "issue-certificate", "berlin", "--out-dir", dir)
+		require.ErrorContains(t, err, "nothing was written")
+		require.Empty(t, dirEntries(t, dir))
+	})
+
+	t.Run("a leaf that doesn't match the key writes nothing", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		fn, _ := issuer(t)
+		h.Sites.Issue.RespondWith(func(req *sitesv1.IssueCertificateRequest) (*sitesv1.IssueCertificateResponse, error) {
+			// Sign another key's CSR, so the leaf isn't for the generated key.
+			der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{},
+				identitytest.NewRoot(t, "other").Key)
+			require.NoError(t, err)
+			return fn(sitesv1.IssueCertificateRequest_builder{
+				SiteId: new(req.GetSiteId()),
+				Csr:    pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}),
+			}.Build())
+		})
+		dir := t.TempDir()
+
+		_, _, err := h.run("sites", "issue-certificate", "berlin", "--out-dir", dir)
+		require.ErrorContains(t, err, "isn't for the generated key")
+		require.Empty(t, dirEntries(t, dir))
+	})
+
+	t.Run("a failure replacing a file leaves the old files and no temp files", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		fn, _ := issuer(t)
+		h.Sites.Issue.RespondWith(fn)
+		dir := t.TempDir()
+
+		// A non-empty directory can't be replaced by a rename, so the
+		// certificate fails to land after both files were staged.
+		certPath, keyPath := filepath.Join(dir, "site.pem"), filepath.Join(dir, "site-key.pem")
+		require.NoError(t, os.Mkdir(certPath, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(certPath, "keep"), nil, 0o600))
+		require.NoError(t, os.WriteFile(keyPath, []byte("old key"), 0o600))
+
+		_, _, err := h.run("sites", "issue-certificate", "berlin", "--out-dir", dir, "--force")
+		require.Error(t, err)
+
+		data, err := os.ReadFile(keyPath)
+		require.NoError(t, err)
+		require.Equal(t, "old key", string(data))
+		require.ElementsMatch(t, []string{"site.pem", "site-key.pem"}, dirEntries(t, dir))
+	})
+
 	t.Run("without a site ID fails before the RPC", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
@@ -208,4 +267,18 @@ func TestIssueCertificate(t *testing.T) {
 		require.ErrorContains(t, err, "site ID")
 		require.Empty(t, h.Sites.Issue.Requests())
 	})
+}
+
+// dirEntries returns the names in dir.
+func dirEntries(t *testing.T, dir string) []string {
+	t.Helper()
+
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.Name()
+	}
+	return names
 }

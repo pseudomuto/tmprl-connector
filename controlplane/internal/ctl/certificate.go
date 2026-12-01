@@ -24,6 +24,13 @@ const (
 	keyFileName  = "site-key.pem"
 )
 
+// stagedFile is a file to write: its destination, content, and permissions.
+type stagedFile struct {
+	path string
+	data []byte
+	mode os.FileMode
+}
+
 // issueCertificateCommand is sites issue-certificate. By default it makes a
 // key on this machine, so only a CSR ever leaves it; with --csr the caller
 // brings their own CSR and keeps the key.
@@ -103,16 +110,19 @@ func (e Env) issueCertificate(ctx context.Context, cmd *cli.Command) error {
 		return errors.New("the issued certificate isn't for the generated key: nothing was written")
 	}
 
+	files := []stagedFile{{path: certPath, data: chain, mode: 0o644}}
 	if key != nil {
 		der, err := x509.MarshalPKCS8PrivateKey(key)
 		if err != nil {
 			return fmt.Errorf("encoding the private key: %w", err)
 		}
-		if err := writeFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
-			return err
-		}
+		files = append(files, stagedFile{
+			path: keyPath,
+			data: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}),
+			mode: 0o600,
+		})
 	}
-	if err := writeFile(certPath, chain, 0o644); err != nil {
+	if err := writeAll(files); err != nil {
 		return err
 	}
 
@@ -170,13 +180,52 @@ func parseLeaf(chain []byte) (*x509.Certificate, error) {
 	return leaf, nil
 }
 
-// writeFile atomically replaces path with data. The file is created with mode
-// (not subject to the umask, and never wider mid-write), so a private key is
-// never readable by others, even when an older file had looser permissions.
-func writeFile(path string, data []byte, mode os.FileMode) (err error) {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+// writeAll writes every file, replacing each path only after all of them are
+// fully written to temp files beside them, so a failure while writing leaves
+// the old files as they were and never a new key beside an old certificate.
+// Temp files are removed on failure.
+//
+// A failure of the renames themselves can still leave some files replaced. And
+// the check that a file doesn't exist (without --force) runs before the RPC, so
+// a file created while it runs is replaced by the rename. Both are accepted:
+// the window is small and the next run fixes either.
+func writeAll(files []stagedFile) (err error) {
+	var temps []string
+	defer func() {
+		if err != nil {
+			for _, t := range temps {
+				_ = os.Remove(t)
+			}
+		}
+	}()
+
+	for _, f := range files {
+		tmp, err := stage(f)
+		if err != nil {
+			return err
+		}
+		temps = append(temps, tmp)
+	}
+
+	for i, f := range files {
+		if err := os.Rename(temps[i], f.path); err != nil {
+			return fmt.Errorf("writing %s: %w", f.path, err)
+		}
+		// Renamed: nothing left to clean up for it.
+		temps[i] = ""
+	}
+
+	return nil
+}
+
+// stage writes f's data to a new temp file beside f.path and returns its
+// name. The file is created with f.mode (not subject to the umask, and never
+// wider mid-write), so a private key is never readable by others, even when
+// an older file had looser permissions.
+func stage(f stagedFile) (name string, err error) {
+	tmp, err := os.CreateTemp(filepath.Dir(f.path), "."+filepath.Base(f.path)+".*")
 	if err != nil {
-		return fmt.Errorf("creating %s: %w", path, err)
+		return "", fmt.Errorf("creating %s: %w", f.path, err)
 	}
 	defer func() {
 		if err != nil {
@@ -184,18 +233,15 @@ func writeFile(path string, data []byte, mode os.FileMode) (err error) {
 		}
 	}()
 
-	if err = tmp.Chmod(mode); err == nil {
-		_, err = tmp.Write(data)
+	if err = tmp.Chmod(f.mode); err == nil {
+		_, err = tmp.Write(f.data)
 	}
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), path)
-	}
 	if err != nil {
-		return fmt.Errorf("writing %s: %w", path, err)
+		return "", fmt.Errorf("writing %s: %w", f.path, err)
 	}
 
-	return nil
+	return tmp.Name(), nil
 }
