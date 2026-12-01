@@ -5,5 +5,6 @@ metadata:
 spec:
   description: Primary site in GCP us-east1
   # A kubernetes.io/tls Secret in the operator's namespace with the site's
-  # certificate (see the deploying-the-operator playbook).
+  # certificate (see the deploying-the-operator playbook). In the dev cluster,
+  # `dev issue-site gcp-us-east1-001 --secret` creates it.
   credentialsSecretName: gcp-us-east1-001-tls

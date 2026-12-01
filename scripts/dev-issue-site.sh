@@ -3,15 +3,30 @@
 # the kind cluster, the way an account admin would. Needs `dev up`, `dev tilt`, and `dev seed`. The certificate
 # authenticates to the data plane (https://localhost:19443).
 #
-#   scripts/dev-issue-site.sh <site-id> [addr]
+#   scripts/dev-issue-site.sh <site-id> [--secret] [addr]
 #
-# An existing site is reused. Writes <site-id>.pem (the leaf followed by the issuing CA, ready to present as a client
+# With --secret, it also writes the certificate to a kubernetes.io/tls Secret named <site-id>-tls in the cluster's
+# tmprl-system namespace, replacing any that exists, which is where a Site with that name looks for it (see
+# operator/config/samples/site.yaml). An existing site is reused. Writes <site-id>.pem (the leaf followed by the issuing CA, ready to present as a client
 # cert) and <site-id>-key.pem to $CLUSTER_CERTS_DIR (default hack/cluster/.certs). The private key never leaves this
 # machine: only a CSR is sent. Never use these outside local dev.
 set -euo pipefail
 
-site="${1:?usage: scripts/dev-issue-site.sh <site-id> [addr]}"
-addr="${2:-https://localhost:18443}"
+usage="usage: scripts/dev-issue-site.sh <site-id> [--secret] [addr]"
+site="${1:?$usage}"
+shift
+secret=false
+addr="https://localhost:18443"
+for arg in "$@"; do
+  case "$arg" in
+    --secret) secret=true ;;
+    -*)
+      echo "error: unknown flag $arg; $usage" >&2
+      exit 1
+      ;;
+    *) addr="$arg" ;;
+  esac
+done
 dir="${CLUSTER_CERTS_DIR:-hack/cluster/.certs}"
 
 tmp="$(mktemp -d)"
@@ -61,3 +76,10 @@ grep -q "BEGIN CERTIFICATE" "$tmp/chain.pem" || {
 install -m 600 "$tmp/key.pem" "$dir/$site-key.pem"
 install -m 644 "$tmp/chain.pem" "$dir/$site.pem"
 echo "issued $account/$site (expires $(jq -r '.certificate.notAfter' "$tmp/resp.json")): $dir/$site.pem, $dir/$site-key.pem"
+
+if $secret; then
+  kube=(kubectl --context kind-tmprl-connector -n tmprl-system)
+  "${kube[@]}" create secret tls "$site-tls" --cert="$dir/$site.pem" --key="$dir/$site-key.pem" \
+    --dry-run=client -o yaml | "${kube[@]}" apply -f - >/dev/null
+  echo "wrote Secret tmprl-system/$site-tls"
+fi

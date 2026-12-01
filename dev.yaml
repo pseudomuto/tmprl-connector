@@ -63,7 +63,7 @@ commands:
     run: scripts/dev-curl.sh sa "$@"
 
   issue-site:
-    desc: Create a site in the dev account (see `dev seed`) and issue its cert via the cluster's control plane as an account admin, e.g. `dev issue-site ci`
+    desc: Create a site in the dev account (see `dev seed`) and issue its cert via the cluster's control plane as an account admin, e.g. `dev issue-site ci`; add `--secret` to also write it to the <site-id>-tls Secret its Site reads
     run: scripts/dev-issue-site.sh "$@"
 
   curl-admin:

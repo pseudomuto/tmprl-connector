@@ -31,7 +31,7 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev token` | Print an ID token from the cluster's broker Dex for a dev user, e.g. `dev token --account devacct --user member` (see [Authentication and tenants](#authentication-and-tenants)) |
 | `dev seed` | Create the dev account and its connector to the upstream Dex, record both in `hack/cluster/.certs/devacct.env`, and print the account's ID (safe to re-run) |
 | `dev dex-api` | Call the cluster's Dex gRPC API with `buf curl` and the control plane's client cert, e.g. `dev dex-api https://localhost:15557/api.Dex/ListConnectors` |
-| `dev issue-site` | Create a site in the dev account and issue its cert through the cluster's control plane as an account admin |
+| `dev issue-site` | Create a site in the dev account and issue its cert through the cluster's control plane as an account admin; `--secret` also writes it to the Secret the site's `Site` reads |
 | `dev test` | Run the tests, including envtest-based controller tests. Pass `./paths` to limit which packages run |
 | `dev generate` | Regenerate protobuf code, deepcopy code, CRDs, and RBAC, and sync them into the Helm chart |
 | `dev migrate:diff` | Generate the next control plane migration from `controlplane/db/schema.sql`, e.g. `dev migrate:diff add_sites` |
@@ -325,7 +325,8 @@ each part changes:
 - **`dev tilt` deploys our services and keeps them up to date**: the control plane and data plane (from the
   `tmprl-connector-api` chart with `hack/cluster/api-values.yaml`), the broker Dex (from Dex's own chart, `dex/dex`,
   with `hack/cluster/dex-values.yaml`) and its NetworkPolicy, the upstream Dex (`hack/cluster/app/`), and the operator
-  (from the `tmprl-connector` chart, with the sample Site applied). It runs `tilt up` with the `Tiltfile`, which
+  (from the `tmprl-connector` chart, with the sample Site applied; it shows `Ready=False CredentialsInvalid` until
+  `dev issue-site gcp-us-east1-001 --secret` gives it a certificate). It runs `tilt up` with the `Tiltfile`, which
   rebuilds and redeploys whatever you change, and shows each service's status and logs at http://localhost:10350.
   Stopping it leaves everything deployed. `tilt ci` deploys once and exits when everything's ready.
 
@@ -337,6 +338,7 @@ dev curl --list-services https://localhost:19443
 dev curl -d '{}' https://localhost:19443/status.v1.StatusService/Heartbeat
 dev curl-sa -d '{}' https://localhost:19443/status.v1.StatusService/Heartbeat
 dev curl-admin --list-services https://localhost:18443
+dev issue-site gcp-us-east1-001 --secret   # the sample Site's certificate; it goes Ready within its interval
 kubectl --context kind-tmprl-connector get sites
 dev down
 ```
