@@ -346,6 +346,15 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 			wantErr: store.ErrSchemaOutdated.Error(),
 		},
 		{
+			name: "a broker keys URL without a host",
+			cfg: func(c api.Config) api.Config {
+				c.OIDCHTTPClient = nil
+				c.BrokerKeysURL = "https:///keys"
+				return c
+			},
+			wantErr: "has no host",
+		},
+		{
 			name: "an issuing CA certificate without its key",
 			cfg: func(c api.Config) api.Config {
 				c = withIssuance(t, env, c)

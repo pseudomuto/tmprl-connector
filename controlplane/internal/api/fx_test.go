@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1"
+	identityv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/api"
 	cpconfig "github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
@@ -199,37 +200,40 @@ func TestModuleAuthenticatesAgainstTheBroker(t *testing.T) {
 	}
 }
 
-func TestModuleOnlyFetchesFromPrivateHostsItAllows(t *testing.T) {
+func TestModuleAllowsDexWebHostOnlyForKeys(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name    string
-		allowed []string
-		want    codes.Code
-	}{
-		{name: "an allowlisted in-cluster broker is reachable", allowed: []string{"127.0.0.1"}, want: codes.OK},
-		{name: "a broker on a private address isn't", want: codes.Unauthenticated},
-	}
+	// dex.webUrl's host is 127.0.0.1, and nothing is listed in
+	// oidc.allowedPrivateHosts.
+	env := servertest.NewEnv(t)
+	broker := servertest.NewBroker(t)
+	cfg := moduleConfig(t, env, broker)
+	cfg.OIDC.AllowedPrivateHosts = nil
+	deps, users := moduleDeps(t, cfg, broker)
+	app := fxtest.New(t, deps, api.Module)
+	app.RequireStart()
+	t.Cleanup(app.RequireStop)
+	conn := servertest.Dial(t, cfg.Listener.Addr, env.ClientTLS(nil))
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+	t.Run("tokens verify with keys from dex.webUrl's unlisted private host", func(t *testing.T) {
+		t.Parallel()
 
-			env := servertest.NewEnv(t)
-			broker := servertest.NewBroker(t)
-			cfg := moduleConfig(t, env, broker)
-			cfg.OIDC.AllowedPrivateHosts = tt.allowed
-			deps, users := moduleDeps(t, cfg, broker)
-			app := fxtest.New(t, deps, api.Module)
-			app.RequireStart()
-			t.Cleanup(app.RequireStop)
-			client := accounts.NewAccountsServiceClient(servertest.Dial(t, cfg.Listener.Addr, env.ClientTLS(nil)))
+		_, err := accounts.NewAccountsServiceClient(conn).Create(
+			servertest.TokenContext(t, users.globalAdmin), accounts.CreateRequest_builder{Name: new("Acme")}.Build())
 
-			_, err := client.Create(servertest.TokenContext(t, users.globalAdmin), accounts.CreateRequest_builder{Name: new("Acme")}.Build())
+		require.NoError(t, err)
+	})
 
-			require.Equal(t, tt.want, status.Code(err), "err: %v", err)
-		})
-	}
+	t.Run("a connector issuer on dex.webUrl's host is still refused", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := identityv1.NewIdentityServiceClient(conn).CreateProvider(
+			servertest.TokenContext(t, users.accountAdmin),
+			identityv1.CreateProviderRequest_builder{Spec: providerSpec("https://127.0.0.1:8443")}.Build())
+
+		require.Equal(t, codes.InvalidArgument, status.Code(err), "err: %v", err)
+		require.Equal(t, "issuer must resolve only to public addresses", status.Convert(err).Message())
+	})
 }
 
 func TestModuleFailsToStartWhenAPortIsTaken(t *testing.T) {

@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -96,16 +98,18 @@ type Config struct {
 	// OIDCAllowedPrivateHosts are the hosts the broker's document and keys
 	// may be fetched from even though they resolve to internal addresses
 	// (see identity.NewOIDCHTTPClient, which refuses every other internal
-	// destination). BrokerKeysURL's host must be listed here when it's
-	// in-cluster, as Dex's web endpoint usually is.
+	// destination). BrokerKeysURL's host needn't be listed: it's allowed
+	// implicitly, for this client only.
 	OIDCAllowedPrivateHosts []string
 
 	// BrokerKeysURL, when set, is where the broker's signing keys are
 	// fetched from (https only), instead of the discovery document at
 	// BrokerIssuer. Use it when the issuer is a public URL this server may
-	// not reach: point it at Dex's in-cluster web endpoint and list that
-	// host in OIDCAllowedPrivateHosts. Tokens must still carry BrokerIssuer
-	// as their iss.
+	// not reach: point it at Dex's in-cluster web endpoint. Its host is
+	// allowed to resolve to internal addresses for the key fetch alone, on
+	// top of OIDCAllowedPrivateHosts; it isn't added to the hosts
+	// connector issuers may name. Tokens must still carry BrokerIssuer as
+	// their iss.
 	BrokerKeysURL string
 
 	// OIDCHTTPClient replaces the client built from OIDCCAFile and
@@ -187,8 +191,11 @@ func NewServer(cfg Config) (*server.Server, error) {
 
 	oidcClient := cfg.OIDCHTTPClient
 	if oidcClient == nil {
-		var err error
-		if oidcClient, err = newOIDCHTTPClient(cfg.OIDCCAFile, cfg.OIDCAllowedPrivateHosts); err != nil {
+		allowed, err := verifierPrivateHosts(cfg.OIDCAllowedPrivateHosts, cfg.BrokerKeysURL)
+		if err != nil {
+			return nil, err
+		}
+		if oidcClient, err = newOIDCHTTPClient(cfg.OIDCCAFile, allowed); err != nil {
 			return nil, err
 		}
 	}
@@ -309,6 +316,27 @@ func newOIDCHTTPClient(caFile string, allowedPrivateHosts []string) (*http.Clien
 		RootCAs:             pool,
 		AllowedPrivateHosts: allowedPrivateHosts,
 	}), nil
+}
+
+// verifierPrivateHosts returns the private hosts the broker verifier's
+// client may reach: allowed plus, when keysURL is set, its host, since the
+// operator chose that URL for the broker's keys. The addition is the
+// verifier's alone; connector issuers are checked against allowed only, so
+// the broker's in-cluster host never becomes an issuer accounts can name.
+func verifierPrivateHosts(allowed []string, keysURL string) ([]string, error) {
+	if keysURL == "" {
+		return allowed, nil
+	}
+
+	u, err := url.Parse(keysURL)
+	if err != nil {
+		return nil, fmt.Errorf("parsing the broker keys URL: %w", err)
+	}
+	if u.Hostname() == "" {
+		return nil, fmt.Errorf("broker keys URL %q has no host", u.Redacted())
+	}
+
+	return append(slices.Clone(allowed), u.Hostname()), nil
 }
 
 // rootPool returns the system roots plus the CAs in caFile, or nil (meaning

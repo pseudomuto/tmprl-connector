@@ -109,8 +109,8 @@ func (w logWriter) Write(p []byte) (int, error) {
 }
 
 // provideDex dials Dex's API from the config's dex block. Connectors may
-// name the same in-cluster issuers the OIDC client may fetch from
-// (oidc.allowedPrivateHosts).
+// name the in-cluster issuers in oidc.allowedPrivateHosts, and only those:
+// unlike the broker verifier's client, nothing is added for dex.webUrl.
 func provideDex(p dexParams) (*dex.Client, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), dexDialTimeout)
 	defer cancel()
