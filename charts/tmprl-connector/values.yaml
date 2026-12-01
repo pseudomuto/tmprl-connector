@@ -6,6 +6,17 @@ image:
 
 replicaCount: 1
 
+# The data plane the operator sends each Site's heartbeats to and renews its
+# certificate with, over mTLS.
+dataplane:
+  # host:port of the data plane's gRPC API. Required.
+  address: ""
+  ca:
+    # A Secret holding the CA the data plane's serving certificate chains to,
+    # if it isn't publicly trusted. Empty uses the system roots.
+    secretName: ""
+    key: ca.crt
+
 leaderElect: true
 
 metrics:

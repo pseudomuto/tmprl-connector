@@ -1,20 +1,26 @@
 package main
 
 import (
+	"crypto/x509"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/pseudomuto/tmprl-connector/internal/build"
 	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
+	"github.com/pseudomuto/tmprl-connector/operator/internal/dataplane"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/sites"
 )
 
@@ -22,16 +28,25 @@ const leaderElectionID = "tmprl-connector.tmprl.pseudomuto.com"
 
 func main() {
 	var (
-		metricsAddr  string
-		probeAddr    string
-		leaderElect  bool
-		printVersion bool
+		metricsAddr     string
+		probeAddr       string
+		leaderElect     bool
+		printVersion    bool
+		dataplaneAddr   string
+		dataplaneCAFile string
+		namespace       string
 	)
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Address the metrics endpoint binds to. Use 0 to disable.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Address the health probe endpoint binds to.")
 	flag.BoolVar(&leaderElect, "leader-elect", false, "Enable leader election to ensure only one active manager.")
 	flag.BoolVar(&printVersion, "version", false, "Print build information and exit.")
+	flag.StringVar(&dataplaneAddr, "dataplane-address", "",
+		"host:port of the data plane's gRPC API, where Sites send heartbeats and renew their certificates. Required.")
+	flag.StringVar(&dataplaneCAFile, "dataplane-ca-file", "",
+		"Optional CA bundle (PEM) the data plane's serving certificate chains to. Empty uses the system roots.")
+	flag.StringVar(&namespace, "namespace", os.Getenv("POD_NAMESPACE"),
+		"Namespace holding the Sites' credentials Secrets: the operator's own. Defaults to $POD_NAMESPACE. Required.")
 
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(flag.CommandLine)
@@ -45,6 +60,21 @@ func main() {
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
 	setupLog := ctrl.Log.WithName("setup")
 
+	switch {
+	case dataplaneAddr == "":
+		setupLog.Error(nil, "--dataplane-address is required: Sites send heartbeats and renew certificates there")
+		os.Exit(1)
+	case namespace == "":
+		setupLog.Error(nil, "--namespace is required: set it or $POD_NAMESPACE to the operator's namespace")
+		os.Exit(1)
+	}
+
+	rootCAs, err := loadCAs(dataplaneCAFile)
+	if err != nil {
+		setupLog.Error(err, "unable to load the data plane's CA", "file", dataplaneCAFile)
+		os.Exit(1)
+	}
+
 	scheme := runtime.NewScheme()
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 	utilruntime.Must(v1alpha1.AddToScheme(scheme))
@@ -55,15 +85,24 @@ func main() {
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         leaderElect,
 		LeaderElectionID:       leaderElectionID,
+		// Credentials Secrets only live in the operator's namespace, and
+		// it's only allowed to read Secrets there.
+		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
+			&corev1.Secret{}: {Namespaces: map[string]cache.Config{namespace: {}}},
+		}},
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to create manager")
 		os.Exit(1)
 	}
 
+	dp := dataplane.NewClient(dataplaneAddr, rootCAs)
 	if err := (&sites.Reconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:          mgr.GetClient(),
+		Scheme:          mgr.GetScheme(),
+		DataPlane:       dp,
+		Namespace:       namespace,
+		OperatorVersion: build.Version,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "site")
 		os.Exit(1)
@@ -83,8 +122,32 @@ func main() {
 		"commit", build.Commit,
 		"buildTime", build.BuildTime,
 	)
-	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
+	err = mgr.Start(ctrl.SetupSignalHandler())
+	if closeErr := dp.Close(); closeErr != nil {
+		setupLog.Error(closeErr, "closing data plane connections")
+	}
+	if err != nil {
 		setupLog.Error(err, "manager exited with error")
 		os.Exit(1)
 	}
+}
+
+// loadCAs reads a PEM CA bundle, or returns nil (the system roots) when file
+// is empty.
+func loadCAs(file string) (*x509.CertPool, error) {
+	if file == "" {
+		return nil, nil
+	}
+
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("reading the data plane CA bundle: %w", err)
+	}
+
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(data) {
+		return nil, errors.New("the data plane CA bundle has no PEM certificates")
+	}
+
+	return pool, nil
 }

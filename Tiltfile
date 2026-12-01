@@ -64,7 +64,14 @@ k8s_yaml(helm(
     "charts/tmprl-connector",
     name = "tmprl-connector",
     namespace = "tmprl-system",
-    set = ["image.pullPolicy=IfNotPresent"],
+    set = [
+        "image.pullPolicy=IfNotPresent",
+        # The in-cluster data plane, whose dev serving certificate chains to
+        # the dev root (hack/cluster/infra/pki.yaml).
+        "dataplane.address=tmprl-connector-api-dataplane.tmprl-system.svc:9443",
+        "dataplane.ca.secretName=dev-root-ca",
+        "dataplane.ca.key=tls.crt",
+    ],
 ))
 k8s_yaml("operator/config/samples/site.yaml")
 

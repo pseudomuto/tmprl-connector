@@ -47,20 +47,63 @@ tests:
   - it: adds a namespaced leader election role when leader election is on
     asserts:
       - hasDocuments:
-          count: 4
+          count: 6
+      # The leader election Role renders after the Secrets Role and binding.
+      - isKind:
+          of: Role
+        documentIndex: 4
       - contains:
           path: rules
           content:
             apiGroups: ["coordination.k8s.io"]
             resources: ["leases"]
             verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-        documentSelector:
-          path: kind
-          value: Role
+        documentIndex: 4
 
   - it: leaves out the leader election role when leader election is off
     set:
       leaderElect: false
     asserts:
       - hasDocuments:
-          count: 2
+          count: 4
+
+  # The Secrets Role and its binding render right after the cluster-wide
+  # ones (documents 2 and 3).
+  - it: lets the manager read and renew credentials Secrets in its own namespace only
+    documentIndex: 2
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: metadata.name
+          value: tmprl-connector-secrets
+      - equal:
+          path: metadata.namespace
+          value: tmprl-system
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: ["secrets"]
+              verbs: ["get", "list", "watch", "update"]
+
+  - it: binds the Secrets role to the operator's service account
+    documentIndex: 3
+    asserts:
+      - isKind:
+          of: RoleBinding
+      - equal:
+          path: metadata.namespace
+          value: tmprl-system
+      - equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: tmprl-connector-secrets
+      - contains:
+          path: subjects
+          content:
+            kind: ServiceAccount
+            name: tmprl-connector
+            namespace: tmprl-system
