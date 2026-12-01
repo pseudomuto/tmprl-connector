@@ -68,9 +68,9 @@ Errors:
 - `InvalidArgument`: the CSR isn't a valid PEM-encoded request, or its key is too weak (use ECDSA P-256 or stronger,
   or RSA 2048 or stronger).
 - `login for context "k3x9q" expired; run: ctl login --account k3x9q`: your session ended and `ctl` couldn't renew it
-  without a browser (on a terminal it opens the browser login itself instead). Run the command it prints, adding
-  `--ca-file ca.pem` if you logged in with one; the hint doesn't include it. It also adds `--url <url>` when the URL
-  isn't the default and `--name <context>` when the context name isn't the account ID.
+  without a terminal (on a terminal it opens the browser login itself instead). Run the command it prints. It also adds
+  `--url <url>` when the URL isn't the default, `--name <context>` when the context name isn't the account ID, and
+  `--ca-file <path>` when you logged in with one.
 
 ## 2. Check the certificate against the data plane
 

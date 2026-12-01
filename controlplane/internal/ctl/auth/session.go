@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,6 +47,9 @@ type (
 	// refreshed, so the user has to run ctl login.
 	LoginRequiredError struct {
 		Context, Account, URL string
+		// CAFile is the context's extra root certificates (an absolute
+		// path), or empty when it has none.
+		CAFile string
 	}
 
 	// perRPC is the gRPC credentials a Session hands out.
@@ -55,8 +59,9 @@ type (
 )
 
 // Error tells the user how to log in again, with the flags that recreate
-// this context: --url unless it's the default, and --name unless the context
-// is named for its account.
+// this context: --url unless it's the default, --name unless the context is
+// named for its account, and --ca-file when it has one (quoted for the shell
+// if it needs to be).
 func (e *LoginRequiredError) Error() string {
 	msg := fmt.Sprintf("login for context %q expired; run: ctl login --account %s", e.Context, e.Account)
 	if e.URL != DefaultURL {
@@ -64,6 +69,9 @@ func (e *LoginRequiredError) Error() string {
 	}
 	if e.Context != e.Account {
 		msg += " --name " + e.Context
+	}
+	if e.CAFile != "" {
+		msg += " --ca-file " + shellQuote(e.CAFile)
 	}
 	return msg
 }
@@ -153,7 +161,12 @@ func (s *Session) renew(ctx context.Context, c *config.Context) (config.Token, e
 	}
 
 	if !s.Interactive || s.Login == nil {
-		return config.Token{}, &LoginRequiredError{Context: c.Name, Account: c.Account, URL: c.URL}
+		return config.Token{}, &LoginRequiredError{
+			Context: c.Name,
+			Account: c.Account,
+			URL:     c.URL,
+			CAFile:  c.CAFile,
+		}
 	}
 
 	tok, err := s.Login.Login(ctx, LoginParams{Issuer: c.Issuer, Account: c.Account, HTTPClient: client})
@@ -238,4 +251,17 @@ func refresh(ctx context.Context, client *http.Client, c *config.Context) (confi
 func isOAuthError(err error) bool {
 	var re *oauth2.RetrieveError
 	return errors.As(err, &re) && re.ErrorCode != ""
+}
+
+// shellQuote returns s as is when a POSIX shell would read it as one word,
+// and single-quoted otherwise.
+func shellQuote(s string) string {
+	safe := func(r rune) bool {
+		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+			strings.ContainsRune("/._-+:@,=", r)
+	}
+	if s != "" && !strings.ContainsFunc(s, func(r rune) bool { return !safe(r) }) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

@@ -169,7 +169,7 @@ func TestSession(t *testing.T) {
 		_, err := s.session(login, false).IDToken(t.Context())
 		var lre *auth.LoginRequiredError
 		require.ErrorAs(t, err, &lre)
-		require.Equal(t, `login for context "k3x9q" expired; run: ctl login --account k3x9q`, err.Error())
+		require.Equal(t, `login for context "k3x9q" expired; run: ctl login --account k3x9q --ca-file `+s.ctx.CAFile, err.Error())
 		require.Zero(t, login.calls)
 		require.Equal(t, "old", s.saved(t).IDToken)
 	})
@@ -305,6 +305,16 @@ func TestLoginRequiredError(t *testing.T) {
 			name: "the login hint includes a non-default URL and name",
 			err:  auth.LoginRequiredError{Context: "prod", Account: account, URL: "https://cp.example.com"},
 			want: `login for context "prod" expired; run: ctl login --account k3x9q --url https://cp.example.com --name prod`,
+		},
+		{
+			name: "the login hint includes the context's CA file",
+			err:  auth.LoginRequiredError{Context: account, Account: account, URL: auth.DefaultURL, CAFile: "/etc/tmprl/ca.pem"},
+			want: `login for context "k3x9q" expired; run: ctl login --account k3x9q --ca-file /etc/tmprl/ca.pem`,
+		},
+		{
+			name: "a CA file path with spaces is quoted for the shell",
+			err:  auth.LoginRequiredError{Context: account, Account: account, URL: auth.DefaultURL, CAFile: "/Users/me/My CAs/it's.pem"},
+			want: `login for context "k3x9q" expired; run: ctl login --account k3x9q --ca-file '/Users/me/My CAs/it'\''s.pem'`,
 		},
 	}
 
