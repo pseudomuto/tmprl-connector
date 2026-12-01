@@ -170,6 +170,17 @@ func TestContexts(t *testing.T) {
 		require.ErrorContains(t, err, `"nope"`)
 	})
 
+	for _, format := range []string{"json", "yaml"} {
+		t.Run("contexts refuses "+format+" output rather than print a table", func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+
+			stdout, _, err := h.run("-o", format, "contexts")
+			require.EqualError(t, err, "contexts only supports table output")
+			require.Empty(t, stdout)
+		})
+	}
+
 	t.Run("an unknown output format is a usage error", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)

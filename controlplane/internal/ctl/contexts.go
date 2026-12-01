@@ -193,7 +193,13 @@ func (e Env) use(_ context.Context, cmd *cli.Command) error {
 	return err
 }
 
+// contexts lists the contexts as a table. There's no json or yaml form: a
+// context holds tokens, and a structured dump invites piping them around.
 func (e Env) contexts(_ context.Context, cmd *cli.Command) error {
+	if cmd.String("output") != formatTable {
+		return errors.New("contexts only supports table output")
+	}
+
 	path, err := e.configPath(cmd)
 	if err != nil {
 		return err
