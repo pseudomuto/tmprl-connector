@@ -2,25 +2,16 @@
 
 **Who:** an account admin at the customer (a user whose token carries the admin role claim on their account's
 identity provider).
-**Result:** a site certificate that authenticates to the data plane, and the operator running in the
-customer's cluster with a `Site` for it.
-
-> [!IMPORTANT]
-> **Partly implemented.** You can do every step below today, but the pieces aren't connected yet:
->
-> - The operator doesn't talk to the data plane. Its chart has no setting for the data plane URL or the certificate,
->   and its `Site` reconciler only marks the resource Ready.
-> - `status.v1.StatusService/Heartbeat` only logs the heartbeat on the data plane.
-> - Nothing renews the certificate automatically.
->
-> Steps marked **(not implemented yet)** describe the intended flow, so this playbook can be filled in as it lands.
+**Result:** a site in your account, its certificate in your cluster, and the operator sending heartbeats to the data
+plane for it and renewing the certificate before it expires.
 
 ## Before you start
 
 From your platform admin (see [adding a new customer](../admin/adding-a-customer.md)):
 
 - your account ID, e.g. `k3x9q`, and your Dex client ID, `acct-k3x9q`;
-- the control plane URL (`$CP`), the data plane URL (`$DP`), and the Dex broker's issuer URL;
+- the control plane URL (`$CP`), the data plane URL (`$DP`, e.g. `https://dp.example.com:443`), and the Dex broker's
+  issuer URL;
 - the CA certificate the data plane's serving certificate chains to, if it isn't publicly trusted (`ca.pem` below).
 
 You also need:
@@ -94,37 +85,48 @@ means the chain didn't verify, e.g. `site.pem` is missing the issuing CA, or the
 
 ## 3. Store the certificate in the cluster
 
+Give the operator a namespace of its own. It reads and caches every Secret in its namespace, so don't share one with
+other workloads' secrets:
+
 ```sh
-kubectl create namespace tmprl-system
-kubectl -n tmprl-system create secret tls tmprl-connector-site --cert=site.pem --key=site-key.pem
+kubectl create namespace tmprl-connector
+kubectl -n tmprl-connector create secret tls my-site-tls --cert=site.pem --key=site-key.pem
 ```
 
-Delete `site-key.pem` from your machine once it's in the Secret.
+`site.pem` must stay as the control plane returned it, the leaf followed by the issuing CA. Delete `site-key.pem` from
+your machine once it's in the Secret.
 
-> [!NOTE]
-> **(Not implemented yet)** The operator will read this Secret to call the data plane, and renew the certificate
-> through `certificates.v1.CertificatesService/Renew` before `notAfter`. Until then, the certificate lives for the
-> platform's configured lifetime (24 hours by default) and isn't renewed.
+The operator renews the certificate in this Secret before it expires, so don't manage the Secret with a tool that
+would put the old certificate back (a GitOps sync or External Secrets, for example).
 
 ## 4. Install the operator
 
+The chart needs the data plane's address as `host:port`. If the data plane's serving certificate isn't publicly
+trusted, put its CA (`ca.pem`) in a Secret and point the chart at it; only that key is mounted into the operator:
+
 ```sh
-helm install tmprl-connector charts/tmprl-connector -n tmprl-system
+kubectl -n tmprl-connector create secret generic dataplane-ca --from-file=ca.crt=ca.pem
+
+helm install tmprl-connector charts/tmprl-connector -n tmprl-connector \
+  --set dataplane.address=dp.example.com:443 \
+  --set dataplane.ca.secretName=dataplane-ca \
+  --set dataplane.ca.key=ca.crt
 ```
 
-The chart installs the `Site` custom resource definition (`sites.tmprl.pseudomuto.com`) and the operator Deployment.
-`values.yaml` covers the image, replicas, and resources.
+Leave out the `dataplane.ca` settings for a publicly trusted data plane. The chart installs the `Site` custom resource
+definition (`sites.tmprl.pseudomuto.com`), the operator Deployment, and a Role that lets it read and update Secrets in
+its own namespace only. `values.yaml` covers the image, replicas, and resources.
 
 Check it's running:
 
 ```sh
-kubectl -n tmprl-system rollout status deployment/tmprl-connector
+kubectl -n tmprl-connector rollout status deployment/tmprl-connector
 ```
 
-## 5. Create the site
+## 5. Create the Site
 
-`Site` is cluster-scoped. Its name is the site's ID, so it follows the same rules as `Register`'s `id`: lowercase
-letters, digits, `-`, and `.`.
+`Site` is cluster-scoped. Its name is the site's ID from step 1, and `credentialsSecretName` names the Secret from step
+3 in the operator's namespace:
 
 ```yaml
 apiVersion: tmprl.pseudomuto.com/v1alpha1
@@ -132,27 +134,40 @@ kind: Site
 metadata:
   name: my-site
 spec:
-  accountId: k3x9q
   description: Production cluster in us-east-1
+  credentialsSecretName: my-site-tls
+  # How often to send a heartbeat. Defaults to 30s; at least 5s.
+  heartbeatInterval: 30s
 ```
 
 ```sh
 kubectl apply -f site.yaml
-kubectl get site my-site -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
+kubectl get site my-site
 ```
 
-`True` means the operator reconciled it.
+Within a heartbeat interval, `ACCOUNT` shows your account ID and `READY` is `True`: the data plane accepted the
+operator's heartbeat. From then on the operator sends one every interval and renews the certificate once two thirds of
+its lifetime have passed, writing the new one back to the Secret.
 
-> [!NOTE]
-> **(Not implemented yet)** The operator will heartbeat to the data plane for each `Site` using the certificate from
-> step 3, and `Ready` will reflect whether heartbeats succeed. Today it only means the operator saw the resource.
+## Troubleshooting
+
+`kubectl describe site my-site` shows three conditions: `Heartbeating`, `CertificateRenewed` (once a renewal has been
+attempted), and `Ready`, which is `False` with the reason below when anything is wrong. The operator's logs
+(`kubectl -n tmprl-connector logs deployment/tmprl-connector`) have the details.
+
+| `Ready` reason | What it means | What to do |
+| --- | --- | --- |
+| `CredentialsInvalid` | The Secret is missing, or doesn't hold a usable certificate and key: no `tls.key`, a key that doesn't match, a chain that isn't the leaf then the issuing CA, or an expired certificate. The message says which. | Fix or recreate the Secret (step 3). For an expired certificate, issue a new one (step 1). The operator picks up the change at once. |
+| `SiteMismatch` | The certificate is for a different site than the `Site`'s name. | Issue a certificate for this site's ID, or point `credentialsSecretName` at the right Secret. |
+| `HeartbeatFailed` | The data plane refused or didn't answer the heartbeat. The message has the gRPC code: `Unavailable` usually means it can't be reached or rejected the certificate at the handshake (for example, the site is denied). | Check `dataplane.address` and `dataplane.ca`, and that the manual check in step 2 still works. |
+| `RenewalFailed` | Renewing the certificate failed, or the operator couldn't write the renewed one to the Secret. Heartbeats continue with the current certificate until it expires. | Fix the cause in the message. If the certificate is close to expiring, issue a new one (step 1) and replace the Secret. |
 
 ## Revoking access
 
 - **Lost or leaked key:** ask your platform admin to deny the whole site (`site k3x9q/my-site`). Denying only the
-  certificate's fingerprint isn't enough, since a holder of the key could renew it. Then issue a certificate for a new
-  site ID; the denied ID stays denied.
+  certificate's fingerprint isn't enough, since a holder of the key could renew it. Then create a site with a new ID
+  and issue its certificate (step 1); the denied ID stays denied.
 - **Removing the site:** ask your platform admin to deny the site (`site k3x9q/my-site`), then delete the `Site`
-  resource and delete the site from your account with `sites.v1.SitesService/DeleteSite`. Deleting alone revokes
-  nothing: the data plane can't see that the site is gone, so whoever holds its key can keep renewing the certificate
-  indefinitely until the site is denied. **(Not implemented yet)** deleting the `Site` will also stop its heartbeats.
+  resource, which stops its heartbeats, and delete the site from your account with
+  `sites.v1.SitesService/DeleteSite`. Deleting alone revokes nothing: the data plane can't see that the site is gone, so
+  whoever holds its key can keep renewing the certificate indefinitely until the site is denied.

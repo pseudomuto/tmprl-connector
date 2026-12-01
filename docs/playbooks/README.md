@@ -18,7 +18,7 @@ Customers are account admins: users whose token carries an admin role claim on t
 
 | Playbook                                      | When                                                             |
 | --------------------------------------------- | ---------------------------------------------------------------- |
-| [Deploying the operator and registering a site](customer/deploying-the-operator.md) | Getting a site certificate and running the operator (partly implemented) |
+| [Deploying the operator and registering a site](customer/deploying-the-operator.md) | Creating a site, issuing its certificate, and running the operator |
 
 ## Conventions
 
