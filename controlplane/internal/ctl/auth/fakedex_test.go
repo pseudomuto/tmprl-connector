@@ -7,9 +7,12 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
@@ -113,6 +116,31 @@ func newFakeDex(t *testing.T, opts fakeDexOptions) *fakeDex {
 // Client returns an HTTP client that trusts the fake's certificate.
 func (f *fakeDex) Client() *http.Client {
 	return f.server.Client()
+}
+
+// CAFile writes the fake's certificate to a PEM file and returns its path,
+// for code that builds its own client with auth.HTTPClient.
+func (f *fakeDex) CAFile(t *testing.T) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "dex-ca.pem")
+	block := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.server.Certificate().Raw})
+	require.NoError(t, os.WriteFile(path, block, 0o600))
+
+	return path
+}
+
+// GrantRefresh mints a refresh token the fake will accept once, as if a
+// login had returned it. The first one minted is "r1".
+func (f *fakeDex) GrantRefresh() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.nRefresh++
+	rt := "r" + strconv.Itoa(f.nRefresh)
+	f.refresh[rt] = true
+
+	return rt
 }
 
 // AuthParams returns the query of the last /auth request.
