@@ -3,18 +3,17 @@ package auth
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"time"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/authhttp"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/internal/roots"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
@@ -30,19 +29,9 @@ const (
 // HTTPClient returns the client ctl talks to the auth endpoint and Dex with:
 // the system roots plus, when caFile is set, the PEM certificates in it.
 func HTTPClient(caFile string) (*http.Client, error) {
-	pool, err := x509.SystemCertPool()
+	pool, err := roots.Pool(caFile)
 	if err != nil {
-		return nil, fmt.Errorf("loading the system root certificates: %w", err)
-	}
-
-	if caFile != "" {
-		pem, err := os.ReadFile(caFile)
-		if err != nil {
-			return nil, fmt.Errorf("reading CA file: %w", err)
-		}
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("CA file %s has no PEM certificates", caFile)
-		}
+		return nil, err
 	}
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()

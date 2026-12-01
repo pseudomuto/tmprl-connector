@@ -2,13 +2,13 @@ package client
 
 import (
 	"crypto/tls"
-	"crypto/x509"
 	"fmt"
-	"os"
 
 	"buf.build/go/protovalidate"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/internal/roots"
 )
 
 // Dial connects to the control plane's gRPC address over TLS 1.3, trusting the
@@ -18,19 +18,9 @@ import (
 // Dial sets no per-RPC deadline: creds may run an interactive login under the
 // RPC's context, so callers bound their own contexts.
 func Dial(target, caFile string, creds credentials.PerRPCCredentials, opts ...grpc.DialOption) (*grpc.ClientConn, error) {
-	pool, err := x509.SystemCertPool()
+	pool, err := roots.Pool(caFile)
 	if err != nil {
-		return nil, fmt.Errorf("loading system roots: %w", err)
-	}
-
-	if caFile != "" {
-		pem, err := os.ReadFile(caFile)
-		if err != nil {
-			return nil, fmt.Errorf("reading CA file: %w", err)
-		}
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("CA file %s has no PEM certificates", caFile)
-		}
+		return nil, err
 	}
 
 	validator, err := protovalidate.New()
