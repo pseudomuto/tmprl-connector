@@ -202,13 +202,15 @@ func run(p runParams) {
 			authCtx, cancelAuth = context.WithCancel(context.Background())
 			go func() {
 				if err := authCerts.Start(authCtx); err != nil {
-					p.Logger.Error(err, "auth certificate watcher exited")
+					p.Logger.Error(err, "auth certificate watcher failed")
+					_ = p.Shutdowner.Shutdown(fx.ExitCode(1))
 				}
 			}()
 			go func() {
 				tlsLis := tls.NewListener(authLis, auth.TLSConfig)
 				if err := auth.Serve(tlsLis); err != nil && !errors.Is(err, http.ErrServerClosed) {
-					p.Logger.Error(err, "auth server exited")
+					p.Logger.Error(err, "auth server failed")
+					_ = p.Shutdowner.Shutdown(fx.ExitCode(1))
 				}
 			}()
 

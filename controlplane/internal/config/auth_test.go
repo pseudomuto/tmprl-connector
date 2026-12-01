@@ -1,6 +1,8 @@
 package config_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -10,6 +12,9 @@ import (
 
 func TestAuthValidate(t *testing.T) {
 	t.Parallel()
+
+	pemFile := filepath.Join(t.TempDir(), "x.pem")
+	require.NoError(t, os.WriteFile(pemFile, []byte("x"), 0o600))
 
 	valid := func() config.Auth {
 		return config.Auth{
@@ -35,6 +40,22 @@ func TestAuthValidate(t *testing.T) {
 		{
 			name:   "a public URL with a trailing slash is valid",
 			change: func(a *config.Auth) { a.PublicURL = "https://cp.example.com/" },
+		},
+		{
+			name: "a key and cert together are valid",
+			change: func(a *config.Auth) {
+				a.Listener.KeyFile, a.Listener.CertFile = pemFile, pemFile
+			},
+		},
+		{
+			name:    "a cert without a key is invalid",
+			change:  func(a *config.Auth) { a.Listener.CertFile = pemFile },
+			wantErr: "key: is required",
+		},
+		{
+			name:    "a key without a cert is invalid",
+			change:  func(a *config.Auth) { a.Listener.KeyFile = pemFile },
+			wantErr: "cert: is required",
 		},
 		{
 			name:    "a missing addr is invalid",
