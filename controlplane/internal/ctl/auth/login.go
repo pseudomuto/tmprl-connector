@@ -28,6 +28,9 @@ const (
 	callbackPath        = "/callback"
 	defaultLoginTimeout = 5 * time.Minute
 	shutdownTimeout     = 5 * time.Second
+	// loopbackAttempts is how many ports listenLoopback tries before
+	// giving up on finding one free on both loopback addresses.
+	loopbackAttempts = 5
 )
 
 // Scopes are the scopes ctl logs in with. federated:id makes Dex set the
@@ -135,7 +138,7 @@ func (b BrowserLogin) Login(ctx context.Context, p LoginParams) (config.Token, e
 		return config.Token{}, err
 	}
 
-	listeners, port, err := listenLoopback()
+	listeners, port, err := listenLoopback(net.Listen)
 	if err != nil {
 		return config.Token{}, err
 	}
@@ -258,24 +261,35 @@ func httpsEndpoint(provider *oidc.Provider, issuer string) (oauth2.Endpoint, err
 	return endpoint, nil
 }
 
-// listenLoopback listens on 127.0.0.1 on a free port, then on [::1] on the
-// same port unless the host has no IPv6 loopback.
-func listenLoopback() ([]net.Listener, int, error) {
-	v4, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, 0, fmt.Errorf("listening for the login callback: %w", err)
-	}
-	port := v4.Addr().(*net.TCPAddr).Port
+// listenLoopback listens with listen on 127.0.0.1 on a free port, then on
+// [::1] on the same port unless the host has no IPv6 loopback. The port is
+// only known to be free on 127.0.0.1, so when something already has it on
+// [::1] it starts over with a fresh port, up to loopbackAttempts times.
+func listenLoopback(listen func(network, address string) (net.Listener, error)) ([]net.Listener, int, error) {
+	for attempt := 1; ; attempt++ {
+		v4, err := listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return nil, 0, fmt.Errorf("listening for the login callback: %w", err)
+		}
+		port := v4.Addr().(*net.TCPAddr).Port
 
-	v6, err := net.Listen("tcp", net.JoinHostPort("::1", strconv.Itoa(port)))
-	switch {
-	case err == nil:
-		return []net.Listener{v4, v6}, port, nil
-	case ipv6Unavailable(err):
-		return []net.Listener{v4}, port, nil
-	default:
+		v6, err := listen("tcp", net.JoinHostPort("::1", strconv.Itoa(port)))
+		switch {
+		case err == nil:
+			return []net.Listener{v4, v6}, port, nil
+		case ipv6Unavailable(err):
+			return []net.Listener{v4}, port, nil
+		}
+
 		_ = v4.Close()
-		return nil, 0, fmt.Errorf("listening for the login callback on [::1]:%d: %w", port, err)
+		if !errors.Is(err, syscall.EADDRINUSE) {
+			return nil, 0, fmt.Errorf("listening for the login callback on [::1]:%d: %w", port, err)
+		}
+		if attempt == loopbackAttempts {
+			return nil, 0, fmt.Errorf(
+				"listening for the login callback on [::1]: port in use on all %d attempts: %w", loopbackAttempts, err,
+			)
+		}
 	}
 }
 
