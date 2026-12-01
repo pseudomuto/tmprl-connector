@@ -1,0 +1,134 @@
+package client_test
+
+import (
+	"context"
+	"crypto/tls"
+	"net"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+
+	"github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/client"
+	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
+)
+
+type fakeSites struct {
+	sites.UnimplementedSitesServiceServer
+
+	calls atomic.Int32
+	auth  atomic.Value
+}
+
+func (f *fakeSites) CreateSite(ctx context.Context, req *sites.CreateSiteRequest) (*sites.CreateSiteResponse, error) {
+	f.calls.Add(1)
+	md, _ := metadata.FromIncomingContext(ctx)
+	if v := md.Get("authorization"); len(v) > 0 {
+		f.auth.Store(v[0])
+	}
+	return sites.CreateSiteResponse_builder{}.Build(), nil
+}
+
+type countingCreds struct{ calls atomic.Int32 }
+
+func (c *countingCreds) GetRequestMetadata(context.Context, ...string) (map[string]string, error) {
+	c.calls.Add(1)
+	return map[string]string{"authorization": "Bearer tok"}, nil
+}
+
+func (c *countingCreds) RequireTransportSecurity() bool { return true }
+
+var _ credentials.PerRPCCredentials = (*countingCreds)(nil)
+
+func startServer(t *testing.T) (*fakeSites, string, string) {
+	t.Helper()
+
+	root := identitytest.NewRoot(t, "root")
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	identitytest.WriteCAs(t, caFile, root)
+
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	cert := root.IssueServer(t)
+	srv := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion:   tls.VersionTLS13,
+	})))
+	fake := &fakeSites{}
+	sites.RegisterSitesServiceServer(srv, fake)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+
+	return fake, lis.Addr().String(), caFile
+}
+
+func TestClient(t *testing.T) {
+	t.Parallel()
+
+	t.Run("an invalid request fails locally without a token", func(t *testing.T) {
+		t.Parallel()
+
+		fake, addr, caFile := startServer(t)
+		creds := &countingCreds{}
+		conn, err := client.Dial(addr, caFile, creds)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close() })
+
+		_, err = sites.NewSitesServiceClient(conn).CreateSite(t.Context(),
+			sites.CreateSiteRequest_builder{Id: new("Bad_ID")}.Build())
+
+		require.Equal(t, codes.InvalidArgument, status.Code(err))
+		require.NotEmpty(t, status.Convert(err).Details())
+		require.Zero(t, fake.calls.Load())
+		require.Zero(t, creds.calls.Load())
+	})
+
+	t.Run("a valid request carries the token", func(t *testing.T) {
+		t.Parallel()
+
+		fake, addr, caFile := startServer(t)
+		creds := &countingCreds{}
+		conn, err := client.Dial(addr, caFile, creds)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close() })
+
+		_, err = sites.NewSitesServiceClient(conn).CreateSite(t.Context(),
+			sites.CreateSiteRequest_builder{Id: new("good-id")}.Build())
+
+		require.NoError(t, err)
+		require.Equal(t, "Bearer tok", fake.auth.Load())
+		require.EqualValues(t, 1, fake.calls.Load())
+	})
+}
+
+func TestDescribe(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"adds a login hint to Unauthenticated", status.Error(codes.Unauthenticated, "bad token"),
+			"Unauthenticated: bad token\nyour login was rejected; run ctl login again"},
+		{"adds an admin hint to PermissionDenied", status.Error(codes.PermissionDenied, "nope"),
+			"PermissionDenied: nope\nthis needs an account admin"},
+		{"adds a network hint to Unavailable", status.Error(codes.Unavailable, "down"),
+			"Unavailable: down\ncan't reach the control plane; check the context's URL and your network"},
+		{"adds nothing for other codes", status.Error(codes.NotFound, "no site"), "NotFound: no site"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, client.Describe(tt.err))
+		})
+	}
+}
