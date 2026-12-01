@@ -99,6 +99,13 @@ type Config struct {
 	// refuses every other internal destination).
 	OIDCAllowedPrivateHosts []string
 
+	// BrokerKeysURL, when set, is where the broker's signing keys are
+	// fetched from (https only), instead of the discovery document at
+	// BrokerIssuer. Use it when the issuer is a public URL this server may
+	// not reach, such as Dex's in-cluster address. Tokens must still carry
+	// BrokerIssuer as their iss.
+	BrokerKeysURL string
+
 	// OIDCHTTPClient replaces the client built from OIDCCAFile and
 	// OIDCAllowedPrivateHosts. It's for tests: it bypasses the destination
 	// checks unless it comes from identity.NewOIDCHTTPClient.
@@ -188,7 +195,13 @@ func NewServer(cfg Config) (*server.Server, error) {
 	if source == nil {
 		source = dex.NewSource(cfg.Dex, cfg.Store.ListActiveAccountIDs)
 	}
-	verifier, err := identity.NewBrokerVerifier(ctx, cfg.BrokerIssuer, source, oidcClient, cfg.Logger.WithName("broker"))
+	var brokerOpts []identity.BrokerVerifierOption
+	if cfg.BrokerKeysURL != "" {
+		brokerOpts = append(brokerOpts, identity.WithBrokerKeysURL(cfg.BrokerKeysURL))
+	}
+	verifier, err := identity.NewBrokerVerifier(
+		ctx, cfg.BrokerIssuer, source, oidcClient, cfg.Logger.WithName("broker"), brokerOpts...,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("loading broker registrations: %w", err)
 	}

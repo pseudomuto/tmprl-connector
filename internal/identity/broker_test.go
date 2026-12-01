@@ -612,3 +612,58 @@ func newBrokerVerifier(t *testing.T, source identity.BrokerSource) *identity.Bro
 
 	return v
 }
+
+func TestBrokerVerifierKeysURL(t *testing.T) {
+	t.Parallel()
+
+	const public = "https://cp.example.com/auth"
+
+	newVerifier := func(t *testing.T, iss *identitytest.Issuer) *identity.BrokerVerifier {
+		t.Helper()
+
+		v, err := identity.NewBrokerVerifier(t.Context(), public,
+			identitytest.NewStaticBrokerSource(brokerRegistrations()), identitytest.HTTPClient(iss), logr.Discard(),
+			identity.WithBrokerKeysURL(iss.URL+"/keys"))
+		require.NoError(t, err)
+
+		return v
+	}
+	claims := func(extra map[string]any) map[string]any {
+		c := map[string]any{
+			"aud": "acct-acmeco", "sub": "u1", "email": "ada@example.com",
+			"federated_claims": map[string]any{"connector_id": "acmeco.okta", "user_id": "upstream-u1"},
+		}
+		maps.Copy(c, extra)
+		return c
+	}
+
+	t.Run("a token with the public issuer verifies with keys from the keys URL", func(t *testing.T) {
+		t.Parallel()
+
+		iss := identitytest.NewIssuer(t)
+		v := newVerifier(t, iss)
+
+		tenant, err := v.Verify(t.Context(), iss.Mint(t, claims(map[string]any{"iss": public})))
+		require.NoError(t, err)
+		require.Equal(t, "acmeco", tenant.AccountID)
+	})
+
+	t.Run("a token with the internal issuer is rejected when a keys URL is set", func(t *testing.T) {
+		t.Parallel()
+
+		iss := identitytest.NewIssuer(t)
+		v := newVerifier(t, iss)
+
+		_, err := v.Verify(t.Context(), iss.Mint(t, claims(nil)))
+		require.Error(t, err)
+	})
+
+	t.Run("a keys URL that isn't https is rejected", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := identity.NewBrokerVerifier(t.Context(), public,
+			identitytest.NewStaticBrokerSource(brokerRegistrations()), nil, logr.Discard(),
+			identity.WithBrokerKeysURL("http://dex.example/auth/keys"))
+		require.ErrorContains(t, err, "broker keys URL")
+	})
+}

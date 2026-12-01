@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"reflect"
 	"slices"
 	"sync"
@@ -28,6 +29,12 @@ const (
 	// fails that reload instead of stopping every later one.
 	issuerReloadTimeout = 30 * time.Second
 )
+
+// keysURLSigningAlgs are the algorithms accepted for tokens verified with
+// keys from a keys URL: asymmetric only, never "none" or an HMAC.
+var keysURLSigningAlgs = []string{
+	"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512", "EdDSA",
+}
 
 type (
 	// BrokerSource supplies what a BrokerVerifier trusts, e.g. the control
@@ -105,10 +112,18 @@ type (
 		discoverErr error
 		provider    atomic.Pointer[oidc.Provider] // the broker's discovery and keys, once discovered
 
+		// keySet, when set by WithBrokerKeysURL, replaces discovery: tokens
+		// are checked against issuer, with keys fetched from the keys URL.
+		keysURL string
+		keySet  *oidc.RemoteKeySet
+
 		// reloadMu serializes loads, so a slow load that started earlier
 		// can't store its older registrations over a newer one's.
 		reloadMu sync.Mutex
 	}
+
+	// BrokerVerifierOption configures a BrokerVerifier.
+	BrokerVerifierOption func(*BrokerVerifier)
 
 	// brokerSnapshot is one load's registrations, indexed for Verify. It's
 	// never mutated after it's stored.
@@ -137,16 +152,28 @@ type (
 	}
 )
 
+// WithBrokerKeysURL makes the verifier fetch the broker's signing keys from
+// keysURL instead of discovering them from the issuer. It's for a broker
+// whose public issuer URL the verifier can't reach, e.g. one served behind
+// the control plane itself: tokens still must carry the public issuer, but
+// the keys come from the broker's internal address. Discovery is skipped.
+// keysURL must be https, which NewBrokerVerifier checks.
+func WithBrokerKeysURL(keysURL string) BrokerVerifierOption {
+	return func(v *BrokerVerifier) { v.keysURL = keysURL }
+}
+
 // NewBrokerVerifier loads the registrations from source for the broker at
 // issuer. Unlike later reloads, any error here is fatal: there's no previous
 // version to fall back to. The broker's discovery document isn't fetched
 // until the first token is verified.
 //
-// client fetches the broker's discovery document and keys. When nil, it's
+// client fetches the broker's discovery document and keys (or only keys, with
+// WithBrokerKeysURL). When nil, it's
 // NewOIDCHTTPClient with the system roots and no private hosts allowed, so a
 // broker inside the cluster needs a client that allows its host.
 func NewBrokerVerifier(
 	ctx context.Context, issuer string, source BrokerSource, client *http.Client, logger logr.Logger,
+	opts ...BrokerVerifierOption,
 ) (*BrokerVerifier, error) {
 	if err := ValidateIssuerURL(issuer); err != nil {
 		return nil, fmt.Errorf("broker issuer: %w", err)
@@ -161,6 +188,18 @@ func NewBrokerVerifier(
 		client:      client,
 		logger:      logger,
 		discovering: make(chan struct{}, 1),
+	}
+	for _, opt := range opts {
+		opt(v)
+	}
+	if v.keysURL != "" {
+		u, err := url.Parse(v.keysURL)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			return nil, errors.New("broker keys URL: must be an https URL")
+		}
+		// The key set keeps ctx's values but not its cancellation, so it
+		// outlives the startup context.
+		v.keySet = oidc.NewRemoteKeySet(oidc.ClientContext(ctx, client), v.keysURL)
 	}
 	if _, err := v.reload(ctx); err != nil {
 		return nil, err
@@ -226,11 +265,11 @@ func (v *BrokerVerifier) Verify(ctx context.Context, rawToken string) (Tenant, e
 		return Tenant{}, fmt.Errorf("token for unknown broker client %q", audiences[0])
 	}
 
-	provider, err := v.discover(ctx)
+	verifier, err := v.idTokenVerifier(ctx, audiences[0])
 	if err != nil {
 		return Tenant{}, err
 	}
-	token, err := provider.Verifier(&oidc.Config{ClientID: audiences[0]}).Verify(ctx, rawToken)
+	token, err := verifier.Verify(ctx, rawToken)
 	if err != nil {
 		return Tenant{}, fmt.Errorf("verifying broker token: %w", err)
 	}
@@ -265,6 +304,28 @@ func (v *BrokerVerifier) Verify(ctx context.Context, rawToken string) (Tenant, e
 		Roles:     roles,
 		Principal: Principal{Kind: PrincipalUser, Name: claims.Subject, Email: claims.Email},
 	}, nil
+}
+
+// idTokenVerifier returns the verifier for tokens issued to clientID: from
+// the keys URL when there is one, else from the discovered provider.
+func (v *BrokerVerifier) idTokenVerifier(ctx context.Context, clientID string) (*oidc.IDTokenVerifier, error) {
+	if v.keySet != nil {
+		// Without a discovery document there's no list of the broker's
+		// algorithms, and go-oidc would assume RS256. Allow only asymmetric
+		// ones, as discovery does.
+		return oidc.NewVerifier(v.issuer, v.keySet, &oidc.Config{
+			ClientID:             clientID,
+			SupportedSigningAlgs: keysURLSigningAlgs,
+		}), nil
+	}
+	cfg := &oidc.Config{ClientID: clientID}
+
+	provider, err := v.discover(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return provider.Verifier(cfg), nil
 }
 
 // discover returns the broker's provider, fetching its discovery document on
