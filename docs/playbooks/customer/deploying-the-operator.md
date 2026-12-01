@@ -80,8 +80,9 @@ buf curl --protocol grpc --cacert ca.pem --cert site.pem --key site-key.pem \
   -d '{}' "$DP/status.v1.StatusService/Heartbeat"
 ```
 
-An empty response (`{}`) means the data plane verified the chain and took your account from it. `Unauthenticated`
-means the chain didn't verify, e.g. `site.pem` is missing the issuing CA, or the certificate expired.
+An empty response (`{}`) means the data plane verified the chain and took your account from it. The data plane checks
+the certificate during the TLS handshake, so a rejected one fails as `Unavailable` with a TLS error rather than at the
+RPC: for example, `site.pem` is missing the issuing CA, the certificate expired, or the site is denied.
 
 ## 3. Store the certificate in the cluster
 
@@ -98,6 +99,13 @@ your machine once it's in the Secret.
 
 The operator renews the certificate in this Secret before it expires, so don't manage the Secret with a tool that
 would put the old certificate back (a GitOps sync or External Secrets, for example).
+
+To replace the certificate later, for example after issuing a new one, update the Secret in place:
+
+```sh
+kubectl -n tmprl-connector create secret tls my-site-tls --cert=site.pem --key=site-key.pem \
+  --dry-run=client -o yaml | kubectl apply -f -
+```
 
 ## 4. Install the operator
 
@@ -157,10 +165,10 @@ attempted), and `Ready`, which is `False` with the reason below when anything is
 
 | `Ready` reason | What it means | What to do |
 | --- | --- | --- |
-| `CredentialsInvalid` | The Secret is missing, or doesn't hold a usable certificate and key: no `tls.key`, a key that doesn't match, a chain that isn't the leaf then the issuing CA, or an expired certificate. The message says which. | Fix or recreate the Secret (step 3). For an expired certificate, issue a new one (step 1). The operator picks up the change at once. |
+| `CredentialsInvalid` | The Secret is missing, or doesn't hold a usable certificate and key: no `tls.key`, a key that doesn't match, a chain that isn't the leaf then the issuing CA, or an expired certificate. The message says which. | Fix or replace the Secret (step 3). For an expired certificate, issue a new one (step 1). The operator picks up the change at once. |
 | `SiteMismatch` | The certificate is for a different site than the `Site`'s name. | Issue a certificate for this site's ID, or point `credentialsSecretName` at the right Secret. |
 | `HeartbeatFailed` | The data plane refused or didn't answer the heartbeat. The message has the gRPC code: `Unavailable` usually means it can't be reached or rejected the certificate at the handshake (for example, the site is denied). | Check `dataplane.address` and `dataplane.ca`, and that the manual check in step 2 still works. |
-| `RenewalFailed` | Renewing the certificate failed, or the operator couldn't write the renewed one to the Secret. Heartbeats continue with the current certificate until it expires. | Fix the cause in the message. If the certificate is close to expiring, issue a new one (step 1) and replace the Secret. |
+| `RenewalFailed` | Renewing the certificate failed, or the operator couldn't write the renewed one to the Secret. Heartbeats continue with the current certificate until it expires. | Fix the cause in the message. If the certificate is close to expiring, issue a new one (step 1) and replace the Secret (step 3). |
 
 ## Revoking access
 
