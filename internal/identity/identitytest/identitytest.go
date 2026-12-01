@@ -89,12 +89,11 @@ func WriteCAs(t testing.TB, path string, cas ...*CA) {
 	writeFile(t, path, data)
 }
 
-// WriteKeyPair writes cert's chain and private key as PEM files in dir and
-// returns their paths.
-func WriteKeyPair(t testing.TB, dir, name string, cert tls.Certificate) (certFile, keyFile string) {
+// KeyPairPEM returns cert's chain and its ECDSA private key as PEM, the way a
+// kubernetes.io/tls Secret's tls.crt and tls.key hold them.
+func KeyPairPEM(t testing.TB, cert tls.Certificate) (certPEM, keyPEM []byte) {
 	t.Helper()
 
-	var certPEM []byte
 	for _, der := range cert.Certificate {
 		certPEM = append(certPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
 	}
@@ -104,10 +103,19 @@ func WriteKeyPair(t testing.TB, dir, name string, cert tls.Certificate) (certFil
 	keyDER, err := x509.MarshalECPrivateKey(key)
 	require.NoError(t, err)
 
+	return certPEM, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+}
+
+// WriteKeyPair writes cert's chain and private key as PEM files in dir and
+// returns their paths.
+func WriteKeyPair(t testing.TB, dir, name string, cert tls.Certificate) (certFile, keyFile string) {
+	t.Helper()
+
+	certPEM, keyPEM := KeyPairPEM(t, cert)
 	certFile = filepath.Join(dir, name+".pem")
 	keyFile = filepath.Join(dir, name+"-key.pem")
 	writeFile(t, certFile, certPEM)
-	writeFile(t, keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))
+	writeFile(t, keyFile, keyPEM)
 
 	return certFile, keyFile
 }
@@ -198,6 +206,16 @@ func (ca *CA) IssueSiteWithKey(t testing.TB, accountID, siteID string, key crypt
 	t.Helper()
 
 	return ca.issueLeafWithKey(t, siteTemplate(t, accountID, siteID), key)
+}
+
+// IssueSiteValidFor is IssueSite for a certificate valid from notBefore to
+// notAfter, e.g. one that's due for renewal.
+func (ca *CA) IssueSiteValidFor(t testing.TB, accountID, siteID string, notBefore, notAfter time.Time) tls.Certificate {
+	t.Helper()
+
+	tmpl := siteTemplate(t, accountID, siteID)
+	tmpl.NotBefore, tmpl.NotAfter = notBefore, notAfter
+	return ca.issueLeaf(t, tmpl)
 }
 
 // IssueExpiredSite is IssueSite for a certificate that expired a minute ago,
