@@ -78,6 +78,20 @@ func TestDiscover(t *testing.T) {
 		}
 	})
 
+	t.Run("Discover doesn't echo a base URL it can't parse", func(t *testing.T) {
+		t.Parallel()
+		_, client := serve(t, authhttp.Discovery{Issuer: "https://cp.example.com/auth", GRPCAddress: "cp.example.com:443"})
+
+		for _, bad := range []string{
+			"https://admin:hunter2@cp.example.com:bad",
+			"https://admin:hunter2@cp example.com",
+		} {
+			_, err := auth.Discover(t.Context(), client, bad)
+			require.ErrorContains(t, err, "control plane URL must be an https URL", bad)
+			require.NotContains(t, err.Error(), "hunter2", "the password isn't echoed")
+		}
+	})
+
 	t.Run("Discover rejects a document with an http issuer", func(t *testing.T) {
 		t.Parallel()
 		url, client := serve(t, authhttp.Discovery{Issuer: "http://cp.example.com/auth", GRPCAddress: "cp.example.com:443"})

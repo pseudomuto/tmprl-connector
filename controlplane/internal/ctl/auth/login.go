@@ -22,6 +22,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/config"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
+	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
 const (
@@ -113,7 +114,8 @@ func OpenBrowser(url string) error {
 
 // Login prints the authorization URL to Out, opens it with Open, and waits
 // for Dex to redirect the browser back to a loopback listener. It fails if
-// the callback's state doesn't match, Dex reports an error, the token
+// the issuer isn't one identity.ValidateIssuerURL accepts (checked before
+// anything is fetched), the callback's state doesn't match, Dex reports an error, the token
 // response has no ID token, or the ID token doesn't verify for the account
 // with this login's nonce. The listener is closed when it returns.
 func (b BrowserLogin) Login(ctx context.Context, p LoginParams) (config.Token, error) {
@@ -122,6 +124,11 @@ func (b BrowserLogin) Login(ctx context.Context, p LoginParams) (config.Token, e
 	}
 	if p.HTTPClient == nil {
 		return config.Token{}, errors.New("logging in: LoginParams.HTTPClient is required")
+	}
+	// The issuer usually comes from Discover, which checked it, but a
+	// re-login takes it from the config file, which may have been edited.
+	if err := identity.ValidateIssuerURL(p.Issuer); err != nil {
+		return config.Token{}, fmt.Errorf("logging in: %w", err)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(b.Timeout, defaultLoginTimeout))

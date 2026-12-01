@@ -16,6 +16,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/config"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
+	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
 
 // reuseWindow is how long a stored ID token must still be valid for to be
@@ -272,6 +273,12 @@ func (perRPC) RequireTransportSecurity() bool {
 // doesn't rotate it. Errors from the token endpoint wrap
 // *oauth2.RetrieveError.
 func refresh(ctx context.Context, client *http.Client, c *config.Context) (config.Token, error) {
+	// The issuer comes from the config file, which may have been edited
+	// since ctl login checked it.
+	if err := identity.ValidateIssuerURL(c.Issuer); err != nil {
+		return config.Token{}, fmt.Errorf("refreshing the token for context %q: %w", c.Name, err)
+	}
+
 	ctx = oidc.ClientContext(ctx, client)
 
 	provider, err := oidc.NewProvider(ctx, c.Issuer)

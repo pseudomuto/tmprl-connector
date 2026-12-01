@@ -306,6 +306,29 @@ func TestSession(t *testing.T) {
 		require.Equal(t, "old", s.saved(t).IDToken)
 	})
 
+	t.Run("a stored issuer that isn't a plain https URL is an error, not a refresh", func(t *testing.T) {
+		t.Parallel()
+		s := newSessionSetup(t, fakeDexOptions{}, config.Token{IDToken: "old", Expiry: time.Now().Add(10 * time.Second)})
+		s.setRefresh(t, s.dex.GrantRefresh())
+		require.NoError(t, config.Update(s.path, func(file *config.File) error {
+			c, err := file.Get(account)
+			if err != nil {
+				return err
+			}
+			c.Issuer += "?tenant=x" // hand-edited
+			return nil
+		}))
+		login := &fakeLoginer{}
+
+		_, err := s.session(login, true).IDToken(t.Context())
+		require.ErrorContains(t, err, "must be an https URL without user info, query, or fragment")
+		var lre *auth.LoginRequiredError
+		require.False(t, errors.As(err, &lre))
+		require.Zero(t, login.calls)
+		require.Zero(t, s.dex.TokenCalls("refresh_token"))
+		require.Equal(t, "old", s.saved(t).IDToken)
+	})
+
 	t.Run("a token endpoint that isn't https is an error, not a refresh", func(t *testing.T) {
 		t.Parallel()
 		s := newSessionSetup(t, fakeDexOptions{HTTPEndpoint: "token_endpoint"}, config.Token{

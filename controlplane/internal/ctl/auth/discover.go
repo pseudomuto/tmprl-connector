@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -52,7 +53,10 @@ func Discover(ctx context.Context, client *http.Client, baseURL string) (authhtt
 
 	u, err := url.Parse(baseURL)
 	if err != nil {
-		return doc, fmt.Errorf("control plane URL %q must be an https URL: %w", baseURL, err)
+		// Neither the raw URL nor the parse error (a *url.Error quotes the
+		// URL, and its cause can quote part of it) is included: either could
+		// echo a password from the user info.
+		return doc, errors.New("control plane URL must be an https URL, and it couldn't be parsed")
 	}
 	if u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		// Redacted, so a password in the user info isn't echoed.

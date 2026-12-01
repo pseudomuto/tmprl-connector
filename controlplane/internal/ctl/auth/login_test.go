@@ -63,6 +63,20 @@ func TestBrowserLogin(t *testing.T) {
 		require.Nil(t, f.AuthParams())
 	})
 
+	t.Run("an issuer that isn't a plain https URL fails before discovery or the browser", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeDex(t, fakeDexOptions{})
+		opened := false
+		open := func(string) error { opened = true; return nil }
+		p := params(f)
+		p.Issuer += "?tenant=x"
+
+		_, err := auth.BrowserLogin{Out: io.Discard, Open: open}.Login(t.Context(), p)
+		require.ErrorContains(t, err, "must be an https URL without user info, query, or fragment")
+		require.False(t, opened)
+		require.Nil(t, f.AuthParams())
+	})
+
 	t.Run("a callback with the wrong state fails the login", func(t *testing.T) {
 		t.Parallel()
 		f := newFakeDex(t, fakeDexOptions{})
