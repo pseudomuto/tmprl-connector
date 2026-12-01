@@ -26,7 +26,7 @@
 //	    --platform-issuer https://idp.example.com \
 //	    --platform-client-id tmprl \
 //	    --platform-admin-claim groups=platform-admins \
-//	    --dex-grpc-addr dex:5557 --dex-issuer https://dex.example.com \
+//	    --dex-grpc-addr dex:5557 --dex-issuer https://cp.example.com/auth \
 //	    --dex-ca-file ca.pem --dex-cert-file tls.crt --dex-key-file tls.key
 //
 // It is idempotent: each run replaces platform.bootstrap with the flags, so

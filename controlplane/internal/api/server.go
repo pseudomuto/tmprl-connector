@@ -94,16 +94,18 @@ type Config struct {
 	OIDCCAFile string
 
 	// OIDCAllowedPrivateHosts are the hosts the broker's document and keys
-	// may be fetched from even though they resolve to internal addresses,
-	// such as an in-cluster Dex (see identity.NewOIDCHTTPClient, which
-	// refuses every other internal destination).
+	// may be fetched from even though they resolve to internal addresses
+	// (see identity.NewOIDCHTTPClient, which refuses every other internal
+	// destination). BrokerKeysURL's host must be listed here when it's
+	// in-cluster, as Dex's web endpoint usually is.
 	OIDCAllowedPrivateHosts []string
 
 	// BrokerKeysURL, when set, is where the broker's signing keys are
 	// fetched from (https only), instead of the discovery document at
 	// BrokerIssuer. Use it when the issuer is a public URL this server may
-	// not reach, such as Dex's in-cluster address. Tokens must still carry
-	// BrokerIssuer as their iss.
+	// not reach: point it at Dex's in-cluster web endpoint and list that
+	// host in OIDCAllowedPrivateHosts. Tokens must still carry BrokerIssuer
+	// as their iss.
 	BrokerKeysURL string
 
 	// OIDCHTTPClient replaces the client built from OIDCCAFile and

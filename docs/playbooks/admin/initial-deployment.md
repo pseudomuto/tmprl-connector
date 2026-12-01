@@ -370,17 +370,18 @@ controlplane:
         key: client-secret
       adminClaims:
         - groups=tmprl-platform-admins
-  # oidc:
-  #   # Hosts that may resolve to private addresses: Dex's issuer host, if it
-  #   # does (e.g. through split DNS), and any in-cluster upstream issuer.
-  #   allowedPrivateHosts: []
+  oidc:
+    # Hosts that may resolve to private addresses: dex.webUrl's host, where
+    # the control plane fetches Dex's keys, and any in-cluster upstream issuer.
+    allowedPrivateHosts: [dex.dex.svc]
 ```
 
-The control plane fetches Dex's discovery document and keys from `controlplane.dex.issuer`, and refuses private
-addresses unless the host is in `controlplane.oidc.allowedPrivateHosts`. It also needs to reach its own auth listener
-there, e.g. through split DNS, and to trust the certificate Dex's web endpoint serves at `controlplane.dex.webUrl`
-(`controlplane.oidc.ca`, if it isn't publicly trusted). The bootstrap Job gets the same Dex settings
-and private hosts as the server, so they can't disagree.
+The control plane verifies tokens with keys it fetches from `controlplane.dex.webUrl` plus `/keys`, Dex's in-cluster
+endpoint, so it never needs to reach the public issuer (no split DNS). It refuses private addresses unless the host is
+in `controlplane.oidc.allowedPrivateHosts`, so list `controlplane.dex.webUrl`'s host there, or every call fails with
+`Unauthenticated`. It also needs to trust the certificate Dex serves at `controlplane.dex.webUrl`
+(`controlplane.oidc.ca`, if it isn't publicly trusted). Tokens must still carry `controlplane.dex.issuer` as their
+issuer. The bootstrap Job gets the same Dex settings and private hosts as the server, so they can't disagree.
 
 An in-cluster upstream issuer needs two more things. Dex's own egress must reach it, so add an explicit egress rule for
 it to the NetworkPolicy (see `dex-networkpolicy.example.yaml`, where the private ranges are blocked); listing the host

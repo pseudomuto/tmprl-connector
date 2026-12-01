@@ -167,7 +167,8 @@ controlplane:
       key: ca.crt
     # Hostnames (exact match) the server may fetch discovery documents and
     # keys from even though they resolve to loopback, private, link-local, or
-    # CGNAT addresses, e.g. an in-cluster identity provider. Every other
+    # CGNAT addresses, e.g. an in-cluster identity provider. List
+    # dex.webUrl's host: the server fetches Dex's keys from it. Every other
     # issuer must resolve to a public address, so one registered through the
     # API can't reach the cluster's network. Bootstrap also uses it
     # (--dex-allowed-private-host), and so does the connector issuer check on
