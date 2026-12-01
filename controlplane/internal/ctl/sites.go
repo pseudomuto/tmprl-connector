@@ -157,18 +157,8 @@ func (e Env) deleteSite(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	if !cmd.Bool("yes") {
-		if !e.Interactive {
-			return errors.New("refusing to delete without --yes when not on a terminal")
-		}
-
-		ok, err := e.confirm(fmt.Sprintf("Delete site %q? [y/N] ", id))
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return nil
-		}
+	if ok, err := e.confirmDelete(cmd, "site", id); err != nil || !ok {
+		return err
 	}
 
 	conn, _, err := e.conn(ctx, cmd)
@@ -183,6 +173,21 @@ func (e Env) deleteSite(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	return e.printSites(cmd, resp, resp.GetSite())
+}
+
+// confirmDelete reports whether to go ahead with deleting the kind named id:
+// always with --yes, else only if the user answers the prompt. Without a
+// terminal and without --yes it's an error, since nobody can answer.
+func (e Env) confirmDelete(cmd *cli.Command, kind, id string) (bool, error) {
+	if cmd.Bool("yes") {
+		return true, nil
+	}
+
+	if !e.Interactive {
+		return false, errors.New("refusing to delete without --yes when not on a terminal")
+	}
+
+	return e.confirm(fmt.Sprintf("Delete %s %q? [y/N] ", kind, id))
 }
 
 // confirm writes prompt and reports whether the next line of standard input
