@@ -54,9 +54,13 @@ operator/              The Kubernetes operator, self-contained:
 controlplane/          The control plane (users), self-contained:
   api/                   Protobuf definitions plus generated Go code (a buf module)
   cmd/server/            gRPC server entrypoint: the `serve` and `migrate` commands
+  cmd/ctl/               The `ctl` command line client's entrypoint (`dev build` puts it in `dist/ctl`)
   db/                    Desired database schema (schema.sql), the migrations generated from it, and the
                          store's queries (queries/)
   internal/api/          Server wiring (Config, NewServer, policy) and service implementations
+  internal/authhttp/     The auth listener's HTTP handler: login discovery and a proxy to the Dex broker's login paths
+  internal/ctl/          The `ctl` client: commands, the browser login and token refresh (auth/), the control plane
+                         gRPC client (client/), and the contexts file (config/)
   internal/dex/          Accounts' identity providers in the Dex broker, over Dex's gRPC API
   internal/store/        The control plane's records in Postgres: internal/dbq/ is sqlc's generated query code,
                          storetest/ has the test helpers
@@ -343,9 +347,11 @@ kubectl --context kind-tmprl-connector get sites
 dev down
 ```
 
-- **Ports:** the control plane is on `localhost:18443` and the data plane on `localhost:19443`, Temporal on
-  `localhost:7233`, and the Temporal UI on `http://localhost:8233`. kind only applies port mappings when it creates the
-  cluster, so after they change, recreate it with `dev down && dev up`; `dev up` tells you when.
+- **Ports:** the control plane is on `localhost:18443` (gRPC) and `localhost:18444` (the auth listener: `ctl login`
+  and the broker Dex's login), the data plane on `localhost:19443`, the upstream Dex on `localhost:25554`
+  (`upstream-dex.localtest.me:25554`), Temporal on `localhost:7233`, and the Temporal UI on
+  `http://localhost:8233`. kind only applies port mappings when it creates the cluster, so after they change, recreate
+  it with `dev down && dev up`; `dev up` tells you when.
 - **PKI:** cert-manager issues the chain shape the data plane requires (root, issuing CA, `devacct/dev-client` leaf).
   That leaf's account ID, `devacct`, is fixed in `hack/cluster/infra/` and isn't the seeded dev account; use
   `dev issue-site` for a certificate in the dev account.

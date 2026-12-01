@@ -22,7 +22,17 @@ Customers are account admins: users whose token carries an admin role claim on t
 
 ## Conventions
 
-- Examples use [`buf curl`](https://buf.build/docs/reference/cli/buf/curl/), which the repo already pins. The servers
+- Customer steps use `ctl`, the command line client for the control plane. Build it from a checkout of this repo with
+  `dev build` (it lands in `dist/ctl`) or `go build -o ctl ./controlplane/cmd/ctl`, and put it on your `PATH`.
+  `ctl --help` lists the commands: `login`, `logout`, `use`, `contexts`, `sites`, and `providers`.
+- `ctl login --account <account-id> --url <auth publicUrl>` signs you in through your browser and saves a context. The
+  URL defaults to `https://localhost:18444` (the kind cluster), and `--ca-file` adds root certificates to trust when
+  the control plane's certificate isn't publicly trusted. Contexts live in `$TMPRL_CTL_CONFIG`, else
+  `$XDG_CONFIG_HOME/tmprl/ctl.yaml`, else `~/.config/tmprl/ctl.yaml` (mode 0600), and hold tokens, so treat the file
+  like a credential. `ctl contexts` lists them, `ctl use <name>` switches the current one, `--context <name>` picks one
+  for a single command, and `ctl logout [name]` clears its tokens (`--forget` removes the context). `-o table|json|yaml`
+  picks the output format.
+- Admin steps stay on [`buf curl`](https://buf.build/docs/reference/cli/buf/curl/), which the repo already pins. The servers
   serve reflection, so no proto files are needed. Pass `--reflect-header '*'` so reflection requests carry the token.
 - `$CP` is the control plane's URL (e.g. `https://cp.example.com:8443`) and `$DP` the data plane's.
 - `$TOKEN` is an ID token from the Dex broker. Users never present their own identity provider's tokens to the

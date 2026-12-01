@@ -9,21 +9,29 @@ plane for it and renewing the certificate before it expires.
 
 From your platform admin (see [adding a new customer](../admin/adding-a-customer.md)):
 
-- your account ID, e.g. `k3x9q`, and your Dex client ID, `acct-k3x9q`;
-- the control plane URL (`$CP`), the data plane URL (`$DP`, e.g. `https://dp.example.com:443`), and the Dex broker's
-  issuer URL;
-- the CA certificate the data plane's serving certificate chains to, if it isn't publicly trusted (`ca.pem` below).
+- your account ID, e.g. `k3x9q`;
+- the control plane's auth URL (its `auth.publicUrl`, e.g. `https://cp.example.com`) and the data plane URL (`$DP`,
+  e.g. `https://dp.example.com:443`);
+- the CA certificate the control plane's and data plane's serving certificates chain to, if they aren't publicly
+  trusted (`ca.pem` below).
 
 You also need:
 
-- an account admin token (`$TOKEN`). It comes from the Dex broker, not straight from your identity provider: sign in
-  through Dex as your client, `acct-k3x9q`, requesting the scopes `openid federated:id groups email`. The control plane
-  rejects a token requested without `federated:id`, and `groups` and `email` carry the claims your role claims match.
-  See [Conventions](../README.md#conventions) for ways to get one;
+- `ctl`, the command line client (see [Conventions](../README.md#conventions) for installing it);
 - `kubectl` and `helm` access to the cluster the operator runs in;
-- `openssl`, `jq`, and [`buf`](https://buf.build/docs/installation/).
+- [`buf`](https://buf.build/docs/installation/), only for the manual check in step 2.
 
 ## 1. Create the site and issue its certificate
+
+Sign in first. `ctl login` opens your browser, signs you in through your identity provider as your account, and saves
+the result as a context. Later commands use it and refresh the token themselves:
+
+```sh
+ctl login --account k3x9q --url https://cp.example.com --ca-file ca.pem
+```
+
+Leave out `--ca-file` if the control plane's certificate is publicly trusted. `ctl contexts` now lists the context and marks it
+current.
 
 The certificate is your site's identity on the data plane, and the operator in the site's cluster presents it. The
 site's ID is a DNS label (lowercase letters, digits, and hyphens, at most 63 characters), e.g. `my-site`. Use the same
@@ -32,36 +40,25 @@ ID for the `Site` you create in step 5.
 Create the site in your account first. The control plane only issues certificates for sites that exist:
 
 ```sh
-buf curl --protocol grpc -H "Authorization: Bearer $TOKEN" --reflect-header '*' \
-  -d '{"id": "my-site", "description": "Production cluster in us-east-1"}' \
-  "$CP/sites.v1.SitesService/CreateSite"
+ctl sites create my-site --description "Production cluster in us-east-1"
 ```
 
-`AlreadyExists` means your account already has a site with that ID. List them with
-`sites.v1.SitesService/ListSites`.
+`AlreadyExists` means your account already has a site with that ID. List them with `ctl sites list`.
 
-Generate the key on your own machine. Only a certificate signing request (CSR) leaves it:
+Issue its certificate. `ctl` generates the key on your machine; only a certificate signing request leaves it:
 
 ```sh
-openssl ecparam -name prime256v1 -genkey -noout -out site-key.pem
-openssl req -new -key site-key.pem -subj "/CN=my-site" -out site.csr
+ctl sites issue-certificate my-site --out-dir .
 ```
 
-Ask the control plane to sign it. Proto JSON encodes the CSR (a bytes field) as base64:
+This writes two files to `--out-dir`:
 
-```sh
-jq -n --arg csr "$(base64 <site.csr | tr -d '\n')" '{siteId: "my-site", csr: $csr}' >req.json
+- `site.pem`: the leaf followed by the issuing CA. Present the whole file as the client certificate;
+- `site-key.pem`: the private key, readable only by you (mode 0600).
 
-buf curl --protocol grpc -H "Authorization: Bearer $TOKEN" --reflect-header '*' \
-  -d @req.json "$CP/sites.v1.SitesService/IssueCertificate" >resp.json
-
-jq -r '.certificate.chain' resp.json | base64 -d >site.pem
-jq -r '.certificate.notAfter' resp.json
-```
-
-`site.pem` holds the leaf followed by the issuing CA: present the whole file as the client certificate. The server sets
-the certificate's identity itself, from your token's account and the `siteId` you passed; anything else in the CSR is
-ignored.
+It refuses to overwrite either file unless you pass `--force`. The server sets the certificate's identity itself, from
+your token's account and the site ID; the request carries only the public key. If you'd rather generate the key
+yourself, make a CSR and pass it with `--csr site.csr`; `ctl` then writes only `site.pem`.
 
 Errors:
 
@@ -70,6 +67,8 @@ Errors:
 - `NotFound`: your account has no site with that ID; create it first.
 - `InvalidArgument`: the CSR isn't a valid PEM-encoded request, or its key is too weak (use ECDSA P-256 or stronger,
   or RSA 2048 or stronger).
+- `ctl` says your login expired and to run `ctl login`: your session ended and there's no browser to renew it in. Run
+  `ctl login` again.
 
 ## 2. Check the certificate against the data plane
 
@@ -176,6 +175,5 @@ attempted), and `Ready`, which is `False` with the reason below when anything is
   certificate's fingerprint isn't enough, since a holder of the key could renew it. Then create a site with a new ID
   and issue its certificate (step 1); the denied ID stays denied.
 - **Removing the site:** ask your platform admin to deny the site (`site k3x9q/my-site`), then delete the `Site`
-  resource, which stops its heartbeats, and delete the site from your account with
-  `sites.v1.SitesService/DeleteSite`. Deleting alone revokes nothing: the data plane can't see that the site is gone, so
+  resource, which stops its heartbeats, and delete the site from your account with `ctl sites delete my-site`. Deleting alone revokes nothing: the data plane can't see that the site is gone, so
   whoever holds its key can keep renewing the certificate indefinitely until the site is denied.
