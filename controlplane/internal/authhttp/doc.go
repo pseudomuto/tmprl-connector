@@ -19,6 +19,10 @@
 // get wrong. Methods other than GET, HEAD and POST get a 405, and request
 // bodies are capped at 64 KiB.
 //
+// Dex's approval page, /auth/approval, isn't proxied, so Dex must run with
+// oauth2.skipApprovalScreen: true. Otherwise a login that reaches the
+// approval step gets a 404.
+//
 // Paths are matched exactly as received, and a request whose path has an
 // encoded form (a non-empty RawPath) or that path.Clean would change is
 // refused with a 404. Otherwise something like /auth/static/%2e%2e/userinfo

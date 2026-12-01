@@ -1,6 +1,7 @@
 package authhttp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -104,8 +105,20 @@ func NewHandler(cfg Config) (http.Handler, error) {
 			},
 			Transport: cfg.Transport,
 			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-				logger.Error(err, "proxying to Dex", "path", r.URL.Path)
-				http.Error(w, "bad gateway", http.StatusBadGateway)
+				var tooBig *http.MaxBytesError
+
+				switch {
+				case errors.As(err, &tooBig):
+					// The caller's doing, not an outage.
+					logger.V(1).Info("request body over the limit", "path", r.URL.Path)
+					http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+				case errors.Is(err, context.Canceled):
+					// The client went away; there's nobody to answer.
+					logger.V(1).Info("client went away while proxying to Dex", "path", r.URL.Path)
+				default:
+					logger.Error(err, "proxying to Dex", "path", r.URL.Path)
+					http.Error(w, "bad gateway", http.StatusBadGateway)
+				}
 			},
 		},
 	}, nil
@@ -132,6 +145,13 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !slices.Contains([]string{http.MethodGet, http.MethodHead, http.MethodPost}, r.Method) {
 		w.Header().Set("Allow", "GET, HEAD, POST")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	// A declared length over the cap is refused before Dex sees anything.
+	// MaxBytesReader catches a body that lies about it or is chunked.
+	if r.ContentLength > maxBodyBytes {
+		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 

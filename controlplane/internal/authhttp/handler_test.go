@@ -15,16 +15,25 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/authhttp"
 )
 
-type seen struct {
-	Method string
-	Path   string
-	Query  string
-}
+type (
+	seen struct {
+		Method string
+		Path   string
+		Query  string
+	}
 
-type fakeDex struct {
-	*httptest.Server
-	mu   sync.Mutex
-	reqs []seen
+	fakeDex struct {
+		*httptest.Server
+		mu   sync.Mutex
+		reqs []seen
+	}
+)
+
+func (d *fakeDex) requests() []seen {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	return append([]seen(nil), d.reqs...)
 }
 
 func newFakeDex(t *testing.T) *fakeDex {
@@ -40,13 +49,6 @@ func newFakeDex(t *testing.T) *fakeDex {
 	t.Cleanup(d.Close)
 
 	return d
-}
-
-func (d *fakeDex) requests() []seen {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	return append([]seen(nil), d.reqs...)
 }
 
 func newHandler(t *testing.T, d *fakeDex) http.Handler {
@@ -158,7 +160,7 @@ func TestHandler(t *testing.T) {
 		require.Empty(t, d.requests())
 	})
 
-	t.Run("a request body over 64 KiB is refused", func(t *testing.T) {
+	t.Run("a request body over 64 KiB is 413 and never reaches Dex", func(t *testing.T) {
 		t.Parallel()
 
 		d := newFakeDex(t)
@@ -168,7 +170,23 @@ func TestHandler(t *testing.T) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 
-		require.Equal(t, http.StatusBadGateway, rec.Code)
+		require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+		require.Empty(t, d.requests())
+	})
+
+	t.Run("a chunked body over 64 KiB is 413", func(t *testing.T) {
+		t.Parallel()
+
+		d := newFakeDex(t)
+		h := newHandler(t, d)
+
+		req := httptest.NewRequest(http.MethodPost, "/auth/token", strings.NewReader(strings.Repeat("a", 64*1024+1)))
+		req.ContentLength = -1
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+		require.NotContains(t, rec.Body.String(), "127.0.0.1")
 	})
 
 	t.Run("the discovery document reflects config", func(t *testing.T) {
@@ -210,21 +228,21 @@ func TestHandler(t *testing.T) {
 func TestNewHandler(t *testing.T) {
 	t.Parallel()
 
-	tests := map[string]string{
-		"rejects a Dex URL without the issuer path": "https://dex.example/",
-		"rejects a Dex URL that isn't https":        "http://dex.example/auth",
-		"rejects a Dex URL with another path":       "https://dex.example/dex",
+	tests := map[string]struct{ raw, wantErr string }{
+		"rejects a Dex URL without the issuer path": {"https://dex.example/", `path is "/", want "/auth"`},
+		"rejects a Dex URL that isn't https":        {"http://dex.example/auth", "must be an https URL with a host"},
+		"rejects a Dex URL with another path":       {"https://dex.example/dex", `path is "/dex", want "/auth"`},
 	}
 
-	for name, raw := range tests {
+	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			u, err := url.Parse(raw)
+			u, err := url.Parse(tc.raw)
 			require.NoError(t, err)
 
 			_, err = authhttp.NewHandler(authhttp.Config{DexURL: u})
-			require.Error(t, err)
+			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
 
@@ -232,6 +250,6 @@ func TestNewHandler(t *testing.T) {
 		t.Parallel()
 
 		_, err := authhttp.NewHandler(authhttp.Config{})
-		require.Error(t, err)
+		require.ErrorContains(t, err, "the Dex URL is required")
 	})
 }
