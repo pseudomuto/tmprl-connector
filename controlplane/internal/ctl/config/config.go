@@ -178,7 +178,9 @@ func (f *File) Remove(name string) error {
 // rename, so readers never see a partial file. It then syncs the directory so
 // the rename itself survives a crash: otherwise a crash right after a token
 // refresh could bring back the old file, whose refresh token Dex has already
-// rotated away.
+// rotated away. A failed directory sync is reported after the rename, so the
+// new file is already in place when save returns that error: the next read
+// sees it, it just isn't known to be durable.
 func save(path string, f *File) error {
 	data, err := yaml.Marshal(f)
 	if err != nil {

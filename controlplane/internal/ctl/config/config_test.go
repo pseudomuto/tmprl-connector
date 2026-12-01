@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -134,7 +135,7 @@ func TestFile(t *testing.T) {
 		t.Parallel()
 		path := filepath.Join(t.TempDir(), "ctl.yaml")
 
-		boom := fmt.Errorf("boom")
+		boom := errors.New("boom")
 		err := config.Update(path, func(f *config.File) error {
 			f.Put(sample("a"))
 			return boom
@@ -157,7 +158,7 @@ func TestFile(t *testing.T) {
 				fn: func(string) func(*config.File) error {
 					return func(f *config.File) error {
 						f.Put(sample("a"))
-						return fmt.Errorf("boom")
+						return errors.New("boom")
 					}
 				},
 			},
