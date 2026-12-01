@@ -270,6 +270,10 @@ func newAuthServer(cfg *config.Config, logger logr.Logger) (*http.Server, *certw
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}
+	// Always dial Dex directly, like identity.NewOIDCHTTPClient: Dex is
+	// in-cluster, and an environment proxy (HTTPS_PROXY) would see every
+	// login's codes and tokens.
+	transport.Proxy = nil
 
 	handler, err := authhttp.NewHandler(authhttp.Config{
 		DexURL:    dexURL,
