@@ -238,7 +238,24 @@ func (e Env) readSecret(path string) (string, error) {
 		return "", fmt.Errorf("reading the client secret from %s: %w", path, err)
 	}
 
-	return strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r"), nil
+	secret := string(data)
+	if rest, ok := strings.CutSuffix(secret, "\r\n"); ok {
+		secret = rest
+	} else {
+		secret = strings.TrimSuffix(secret, "\n")
+	}
+
+	if secret == "" {
+		source := "client secret file " + path
+		if path == "-" {
+			source = "client secret from stdin"
+		}
+
+		// An empty secret would read as "keep the current one" on update.
+		return "", fmt.Errorf("%s is empty: pass the new secret, or leave out --client-secret-file", source)
+	}
+
+	return secret, nil
 }
 
 // printProviders prints resp as the -o format asks, or as a table of

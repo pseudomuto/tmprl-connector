@@ -167,6 +167,57 @@ func TestProviders(t *testing.T) {
 		require.Empty(t, h.Identity.Create.Requests())
 	})
 
+	t.Run("an empty secret is rejected on create and update without calling the server", func(t *testing.T) {
+		t.Parallel()
+
+		for _, cmd := range []string{"create", "update"} {
+			for name, content := range map[string]string{"empty file": "", "newline-only file": "\n"} {
+				t.Run(cmd+" with an "+name, func(t *testing.T) {
+					t.Parallel()
+					h := newHarness(t)
+					spec := writeFile(t, "p.yaml", providerYAML)
+					secret := writeFile(t, "secret", content)
+
+					args := []string{"providers", cmd}
+					if cmd == "update" {
+						args = append(args, "acme")
+					}
+					_, _, err := h.run(append(args, "-f", spec, "--client-secret-file", secret)...)
+					require.ErrorContains(t, err, "client secret file "+secret+" is empty")
+					require.Empty(t, h.Identity.Create.Requests())
+					require.Empty(t, h.Identity.Update.Requests())
+				})
+			}
+
+			t.Run(cmd+" with empty stdin", func(t *testing.T) {
+				t.Parallel()
+				h := newHarness(t)
+				spec := writeFile(t, "p.yaml", providerYAML)
+
+				args := []string{"providers", cmd}
+				if cmd == "update" {
+					args = append(args, "acme")
+				}
+				_, _, err := h.run(append(args, "-f", spec, "--client-secret-file", "-")...)
+				require.ErrorContains(t, err, "client secret from stdin is empty")
+				require.Empty(t, h.Identity.Create.Requests())
+				require.Empty(t, h.Identity.Update.Requests())
+			})
+		}
+	})
+
+	t.Run("a lone trailing CR is part of the secret", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.Identity.Create.Respond(identityv1.CreateProviderResponse_builder{Provider: testProvider()}.Build())
+		spec := writeFile(t, "p.yaml", providerYAML)
+		secret := writeFile(t, "secret", "abc\r")
+
+		_, _, err := h.run("providers", "create", "-f", spec, "--client-secret-file", secret)
+		require.NoError(t, err)
+		require.True(t, proto.Equal(expectedSpec("abc\r"), h.Identity.Create.Requests()[0].GetSpec()))
+	})
+
 	t.Run("create without -f fails", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
