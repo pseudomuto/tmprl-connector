@@ -188,6 +188,7 @@ spec:
     - upstream-dex
     - upstream-dex.tmprl-system.svc
     - upstream-dex.tmprl-system.svc.cluster.local
+    - upstream-dex.localtest.me
     - localhost
   ipAddresses:
     - 127.0.0.1

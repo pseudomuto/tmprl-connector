@@ -19,7 +19,7 @@ dir="${CLUSTER_CERTS_DIR:-hack/cluster/.certs}"
 env_file="$dir/devacct.env"
 
 # The upstream Dex's issuer and the client the broker signs in through there.
-issuer="https://upstream-dex.tmprl-system.svc:5554"
+issuer="https://upstream-dex.localtest.me:25554"
 client_id="tmprl-broker"
 client_secret="dev-broker-secret"
 

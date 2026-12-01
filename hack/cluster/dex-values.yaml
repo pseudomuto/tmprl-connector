@@ -105,8 +105,11 @@ volumeMounts:
     mountPath: /tmp
 
 config:
-  # Also the iss of every token Dex issues.
-  issuer: https://dex.tmprl-system.svc:5554
+  # Also the iss of every token Dex issues. It's the control plane's auth
+  # listener, which proxies login to Dex (controlplane.auth.publicUrl plus
+  # /auth), and Dex serves every route under this path. The control plane
+  # reaches Dex itself at controlplane.dex.webUrl.
+  issuer: https://localhost:18444/auth
   storage:
     type: postgres
     config:

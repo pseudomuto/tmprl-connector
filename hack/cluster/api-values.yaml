@@ -28,8 +28,6 @@ controlplane:
   database:
     # From hack/cluster/infra/postgres.yaml.
     secretName: controlplane-database
-  # The broker Dex (hack/cluster/dex-values.yaml). Its API client cert comes
-  # from dex-api-ca, which signs nothing else.
   # The auth listener, which proxies login to Dex; the kind port mappings
   # match these.
   auth:
@@ -37,6 +35,8 @@ controlplane:
     grpcAddress: localhost:18443
     service:
       nodePort: 30444
+  # The broker Dex (hack/cluster/dex-values.yaml). Its API client cert comes
+  # from dex-api-ca, which signs nothing else.
   dex:
     issuer: https://localhost:18444/auth
     webUrl: https://dex.tmprl-system.svc:5554/auth
@@ -52,7 +52,7 @@ controlplane:
   # through the API.
   bootstrap:
     platform:
-      issuer: https://upstream-dex.tmprl-system.svc:5554
+      issuer: https://upstream-dex.localtest.me:25554
       clientId: tmprl-broker
       clientSecret:
         # From hack/cluster/infra/platform-client.yaml.
@@ -63,8 +63,13 @@ controlplane:
     ca:
       secretName: dev-root-ca
       key: tls.crt
-    # Both Dexes run in the cluster, so their addresses are private.
-    allowedPrivateHosts: [dex.tmprl-system.svc, upstream-dex.tmprl-system.svc]
+    # Both Dexes run in the cluster, so their addresses are private. The
+    # upstream is also named upstream-dex.localtest.me, which resolves to
+    # 127.0.0.1 on the host and to the Service through CoreDNS in the cluster.
+    allowedPrivateHosts:
+      - dex.tmprl-system.svc
+      - upstream-dex.tmprl-system.svc
+      - upstream-dex.localtest.me
   service:
     type: NodePort
     nodePort: 30443

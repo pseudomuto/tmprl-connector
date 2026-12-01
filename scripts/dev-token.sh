@@ -87,29 +87,29 @@ broker_port=15556
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
 
-# forward <service> <local port>: port-forwards to the service's https port
-# and waits for it to accept connections.
+# forward <service> <service port> <local port>: port-forwards to the
+# service's https port and waits for it to accept connections.
 forward() {
-  kubectl --context kind-tmprl-connector -n tmprl-system port-forward "svc/$1" "$2:5554" >/dev/null &
+  kubectl --context kind-tmprl-connector -n tmprl-system port-forward "svc/$1" "$3:$2" >/dev/null &
   local pf=$!
   pids+=("$pf")
 
   for _ in $(seq 1 20); do
     if ! kill -0 "$pf" 2>/dev/null; then
-      echo "error: kubectl port-forward to svc/$1 exited; is it running (\`dev tilt\`) and is port $2 free?" >&2
+      echo "error: kubectl port-forward to svc/$1 exited; is it running (\`dev tilt\`) and is port $3 free?" >&2
       exit 1
     fi
-    if (exec 3<>"/dev/tcp/127.0.0.1/$2") 2>/dev/null; then
+    if (exec 3<>"/dev/tcp/127.0.0.1/$3") 2>/dev/null; then
       return
     fi
     sleep 0.5
   done
-  echo "error: localhost:$2 (svc/$1) didn't accept connections within 10s" >&2
+  echo "error: localhost:$3 (svc/$1) didn't accept connections within 10s" >&2
   exit 1
 }
 
-forward upstream-dex "$upstream_port"
-forward dex "$broker_port"
+forward upstream-dex 25554 "$upstream_port"
+forward dex 5554 "$broker_port"
 
 # post <what> <hint> <curl args...>: POSTs a token request and prints the
 # response, or prints the response body and the hint to stderr and fails.
@@ -154,7 +154,7 @@ broker="$(printf '%s' "$id_token" | post "the token exchange at the broker Dex" 
   --data-urlencode subject_token_type=urn:ietf:params:oauth:token-type:id_token \
   --data-urlencode requested_token_type=urn:ietf:params:oauth:token-type:id_token \
   --data-urlencode "scope=openid federated:id groups email" \
-  "https://localhost:$broker_port/token")"
+  "https://localhost:$broker_port/auth/token")"
 
 # Dex returns the requested token in access_token for a token exchange.
 token="$(jq -r '.access_token // empty' <<<"$broker")"

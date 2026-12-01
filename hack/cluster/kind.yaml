@@ -2,7 +2,11 @@
 # NodePort services on the host:
 #
 #   localhost:18443  control plane gRPC server (8443 is left for `dev controlplane`)
+#   localhost:18444  control plane auth listener (login, proxied to the broker Dex)
 #   localhost:19443  data plane gRPC server (9443 is left for `dev dataplane`)
+#   localhost:25554  upstream Dex, as upstream-dex.localtest.me:25554 (public DNS
+#                    resolves that name to 127.0.0.1; in the cluster, CoreDNS
+#                    rewrites it to the Service, see scripts/dev-cluster.sh)
 #
 # kind only applies port mappings when it creates the cluster, so changing
 # them means recreating it (`dev down && dev up`).
@@ -16,6 +20,12 @@ nodes:
     extraPortMappings:
       - containerPort: 30443
         hostPort: 18443
+        listenAddress: 127.0.0.1
+      - containerPort: 30444
+        hostPort: 18444
+        listenAddress: 127.0.0.1
+      - containerPort: 30554
+        hostPort: 25554
         listenAddress: 127.0.0.1
       - containerPort: 30943
         hostPort: 19443

@@ -1,7 +1,12 @@
 # A second Dex that plays a customer's identity provider, reachable in-cluster
-# at https://upstream-dex.tmprl-system.svc:5554. The broker Dex federates to
+# at https://upstream-dex.localtest.me:25554. The broker Dex federates to
 # it through an OIDC connector the control plane creates, just as it would to
 # a customer's Okta or Entra. Dev only: the users and secrets are throwaway.
+#
+# The one name works on the host and in the cluster: public DNS resolves
+# localtest.me to 127.0.0.1, where kind maps host port 25554 to the Service's
+# NodePort, and CoreDNS rewrites the name to this Service (scripts/
+# dev-cluster.sh), whose port is 25554 too. The host needs network access.
 #
 # Every user's password is "password". The password grant is on (through the
 # tmprl-broker client), so scripts can get tokens without a browser.
@@ -11,7 +16,7 @@ metadata:
   name: upstream-dex
 data:
   config.yaml: |
-    issuer: https://upstream-dex.tmprl-system.svc:5554
+    issuer: https://upstream-dex.localtest.me:25554
     storage:
       type: memory
     web:
@@ -52,7 +57,7 @@ data:
         name: tmprl-connector broker
         secret: dev-broker-secret
         redirectURIs:
-          - https://dex.tmprl-system.svc:5554/callback
+          - https://localhost:18444/auth/callback
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -127,7 +132,9 @@ metadata:
 spec:
   selector:
     app.kubernetes.io/name: upstream-dex
+  type: NodePort
   ports:
     - name: https
-      port: 5554
+      port: 25554
       targetPort: https
+      nodePort: 30554

@@ -29,6 +29,11 @@ reg_name="kind-registry"
 reg_port="5001"
 reg_hosts_dir="/etc/containerd/certs.d/localhost:$reg_port"
 
+# The upstream Dex is named upstream-dex.localtest.me, which public DNS resolves to 127.0.0.1 for the host (where kind
+# maps port 25554 to it). In the cluster, CoreDNS rewrites it to the Service, so the same issuer URL works in both.
+upstream_host="upstream-dex.localtest.me"
+upstream_rewrite="rewrite name $upstream_host upstream-dex.$ns.svc.cluster.local"
+
 kc() { kubectl --context "$context" "$@"; }
 
 # ensure_registry starts the registry, aliases localhost:$reg_port on every node to it (localhost inside a node isn't
@@ -63,6 +68,26 @@ data:
 EOF
 }
 
+# ensure_dns_rewrite adds $upstream_rewrite to CoreDNS's Corefile and restarts CoreDNS, only when the line is missing,
+# so it's safe on every `dev up`. The plugin order is fixed at build time, so the line can go anywhere in the server
+# block; it goes right before the kubernetes plugin.
+ensure_dns_rewrite() {
+  local corefile
+  corefile="$(kc -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}')"
+  if grep -qxF "    $upstream_rewrite" <<<"$corefile"; then
+    return
+  fi
+
+  corefile="$(awk -v line="    $upstream_rewrite" '/^[[:space:]]*kubernetes / && !done { print line; done = 1 } { print }' <<<"$corefile")"
+  if ! grep -qxF "    $upstream_rewrite" <<<"$corefile"; then
+    echo "error: no kubernetes plugin in CoreDNS's Corefile to add \"$upstream_rewrite\" before; add it by hand" >&2
+    exit 1
+  fi
+  kc -n kube-system patch configmap coredns --type merge -p "$(jq -n --arg c "$corefile" '{data: {Corefile: $c}}')"
+  kc -n kube-system rollout restart deployment/coredns
+  kc -n kube-system rollout status deployment/coredns --timeout=2m
+}
+
 # export_secret SECRET KEY FILE MODE writes one Secret key to FILE, only when FILE is missing or differs.
 export_secret() {
   local secret=$1 key=$2 file=$3 mode=$4 data
@@ -79,7 +104,8 @@ export_secret() {
   echo "wrote $file"
 }
 
-# met reports whether the infrastructure is up: the cluster (with the data plane's port mapping), the registry,
+# met reports whether the infrastructure is up: the cluster (with the data plane's and auth listener's port mappings,
+# and CoreDNS's rewrite for the upstream Dex), the registry,
 # cert-manager, the PKI, Temporal, Postgres (with Dex's database Secret), the platform client Secret,
 # and the exported certs.
 # `certificate --all` can't tell that a newly added Certificate was never applied, so new exported certs and Secrets
@@ -90,6 +116,9 @@ met() {
 
   kind get clusters 2>/dev/null | grep -qx "$cluster" &&
     docker port "$cluster-control-plane" 30943 >/dev/null 2>&1 &&
+    docker port "$cluster-control-plane" 30444 >/dev/null 2>&1 &&
+    docker port "$cluster-control-plane" 30554 >/dev/null 2>&1 &&
+    kc -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' 2>/dev/null | grep -qxF "    $upstream_rewrite" &&
     [[ "$(docker inspect -f '{{.State.Running}}' "$reg_name" 2>/dev/null)" == true ]] &&
     [[ "$(docker inspect -f '{{json .NetworkSettings.Networks.kind}}' "$reg_name" 2>/dev/null)" != null ]] &&
     docker exec "$cluster-control-plane" test -f "$reg_hosts_dir/hosts.toml" 2>/dev/null &&
@@ -107,9 +136,13 @@ met() {
 up() {
   if kind get clusters 2>/dev/null | grep -qx "$cluster"; then
     # kind only applies port mappings at creation, so a cluster from before the data plane can't expose it (and its old
-    # tmprl-server Service still holds the control plane's NodePort).
-    if ! docker port "$cluster-control-plane" 30943 >/dev/null 2>&1; then
-      echo "error: cluster \"$cluster\" predates the data plane's port mapping; recreate it: dev down && dev up" >&2
+    # tmprl-server Service still holds the control plane's NodePort), and one from before login moved to the control
+    # plane's auth listener can't expose that or the upstream Dex.
+    if ! docker port "$cluster-control-plane" 30943 >/dev/null 2>&1 ||
+      ! docker port "$cluster-control-plane" 30444 >/dev/null 2>&1 ||
+      ! docker port "$cluster-control-plane" 30554 >/dev/null 2>&1; then
+      echo "error: cluster \"$cluster\" predates the data plane's, auth listener's, or upstream Dex's port mapping;" \
+        "recreate it: dev down && dev up" >&2
       exit 1
     fi
   else
@@ -117,6 +150,7 @@ up() {
   fi
 
   ensure_registry
+  ensure_dns_rewrite
 
   helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
     --kube-context "$context" --namespace cert-manager --create-namespace \
@@ -141,7 +175,9 @@ up() {
 
 cluster "$cluster" is up. Run \`dev tilt\` to deploy and live-update our services:
   control plane   https://localhost:18443   (users: dev curl-admin ...)
+  control plane auth  https://localhost:18444  (login; proxies Dex under /auth)
   data plane      https://localhost:19443   (sites: dev curl ..., dev curl-sa ...)
+  upstream Dex    https://upstream-dex.localtest.me:25554  (needs network for DNS)
   temporal        localhost:7233, UI at http://localhost:8233
   dex API         dev dex-api https://localhost:15557/api.Dex/ListConnectors
 
