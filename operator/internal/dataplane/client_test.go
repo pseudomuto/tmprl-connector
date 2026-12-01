@@ -39,6 +39,9 @@ type (
 
 		mu    sync.Mutex
 		calls []heartbeat
+
+		// hang makes Heartbeat block until the call is canceled.
+		hang bool
 	}
 
 	// fakeCertificates renews through the real signer, as the data plane does.
@@ -109,6 +112,21 @@ func TestClientReconnectsWhenCredentialsChange(t *testing.T) {
 	require.Equal(t, second.Certificate.Leaf.SerialNumber.Text(16), calls[1].serial)
 }
 
+func TestClientTimesOutHungCalls(t *testing.T) {
+	t.Parallel()
+
+	srv := startServer(t, "")
+	srv.status.hang = true
+	client := newClient(t, srv)
+	client.CallTimeout = 200 * time.Millisecond
+
+	start := time.Now()
+	err := client.Heartbeat(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"), "v1")
+
+	require.Equal(t, codes.DeadlineExceeded, status.Code(err), "error: %v", err)
+	require.Less(t, time.Since(start), 5*time.Second)
+}
+
 func TestClientReturnsRejections(t *testing.T) {
 	t.Parallel()
 
@@ -123,6 +141,11 @@ func TestClientReturnsRejections(t *testing.T) {
 }
 
 func (f *fakeStatus) Heartbeat(ctx context.Context, r *statusv1.HeartbeatRequest) (*statusv1.HeartbeatResponse, error) {
+	if f.hang {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+
 	t, _ := identity.TenantFromContext(ctx)
 
 	var serial string

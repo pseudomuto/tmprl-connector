@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -20,11 +21,19 @@ import (
 	"github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
 )
 
+// DefaultCallTimeout is how long a call to the data plane may take.
+const DefaultCallTimeout = 10 * time.Second
+
 type (
 	// Client calls the data plane on behalf of sites. It keeps one
 	// connection per site, presenting that site's certificate, and replaces
 	// it when the site's credentials change. It's safe for concurrent use.
 	Client struct {
+		// CallTimeout bounds each call to the data plane, so one that accepts
+		// a connection but never answers can't stall the caller. NewClient
+		// sets it to DefaultCallTimeout.
+		CallTimeout time.Duration
+
 		addr    string
 		rootCAs *x509.CertPool
 
@@ -44,7 +53,7 @@ type (
 // server's certificate must chain to rootCAs, or to the system roots when
 // rootCAs is nil.
 func NewClient(addr string, rootCAs *x509.CertPool) *Client {
-	return &Client{addr: addr, rootCAs: rootCAs, conns: make(map[string]siteConn)}
+	return &Client{CallTimeout: DefaultCallTimeout, addr: addr, rootCAs: rootCAs, conns: make(map[string]siteConn)}
 }
 
 // Close closes every connection.
@@ -68,6 +77,9 @@ func (c *Client) Heartbeat(ctx context.Context, site string, creds *Credentials,
 	if err != nil {
 		return err
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, c.CallTimeout)
+	defer cancel()
 
 	_, err = status.NewStatusServiceClient(conn).Heartbeat(ctx,
 		status.HeartbeatRequest_builder{OperatorVersion: &operatorVersion}.Build())
@@ -93,6 +105,9 @@ func (c *Client) Renew(ctx context.Context, site string, creds *Credentials) (*C
 	if err != nil {
 		return nil, fmt.Errorf("creating a CSR: %w", err)
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, c.CallTimeout)
+	defer cancel()
 
 	resp, err := certificates.NewCertificatesServiceClient(conn).Renew(ctx, certificates.RenewRequest_builder{
 		Csr: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}),

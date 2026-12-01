@@ -22,6 +22,10 @@ func TestParseCredentials(t *testing.T) {
 	noSiteCert, noSiteKey := identitytest.KeyPairPEM(t,
 		issuing.IssueClient(t, "edge-1", identitytest.AccountURI("acmeco")))
 	leafOnly, _ := pem.Decode(siteCert)
+	issuingBlock, _ := pem.Decode(siteCert[len(pem.EncodeToMemory(leafOnly)):])
+	rootPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Cert.Raw})
+	leafAndRoot := append(pem.EncodeToMemory(leafOnly), rootPEM...)
+	reversed := append(pem.EncodeToMemory(issuingBlock), pem.EncodeToMemory(leafOnly)...)
 
 	creds, err := dataplane.ParseCredentials(siteCert, siteKey, "42")
 	require.NoError(t, err)
@@ -48,6 +52,8 @@ func TestParseCredentials(t *testing.T) {
 			key:     siteKey,
 			wantErr: "want the leaf, then the issuing CA",
 		},
+		{name: "the root instead of the issuing CA", cert: leafAndRoot, key: siteKey, wantErr: "didn't issue the leaf"},
+		{name: "the issuing CA before the leaf", cert: reversed, key: siteKey, wantErr: "isn't a CA"},
 		{name: "an expired leaf", cert: expiredCert, key: expiredKey, wantErr: "expired"},
 		{name: "a leaf without a site", cert: noSiteCert, key: noSiteKey, wantErr: "tmprl://sites/<id>"},
 	}

@@ -33,9 +33,9 @@ type Credentials struct {
 }
 
 // ParseCredentials parses a site's certificate chain and key. It fails
-// unless the chain is exactly the leaf then its issuing CA, the key matches
-// the leaf, the leaf hasn't expired, and the leaf carries a valid site
-// identity (see identity.SiteFromLeaf).
+// unless the chain is exactly the leaf then the CA that issued it, the key
+// matches the leaf, the leaf hasn't expired, and the leaf carries a valid
+// site identity (see identity.SiteFromLeaf).
 func ParseCredentials(certPEM, keyPEM []byte, version string) (*Credentials, error) {
 	switch {
 	case len(certPEM) == 0:
@@ -61,6 +61,18 @@ func ParseCredentials(certPEM, keyPEM []byte, version string) (*Credentials, err
 	leaf, err := x509.ParseCertificate(chain[0])
 	if err != nil {
 		return nil, fmt.Errorf("parsing the leaf certificate in tls.crt: %w", err)
+	}
+
+	issuer, err := x509.ParseCertificate(chain[1])
+	if err != nil {
+		return nil, fmt.Errorf("parsing the issuing CA certificate in tls.crt: %w", err)
+	}
+	if !issuer.IsCA {
+		return nil, errors.New("the second certificate in tls.crt isn't a CA; want the leaf, then the issuing CA")
+	}
+	if err := leaf.CheckSignatureFrom(issuer); err != nil {
+		return nil, fmt.Errorf("the second certificate in tls.crt (%q) didn't issue the leaf; "+
+			"want the issuing CA, not the root: %w", issuer.Subject.CommonName, err)
 	}
 
 	key, err := parsePrivateKey(keyPEM)
