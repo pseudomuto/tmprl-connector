@@ -207,6 +207,20 @@ tests:
       - failedTemplate:
           errorPattern: controlplane.dex.issuer is required
 
+  - it: rejects a Dex issuer that isn't the public URL plus /auth
+    set:
+      controlplane.dex.issuer: https://dex.example.com/auth
+    asserts:
+      - failedTemplate:
+          errorPattern: 'controlplane.dex.issuer is "https://dex.example.com/auth" but must be "https://cp.example.com/auth"'
+
+  - it: ignores a trailing slash on the public URL when checking the Dex issuer
+    set:
+      controlplane.auth.publicUrl: https://cp.example.com/
+    asserts:
+      - hasDocuments:
+          count: 3
+
   - it: requires the Dex gRPC address
     set:
       controlplane.dex.grpcAddr: ""
@@ -333,15 +347,10 @@ tests:
           content:
             name: auth
             containerPort: 8444
-      - notContains:
-          path: spec.template.spec.volumes
-          content:
-            name: auth-tls
-            secret:
-              secretName: auth-cert
-              items:
-                - {key: tls.crt, path: tls.crt}
-                - {key: tls.key, path: tls.key}
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "auth-tls")]
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "auth-tls")]
 
   - it: omits the auth key and cert without an auth Secret
     documentSelector:

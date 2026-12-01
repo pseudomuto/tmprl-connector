@@ -6,7 +6,11 @@
 {{- $_ := required "controlplane.auth.grpcAddress is required: ctl calls the gRPC API here after logging in" $cp.auth.grpcAddress -}}
 {{- $_ := required "controlplane.dex.webUrl is required: the auth listener proxies login to Dex's web endpoint" $cp.dex.webUrl -}}
 {{- $dbSecret := required "controlplane.database.secretName is required when the control plane is enabled: it keeps its records in Postgres" $cp.database.secretName -}}
-{{- $_ := required "controlplane.dex.issuer is required: users sign in through Dex, and the server verifies the tokens it issues" $cp.dex.issuer -}}
+{{- $dexIssuer := required "controlplane.dex.issuer is required: users sign in through Dex, and the server verifies the tokens it issues" $cp.dex.issuer -}}
+{{- $wantIssuer := printf "%s/auth" (trimSuffix "/" $cp.auth.publicUrl) -}}
+{{- if ne $dexIssuer $wantIssuer }}
+{{- fail (printf "controlplane.dex.issuer is %q but must be %q (controlplane.auth.publicUrl %q plus /auth): the auth listener proxies login to Dex there, and the server rejects any other issuer" $dexIssuer $wantIssuer $cp.auth.publicUrl) }}
+{{- end }}
 {{- $_ := required "controlplane.dex.grpcAddr is required: the server manages Dex's connectors through its gRPC API" $cp.dex.grpcAddr -}}
 {{- $dexSecret := required "controlplane.dex.apiClient.secretName is required: the server authenticates to Dex's gRPC API with this client certificate" $cp.dex.apiClient.secretName -}}
 # The server's settings (see controlplane/internal/config). The database URL
