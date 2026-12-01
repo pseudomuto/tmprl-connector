@@ -28,8 +28,8 @@ func TestReconcilerMarksSiteReady(t *testing.T) {
 	site := &v1alpha1.Site{
 		Name: "ready-site",
 		Spec: v1alpha1.SiteSpec{
-			AccountID:   "test-account",
-			Description: "site used by the reconciler test",
+			Description:           "site used by the reconciler test",
+			CredentialsSecretName: "ready-site-tls",
 		},
 	}
 
@@ -112,18 +112,4 @@ func TestReconcilerReturnsStatusUpdateErrors(t *testing.T) {
 
 	require.ErrorIs(t, err, errUpdate)
 	require.ErrorContains(t, err, "updating status for site conflicted-site")
-}
-
-func TestSiteRejectsEmptyAccountID(t *testing.T) {
-	t.Parallel()
-
-	site := &v1alpha1.Site{
-		Name: "empty-account",
-		Spec: v1alpha1.SiteSpec{AccountID: ""},
-	}
-
-	err := k8sClient.Create(t.Context(), site)
-	require.Error(t, err, "creating a site with an empty accountId should fail")
-	require.True(t, apierrors.IsInvalid(err), "expected an Invalid error, got: %v", err)
-	require.ErrorContains(t, err, "spec.accountId")
 }

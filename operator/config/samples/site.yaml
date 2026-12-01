@@ -3,5 +3,7 @@ kind: Site
 metadata:
   name: gcp-us-east1-001
 spec:
-  accountId: my-account
   description: Primary site in GCP us-east1
+  # A kubernetes.io/tls Secret in the operator's namespace with the site's
+  # certificate (see the deploying-the-operator playbook).
+  credentialsSecretName: gcp-us-east1-001-tls

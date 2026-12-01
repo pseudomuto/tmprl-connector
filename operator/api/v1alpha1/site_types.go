@@ -1,26 +1,80 @@
 package v1alpha1
 
 import (
+	"time"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// ConditionReady indicates whether the Site has been reconciled successfully.
-const ConditionReady = "Ready"
+// Condition types and reasons on a Site's status. Ready is True only when
+// Heartbeating is True and CertificateRenewed isn't False; otherwise it
+// carries the failing reason.
+const (
+	// ConditionReady summarizes whether the Site is working.
+	ConditionReady = "Ready"
+
+	// ConditionHeartbeating reports the last heartbeat to the data plane.
+	ConditionHeartbeating = "Heartbeating"
+
+	// ConditionCertificateRenewed reports the last certificate renewal. It's
+	// absent until the first renewal is attempted.
+	ConditionCertificateRenewed = "CertificateRenewed"
+
+	// ReasonHeartbeating means the last heartbeat succeeded.
+	ReasonHeartbeating = "Heartbeating"
+
+	// ReasonHeartbeatFailed means the last heartbeat failed; the message has
+	// the gRPC code.
+	ReasonHeartbeatFailed = "HeartbeatFailed"
+
+	// ReasonRenewed means the last renewal succeeded.
+	ReasonRenewed = "Renewed"
+
+	// ReasonRenewalFailed means the last renewal failed. Heartbeats continue
+	// with the old certificate until it expires.
+	ReasonRenewalFailed = "RenewalFailed"
+
+	// ReasonCredentialsInvalid means the credentials Secret is missing or
+	// doesn't hold a usable site certificate and key.
+	ReasonCredentialsInvalid = "CredentialsInvalid"
+
+	// ReasonSiteMismatch means the certificate is for a different site than
+	// the Site's name.
+	ReasonSiteMismatch = "SiteMismatch"
+
+	// DefaultHeartbeatInterval is spec.heartbeatInterval's default. Keep it
+	// in sync with the field's +kubebuilder:default marker.
+	DefaultHeartbeatInterval = 30 * time.Second
+)
 
 type (
 	// SiteSpec defines the desired state of a Site.
 	SiteSpec struct {
-		// AccountID is the Temporal Cloud account ID.
-		// +kubebuilder:validation:MinLength=1
-		AccountID string `json:"accountId"`
-
 		// Description is a brief description of this site.
 		// +optional
 		Description string `json:"description,omitempty"`
+
+		// HeartbeatInterval is how often the operator sends a heartbeat to the
+		// data plane. At least 5s.
+		// +kubebuilder:default="30s"
+		// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('5s')",message="must be at least 5s"
+		// +optional
+		HeartbeatInterval *metav1.Duration `json:"heartbeatInterval,omitempty"`
+
+		// CredentialsSecretName names a kubernetes.io/tls Secret in the
+		// operator's namespace holding the site's certificate chain (tls.crt:
+		// the leaf, then the issuing CA) and key (tls.key). The operator
+		// renews the certificate in place.
+		// +kubebuilder:validation:MinLength=1
+		CredentialsSecretName string `json:"credentialsSecretName"`
 	}
 
 	// SiteStatus defines the observed state of a Site.
 	SiteStatus struct {
+		// AccountID is the account the site's certificate belongs to.
+		// +optional
+		AccountID string `json:"accountId,omitempty"`
+
 		// ObservedGeneration is the most recent generation observed by the
 		// controller.
 		// +optional
@@ -37,14 +91,16 @@ type (
 	// +kubebuilder:object:root=true
 	// +kubebuilder:resource:scope=Cluster
 	// +kubebuilder:subresource:status
-	// +kubebuilder:printcolumn:name="Account",type="string",JSONPath=".spec.accountId"
+	// +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="metadata.name must be a DNS label: at most 63 lowercase letters, digits, and hyphens"
+	// +kubebuilder:printcolumn:name="Account",type="string",JSONPath=".status.accountId"
 	// +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].status"
 	// +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 
 	// Site is the Schema for the sites API.
 	//
-	// A Site's name is its site ID (e.g. gcp-us-east1-001). Names are
-	// immutable, so the ID is set once at creation and can't change afterward.
+	// A Site's name is its site ID (e.g. gcp-us-east1-001), the same ID as in
+	// its certificate. Names are immutable, so the ID is set once at creation
+	// and can't change afterward. The account comes from the certificate.
 	Site struct {
 		metav1.TypeMeta   `json:",inline"`
 		metav1.ObjectMeta `json:"metadata,omitempty"`

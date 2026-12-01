@@ -15,7 +15,7 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .spec.accountId
+    - jsonPath: .status.accountId
       name: Account
       type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
@@ -30,8 +30,9 @@ spec:
         description: |-
           Site is the Schema for the sites API.
 
-          A Site's name is its site ID (e.g. gcp-us-east1-001). Names are
-          immutable, so the ID is set once at creation and can't change afterward.
+          A Site's name is its site ID (e.g. gcp-us-east1-001), the same ID as in
+          its certificate. Names are immutable, so the ID is set once at creation
+          and can't change afterward. The account comes from the certificate.
         properties:
           apiVersion:
             description: |-
@@ -53,20 +54,37 @@ spec:
           spec:
             description: Spec is the desired state of the Site.
             properties:
-              accountId:
-                description: AccountID is the Temporal Cloud account ID.
+              credentialsSecretName:
+                description: |-
+                  CredentialsSecretName names a kubernetes.io/tls Secret in the
+                  operator's namespace holding the site's certificate chain (tls.crt:
+                  the leaf, then the issuing CA) and key (tls.key). The operator
+                  renews the certificate in place.
                 minLength: 1
                 type: string
               description:
                 description: Description is a brief description of this site.
                 type: string
+              heartbeatInterval:
+                default: 30s
+                description: |-
+                  HeartbeatInterval is how often the operator sends a heartbeat to the
+                  data plane. At least 5s.
+                type: string
+                x-kubernetes-validations:
+                - message: must be at least 5s
+                  rule: duration(self) >= duration('5s')
             required:
-            - accountId
+            - credentialsSecretName
             type: object
           status:
             description: Status is the observed state of the Site, written by the
               controller.
             properties:
+              accountId:
+                description: AccountID is the account the site's certificate belongs
+                  to.
+                type: string
               conditions:
                 description: |-
                   Conditions represent the latest available observations of the Site's
@@ -137,6 +155,10 @@ spec:
                 type: integer
             type: object
         type: object
+        x-kubernetes-validations:
+        - message: 'metadata.name must be a DNS label: at most 63 lowercase letters,
+            digits, and hyphens'
+          rule: self.metadata.name.size() <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
     served: true
     storage: true
     subresources:
