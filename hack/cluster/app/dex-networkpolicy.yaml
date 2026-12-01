@@ -39,11 +39,25 @@ spec:
               app.kubernetes.io/component: controlplane-bootstrap
       ports:
         - {port: 5557, protocol: TCP}
-    # The web endpoint (discovery, keys, login, tokens) and telemetry (which
-    # kubelet probes) from anywhere. Nothing reaches the chart's plain HTTP
-    # port, 5556.
-    - ports:
+    # The web endpoint (discovery, keys, login, tokens) only from the
+    # control plane, which verifies tokens with Dex's keys and proxies
+    # browsers' and ctl's logins through its auth listener. Dex has no other
+    # ingress. (kubectl port-forward goes through the kubelet, not the pod
+    # network, so it isn't subject to this policy.)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tmprl-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tmprl-connector-api
+              app.kubernetes.io/instance: tmprl-connector-api
+              app.kubernetes.io/component: controlplane
+      ports:
         - {port: 5554, protocol: TCP}
+    # Telemetry (which kubelet probes) from anywhere. Nothing reaches the
+    # chart's plain HTTP port, 5556.
+    - ports:
         - {port: 5558, protocol: TCP}
   egress:
     # DNS only through cluster DNS.

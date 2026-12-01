@@ -89,7 +89,8 @@ release names. It belongs to Dex's deployment, not the API chart, since a policy
 allows:
 
 - gRPC (5557) only from the control plane's pods and its bootstrap Job's pods;
-- https (5554) and telemetry (5558) from anywhere;
+- https (5554) only from the control plane's pods, which proxy every login through the auth listener;
+- telemetry (5558), which kubelet probes, from anywhere;
 - nothing on the chart's plain HTTP port, 5556;
 - DNS only through cluster DNS;
 - egress anywhere except loopback, private, link-local (cloud metadata), CGNAT, unspecified, multicast, and reserved
