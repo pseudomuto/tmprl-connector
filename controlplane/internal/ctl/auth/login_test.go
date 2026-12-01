@@ -1,0 +1,185 @@
+package auth_test
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/auth"
+)
+
+const account = "k3x9q"
+
+func TestBrowserLogin(t *testing.T) {
+	t.Parallel()
+
+	params := func(f *fakeDex) auth.LoginParams {
+		return auth.LoginParams{Issuer: f.URL, Account: account, HTTPClient: f.Client()}
+	}
+
+	t.Run("login returns verified tokens", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeDex(t, fakeDexOptions{})
+		var out strings.Builder
+
+		tok, err := auth.BrowserLogin{Out: &out, Open: browse(t, f)}.Login(t.Context(), params(f))
+		require.NoError(t, err)
+
+		require.NotEmpty(t, tok.IDToken)
+		require.Equal(t, "r1", tok.RefreshToken)
+		require.WithinDuration(t, f.LastExpiry(), tok.Expiry, 0)
+
+		q := f.AuthParams()
+		require.Equal(t, "acct-k3x9q", q.Get("client_id"))
+		require.Equal(t, strings.Join(auth.Scopes, " "), q.Get("scope"))
+		require.Equal(t, "S256", q.Get("code_challenge_method"))
+		redirect, err := url.Parse(q.Get("redirect_uri"))
+		require.NoError(t, err)
+		require.Equal(t, "localhost", redirect.Hostname())
+		require.Equal(t, "/callback", redirect.Path)
+
+		require.Contains(t, out.String(), "Opening "+f.URL+"/auth?")
+		require.Contains(t, out.String(), "If the browser doesn't open, visit the URL above.")
+		require.NotContains(t, out.String(), tok.IDToken)
+		requireClosed(t, redirect)
+	})
+
+	t.Run("a callback with the wrong state fails the login", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeDex(t, fakeDexOptions{})
+		var redirect *url.URL
+
+		open := func(authURL string) error {
+			redirect = redirectURI(t, authURL)
+			cb := *redirect
+			cb.RawQuery = url.Values{"state": {"forged"}, "code": {"c1"}}.Encode()
+			resp := get(t, http.DefaultClient, cb.String())
+			require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+			return nil
+		}
+
+		_, err := auth.BrowserLogin{Out: io.Discard, Open: open}.Login(t.Context(), params(f))
+		require.ErrorContains(t, err, "state")
+		require.Zero(t, f.TokenCalls("authorization_code"))
+		requireClosed(t, redirect)
+	})
+
+	t.Run("Dex's error is reported", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeDex(t, fakeDexOptions{AuthError: "access_denied", AuthErrorDescription: "missing role claim"})
+
+		_, err := auth.BrowserLogin{Out: io.Discard, Open: browse(t, f)}.Login(t.Context(), params(f))
+		require.ErrorContains(t, err, "missing role claim")
+		require.Zero(t, f.TokenCalls("authorization_code"))
+		redirect, err := url.Parse(f.AuthParams().Get("redirect_uri"))
+		require.NoError(t, err)
+		requireClosed(t, redirect)
+	})
+
+	t.Run("an ID token for another account is rejected", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeDex(t, fakeDexOptions{Audience: "acct-other"})
+
+		_, err := auth.BrowserLogin{Out: io.Discard, Open: browse(t, f)}.Login(t.Context(), params(f))
+		require.ErrorContains(t, err, "audience")
+	})
+
+	t.Run("the callback is reachable on ::1", func(t *testing.T) {
+		t.Parallel()
+		ln, err := net.Listen("tcp", "[::1]:0")
+		if err != nil {
+			t.Skipf("IPv6 loopback unavailable: %v", err)
+		}
+		require.NoError(t, ln.Close())
+
+		f := newFakeDex(t, fakeDexOptions{})
+		noFollow := f.Client()
+		noFollow = &http.Client{
+			Transport:     noFollow.Transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+
+		open := func(authURL string) error {
+			resp := get(t, noFollow, authURL)
+			require.Equal(t, http.StatusFound, resp.StatusCode)
+
+			cb, err := url.Parse(resp.Header.Get("Location"))
+			require.NoError(t, err)
+			require.Equal(t, "localhost", cb.Hostname())
+			cb.Host = net.JoinHostPort("::1", cb.Port())
+
+			resp = get(t, http.DefaultClient, cb.String())
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			return nil
+		}
+
+		tok, err := auth.BrowserLogin{Out: io.Discard, Open: open}.Login(t.Context(), params(f))
+		require.NoError(t, err)
+		require.NotEmpty(t, tok.IDToken)
+	})
+
+	t.Run("login times out", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeDex(t, fakeDexOptions{})
+		open := func(string) error { return nil }
+
+		_, err := auth.BrowserLogin{Out: io.Discard, Open: open, Timeout: 50 * time.Millisecond}.Login(t.Context(), params(f))
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+}
+
+// browse returns an Open func that acts as the browser: it follows the
+// authorization URL through the fake Dex's redirect to the loopback
+// callback.
+func browse(t *testing.T, f *fakeDex) func(string) error {
+	return func(authURL string) error {
+		resp := get(t, f.Client(), authURL)
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return nil
+	}
+}
+
+func get(t *testing.T, client *http.Client, u string) *http.Response {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, u, nil)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	return resp
+}
+
+// redirectURI returns the redirect_uri parameter of an authorization URL.
+func redirectURI(t *testing.T, authURL string) *url.URL {
+	t.Helper()
+
+	u, err := url.Parse(authURL)
+	require.NoError(t, err)
+	redirect, err := url.Parse(u.Query().Get("redirect_uri"))
+	require.NoError(t, err)
+
+	return redirect
+}
+
+// requireClosed checks nothing listens on the callback's port anymore, on
+// either loopback address.
+func requireClosed(t *testing.T, redirect *url.URL) {
+	t.Helper()
+
+	for _, host := range []string{"127.0.0.1", "::1"} {
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, redirect.Port()), time.Second)
+		if err == nil {
+			_ = conn.Close()
+		}
+		require.Error(t, err, "callback still listening on %s", host)
+	}
+}
