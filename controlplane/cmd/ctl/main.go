@@ -20,7 +20,6 @@ import (
 	"syscall"
 
 	"golang.org/x/term"
-	"google.golang.org/grpc/status"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/auth"
@@ -53,16 +52,12 @@ func run() int {
 	return 0
 }
 
-// describe formats err for the terminal: gRPC errors with their hints, a
-// login prompt as is, anything else as its message.
+// describe formats err for the terminal: a login prompt as is, anything else
+// through client.Describe (RPC errors with their code and hints).
 func describe(err error) string {
 	if _, ok := errors.AsType[*auth.LoginRequiredError](err); ok {
 		return err.Error()
 	}
 
-	if _, ok := status.FromError(err); ok {
-		return client.Describe(err)
-	}
-
-	return err.Error()
+	return client.Describe(err)
 }

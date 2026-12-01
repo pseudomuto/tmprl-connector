@@ -3,6 +3,8 @@ package client_test
 import (
 	"context"
 	"crypto/tls"
+	"errors"
+	"fmt"
 	"net"
 	"path/filepath"
 	"sync/atomic"
@@ -124,6 +126,18 @@ func TestDescribe(t *testing.T) {
 		{"adds a network hint to Unavailable", status.Error(codes.Unavailable, "down"),
 			"Unavailable: down\ncan't reach the control plane; check the context's URL and your network"},
 		{"adds nothing for other codes", status.Error(codes.NotFound, "no site"), "NotFound: no site"},
+		{"keeps a wrapped error's context before the code",
+			fmt.Errorf("creating site %q: %w", "x", status.Error(codes.PermissionDenied, "admin role required")),
+			"creating site \"x\": PermissionDenied: admin role required\nthis needs an account admin"},
+		{"keeps every layer of context",
+			fmt.Errorf("outer: %w", fmt.Errorf("inner: %w", status.Error(codes.NotFound, "no site"))),
+			"outer: inner: NotFound: no site"},
+		{"keeps the whole message when the status isn't at its end",
+			fmt.Errorf("%w (after 3 tries)", status.Error(codes.Unavailable, "down")),
+			"Unavailable: rpc error: code = Unavailable desc = down (after 3 tries)\n" +
+				"can't reach the control plane; check the context's URL and your network"},
+		{"prints an error that isn't an RPC error as is", errors.New("reading spec: no such file"),
+			"reading spec: no such file"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
