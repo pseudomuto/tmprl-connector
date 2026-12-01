@@ -112,8 +112,9 @@ type (
 		discoverErr error
 		provider    atomic.Pointer[oidc.Provider] // the broker's discovery and keys, once discovered
 
-		// keySet, when set by WithBrokerKeysURL, replaces discovery: tokens
-		// are checked against issuer, with keys fetched from the keys URL.
+		// keysURL is set by WithBrokerKeysURL. NewBrokerVerifier then builds
+		// keySet from it, which replaces discovery: tokens are checked
+		// against issuer, with keys fetched from the keys URL.
 		keysURL string
 		keySet  *oidc.RemoteKeySet
 
@@ -168,9 +169,9 @@ func WithBrokerKeysURL(keysURL string) BrokerVerifierOption {
 // until the first token is verified.
 //
 // client fetches the broker's discovery document and keys (or only keys, with
-// WithBrokerKeysURL). When nil, it's
-// NewOIDCHTTPClient with the system roots and no private hosts allowed, so a
-// broker inside the cluster needs a client that allows its host.
+// WithBrokerKeysURL). When nil, it's NewOIDCHTTPClient with the system roots
+// and no private hosts allowed, so a broker inside the cluster needs a client
+// that allows its host.
 func NewBrokerVerifier(
 	ctx context.Context, issuer string, source BrokerSource, client *http.Client, logger logr.Logger,
 	opts ...BrokerVerifierOption,

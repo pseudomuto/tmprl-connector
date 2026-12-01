@@ -655,7 +655,7 @@ func TestBrokerVerifierKeysURL(t *testing.T) {
 		v := newVerifier(t, iss)
 
 		_, err := v.Verify(t.Context(), iss.Mint(t, claims(nil)))
-		require.Error(t, err)
+		require.ErrorContains(t, err, "not the broker")
 	})
 
 	t.Run("a keys URL that isn't https is rejected", func(t *testing.T) {
