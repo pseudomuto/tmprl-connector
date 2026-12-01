@@ -256,12 +256,15 @@ func TestReconcilerSkipsUnchangedStatus(t *testing.T) {
 	require.Equal(t, int32(1), updates.Load())
 }
 
-func TestReconcilerReturnsSecretWriteErrors(t *testing.T) {
+func TestReconcilerReportsSecretWriteErrors(t *testing.T) {
 	t.Parallel()
 
 	issuing := newIssuing(t)
 
-	errWrite := errors.New("conflict")
+	// Update is atomic, so a failed write leaves the old, still valid
+	// credentials in place: keep heartbeating with them, say why renewal
+	// failed, and return the error so the write is retried.
+	errWrite := errors.New("secret is immutable")
 	dp := newFakeDataPlane()
 	dp.script("edge-1", nil, nil, credentials(t, issuing.IssueSite(t, "acmeco", "edge-1")))
 	c := fakeClient(t, "edge-1", 30*time.Second, dueForRenewal(t, issuing, "edge-1"), interceptor.Funcs{
@@ -277,7 +280,40 @@ func TestReconcilerReturnsSecretWriteErrors(t *testing.T) {
 	_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
 
 	require.ErrorIs(t, err, errWrite)
-	require.Empty(t, dp.heartbeatsFor("edge-1"), "no heartbeat with a half-written Secret")
+	require.Len(t, dp.heartbeatsFor("edge-1"), 1, "heartbeats continue with the old credentials")
+
+	var got v1alpha1.Site
+	require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: "edge-1"}, &got))
+	requireCondition(t, &got, v1alpha1.ConditionCertificateRenewed, metav1.ConditionFalse, v1alpha1.ReasonRenewalFailed)
+	requireCondition(t, &got, v1alpha1.ConditionReady, metav1.ConditionFalse, v1alpha1.ReasonRenewalFailed)
+	require.Contains(t, readyMessage(&got), "storing the renewed certificate")
+}
+
+func TestReconcilerClearsAStaleRenewalFailure(t *testing.T) {
+	t.Parallel()
+
+	issuing := newIssuing(t)
+
+	// After a failed renewal, an admin replaces the Secret with a fresh
+	// certificate. Renewal isn't due for a while, but the old failure no
+	// longer applies.
+	c := fakeClient(t, "edge-1", 30*time.Second, issuing.IssueSite(t, "acmeco", "edge-1"), interceptor.Funcs{})
+	var site v1alpha1.Site
+	require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: "edge-1"}, &site))
+	meta.SetStatusCondition(&site.Status.Conditions, metav1.Condition{
+		Type: v1alpha1.ConditionCertificateRenewed, Status: metav1.ConditionFalse,
+		Reason: v1alpha1.ReasonRenewalFailed, Message: "renewal failed: Unavailable: down",
+	})
+	require.NoError(t, c.Status().Update(t.Context(), &site))
+	r := &sites.Reconciler{Client: c, Scheme: c.Scheme(), DataPlane: newFakeDataPlane(), Namespace: namespace}
+
+	_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+	require.NoError(t, err)
+
+	var got v1alpha1.Site
+	require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: "edge-1"}, &got))
+	requireCondition(t, &got, v1alpha1.ConditionCertificateRenewed, metav1.ConditionTrue, v1alpha1.ReasonRenewed)
+	requireCondition(t, &got, v1alpha1.ConditionReady, metav1.ConditionTrue, v1alpha1.ReasonHeartbeating)
 }
 
 func TestReconcilerReturnsStatusUpdateErrors(t *testing.T) {

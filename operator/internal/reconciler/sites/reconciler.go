@@ -97,6 +97,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	orig := site.Status.DeepCopy()
 	result := ctrl.Result{RequeueAfter: interval}
 
+	// storeErr is a failure to store renewed credentials, returned after the
+	// status that reports it is written.
+	var storeErr error
+
 	secret, creds, err := r.credentials(ctx, &site)
 	switch {
 	case err != nil && !isInvalidCredentials(err):
@@ -113,20 +117,34 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 		now := r.now()
 		due := creds.RenewDue()
-		if !now.Before(due) {
+		switch {
+		case !now.Before(due):
 			renewed, err := r.DataPlane.Renew(ctx, site.Name, creds)
-			if err != nil {
+			switch {
+			case err != nil:
 				logger.Info("renewing the site's certificate failed", "error", err.Error())
 				setCondition(&site, v1alpha1.ConditionCertificateRenewed, metav1.ConditionFalse,
 					v1alpha1.ReasonRenewalFailed, grpcMessage("renewal failed", err))
-			} else {
-				if err := r.store(ctx, secret, renewed); err != nil {
-					return ctrl.Result{}, err
+			default:
+				// Update is atomic, so if storing fails the Secret still holds
+				// the old credentials, which are still valid: keep using them,
+				// report it, and return the error once status is written so
+				// the write is retried.
+				if storeErr = r.store(ctx, secret, renewed); storeErr != nil {
+					setCondition(&site, v1alpha1.ConditionCertificateRenewed, metav1.ConditionFalse,
+						v1alpha1.ReasonRenewalFailed, storeErr.Error())
+					break
 				}
 				creds, due = renewed, renewed.RenewDue()
 				setCondition(&site, v1alpha1.ConditionCertificateRenewed, metav1.ConditionTrue, v1alpha1.ReasonRenewed,
 					"renewed; valid until "+creds.Certificate.Leaf.NotAfter.UTC().Format(time.RFC3339))
 			}
+		case meta.IsStatusConditionFalse(site.Status.Conditions, v1alpha1.ConditionCertificateRenewed):
+			// An earlier renewal failed, but the certificate in the Secret
+			// now isn't due (e.g. an admin replaced it), so that failure no
+			// longer applies.
+			setCondition(&site, v1alpha1.ConditionCertificateRenewed, metav1.ConditionTrue, v1alpha1.ReasonRenewed,
+				"valid until "+creds.Certificate.Leaf.NotAfter.UTC().Format(time.RFC3339))
 		}
 
 		if wait := due.Sub(now); wait > 0 && wait < interval {
@@ -148,8 +166,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	site.Status.ObservedGeneration = site.Generation
 	if !equality.Semantic.DeepEqual(orig, &site.Status) {
 		if err := r.Status().Update(ctx, &site); err != nil {
-			return ctrl.Result{}, fmt.Errorf("updating status for site %s: %w", req.Name, err)
+			return ctrl.Result{}, errors.Join(storeErr, fmt.Errorf("updating status for site %s: %w", req.Name, err))
 		}
+	}
+
+	if storeErr != nil {
+		return ctrl.Result{}, storeErr
 	}
 
 	return result, nil
