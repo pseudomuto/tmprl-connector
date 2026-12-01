@@ -38,6 +38,9 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY internal/ internal/
 
 FROM base AS build-operator
+# The operator is a data plane client, so it needs the data plane's generated
+# API code, but not its server.
+COPY dataplane/api/ dataplane/api/
 COPY operator/ operator/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \

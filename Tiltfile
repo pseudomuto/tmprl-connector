@@ -35,7 +35,7 @@ def image(ref, target, extra_deps):
 
 image("tmprl-controlplane", "controlplane", ["controlplane"])
 image("tmprl-dataplane", "dataplane", ["dataplane"])
-image("tmprl-connector", "operator", ["operator"])
+image("tmprl-connector", "operator", ["operator", "dataplane/api"])
 
 # The broker Dex, from Dex's own chart (https://github.com/dexidp/helm-charts),
 # pulled once into hack/cluster/.charts (gitignored). After changing the
