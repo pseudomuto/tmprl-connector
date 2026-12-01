@@ -68,22 +68,38 @@ data:
 EOF
 }
 
-# ensure_dns_rewrite adds $upstream_rewrite to CoreDNS's Corefile and restarts CoreDNS, only when the line is missing,
-# so it's safe on every `dev up`. The plugin order is fixed at build time, so the line can go anywhere in the server
-# block; it goes right before the kubernetes plugin.
+# has_dns_rewrite reports whether the Corefile on stdin already has the upstream Dex rewrite, whatever its
+# indentation.
+has_dns_rewrite() {
+  # Not -q: it exits at the first match, which can SIGPIPE a writer upstream of us under pipefail.
+  grep "^[[:space:]]*rewrite name $upstream_host " >/dev/null
+}
+
+# ensure_dns_rewrite adds $upstream_rewrite to CoreDNS's Corefile and restarts CoreDNS, only when the line is
+# missing, so it's safe on every `dev up`. The plugin order is fixed at build time, so the line can go anywhere in
+# the server block; it goes right before the kubernetes plugin, at that line's indentation.
 ensure_dns_rewrite() {
-  local corefile
+  local corefile patched
   corefile="$(kc -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}')"
-  if grep -qxF "    $upstream_rewrite" <<<"$corefile"; then
+  if has_dns_rewrite <<<"$corefile"; then
     return
   fi
 
-  corefile="$(awk -v line="    $upstream_rewrite" '/^[[:space:]]*kubernetes / && !done { print line; done = 1 } { print }' <<<"$corefile")"
-  if ! grep -qxF "    $upstream_rewrite" <<<"$corefile"; then
+  # $(...) strips the Corefile's trailing newline, so the awk output (which ends every line with one) restores it.
+  patched="$(awk -v rewrite="$upstream_rewrite" '
+    /^[[:space:]]*kubernetes / && !done {
+      match($0, /^[[:space:]]*/)
+      print substr($0, 1, RLENGTH) rewrite
+      done = 1
+    }
+    { print }
+  ' <<<"$corefile"; printf x)"
+  patched="${patched%x}"
+  if ! has_dns_rewrite <<<"$patched"; then
     echo "error: no kubernetes plugin in CoreDNS's Corefile to add \"$upstream_rewrite\" before; add it by hand" >&2
     exit 1
   fi
-  kc -n kube-system patch configmap coredns --type merge -p "$(jq -n --arg c "$corefile" '{data: {Corefile: $c}}')"
+  kc -n kube-system patch configmap coredns --type merge -p "$(jq -n --arg c "$patched" '{data: {Corefile: $c}}')"
   kc -n kube-system rollout restart deployment/coredns
   kc -n kube-system rollout status deployment/coredns --timeout=2m
 }
@@ -105,9 +121,8 @@ export_secret() {
 }
 
 # met reports whether the infrastructure is up: the cluster (with the data plane's and auth listener's port mappings,
-# and CoreDNS's rewrite for the upstream Dex), the registry,
-# cert-manager, the PKI, Temporal, Postgres (with Dex's database Secret), the platform client Secret,
-# and the exported certs.
+# and CoreDNS's rewrite for the upstream Dex), the registry, cert-manager, the PKI, Temporal, Postgres (with Dex's
+# database Secret), the platform client Secret, and the exported certs.
 # `certificate --all` can't tell that a newly added Certificate was never applied, so new exported certs and Secrets
 # must be checked here too, or an existing cluster never picks them up. It's quiet, since dev runs it on every `dev up`.
 met() {
@@ -118,7 +133,7 @@ met() {
     docker port "$cluster-control-plane" 30943 >/dev/null 2>&1 &&
     docker port "$cluster-control-plane" 30444 >/dev/null 2>&1 &&
     docker port "$cluster-control-plane" 30554 >/dev/null 2>&1 &&
-    kc -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' 2>/dev/null | grep -qxF "    $upstream_rewrite" &&
+    kc -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' 2>/dev/null | has_dns_rewrite &&
     [[ "$(docker inspect -f '{{.State.Running}}' "$reg_name" 2>/dev/null)" == true ]] &&
     [[ "$(docker inspect -f '{{json .NetworkSettings.Networks.kind}}' "$reg_name" 2>/dev/null)" != null ]] &&
     docker exec "$cluster-control-plane" test -f "$reg_hosts_dir/hosts.toml" 2>/dev/null &&
