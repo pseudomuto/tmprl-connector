@@ -91,6 +91,15 @@ func NewTrustStore(rootsFile, denyFile string, logger logr.Logger) (*TrustStore,
 	return ts, nil
 }
 
+// SiteFromLeaf returns the account ID and site ID a site's leaf certificate
+// carries, by the same rules the servers apply: exactly one
+// tmprl://accounts/<account-id> and one tmprl://sites/<id> URI SAN, each
+// valid, and no other tmprl:// URI. It checks only the leaf's SANs, not its
+// chain, so it's for clients reading their own certificate.
+func SiteFromLeaf(leaf *x509.Certificate) (accountID, siteID string, err error) {
+	return identityFromLeaf(leaf)
+}
+
 // Error describes why the certificate was rejected.
 func (e *CertificateRejectedError) Error() string {
 	return "client certificate rejected: " + e.Err.Error()

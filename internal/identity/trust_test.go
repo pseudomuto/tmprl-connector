@@ -797,3 +797,50 @@ func startRun(t *testing.T) *runHarness {
 	synctest.Wait()
 	return h
 }
+
+func TestSiteFromLeaf(t *testing.T) {
+	t.Parallel()
+
+	issuing := identitytest.NewRoot(t, "root").NewIssuingCA(t, "issuing")
+
+	tests := []struct {
+		name        string
+		leaf        *x509.Certificate
+		wantAccount string
+		wantSite    string
+		wantErr     string
+	}{
+		{
+			name:        "a site's leaf",
+			leaf:        issuing.IssueSite(t, "acmeco", "edge-1").Leaf,
+			wantAccount: "acmeco",
+			wantSite:    "edge-1",
+		},
+		{
+			name:    "a leaf with only an account",
+			leaf:    issuing.IssueClient(t, "edge-1", identitytest.AccountURI("acmeco")).Leaf,
+			wantErr: "has no tmprl://sites/<id> URI SAN",
+		},
+		{
+			name: "a leaf with the old service account SAN",
+			leaf: issuing.IssueClient(t, "edge-1",
+				identitytest.AccountURI("acmeco"), "tmprl://service-accounts/edge-1").Leaf,
+			wantErr: `unexpected URI SAN "tmprl://service-accounts/edge-1"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			account, site, err := identity.SiteFromLeaf(tt.leaf)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.wantAccount, account)
+			require.Equal(t, tt.wantSite, site)
+		})
+	}
+}
