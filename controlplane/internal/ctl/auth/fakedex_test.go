@@ -56,6 +56,9 @@ type (
 		// Audience overrides ID tokens' aud, which is otherwise the
 		// requesting client_id.
 		Audience string
+		// Nonce overrides the nonce in ID tokens from the
+		// authorization_code grant, which is otherwise the one /auth got.
+		Nonce string
 		// Refresh is how the refresh_token grant answers.
 		Refresh refreshBehavior
 		// HTTPEndpoint, when set, names a discovery document field
@@ -257,7 +260,11 @@ func (f *fakeDex) serveToken(w http.ResponseWriter, r *http.Request) {
 			tokenError(w, "invalid_grant")
 			return
 		}
-		f.issue(w, req.clientID, req.nonce, true)
+		nonce := req.nonce
+		if f.opts.Nonce != "" {
+			nonce = f.opts.Nonce
+		}
+		f.issue(w, req.clientID, nonce, true)
 
 	case "refresh_token":
 		presented := r.PostForm.Get("refresh_token")

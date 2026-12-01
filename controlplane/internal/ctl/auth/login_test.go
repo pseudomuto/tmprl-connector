@@ -123,6 +123,15 @@ func TestBrowserLogin(t *testing.T) {
 		}
 	})
 
+	t.Run("an ID token with another login's nonce is rejected", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeDex(t, fakeDexOptions{Nonce: "someone-elses-nonce"})
+
+		_, err := auth.BrowserLogin{Out: io.Discard, Open: browse(t, f)}.Login(t.Context(), params(f))
+		require.ErrorContains(t, err, "nonce doesn't match this login's")
+		require.Equal(t, 1, f.TokenCalls("authorization_code"))
+	})
+
 	t.Run("the callback is reachable on ::1", func(t *testing.T) {
 		t.Parallel()
 		ln, err := net.Listen("tcp", "[::1]:0")
@@ -157,13 +166,23 @@ func TestBrowserLogin(t *testing.T) {
 		require.NotEmpty(t, tok.IDToken)
 	})
 
-	t.Run("login times out", func(t *testing.T) {
+	t.Run("a login the browser never finishes times out and closes the listeners", func(t *testing.T) {
 		t.Parallel()
 		f := newFakeDex(t, fakeDexOptions{})
-		open := func(string) error { return nil }
+		// The timeout covers discovery too, which against the local fake
+		// takes milliseconds, so a second leaves the rest for the wait.
+		// Open captures the callback, which proves discovery finished.
+		var redirect *url.URL
+		open := func(authURL string) error {
+			redirect = redirectURI(t, authURL)
+			return nil
+		}
 
-		_, err := auth.BrowserLogin{Out: io.Discard, Open: open, Timeout: 50 * time.Millisecond}.Login(t.Context(), params(f))
+		_, err := auth.BrowserLogin{Out: io.Discard, Open: open, Timeout: time.Second}.Login(t.Context(), params(f))
 		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorContains(t, err, "waiting for the browser login")
+		require.NotNil(t, redirect)
+		requireClosed(t, redirect)
 	})
 }
 
