@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -187,19 +188,30 @@ func (e Env) confirmDelete(cmd *cli.Command, kind, id string) (bool, error) {
 		return false, errors.New("refusing to delete without --yes when not on a terminal")
 	}
 
-	return e.confirm(fmt.Sprintf("Delete %s %q? [y/N] ", kind, id))
+	ok, err := e.confirm(fmt.Sprintf("Delete %s %q? [y/N] ", kind, id))
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		if _, err := fmt.Fprintln(e.Stdout, "Aborted."); err != nil {
+			return false, fmt.Errorf("writing to standard output: %w", err)
+		}
+	}
+
+	return ok, nil
 }
 
 // confirm writes prompt and reports whether the next line of standard input
-// is "y" or "yes" (any case). Anything else, including end of input, is no.
+// is "y" or "yes" (any case). Anything else, including end of input, is no. A
+// read error other than end of input is returned, never taken as a no.
 func (e Env) confirm(prompt string) (bool, error) {
 	if _, err := fmt.Fprint(e.Stdout, prompt); err != nil {
 		return false, fmt.Errorf("writing the prompt: %w", err)
 	}
 
 	line, err := bufio.NewReader(e.Stdin).ReadString('\n')
-	if err != nil && line == "" {
-		return false, nil
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, fmt.Errorf("reading the answer: %w", err)
 	}
 
 	answer := strings.ToLower(strings.TrimSpace(line))

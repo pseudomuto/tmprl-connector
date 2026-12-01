@@ -47,7 +47,10 @@ const (
 type (
 	// harness is a ctl command wired to fake control plane services over
 	// TLS, with a config file whose current context, harnessAccount, holds a
-	// token that expires in an hour. Later tasks' tests reuse it: set a
+	// token that expires in an hour. Its contexts have no refresh token and
+	// name an issuer that can't be reached, so a test that adds a refresh
+	// token and then expires its ID token makes the session try to refresh
+	// it and hit the network. Later tasks' tests reuse it: set a
 	// fake's canned response (Respond) or error (Fail), call run, then
 	// read what the fake saw (Requests).
 	harness struct {

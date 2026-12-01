@@ -69,7 +69,7 @@ func testProvider() *identityv1.Provider {
 	}.Build()
 }
 
-func writeFile(t *testing.T, name, content string) string {
+func writeSpecFile(t *testing.T, name, content string) string {
 	t.Helper()
 
 	p := filepath.Join(t.TempDir(), name)
@@ -77,8 +77,10 @@ func writeFile(t *testing.T, name, content string) string {
 	return p
 }
 
-const providerHeader = "ID    NAME      ISSUER                   ROLE CLAIMS\n"
-const providerRow = "acme  Acme SSO  https://idp.example.com  groups=admins:admin, groups=staff:member\n"
+const (
+	providerHeader = "ID    NAME      ISSUER                   ROLE CLAIMS\n"
+	providerRow    = "acme  Acme SSO  https://idp.example.com  groups=admins:admin, groups=staff:member\n"
+)
 
 func TestProviders(t *testing.T) {
 	t.Parallel()
@@ -87,8 +89,8 @@ func TestProviders(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
 		h.Identity.Create.Respond(identityv1.CreateProviderResponse_builder{Provider: testProvider()}.Build())
-		spec := writeFile(t, "p.yaml", providerYAML)
-		secret := writeFile(t, "secret", "s3cret\r\n")
+		spec := writeSpecFile(t, "p.yaml", providerYAML)
+		secret := writeSpecFile(t, "secret", "s3cret\r\n")
 
 		out, _, err := h.run("providers", "create", "-f", spec, "--client-secret-file", secret)
 		require.NoError(t, err)
@@ -103,8 +105,8 @@ func TestProviders(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
 		h.Identity.Create.Respond(identityv1.CreateProviderResponse_builder{Provider: testProvider()}.Build())
-		spec := writeFile(t, "p.yaml", providerYAML)
-		secret := writeFile(t, "secret", "s3cret\n")
+		spec := writeSpecFile(t, "p.yaml", providerYAML)
+		secret := writeSpecFile(t, "secret", "s3cret\n")
 
 		_, _, err := h.run("providers", "create", "-f", spec, "--client-secret-file", secret)
 		require.NoError(t, err)
@@ -116,7 +118,7 @@ func TestProviders(t *testing.T) {
 		h := newHarness(t)
 		h.Identity.Create.Respond(identityv1.CreateProviderResponse_builder{Provider: testProvider()}.Build())
 		h.Stdin.WriteString("from-stdin\n")
-		spec := writeFile(t, "p.yaml", providerYAML)
+		spec := writeSpecFile(t, "p.yaml", providerYAML)
 
 		_, _, err := h.run("providers", "create", "-f", spec, "--client-secret-file", "-")
 		require.NoError(t, err)
@@ -126,7 +128,7 @@ func TestProviders(t *testing.T) {
 	t.Run("a spec with clientSecret is rejected without calling the server", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
-		withSecret := writeFile(t, "secret.yaml",
+		withSecret := writeSpecFile(t, "secret.yaml",
 			"name: x\noidc:\n  issuer: https://idp.example.com\n  clientId: c\n  clientSecret: hunter2\n")
 
 		_, _, err := h.run("providers", "create", "-f", withSecret)
@@ -138,7 +140,7 @@ func TestProviders(t *testing.T) {
 	t.Run("an unknown key is an error naming the file", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
-		spec := writeFile(t, "bad.yaml", "name: x\nbogus: 1\n")
+		spec := writeSpecFile(t, "bad.yaml", "name: x\nbogus: 1\n")
 
 		_, _, err := h.run("providers", "create", "-f", spec)
 		require.ErrorContains(t, err, spec)
@@ -159,7 +161,7 @@ func TestProviders(t *testing.T) {
 	t.Run("an unreadable secret file errors without calling the server", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
-		spec := writeFile(t, "p.yaml", providerYAML)
+		spec := writeSpecFile(t, "p.yaml", providerYAML)
 		missing := filepath.Join(t.TempDir(), "nope")
 
 		_, _, err := h.run("providers", "create", "-f", spec, "--client-secret-file", missing)
@@ -175,8 +177,8 @@ func TestProviders(t *testing.T) {
 				t.Run(cmd+" with an "+name, func(t *testing.T) {
 					t.Parallel()
 					h := newHarness(t)
-					spec := writeFile(t, "p.yaml", providerYAML)
-					secret := writeFile(t, "secret", content)
+					spec := writeSpecFile(t, "p.yaml", providerYAML)
+					secret := writeSpecFile(t, "secret", content)
 
 					args := []string{"providers", cmd}
 					if cmd == "update" {
@@ -192,7 +194,7 @@ func TestProviders(t *testing.T) {
 			t.Run(cmd+" with empty stdin", func(t *testing.T) {
 				t.Parallel()
 				h := newHarness(t)
-				spec := writeFile(t, "p.yaml", providerYAML)
+				spec := writeSpecFile(t, "p.yaml", providerYAML)
 
 				args := []string{"providers", cmd}
 				if cmd == "update" {
@@ -210,8 +212,8 @@ func TestProviders(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
 		h.Identity.Create.Respond(identityv1.CreateProviderResponse_builder{Provider: testProvider()}.Build())
-		spec := writeFile(t, "p.yaml", providerYAML)
-		secret := writeFile(t, "secret", "abc\r")
+		spec := writeSpecFile(t, "p.yaml", providerYAML)
+		secret := writeSpecFile(t, "secret", "abc\r")
 
 		_, _, err := h.run("providers", "create", "-f", spec, "--client-secret-file", secret)
 		require.NoError(t, err)
@@ -231,7 +233,7 @@ func TestProviders(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
 		h.Identity.Update.Respond(identityv1.UpdateProviderResponse_builder{Provider: testProvider()}.Build())
-		spec := writeFile(t, "p.yaml", providerYAML)
+		spec := writeSpecFile(t, "p.yaml", providerYAML)
 
 		out, _, err := h.run("providers", "update", "acme", "-f", spec)
 		require.NoError(t, err)
@@ -248,8 +250,8 @@ func TestProviders(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
 		h.Identity.Update.Respond(identityv1.UpdateProviderResponse_builder{Provider: testProvider()}.Build())
-		spec := writeFile(t, "p.yaml", providerYAML)
-		secret := writeFile(t, "secret", "new\n")
+		spec := writeSpecFile(t, "p.yaml", providerYAML)
+		secret := writeSpecFile(t, "secret", "new\n")
 
 		_, _, err := h.run("providers", "update", "acme", "-f", spec, "--client-secret-file", secret)
 		require.NoError(t, err)
@@ -259,7 +261,7 @@ func TestProviders(t *testing.T) {
 	t.Run("update without an ID fails before calling the server", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
-		spec := writeFile(t, "p.yaml", providerYAML)
+		spec := writeSpecFile(t, "p.yaml", providerYAML)
 
 		_, _, err := h.run("providers", "update", "-f", spec)
 		require.ErrorContains(t, err, "provider ID")
@@ -339,7 +341,7 @@ func TestProvidersDelete(t *testing.T) {
 
 		out, _, err := h.run("providers", "delete", "acme")
 		require.NoError(t, err)
-		require.Equal(t, "Delete provider \"acme\"? [y/N] ", out)
+		require.Equal(t, "Delete provider \"acme\"? [y/N] Aborted.\n", out)
 		require.Empty(t, h.Identity.Delete.Requests())
 	})
 

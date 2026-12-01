@@ -8,7 +8,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
 
+	sitesv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/config"
 )
 
@@ -108,6 +111,28 @@ func TestContexts(t *testing.T) {
 		require.Empty(t, h.Login.Calls())
 	})
 
+	t.Run("login with a group-readable config fails before any network call", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		require.NoError(t, os.Chmod(h.ConfigPath, 0o640))
+
+		// The URL can't be reached: reaching it would be a different error.
+		_, _, err := h.run("login", "--account", "m7p2w", "--url", "https://127.0.0.1:1")
+		require.ErrorContains(t, err, "readable by others")
+		require.Empty(t, h.Login.Calls())
+	})
+
+	t.Run("login without a login method fails before any network call", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		env := h.env()
+		env.Login = nil
+
+		err := ctl.NewCommand(env).Run(t.Context(),
+			[]string{"ctl", "login", "--account", "m7p2w", "--url", "https://127.0.0.1:1"})
+		require.ErrorContains(t, err, "no way to log in")
+	})
+
 	t.Run("use switches and refuses unknown names", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
@@ -125,7 +150,7 @@ func TestContexts(t *testing.T) {
 		require.Equal(t, harnessAccount, h.config().CurrentContext)
 	})
 
-	t.Run("contexts marks the current one and expired tokens", func(t *testing.T) {
+	t.Run("contexts marks the current one, expired tokens, and logged out contexts", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
 		require.NoError(t, config.Update(h.ConfigPath, func(f *config.File) error {
@@ -133,6 +158,10 @@ func TestContexts(t *testing.T) {
 			c.Name = "staging"
 			c.Token.RefreshToken = "refresh"
 			f.Put(c)
+
+			out := h.context("p4q8r", time.Time{})
+			out.Token = config.Token{}
+			f.Put(out)
 			return nil
 		}))
 
@@ -141,7 +170,8 @@ func TestContexts(t *testing.T) {
 
 		want := "CURRENT  NAME     ACCOUNT  URL" + pad(h.DiscoveryURL, "URL") + "  STATUS\n" +
 			"*        k3x9q    k3x9q    " + h.DiscoveryURL + "  valid\n" +
-			"         staging  m7p2w    " + h.DiscoveryURL + "  expired\n"
+			"         staging  m7p2w    " + h.DiscoveryURL + "  expired\n" +
+			"         p4q8r    p4q8r    " + h.DiscoveryURL + "  logged out\n"
 		require.Equal(t, want, stdout)
 	})
 
@@ -180,6 +210,31 @@ func TestContexts(t *testing.T) {
 			require.Empty(t, stdout)
 		})
 	}
+
+	t.Run("global flags work after the subcommand", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.Sites.List.Respond(sitesv1.ListSitesResponse_builder{Sites: []*sitesv1.Site{testSite()}}.Build())
+
+		stdout, _, err := h.run("contexts", "-o", "table")
+		require.NoError(t, err)
+		require.Contains(t, stdout, "CURRENT")
+
+		stdout, _, err = h.run("sites", "list", "-o", "json")
+		require.NoError(t, err)
+		var got sitesv1.ListSitesResponse
+		require.NoError(t, protojson.Unmarshal([]byte(stdout), &got))
+		require.Len(t, got.GetSites(), 1)
+	})
+
+	t.Run("an unknown output format after the subcommand is a usage error", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+
+		_, _, err := h.run("contexts", "-o", "xml")
+		require.ErrorContains(t, err, `"xml"`)
+		require.ErrorContains(t, err, "table, json, or yaml")
+	})
 
 	t.Run("an unknown output format is a usage error", func(t *testing.T) {
 		t.Parallel()

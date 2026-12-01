@@ -181,6 +181,10 @@ func (s *Session) Credentials() credentials.PerRPCCredentials {
 // replaces a credentials error with an UNAUTHENTICATED status that doesn't
 // wrap it, so callers use this to recover the cause, such as a
 // *LoginRequiredError.
+//
+// The error is per session and reflects only the most recent RPC, so it's
+// meaningful only when one RPC runs at a time (ctl makes one per command).
+// With concurrent RPCs, another call's result can replace it.
 func (s *Session) CredentialsErr() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

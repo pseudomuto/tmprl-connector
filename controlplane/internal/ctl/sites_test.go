@@ -1,6 +1,8 @@
 package ctl_test
 
 import (
+	"bytes"
+	"errors"
 	"testing"
 	"time"
 
@@ -9,8 +11,10 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	"sigs.k8s.io/yaml"
 
 	sitesv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl"
 )
 
 func testSite() *sitesv1.Site {
@@ -126,6 +130,24 @@ func TestSites(t *testing.T) {
 		require.Equal(t, "Berlin office", got.GetSite().GetDescription())
 	})
 
+	t.Run("-o yaml prints the site as YAML that round-trips to the response", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.Sites.Get.Respond(sitesv1.GetSiteResponse_builder{Site: testSite()}.Build())
+
+		out, _, err := h.run("-o", "yaml", "sites", "get", "berlin")
+		require.NoError(t, err)
+		require.Contains(t, out, "description: Berlin office")
+
+		asJSON, err := yaml.YAMLToJSON([]byte(out))
+		require.NoError(t, err)
+		var got sitesv1.GetSiteResponse
+		require.NoError(t, protojson.Unmarshal(asJSON, &got))
+		require.Equal(t, "berlin", got.GetSite().GetId())
+		require.Equal(t, "Berlin office", got.GetSite().GetDescription())
+		require.True(t, got.GetSite().GetCreatedAt().AsTime().Equal(testSite().GetCreatedAt().AsTime()))
+	})
+
 	t.Run("a server NotFound surfaces as the error", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
@@ -152,6 +174,35 @@ func TestSitesDelete(t *testing.T) {
 		out, _, err := h.run("sites", "delete", "berlin")
 		require.NoError(t, err)
 		require.Contains(t, out, `Delete site "berlin"? [y/N] `)
+		require.Contains(t, out, "Aborted.\n")
+		require.Empty(t, h.Sites.Delete.Requests())
+	})
+
+	t.Run("end of input at the prompt is a no", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.Interactive = true
+		h.Sites.Delete.Respond(deleted)
+
+		out, _, err := h.run("sites", "delete", "berlin")
+		require.NoError(t, err)
+		require.Contains(t, out, "Aborted.\n")
+		require.Empty(t, h.Sites.Delete.Requests())
+	})
+
+	t.Run("a stdin read error is an error, not a no", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.Sites.Delete.Respond(deleted)
+		env := h.env()
+		env.Interactive = true
+		env.Stdin = errReader{errors.New("terminal went away")}
+		var out bytes.Buffer
+		env.Stdout = &out
+
+		err := ctl.NewCommand(env).Run(t.Context(), []string{"ctl", "--config", h.ConfigPath, "sites", "delete", "berlin"})
+		require.ErrorContains(t, err, "terminal went away")
+		require.NotContains(t, out.String(), "Aborted.")
 		require.Empty(t, h.Sites.Delete.Requests())
 	})
 
@@ -201,3 +252,8 @@ func TestSitesDelete(t *testing.T) {
 		require.Len(t, h.Sites.Delete.Requests(), 1)
 	})
 }
+
+// errReader fails every read with err.
+type errReader struct{ err error }
+
+func (r errReader) Read([]byte) (int, error) { return 0, r.err }

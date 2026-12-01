@@ -59,6 +59,10 @@ func (e Env) contextsCommand() *cli.Command {
 }
 
 func (e Env) login(ctx context.Context, cmd *cli.Command) error {
+	if e.Login == nil {
+		return errors.New("no way to log in: this build has no login method")
+	}
+
 	account := cmd.String("account")
 	if err := identity.ValidateAccountID(account); err != nil {
 		return fmt.Errorf("invalid --account: %w", err)
@@ -71,6 +75,12 @@ func (e Env) login(ctx context.Context, cmd *cli.Command) error {
 
 	path, err := e.configPath(cmd)
 	if err != nil {
+		return err
+	}
+
+	// Load the config now, so a corrupt or over-permissive file fails before
+	// the user spends minutes signing in rather than after.
+	if _, err := config.Load(path); err != nil {
 		return err
 	}
 
@@ -92,9 +102,6 @@ func (e Env) login(ctx context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("discovering the control plane at %s: %w", url, err)
 	}
 
-	if e.Login == nil {
-		return errors.New("no way to log in: this build has no login method")
-	}
 	token, err := e.Login.Login(ctx, auth.LoginParams{
 		Issuer:     disco.Issuer,
 		Account:    account,
@@ -219,7 +226,10 @@ func (e Env) contexts(_ context.Context, cmd *cli.Command) error {
 		}
 
 		status := "expired"
-		if c.Token.Expiry.After(time.Now()) {
+		switch {
+		case c.Token.IDToken == "":
+			status = "logged out"
+		case c.Token.Expiry.After(time.Now()):
 			status = "valid"
 		}
 
