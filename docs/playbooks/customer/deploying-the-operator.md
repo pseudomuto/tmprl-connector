@@ -30,8 +30,8 @@ the result as a context. Later commands use it and refresh the token themselves:
 ctl login --account k3x9q --url https://cp.example.com --ca-file ca.pem
 ```
 
-Leave out `--ca-file` if the control plane's certificate is publicly trusted. `ctl contexts` now lists the context and marks it
-current.
+Leave out `--ca-file` if the control plane's certificate is publicly trusted. `ctl contexts` now lists the context,
+with `*` in its `CURRENT` column.
 
 The certificate is your site's identity on the data plane, and the operator in the site's cluster presents it. The
 site's ID is a DNS label (lowercase letters, digits, and hyphens, at most 63 characters), e.g. `my-site`. Use the same
@@ -67,8 +67,10 @@ Errors:
 - `NotFound`: your account has no site with that ID; create it first.
 - `InvalidArgument`: the CSR isn't a valid PEM-encoded request, or its key is too weak (use ECDSA P-256 or stronger,
   or RSA 2048 or stronger).
-- `ctl` says your login expired and to run `ctl login`: your session ended and there's no browser to renew it in. Run
-  `ctl login` again.
+- `login for context "k3x9q" expired; run: ctl login --account k3x9q`: your session ended and `ctl` couldn't renew it
+  without a browser (on a terminal it opens the browser login itself instead). Run the command it prints, adding
+  `--ca-file ca.pem` if you logged in with one; the hint doesn't include it. It also adds `--url <url>` when the URL
+  isn't the default and `--name <context>` when the context name isn't the account ID.
 
 ## 2. Check the certificate against the data plane
 
@@ -175,5 +177,7 @@ attempted), and `Ready`, which is `False` with the reason below when anything is
   certificate's fingerprint isn't enough, since a holder of the key could renew it. Then create a site with a new ID
   and issue its certificate (step 1); the denied ID stays denied.
 - **Removing the site:** ask your platform admin to deny the site (`site k3x9q/my-site`), then delete the `Site`
-  resource, which stops its heartbeats, and delete the site from your account with `ctl sites delete my-site`. Deleting alone revokes nothing: the data plane can't see that the site is gone, so
-  whoever holds its key can keep renewing the certificate indefinitely until the site is denied.
+  resource, which stops its heartbeats, and delete the site from your account with `ctl sites delete my-site`. On a
+  terminal it asks `Delete site "my-site"? [y/N]`; without one (a script, CI) it refuses unless you pass `--yes`.
+  Deleting alone revokes nothing: the data plane can't see that the site is gone, so whoever holds its key can keep
+  renewing the certificate indefinitely until the site is denied.

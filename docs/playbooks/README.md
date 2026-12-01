@@ -32,11 +32,12 @@ Customers are account admins: users whose token carries an admin role claim on t
   like a credential. `ctl contexts` lists them, `ctl use <name>` switches the current one, `--context <name>` picks one
   for a single command, and `ctl logout [name]` clears its tokens (`--forget` removes the context). `-o table|json|yaml`
   picks the output format.
-- Admin steps stay on [`buf curl`](https://buf.build/docs/reference/cli/buf/curl/), which the repo already pins. The servers
-  serve reflection, so no proto files are needed. Pass `--reflect-header '*'` so reflection requests carry the token.
+- Admin steps use [`buf curl`](https://buf.build/docs/reference/cli/buf/curl/), which the repo already pins. The
+  servers serve reflection, so no proto files are needed. Pass `--reflect-header '*'` so reflection requests carry the
+  token.
 - `$CP` is the control plane's URL (e.g. `https://cp.example.com:8443`) and `$DP` the data plane's.
 - `$TOKEN` is an ID token from the Dex broker. Users never present their own identity provider's tokens to the
-  control plane. Admin steps stay on `buf curl` and take the token by hand: run the OIDC authorization code flow
+  control plane. Admin steps take the token by hand: run the OIDC authorization code flow
   (with PKCE) against `<auth publicUrl>/auth`, the control plane's auth listener, which proxies login to Dex. Dex has
   no ingress of its own. Any OIDC client works:
   - the client ID is the account's Dex client, `acct-<account-id>` (`acct-platform` for global admins). It's a public
