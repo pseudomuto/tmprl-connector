@@ -27,6 +27,7 @@
 //	    --platform-client-id tmprl \
 //	    --platform-admin-claim groups=platform-admins \
 //	    --dex-grpc-addr dex:5557 --dex-issuer https://cp.example.com/auth \
+//	    --dex-web-url https://dex.dex.svc:5554/auth \
 //	    --dex-ca-file ca.pem --dex-cert-file tls.crt --dex-key-file tls.key
 //
 // It is idempotent: each run replaces platform.bootstrap with the flags, so
@@ -204,6 +205,11 @@ func newCommand(log *logr.Logger) *cli.Command {
 					},
 					&cli.StringFlag{Name: "dex-grpc-addr", Usage: "host:port of Dex's gRPC API.", Required: true},
 					&cli.StringFlag{Name: "dex-issuer", Usage: "Dex's issuer URL.", Required: true},
+					&cli.StringFlag{
+						Name:     "dex-web-url",
+						Usage:    "Dex's in-cluster web endpoint (the server's dex.webUrl). No connector may use its host.",
+						Required: true,
+					},
 					&cli.StringFlag{Name: "dex-ca-file", Usage: "PEM roots that sign Dex's gRPC server certificate.", Required: true},
 					&cli.StringFlag{Name: "dex-cert-file", Usage: "PEM client certificate for Dex's gRPC API.", Required: true},
 					&cli.StringFlag{Name: "dex-key-file", Usage: "PEM private key for --dex-cert-file.", Required: true},
@@ -381,6 +387,7 @@ func dexConfig(cmd *cli.Command) dex.Config {
 	return dex.Config{
 		Addr:                cmd.String("dex-grpc-addr"),
 		Issuer:              cmd.String("dex-issuer"),
+		WebURL:              cmd.String("dex-web-url"),
 		CAFile:              cmd.String("dex-ca-file"),
 		CertFile:            cmd.String("dex-cert-file"),
 		KeyFile:             cmd.String("dex-key-file"),

@@ -265,6 +265,12 @@ func (c *Client) checkWrite(ctx context.Context, accountID string, spec Connecto
 		return err
 	}
 
+	// The broker check comes first: the allowlist mustn't let Dex's own
+	// hosts through.
+	if err := checkNotBroker(spec.OIDC.Issuer, c.brokerHosts); err != nil {
+		return err
+	}
+
 	return checkIssuerHost(ctx, c.cfg.Resolver, spec.OIDC.Issuer, c.cfg.AllowedPrivateHosts)
 }
 

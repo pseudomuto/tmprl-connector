@@ -426,8 +426,10 @@ func writePEM(path, blockType string, der []byte) error {
 // dir.
 func configFor(addr, dir string) dex.Config {
 	return dex.Config{
-		Addr:     addr,
-		Issuer:   issuer,
+		Addr:   addr,
+		Issuer: issuer,
+		// The test Dex serves its web endpoint at its issuer.
+		WebURL:   issuer,
 		CAFile:   filepath.Join(dir, "ca.pem"),
 		CertFile: filepath.Join(dir, "client.pem"),
 		KeyFile:  filepath.Join(dir, "client-key.pem"),

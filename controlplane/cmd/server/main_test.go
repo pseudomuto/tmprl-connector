@@ -26,7 +26,7 @@ const platformIssuer = "https://idp.example.com"
 
 // dexFlags are the bootstrap command's --dex-* flag values.
 type dexFlags struct {
-	addr, issuer, ca, cert, key string
+	addr, issuer, web, ca, cert, key string
 }
 
 func TestMain(m *testing.M) {
@@ -113,6 +113,21 @@ func TestBootstrapRequiresTheClientSecret(t *testing.T) {
 	err := runCommand(t, args...)
 
 	require.ErrorContains(t, err, "--platform-client-secret")
+}
+
+func TestBootstrapRefusesThePlatformIssuerOnTheBrokersHost(t *testing.T) {
+	t.Parallel()
+
+	// platformIssuer's host is listed as a private host, but it's also
+	// Dex's web host, so Dex would be federated to itself.
+	d := flagsFor(dextest.Config(t))
+	d.web = platformIssuer + "/auth"
+	args := append(bootstrapArgs(migratedDatabase(t), d),
+		"--platform-client-secret", "s3cret", "--platform-admin-claim", "groups=platform-admins")
+
+	err := runCommand(t, args...)
+
+	require.ErrorIs(t, err, dex.ErrForbiddenIssuer)
 }
 
 func TestBootstrapIsIdempotent(t *testing.T) {
@@ -223,7 +238,9 @@ func TestBootstrapGivesUpOnADexThatNeverAnswers(t *testing.T) {
 
 // flagsFor returns the --dex-* flag values that reach the Dex cfg names.
 func flagsFor(cfg dex.Config) dexFlags {
-	return dexFlags{addr: cfg.Addr, issuer: cfg.Issuer, ca: cfg.CAFile, cert: cfg.CertFile, key: cfg.KeyFile}
+	return dexFlags{
+		addr: cfg.Addr, issuer: cfg.Issuer, web: cfg.WebURL, ca: cfg.CAFile, cert: cfg.CertFile, key: cfg.KeyFile,
+	}
 }
 
 // bootstrapArgs returns the bootstrap command's arguments for databaseURL
@@ -231,7 +248,10 @@ func flagsFor(cfg dex.Config) dexFlags {
 // placeholders, for tests that fail before dialing Dex.
 func bootstrapArgs(databaseURL string, d dexFlags) []string {
 	if d == (dexFlags{}) {
-		d = dexFlags{addr: "dex:5557", issuer: "https://dex.example.com", ca: "ca.pem", cert: "c.pem", key: "k.pem"}
+		d = dexFlags{
+			addr: "dex:5557", issuer: "https://dex.example.com", web: "https://dex.tmprl-system.svc:5554/auth",
+			ca: "ca.pem", cert: "c.pem", key: "k.pem",
+		}
 	}
 
 	return []string{
@@ -240,6 +260,7 @@ func bootstrapArgs(databaseURL string, d dexFlags) []string {
 		"--platform-client-id", "tmprl",
 		"--dex-grpc-addr", d.addr,
 		"--dex-issuer", d.issuer,
+		"--dex-web-url", d.web,
 		"--dex-ca-file", d.ca,
 		"--dex-cert-file", d.cert,
 		"--dex-key-file", d.key,

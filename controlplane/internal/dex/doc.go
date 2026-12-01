@@ -28,7 +28,9 @@
 // the spec and checks that the issuer's host resolves only to public
 // addresses (unless Config.AllowedPrivateHosts lists it), because Dex
 // fetches whatever issuer it's given and has no such guard of its own. The
-// check can't stop DNS rebinding; an egress NetworkPolicy on Dex does. Reads
+// check can't stop DNS rebinding; an egress NetworkPolicy on Dex does. An
+// issuer on Dex's own hosts (Config.Issuer's or Config.WebURL's) is refused
+// even when it's listed, so Dex is never federated to itself. Reads
 // fail closed: a connector whose tmprl block can't be decoded is an error,
 // never a connector with default roles.
 //

@@ -119,6 +119,7 @@ func provideDex(p dexParams) (*dex.Client, error) {
 	client, err := dex.Dial(ctx, dex.Config{
 		Addr:                d.GRPCAddr,
 		Issuer:              d.Issuer,
+		WebURL:              d.WebURL,
 		CAFile:              d.CAFile,
 		CertFile:            d.CertFile,
 		KeyFile:             d.KeyFile,

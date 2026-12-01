@@ -6,6 +6,7 @@
 {{- $clientId := required "controlplane.bootstrap.platform.clientId is required: it's the OAuth client ID Dex signs in with at the platform issuer" $platform.clientId -}}
 {{- $clientSecret := required "controlplane.bootstrap.platform.clientSecret.secretName is required: it's the Secret holding the OAuth client secret for the platform issuer" $platform.clientSecret.secretName -}}
 {{- $dexIssuer := required "controlplane.dex.issuer is required: bootstrap registers the platform connector with Dex" $cp.dex.issuer -}}
+{{- $dexWebUrl := required "controlplane.dex.webUrl is required: no connector bootstrap registers may use Dex's own hosts" $cp.dex.webUrl -}}
 {{- $dexAddr := required "controlplane.dex.grpcAddr is required: bootstrap registers the platform connector through Dex's gRPC API" $cp.dex.grpcAddr -}}
 {{- $dexSecret := required "controlplane.dex.apiClient.secretName is required: bootstrap authenticates to Dex's gRPC API with this client certificate" $cp.dex.apiClient.secretName -}}
 {{- $claims := $platform.adminClaims -}}
@@ -60,6 +61,8 @@ spec:
             {{- end }}
             - --dex-issuer
             - {{ $dexIssuer | quote }}
+            - --dex-web-url
+            - {{ $dexWebUrl | quote }}
             - --dex-grpc-addr
             - {{ $dexAddr | quote }}
             - --dex-ca-file

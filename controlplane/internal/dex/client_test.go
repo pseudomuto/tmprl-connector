@@ -32,6 +32,34 @@ func TestDial(t *testing.T) {
 		require.ErrorContains(t, err, "acme1.okta")
 	})
 
+	t.Run("refuses a config without the broker's issuer or web URL host", func(t *testing.T) {
+		t.Parallel()
+
+		tests := []struct {
+			name    string
+			change  func(*dex.Config)
+			wantErr string
+		}{
+			{name: "no issuer", change: func(c *dex.Config) { c.Issuer = "" }, wantErr: "issuer"},
+			{name: "no web URL", change: func(c *dex.Config) { c.WebURL = "" }, wantErr: "web URL"},
+			{name: "a web URL without a host", change: func(c *dex.Config) { c.WebURL = "https:///auth" }, wantErr: "web URL"},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+
+				cfg := dextest.Config(t)
+				tt.change(&cfg)
+
+				c, err := dex.Dial(t.Context(), cfg)
+				if c != nil {
+					_ = c.Close()
+				}
+				require.ErrorContains(t, err, tt.wantErr)
+			})
+		}
+	})
+
 	t.Run("refuses a client cert from another CA", func(t *testing.T) {
 		t.Parallel()
 

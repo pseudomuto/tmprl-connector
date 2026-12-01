@@ -22,8 +22,9 @@ var (
 	// ErrInvalidSpec wraps every reason a ConnectorSpec is rejected.
 	ErrInvalidSpec = errors.New("invalid connector spec")
 
-	// ErrForbiddenIssuer means an issuer's host doesn't resolve only to
-	// public addresses, so Dex mustn't be told to fetch it.
+	// ErrForbiddenIssuer means Dex mustn't be told to fetch an issuer:
+	// its host doesn't resolve only to public addresses, or it's the
+	// broker's own (Config.Issuer's or Config.WebURL's host).
 	ErrForbiddenIssuer = errors.New("issuer must resolve only to public addresses")
 
 	// ErrIssuerLookup means an issuer's host couldn't be resolved.
@@ -86,6 +87,24 @@ func (g GroupFromClaims) Validate() error {
 	return validate.Validate("",
 		validate.Field("claims", g.Claims, notEmpty[string]()),
 	)
+}
+
+// checkNotBroker fails with ErrForbiddenIssuer if issuer's host is one of
+// brokerHosts (ignoring case and port), the hosts Dex itself is served on.
+// A connector there would federate Dex to itself, so it's refused even when
+// the host is an allowed private host.
+func checkNotBroker(issuer string, brokerHosts []string) error {
+	u, err := url.Parse(issuer)
+	if err != nil {
+		return fmt.Errorf("parsing issuer %q: %w", issuer, err)
+	}
+
+	host := u.Hostname()
+	if slices.ContainsFunc(brokerHosts, func(b string) bool { return strings.EqualFold(b, host) }) {
+		return fmt.Errorf("issuer host %q is the broker's own: %w", host, ErrForbiddenIssuer)
+	}
+
+	return nil
 }
 
 // checkIssuerHost fails unless issuer's host resolves only to public

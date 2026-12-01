@@ -433,16 +433,17 @@ func (p providers) dexContext(ctx context.Context) (context.Context, context.Can
 // error converts an error from doing what to accountID's provider id (empty
 // when there's none yet) into a status error, logging anything unexpected.
 // A rejected spec is the caller's own input, so its cause is returned. An
-// issuer the host check refused gets a fixed message and the cause is only
-// logged: it names the addresses the host resolved to, or the resolver's
-// error, and either would let a caller probe internal DNS. Any other cause
+// issuer the host check refused, including one on the broker's own host,
+// gets a fixed message and the cause is only logged: it names the addresses
+// the host resolved to, the resolver's error, or the broker's in-cluster
+// host, and any of them would let a caller probe internal DNS. Any other cause
 // stays in the logs. So does a deadline expiring, which means Dex (or the
 // account's lock) didn't answer in time: it's Unavailable, since a retry
 // may well succeed.
 func (p providers) error(err error, what, accountID, id string) error {
 	switch {
 	case errors.Is(err, dex.ErrForbiddenIssuer):
-		p.logger.Info("refused an issuer that resolves to an internal address",
+		p.logger.Info("refused an internal issuer or the broker's own",
 			"op", what, "account", accountID, "provider", id, "err", err.Error())
 		return status.Error(codes.InvalidArgument, "issuer must resolve only to public addresses")
 	case errors.Is(err, dex.ErrIssuerLookup):

@@ -56,6 +56,13 @@ tests:
       - failedTemplate:
           errorPattern: controlplane.bootstrap.platform.adminClaims is required
 
+  - it: requires Dex's web URL
+    set:
+      controlplane.dex.webUrl: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: controlplane.dex.webUrl is required
+
   - it: bootstraps after the migrations, before every install and upgrade
     asserts:
       - isKind:
@@ -94,6 +101,8 @@ tests:
             - groups=admins
             - --dex-issuer
             - https://cp.example.com/auth
+            - --dex-web-url
+            - https://dex.dex.svc:5556/auth
             - --dex-grpc-addr
             - dex.dex.svc:5557
             - --dex-ca-file

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 
 	dexapi "github.com/dexidp/dex/api/v2"
@@ -30,8 +31,14 @@ type (
 		Addr string
 
 		// Issuer is Dex's issuer URL. Connectors' redirectURI is Issuer +
-		// "/callback".
+		// "/callback". No connector's issuer may be on its host.
 		Issuer string
+
+		// WebURL is Dex's in-cluster web endpoint (the control plane's
+		// dex.webUrl). No connector's issuer may be on its host either,
+		// even one in AllowedPrivateHosts, so Dex is never federated to
+		// itself.
+		WebURL string
 
 		// CAFile verifies Dex's API serving certificate.
 		CAFile string
@@ -74,13 +81,24 @@ type (
 		api  dexapi.DexClient
 		conn *grpc.ClientConn
 		cfg  Config
+
+		// brokerHosts are the hosts of cfg.Issuer and cfg.WebURL, which no
+		// connector's issuer may use.
+		brokerHosts []string
 	}
 )
 
 // Dial connects to Dex's gRPC API over mTLS (TLS 1.3 or later) and checks
 // its version, failing with ErrUnsupportedVersion if it's older than
-// MinVersion.
+// MinVersion. cfg.Issuer and cfg.WebURL must both be URLs with a host, since
+// connectors are checked against them.
 func Dial(ctx context.Context, cfg Config) (*Client, error) {
+	if _, err := urlHost(cfg.Issuer); err != nil {
+		return nil, fmt.Errorf("dex issuer: %w", err)
+	}
+	if _, err := urlHost(cfg.WebURL); err != nil {
+		return nil, fmt.Errorf("dex web URL: %w", err)
+	}
 	for _, id := range cfg.IgnoredConnectors {
 		if _, ok := AccountFromConnectorID(id); ok {
 			return nil, fmt.Errorf("ignored connector %q looks like an account's connector ID", id)
@@ -144,7 +162,16 @@ func newClient(api dexapi.DexClient, cfg Config) *Client {
 		cfg.Resolver = net.DefaultResolver
 	}
 
-	return &Client{api: api, cfg: cfg}
+	// Dial has checked both URLs; a test's client may leave them unset, and
+	// then has nothing to compare.
+	var hosts []string
+	for _, raw := range []string{cfg.Issuer, cfg.WebURL} {
+		if host, err := urlHost(raw); err == nil {
+			hosts = append(hosts, host)
+		}
+	}
+
+	return &Client{api: api, cfg: cfg, brokerHosts: hosts}
 }
 
 // clientTLSConfig loads cfg's client certificate and the CA that verifies
@@ -169,4 +196,17 @@ func clientTLSConfig(cfg Config) (*tls.Config, error) {
 		RootCAs:      roots,
 		MinVersion:   tls.VersionTLS13,
 	}, nil
+}
+
+// urlHost returns raw's hostname, failing if raw isn't a URL with one.
+func urlHost(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", errors.New("must be a URL")
+	}
+	if u.Hostname() == "" {
+		return "", errors.New("must be a URL with a host")
+	}
+
+	return u.Hostname(), nil
 }

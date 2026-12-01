@@ -365,6 +365,101 @@ func TestConnectors(t *testing.T) {
 	})
 }
 
+func TestConnectorsRefuseTheBrokerAsIssuer(t *testing.T) {
+	t.Parallel()
+
+	// brokerClient dials the shared Dex as a broker whose public issuer is
+	// cp.example.com and whose web endpoint is dex.tmprl-system.svc, listing
+	// allowed as private hosts.
+	brokerClient := func(t *testing.T, allowed []string) (*dex.Client, *fakeResolver) {
+		t.Helper()
+
+		r := &fakeResolver{addrs: map[string][]string{
+			"idp.example.com":      {"203.0.113.10"},
+			"cp.example.com":       {"203.0.113.20"},
+			"dex.tmprl-system.svc": {"10.96.0.20"},
+		}}
+		cfg := dextest.Config(t)
+		cfg.Issuer = "https://cp.example.com/auth"
+		cfg.WebURL = "https://dex.tmprl-system.svc:5554/auth"
+		cfg.AllowedPrivateHosts = allowed
+		cfg.Resolver = r
+		c, err := dex.Dial(t.Context(), cfg)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = c.Close() })
+
+		return c, r
+	}
+
+	tests := []struct {
+		name    string
+		issuer  string
+		allowed []string
+	}{
+		{name: "the public issuer's host", issuer: "https://cp.example.com/auth"},
+		{
+			name:    "the public issuer's host, even when listed",
+			issuer:  "https://cp.example.com/auth",
+			allowed: []string{"cp.example.com"},
+		},
+		{name: "the web endpoint's host", issuer: "https://dex.tmprl-system.svc:5554/auth"},
+		{
+			name:    "the web endpoint's host, even when listed",
+			issuer:  "https://dex.tmprl-system.svc:5554/auth",
+			allowed: []string{"dex.tmprl-system.svc"},
+		},
+		{name: "either host, ignoring case and port", issuer: "https://CP.Example.com:8443/other"},
+	}
+	for _, tt := range tests {
+		t.Run("create refuses "+tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c, r := brokerClient(t, tt.allowed)
+			account := dextest.NewAccountID(t)
+			spec := connectorSpec("Acme")
+			spec.OIDC.Issuer = tt.issuer
+
+			_, err := c.CreateConnector(t.Context(), account, spec)
+
+			require.ErrorIs(t, err, dex.ErrForbiddenIssuer)
+			require.Zero(t, r.calls.Load(), "refused before the host was resolved")
+			require.Empty(t, rawIDs(t, account))
+		})
+	}
+
+	t.Run("put refuses the broker's host", func(t *testing.T) {
+		t.Parallel()
+
+		c, _ := brokerClient(t, []string{"dex.tmprl-system.svc"})
+		account := dextest.NewAccountID(t)
+		spec := connectorSpec("Acme")
+		spec.OIDC.Issuer = "https://dex.tmprl-system.svc:5554/auth"
+
+		_, err := c.PutConnector(t.Context(), dex.ConnectorID(account, "fixed"), spec)
+
+		require.ErrorIs(t, err, dex.ErrForbiddenIssuer)
+		require.Empty(t, rawIDs(t, account))
+	})
+
+	t.Run("update refuses the broker's host and keeps the connector", func(t *testing.T) {
+		t.Parallel()
+
+		c, _ := brokerClient(t, nil)
+		account := dextest.NewAccountID(t)
+		created, err := c.CreateConnector(t.Context(), account, connectorSpec("Acme"))
+		require.NoError(t, err)
+		spec := connectorSpec("Acme")
+		spec.OIDC.Issuer = "https://cp.example.com/auth"
+
+		_, err = c.UpdateConnector(t.Context(), account, created.ID, spec)
+
+		require.ErrorIs(t, err, dex.ErrForbiddenIssuer)
+		got, err := c.GetConnector(t.Context(), account, created.ID)
+		require.NoError(t, err)
+		require.Equal(t, "https://idp.example.com", got.Spec.OIDC.Issuer)
+	})
+}
+
 func (f *fakeAPI) ListClients(context.Context, *dexapi.ListClientReq, ...grpc.CallOption) (*dexapi.ListClientResp, error) {
 	return &dexapi.ListClientResp{Clients: f.clients}, nil
 }
