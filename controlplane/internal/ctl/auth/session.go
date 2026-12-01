@@ -229,13 +229,13 @@ func refresh(ctx context.Context, client *http.Client, c *config.Context) (confi
 }
 
 // isOAuthError reports whether err is the token endpoint refusing the
-// request (an RFC 6749 error such as invalid_grant), which another login can
-// fix. Network failures and server errors (5xx, including a proxy's 502
-// with no OAuth error) aren't: logging in again wouldn't help.
+// request with an RFC 6749 error (an error field in the response), which
+// another login can fix. The status doesn't matter: Dex answers 500
+// invalid_request when the upstream connector can't refresh, for example
+// because it never issued an upstream refresh token. Network failures and
+// responses with no OAuth error (such as a proxy's plain-text 502) aren't:
+// logging in again wouldn't help.
 func isOAuthError(err error) bool {
 	var re *oauth2.RetrieveError
-	if !errors.As(err, &re) || re.ErrorCode == "" {
-		return false
-	}
-	return re.Response == nil || re.Response.StatusCode < http.StatusInternalServerError
+	return errors.As(err, &re) && re.ErrorCode != ""
 }

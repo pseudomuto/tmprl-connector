@@ -174,6 +174,55 @@ func TestSession(t *testing.T) {
 		require.Equal(t, "old", s.saved(t).IDToken)
 	})
 
+	t.Run("an upstream refresh failure on a terminal logs in again", func(t *testing.T) {
+		t.Parallel()
+		s := newSessionSetup(t, fakeDexOptions{Refresh: refreshUpstreamFailed}, config.Token{
+			IDToken: "old",
+			Expiry:  time.Now().Add(10 * time.Second),
+		})
+		s.setRefresh(t, s.dex.GrantRefresh())
+		login := &fakeLoginer{token: config.Token{IDToken: "logged-in", Expiry: time.Now().Add(time.Hour)}}
+
+		tok, err := s.session(login, true).IDToken(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, "logged-in", tok)
+		require.Equal(t, 1, login.calls)
+		require.Equal(t, 1, s.dex.TokenCalls("refresh_token"))
+	})
+
+	t.Run("an upstream refresh failure without a terminal asks for login", func(t *testing.T) {
+		t.Parallel()
+		s := newSessionSetup(t, fakeDexOptions{Refresh: refreshUpstreamFailed}, config.Token{
+			IDToken: "old",
+			Expiry:  time.Now().Add(10 * time.Second),
+		})
+		s.setRefresh(t, s.dex.GrantRefresh())
+		login := &fakeLoginer{}
+
+		_, err := s.session(login, false).IDToken(t.Context())
+		var lre *auth.LoginRequiredError
+		require.ErrorAs(t, err, &lre)
+		require.Zero(t, login.calls)
+		require.Equal(t, "old", s.saved(t).IDToken)
+	})
+
+	t.Run("a proxy error without an OAuth error is an error, not a login", func(t *testing.T) {
+		t.Parallel()
+		s := newSessionSetup(t, fakeDexOptions{Refresh: refreshBadGateway}, config.Token{
+			IDToken: "old",
+			Expiry:  time.Now().Add(10 * time.Second),
+		})
+		s.setRefresh(t, s.dex.GrantRefresh())
+		login := &fakeLoginer{}
+
+		_, err := s.session(login, true).IDToken(t.Context())
+		require.ErrorContains(t, err, "502")
+		var lre *auth.LoginRequiredError
+		require.False(t, errors.As(err, &lre))
+		require.Zero(t, login.calls)
+		require.Equal(t, "old", s.saved(t).IDToken)
+	})
+
 	t.Run("an unreachable issuer is an error, not a login", func(t *testing.T) {
 		t.Parallel()
 		s := newSessionSetup(t, fakeDexOptions{}, config.Token{IDToken: "old", Expiry: time.Now().Add(10 * time.Second)})

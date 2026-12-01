@@ -13,8 +13,8 @@
 //
 // Session hands commands an ID token for a stored context. It refreshes one
 // that expires within 30 seconds under the config file's lock, so concurrent
-// ctl processes refresh once (Dex's refresh tokens are single use), and falls
-// back to logging in again, or to a LoginRequiredError when no one is there
-// to log in, only when Dex rejects the refresh. Tokens are credentials: nothing here
-// writes them to output or logs.
+// ctl processes refresh once (Dex's refresh tokens are single use). When there
+// is no refresh token, or Dex refuses the refresh with an OAuth error, it logs
+// in again, or returns a LoginRequiredError when no one is there to log in.
+// Tokens are credentials: nothing here writes them to output or logs.
 package auth

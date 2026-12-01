@@ -31,6 +31,13 @@ const (
 	refreshOmitsToken
 	// refreshInvalidGrant answers invalid_grant.
 	refreshInvalidGrant
+	// refreshUpstreamFailed answers 500 invalid_request, as Dex does when
+	// the upstream connector can't refresh (for example, it never issued an
+	// upstream refresh token).
+	refreshUpstreamFailed
+	// refreshBadGateway answers a plain-text 502 with no OAuth error, like a
+	// proxy in front of Dex.
+	refreshBadGateway
 )
 
 const fakeKeyID = "fake-dex-key"
@@ -239,6 +246,12 @@ func (f *fakeDex) serveToken(w http.ResponseWriter, r *http.Request) {
 			f.issue(w, r.PostForm.Get("client_id"), "", false)
 		case refreshInvalidGrant:
 			tokenError(w, "invalid_grant")
+		case refreshUpstreamFailed:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_request"})
+		case refreshBadGateway:
+			http.Error(w, "Bad Gateway", http.StatusBadGateway)
 		}
 
 	default:
