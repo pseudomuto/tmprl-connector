@@ -76,7 +76,8 @@ req="$(jq -n --arg acct "$id" --arg issuer "$issuer" --arg client "$client_id" -
   accountId: $acct,
   spec: {
     name: "Dev upstream",
-    oidc: {issuer: $issuer, clientId: $client, clientSecret: $secret, insecureEnableGroups: true},
+    oidc: {issuer: $issuer, clientId: $client, clientSecret: $secret, insecureEnableGroups: true,
+      scopes: ["profile", "email", "groups"]},
     roleClaims: [{name: "groups", value: "tmprl-owners", role: "ROLE_ADMIN"}]
   }
 }')"
