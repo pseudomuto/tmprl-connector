@@ -2,6 +2,9 @@
 {{- $cp := .Values.controlplane -}}
 {{- $name := include "tmprl-connector-api.componentName" (dict "ctx" . "component" "controlplane") -}}
 {{- $tlsSecret := required "controlplane.tls.secretName is required when the control plane is enabled" $cp.tls.secretName -}}
+{{- $_ := required "controlplane.auth.publicUrl is required: it's where users reach the auth listener, and Dex's issuer is this plus /auth" $cp.auth.publicUrl -}}
+{{- $_ := required "controlplane.auth.grpcAddress is required: ctl calls the gRPC API here after logging in" $cp.auth.grpcAddress -}}
+{{- $_ := required "controlplane.dex.webUrl is required: the auth listener proxies login to Dex's web endpoint" $cp.dex.webUrl -}}
 {{- $dbSecret := required "controlplane.database.secretName is required when the control plane is enabled: it keeps its records in Postgres" $cp.database.secretName -}}
 {{- $_ := required "controlplane.dex.issuer is required: users sign in through Dex, and the server verifies the tokens it issues" $cp.dex.issuer -}}
 {{- $_ := required "controlplane.dex.grpcAddr is required: the server manages Dex's connectors through its gRPC API" $cp.dex.grpcAddr -}}
@@ -63,6 +66,8 @@ spec:
           ports:
             - name: grpc
               containerPort: {{ $cp.service.port }}
+            - name: auth
+              containerPort: {{ $cp.auth.port }}
             - name: health
               containerPort: {{ $cp.healthPort }}
           # The gRPC health service requires authentication, which kubelet
@@ -98,6 +103,11 @@ spec:
             - name: dex-api-client
               mountPath: /etc/tmprl/dex-api
               readOnly: true
+            {{- if $cp.auth.tls.secretName }}
+            - name: auth-tls
+              mountPath: /etc/tmprl/auth
+              readOnly: true
+            {{- end }}
             {{- if $cp.oidc.ca.secretName }}
             - name: oidc-ca
               mountPath: /etc/tmprl/oidc-ca
@@ -128,6 +138,14 @@ spec:
               - {key: tls.crt, path: tls.crt}
               - {key: tls.key, path: tls.key}
               - {key: ca.crt, path: ca.crt}
+        {{- with $cp.auth.tls.secretName }}
+        - name: auth-tls
+          secret:
+            secretName: {{ . }}
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+        {{- end }}
         {{- with $cp.oidc.ca.secretName }}
         - name: oidc-ca
           secret:
@@ -177,5 +195,11 @@ spec:
       targetPort: grpc
       {{- if and (eq $cp.service.type "NodePort") $cp.service.nodePort }}
       nodePort: {{ $cp.service.nodePort }}
+      {{- end }}
+    - name: auth
+      port: {{ $cp.auth.port }}
+      targetPort: auth
+      {{- if and (eq $cp.service.type "NodePort") $cp.auth.service.nodePort }}
+      nodePort: {{ $cp.auth.service.nodePort }}
       {{- end }}
 {{- end }}

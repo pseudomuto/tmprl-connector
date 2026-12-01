@@ -106,6 +106,29 @@ controlplane:
   tls:
     secretName: ""
 
+  # The auth listener: an unauthenticated HTTPS port that serves the login
+  # discovery document and proxies the login paths to Dex, so `ctl` and
+  # browsers reach Dex without an ingress of its own. Put it behind a
+  # publicly trusted certificate.
+  auth:
+    # The https URL users reach the auth listener at, with no path, e.g.
+    # https://cp.example.com. Dex's issuer is this plus /auth, and customers
+    # register <publicUrl>/auth/callback at their identity providers.
+    # Required.
+    publicUrl: ""
+    # The host:port `ctl` calls the gRPC API at after logging in, e.g.
+    # cp.example.com:443. Required.
+    grpcAddress: ""
+    # The container port the listener binds, and the Service port.
+    port: 8444
+    # The listener's certificate: a Secret with tls.crt and tls.key. Unset
+    # means it uses the serving certificate (tls.secretName).
+    tls:
+      secretName: ""
+    service:
+      # Only used when service.type is NodePort.
+      nodePort: null
+
   # Users sign in through Dex, the broker that fronts every account's
   # upstream identity provider. Dex is a separate release; see
   # docs/playbooks/admin/initial-deployment.md. The control plane manages its
@@ -114,8 +137,14 @@ controlplane:
   # bootstrap). The old oidc.issuers, oidc.existingConfigMap, and
   # oidc.sharedIssuers values are refused.
   dex:
-    # Dex's issuer URL, the iss its tokens carry. Required.
+    # Dex's issuer URL, the iss its tokens carry. It must be
+    # <auth.publicUrl>/auth: the auth listener proxies login to Dex there.
+    # Required.
     issuer: ""
+    # Dex's in-cluster web endpoint, https with the path /auth, e.g.
+    # https://dex.dex.svc:5556/auth. Only the control plane reaches it: Dex
+    # has no ingress. Required.
+    webUrl: ""
     # host:port of Dex's gRPC API, e.g. dex.dex.svc:5557. Required.
     grpcAddr: ""
     # The client certificate the control plane (and its bootstrap Job) use

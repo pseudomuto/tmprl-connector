@@ -26,10 +26,13 @@ Customers are account admins: users whose token carries an admin role claim on t
   serve reflection, so no proto files are needed. Pass `--reflect-header '*'` so reflection requests carry the token.
 - `$CP` is the control plane's URL (e.g. `https://cp.example.com:8443`) and `$DP` the data plane's.
 - `$TOKEN` is an ID token from the Dex broker. Users never present their own identity provider's tokens to the
-  control plane. Nothing in this repo signs users in yet; any OIDC client that gets a token from Dex like this works:
+  control plane. Admin steps stay on `buf curl` and take the token by hand: run the OIDC authorization code flow
+  (with PKCE) against `<auth publicUrl>/auth`, the control plane's auth listener, which proxies login to Dex. Dex has
+  no ingress of its own. Any OIDC client works:
   - the client ID is the account's Dex client, `acct-<account-id>` (`acct-platform` for global admins). It's a public
     client, so there's no secret, and it has no registered redirect URIs, so Dex accepts only loopback
     (`http://localhost:<port>/...`) or out-of-band redirects for the authorization code flow;
+  - the redirect is a loopback URL, `http://localhost:<port>/callback`;
   - the scopes are `openid federated:id groups email`. Without `federated:id`, Dex leaves out the claim that names
     the user's connector, and the control plane rejects the token;
   - alternatively, trade an ID token from the user's upstream identity provider (issued to the connector's client ID,

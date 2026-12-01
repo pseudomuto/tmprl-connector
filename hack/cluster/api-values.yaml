@@ -30,8 +30,16 @@ controlplane:
     secretName: controlplane-database
   # The broker Dex (hack/cluster/dex-values.yaml). Its API client cert comes
   # from dex-api-ca, which signs nothing else.
+  # The auth listener, which proxies login to Dex; the kind port mappings
+  # match these.
+  auth:
+    publicUrl: https://localhost:18444
+    grpcAddress: localhost:18443
+    service:
+      nodePort: 30444
   dex:
-    issuer: https://dex.tmprl-system.svc:5554
+    issuer: https://localhost:18444/auth
+    webUrl: https://dex.tmprl-system.svc:5554/auth
     grpcAddr: dex.tmprl-system.svc:5557
     apiClient:
       secretName: dex-api-client-tls

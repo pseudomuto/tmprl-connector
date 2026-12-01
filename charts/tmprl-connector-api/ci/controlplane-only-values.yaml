@@ -5,8 +5,12 @@ controlplane:
     secretName: controlplane-tls
   database:
     secretName: controlplane-database
+  auth:
+    publicUrl: https://cp.example.com
+    grpcAddress: cp.example.com:443
   dex:
-    issuer: https://dex.example.com
+    issuer: https://cp.example.com/auth
+    webUrl: https://dex.dex.svc:5556/auth
     grpcAddr: dex.dex.svc:5557
     apiClient:
       secretName: dex-api-client

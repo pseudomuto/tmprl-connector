@@ -27,11 +27,15 @@ You need:
 4. **A CA dedicated to Dex's gRPC API**, signing Dex's gRPC serving certificate and the control plane's client
    certificate, and nothing else. Dex checks a client certificate's chain but not its name, so any certificate this CA
    signs can manage every account's identity providers.
-5. **Dex's issuer URL** (e.g. `https://dex.example.com`) and a serving certificate for it. Users' browsers and upstream
-   identity providers' redirects reach Dex there, and it's the `iss` of every token Dex issues.
+5. **The control plane's public auth URL** (e.g. `https://cp.example.com`) and a publicly trusted certificate for it.
+   The control plane's auth listener serves it and proxies login to Dex, so Dex has no ingress of its own. Dex's issuer
+   is that URL plus `/auth` (e.g. `https://cp.example.com/auth`), which is the `iss` of every token Dex issues, and
+   users' browsers and upstream identity providers' redirects reach Dex through it. You also need the host:port `ctl`
+   calls the gRPC API at (e.g. `cp.example.com:443`).
 6. **The platform's upstream identity provider**: an OIDC issuer your operators sign in with, and an OAuth client there
    for Dex:
-   - its redirect URI is Dex's callback, `<dex issuer>/callback` (e.g. `https://dex.example.com/callback`);
+   - its redirect URI is Dex's callback, `<auth publicUrl>/auth/callback` (e.g.
+     `https://cp.example.com/auth/callback`);
    - its client ID and client secret;
    - a claim that marks global admins: `groups`, `email`, or `email_verified`, e.g. `groups` containing
      `tmprl-platform-admins`. Those are the only claims Dex passes through.
@@ -44,12 +48,16 @@ You need:
 ## 1. Deploy Dex
 
 Install Dex from its own chart (`dex/dex`, from [dexidp/helm-charts](https://github.com/dexidp/helm-charts)) as a
-separate release, in any namespace or cluster the control plane can reach.
+separate release, in any namespace or cluster the control plane can reach. Dex gets no ingress: only the control plane
+reaches its web port, through its auth listener.
 [`dex-values.example.yaml`](dex-values.example.yaml) is a starting point; it's the kind cluster's values without the
 dev-only parts. What it sets, and why:
 
 - **Dex v2.46.1 or later** (`image.tag`). Earlier versions let token exchange bypass a client's `allowedConnectors`, and
   the control plane refuses to start against them.
+- **The issuer** (`config.issuer`), the control plane's `auth.publicUrl` plus `/auth`.
+- **Refresh tokens**, which Dex issues for `offline_access` by default. `ctl` logins refresh with them, so don't
+  disable them.
 - **Postgres storage**, in Dex's own database. All replicas share it, so a connector change reaches every replica.
 - **`DEX_API_CONNECTORS_CRUD=true`**, which lets the control plane manage connectors through the gRPC API.
 - **The gRPC API over mTLS** (`config.grpc`), requiring a client certificate from the CA dedicated to it.
@@ -62,12 +70,13 @@ Create its Secrets in Dex's namespace:
 
 | Secret | Keys | Used for |
 | --- | --- | --- |
-| `dex-tls` | `tls.crt`, `tls.key` | The web endpoint, for the issuer's hostname |
+| `dex-tls` | `tls.crt`, `tls.key` | The web endpoint, for the host in `controlplane.dex.webUrl`; only the control plane connects, so it needs to trust it (see `controlplane.oidc.ca`), not browsers |
 | `dex-api-tls` | `tls.crt`, `tls.key` | The gRPC API, from the dedicated CA, for the host in `controlplane.dex.grpcAddr` |
 | `dex-api-ca-tls` | `tls.crt` | The dedicated CA's certificate, which API clients must chain to |
 | `dex-database` | `password` | Dex's database role |
 
-Then install it and expose its https port (5554) at the issuer URL:
+Then install it. Don't expose it: the control plane reaches its https port (5554) in the cluster, at
+`controlplane.dex.webUrl` (e.g. `https://dex.dex.svc:5554/auth`):
 
 ```sh
 helm install dex dex --repo https://charts.dexidp.io --version 0.26.0 -n dex -f dex-values.yaml
@@ -106,6 +115,7 @@ In the API release's namespace:
 | Secret | Keys | Chart value |
 | --- | --- | --- |
 | Control plane serving certificate | `tls.crt`, `tls.key` | `controlplane.tls.secretName` |
+| Auth listener certificate, publicly trusted for the auth URL (optional; unset means the serving certificate) | `tls.crt`, `tls.key` | `controlplane.auth.tls.secretName` |
 | Data plane serving certificate | `tls.crt`, `tls.key` | `dataplane.tls.secretName` |
 | Issuing CA | `tls.crt`, `tls.key` | `issuingCA.secretName` |
 | Root CA bundle clients must chain to | any, e.g. `tls.crt` or `ca.crt` | `dataplane.clientCA.secretName` and `.key` |
@@ -333,9 +343,19 @@ controlplane:
   database:
     secretName: tmprl-database
     key: url
+  # The auth listener, which proxies login to Dex. Its certificate replaces
+  # the one Dex used to need for the public issuer: browsers and ctl trust
+  # the auth listener, never Dex.
+  auth:
+    publicUrl: https://cp.example.com
+    grpcAddress: cp.example.com:443
+    tls:
+      secretName: tmprl-auth-tls # omit to use the serving certificate
   dex:
-    # Exactly Dex's config.issuer.
-    issuer: https://dex.example.com
+    # Exactly Dex's config.issuer: auth.publicUrl plus /auth.
+    issuer: https://cp.example.com/auth
+    # Dex's in-cluster web endpoint, https with the path /auth.
+    webUrl: https://dex.dex.svc:5554/auth
     grpcAddr: dex.dex.svc:5557
     apiClient:
       secretName: dex-api-client-tls
@@ -357,7 +377,9 @@ controlplane:
 ```
 
 The control plane fetches Dex's discovery document and keys from `controlplane.dex.issuer`, and refuses private
-addresses unless the host is in `controlplane.oidc.allowedPrivateHosts`. The bootstrap Job gets the same Dex settings
+addresses unless the host is in `controlplane.oidc.allowedPrivateHosts`. It also needs to reach its own auth listener
+there, e.g. through split DNS, and to trust the certificate Dex's web endpoint serves at `controlplane.dex.webUrl`
+(`controlplane.oidc.ca`, if it isn't publicly trusted). The bootstrap Job gets the same Dex settings
 and private hosts as the server, so they can't disagree.
 
 An in-cluster upstream issuer needs two more things. Dex's own egress must reach it, so add an explicit egress rule for
@@ -391,8 +413,8 @@ The control plane refuses to start until both have run, and refuses a Dex older 
    or Dex, or an invalid issuer.
 2. Both servers are ready. Their health ports serve `/readyz` (8081 for the control plane, 9081 for the data plane);
    the Pods' readiness probes use them.
-3. A global admin can call the control plane. Get a token from Dex for the platform account's client (see
-   [Conventions](../README.md#conventions)) as someone with the admin claim, then list the platform account's
+3. A global admin can call the control plane. Get a token for the platform account's client through the auth
+   listener (see [Conventions](../README.md#conventions)) as someone with the admin claim, then list the platform account's
    providers:
 
    ```sh
@@ -464,6 +486,6 @@ controlplane bootstrap \
   --platform-issuer https://ops-idp.example.com \
   --platform-client-id tmprl-broker \
   --platform-admin-claim groups=tmprl-platform-admins \
-  --dex-issuer https://dex.example.com --dex-grpc-addr dex.dex.svc:5557 \
+  --dex-issuer https://cp.example.com/auth --dex-grpc-addr dex.dex.svc:5557 \
   --dex-ca-file ca.crt --dex-cert-file tls.crt --dex-key-file tls.key
 ```

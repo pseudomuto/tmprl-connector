@@ -67,7 +67,9 @@ envVars:
 
 # Our files live outside /etc/dex, where the chart mounts the config Secret.
 volumes:
-  # The web endpoint's serving certificate, for the issuer's hostname.
+  # The web endpoint's serving certificate, for the host in
+  # controlplane.dex.webUrl (e.g. dex.dex.svc). Only the control plane
+  # connects, so it needs to be trusted by it, not by browsers.
   - name: web-tls
     secret:
       secretName: dex-tls
@@ -99,10 +101,13 @@ volumeMounts:
     mountPath: /tmp
 
 config:
-  # Also the iss of every token Dex issues, and the base of the redirect URI
-  # (<issuer>/callback) customers register with their identity providers.
-  # The control plane's controlplane.dex.issuer must match it exactly.
-  issuer: https://dex.example.com
+  # The control plane's auth listener URL plus /auth (its
+  # controlplane.auth.publicUrl + /auth). It's the iss of every token Dex
+  # issues, and the base of the redirect URI (<issuer>/callback) customers
+  # register with their identity providers. controlplane.dex.issuer must
+  # match it exactly. Dex has no ingress: the auth listener proxies the login
+  # paths to its https port (5554), and controlplane.dex.webUrl points there.
+  issuer: https://cp.example.com/auth
   storage:
     type: postgres
     config:
@@ -126,6 +131,9 @@ config:
     tlsKey: /etc/dex-api-tls/tls.key
     tlsClientCA: /etc/dex-api-ca/ca.pem
     tlsMinVersion: "1.3"
+  # Dex must issue refresh tokens for the offline_access scope, which is its
+  # default; ctl logins refresh with them. Leave the default expiry.refreshTokens
+  # settings alone, and don't disable refresh tokens.
   oauth2:
     skipApprovalScreen: true
   # A placeholder: v2.46.1 refuses to start without a connector, and the

@@ -46,8 +46,17 @@ key: /etc/tmprl/server/tls.key
 cert: /etc/tmprl/server/tls.crt
 health:
   addr: {{ printf ":%v" $cp.healthPort | quote }}
+auth:
+  addr: {{ printf ":%v" $cp.auth.port | quote }}
+  {{- if $cp.auth.tls.secretName }}
+  key: /etc/tmprl/auth/tls.key
+  cert: /etc/tmprl/auth/tls.crt
+  {{- end }}
+  publicUrl: {{ $cp.auth.publicUrl | quote }}
+  grpcAddress: {{ $cp.auth.grpcAddress | quote }}
 dex:
   issuer: {{ $cp.dex.issuer | quote }}
+  webUrl: {{ $cp.dex.webUrl | quote }}
   grpcAddr: {{ $cp.dex.grpcAddr | quote }}
   caFile: /etc/tmprl/dex-api/ca.crt
   certFile: /etc/tmprl/dex-api/tls.crt

@@ -98,8 +98,13 @@ tests:
             cert: /etc/tmprl/server/tls.crt
             health:
               addr: ":8081"
+            auth:
+              addr: ":8444"
+              publicUrl: "https://cp.example.com"
+              grpcAddress: "cp.example.com:443"
             dex:
-              issuer: "https://dex.example.com"
+              issuer: "https://cp.example.com/auth"
+              webUrl: "https://dex.dex.svc:5556/auth"
               grpcAddr: "dex.dex.svc:5557"
               caFile: /etc/tmprl/dex-api/ca.crt
               certFile: /etc/tmprl/dex-api/tls.crt
@@ -167,7 +172,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: "(?m)^dex:\n  issuer: \"https://dex.example.com\"\n"
+          pattern: "(?m)^dex:\n  issuer: \"https://cp.example.com/auth\"\n"
       - matchRegex:
           path: data["config.yaml"]
           pattern: "(?m)^  grpcAddr: \"dex.dex.svc:5557\"$"
@@ -284,6 +289,9 @@ tests:
             - name: grpc
               port: 8443
               targetPort: grpc
+            - name: auth
+              port: 8444
+              targetPort: auth
 
   - it: leaves issuersFile out of the config, since providers live in the database
     documentSelector:
@@ -293,3 +301,153 @@ tests:
       - notMatchRegex:
           path: data["config.yaml"]
           pattern: issuersFile
+
+  - it: requires the auth listener's public URL
+    set:
+      controlplane.auth.publicUrl: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: controlplane.auth.publicUrl is required
+
+  - it: requires the public gRPC address ctl calls after logging in
+    set:
+      controlplane.auth.grpcAddress: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: controlplane.auth.grpcAddress is required
+
+  - it: requires Dex's in-cluster web URL
+    set:
+      controlplane.dex.webUrl: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: controlplane.dex.webUrl is required
+
+  - it: serves the auth listener with the serving certificate by default
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: auth
+            containerPort: 8444
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: auth-tls
+            secret:
+              secretName: auth-cert
+              items:
+                - {key: tls.crt, path: tls.crt}
+                - {key: tls.key, path: tls.key}
+
+  - it: omits the auth key and cert without an auth Secret
+    documentSelector:
+      path: metadata.name
+      value: tmprl-connector-api-controlplane-config
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: /etc/tmprl/auth
+
+  - it: mounts the auth Secret and points the config at it
+    set:
+      controlplane.auth.tls.secretName: auth-cert
+    asserts:
+      - equal:
+          path: data["config.yaml"]
+          value: |
+            addr: ":8443"
+            key: /etc/tmprl/server/tls.key
+            cert: /etc/tmprl/server/tls.crt
+            health:
+              addr: ":8081"
+            auth:
+              addr: ":8444"
+              key: /etc/tmprl/auth/tls.key
+              cert: /etc/tmprl/auth/tls.crt
+              publicUrl: "https://cp.example.com"
+              grpcAddress: "cp.example.com:443"
+            dex:
+              issuer: "https://cp.example.com/auth"
+              webUrl: "https://dex.dex.svc:5556/auth"
+              grpcAddr: "dex.dex.svc:5557"
+              caFile: /etc/tmprl/dex-api/ca.crt
+              certFile: /etc/tmprl/dex-api/tls.crt
+              keyFile: /etc/tmprl/dex-api/tls.key
+            denylistFile: /etc/tmprl/denylist/denied.txt
+            trustReloadInterval: 10s
+            shutdownTimeout: 30s
+        documentSelector:
+          path: metadata.name
+          value: tmprl-connector-api-controlplane-config
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: auth-tls
+            secret:
+              secretName: auth-cert
+              items:
+                - {key: tls.crt, path: tls.crt}
+                - {key: tls.key, path: tls.key}
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: auth-tls
+            mountPath: /etc/tmprl/auth
+            readOnly: true
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: listens for the auth listener on a custom port
+    set:
+      controlplane.auth.port: 9444
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: auth
+            containerPort: 9444
+        documentSelector:
+          path: kind
+          value: Deployment
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^  addr: ":9444"$'
+        documentSelector:
+          path: metadata.name
+          value: tmprl-connector-api-controlplane-config
+
+  - it: exposes the auth port on its Service beside gRPC
+    documentSelector:
+      path: kind
+      value: Service
+    asserts:
+      - contains:
+          path: spec.ports
+          content:
+            name: auth
+            port: 8444
+            targetPort: auth
+
+  - it: pins the auth NodePort when the Service is a NodePort
+    set:
+      controlplane.service.type: NodePort
+      controlplane.auth.service.nodePort: 30444
+    documentSelector:
+      path: kind
+      value: Service
+    asserts:
+      - contains:
+          path: spec.ports
+          content:
+            name: auth
+            port: 8444
+            targetPort: auth
+            nodePort: 30444

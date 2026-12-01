@@ -14,8 +14,10 @@ from the client their token was issued to.
 
 ## Before you start
 
-The customer creates an OAuth client for Dex at its identity provider, with **`<dex issuer>/callback`** as the redirect
-URI (e.g. `https://dex.example.com/callback`; the issuer is the chart's `controlplane.dex.issuer`). Then get from them:
+The customer creates an OAuth client for Dex at its identity provider, with **`<auth publicUrl>/auth/callback`** as the
+redirect URI (e.g. `https://cp.example.com/auth/callback`; the auth URL is the chart's `controlplane.auth.publicUrl`,
+and Dex's issuer is that plus `/auth`). Dex has no ingress of its own, so this is the only public callback. Then get
+from them:
 
 | What | Example | Notes |
 | --- | --- | --- |
@@ -28,7 +30,8 @@ URI (e.g. `https://dex.example.com/callback`; the issuer is the chart's `control
 Role claims can only name `groups`, `email`, or `email_verified`, the claims Dex passes through. A `groups` claim needs
 the upstream to send `groups` and the connector to set `insecureEnableGroups`, or Dex drops it.
 
-You also need a global admin token (`$TOKEN`), and `$CP`, the control plane's URL.
+You also need a global admin token (`$TOKEN`), got through the auth listener (see
+[Conventions](../README.md#conventions)), and `$CP`, the control plane's URL.
 
 ## 1. Create the account
 
@@ -117,7 +120,7 @@ Errors:
 ## 3. Check it worked
 
 The control plane picks up the new provider right away on the replica that took the write, and on the others within
-`trustReloadInterval` (10 seconds by default). Then ask one of the customer's admins to sign in through Dex (see
+`trustReloadInterval` (10 seconds by default). Then ask one of the customer's admins to sign in through `<auth publicUrl>/auth` (see
 [Conventions](../README.md#conventions); their client is `acct-k3x9q`) and list their providers with their own token:
 
 ```sh
@@ -135,7 +138,8 @@ matches no claim.
 Send the customer:
 
 - their account ID, and their Dex client ID, `acct-<account-id>`;
-- the control plane URL, the data plane URL, and Dex's issuer URL;
+- the control plane URL, the data plane URL, and the auth URL (`controlplane.auth.publicUrl`; Dex's issuer is that plus
+  `/auth`);
 - the next playbook: [deploying the operator and registering a site](../customer/deploying-the-operator.md).
 
 ## Offboarding a customer
