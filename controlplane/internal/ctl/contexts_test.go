@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/encoding/protojson"
 
+	callerv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/caller/v1"
 	sitesv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/config"
@@ -45,6 +47,41 @@ func TestContexts(t *testing.T) {
 		require.Len(t, calls, 1)
 		require.Equal(t, harnessIssuer, calls[0].Issuer)
 		require.Equal(t, "m7p2w", calls[0].Account)
+	})
+
+	t.Run("login stores the roles WhoAmI returns", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.Login.Token = config.Token{IDToken: "new-id", Expiry: time.Now().Add(time.Hour)}
+		h.Caller.Who.Respond(callerv1.WhoAmIResponse_builder{
+			AccountId: new("m7p2w"),
+			Roles:     []callerv1.Role{callerv1.Role_ROLE_ADMIN, callerv1.Role_ROLE_GLOBAL_ADMIN},
+		}.Build())
+
+		_, _, err := h.run("login", "--account", "m7p2w", "--url", h.DiscoveryURL, "--ca-file", h.CAFile)
+		require.NoError(t, err)
+
+		c, err := h.config().Get("m7p2w")
+		require.NoError(t, err)
+		require.Equal(t, []string{"ROLE_ADMIN", "ROLE_GLOBAL_ADMIN"}, c.Roles)
+		require.Len(t, h.Caller.Who.Requests(), 1)
+		require.Equal(t, []string{"Bearer new-id"}, h.Authorizations())
+	})
+
+	t.Run("a failed WhoAmI saves nothing", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.Login.Token = config.Token{IDToken: "new-id", Expiry: time.Now().Add(time.Hour)}
+		h.Caller.Who.Fail(codes.NotFound, "no such account")
+		before, err := os.ReadFile(h.ConfigPath)
+		require.NoError(t, err)
+
+		_, _, err = h.run("login", "--account", "m7p2w", "--url", h.DiscoveryURL, "--ca-file", h.CAFile)
+		require.ErrorContains(t, err, "checking your roles")
+
+		after, err := os.ReadFile(h.ConfigPath)
+		require.NoError(t, err)
+		require.Equal(t, string(before), string(after))
 	})
 
 	t.Run("login stores the CA file as an absolute path", func(t *testing.T) {
@@ -150,6 +187,23 @@ func TestContexts(t *testing.T) {
 		require.Equal(t, harnessAccount, h.config().CurrentContext)
 	})
 
+	t.Run("contexts shows roles", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		require.NoError(t, config.Update(h.ConfigPath, func(f *config.File) error {
+			c, err := f.Get(harnessAccount)
+			c.Roles = []string{"ROLE_GLOBAL_ADMIN"}
+			return err
+		}))
+
+		stdout, _, err := h.run("contexts")
+		require.NoError(t, err)
+
+		want := "CURRENT  NAME   ACCOUNT  URL" + pad(h.DiscoveryURL, "URL") + "  ROLES         STATUS\n" +
+			"*        k3x9q  k3x9q    " + h.DiscoveryURL + "  GLOBAL_ADMIN  valid\n"
+		require.Equal(t, want, stdout)
+	})
+
 	t.Run("contexts marks the current one, expired tokens, and logged out contexts", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
@@ -157,6 +211,7 @@ func TestContexts(t *testing.T) {
 			c := h.context("m7p2w", time.Now().Add(-time.Hour))
 			c.Name = "staging"
 			c.Token.RefreshToken = "refresh"
+			c.Roles = []string{"ROLE_ADMIN", "ROLE_MEMBER"}
 			f.Put(c)
 
 			out := h.context("p4q8r", time.Time{})
@@ -168,10 +223,10 @@ func TestContexts(t *testing.T) {
 		stdout, _, err := h.run("contexts")
 		require.NoError(t, err)
 
-		want := "CURRENT  NAME     ACCOUNT  URL" + pad(h.DiscoveryURL, "URL") + "  STATUS\n" +
-			"*        k3x9q    k3x9q    " + h.DiscoveryURL + "  valid\n" +
-			"         staging  m7p2w    " + h.DiscoveryURL + "  expired\n" +
-			"         p4q8r    p4q8r    " + h.DiscoveryURL + "  logged out\n"
+		want := "CURRENT  NAME     ACCOUNT  URL" + pad(h.DiscoveryURL, "URL") + "  ROLES         STATUS\n" +
+			"*        k3x9q    k3x9q    " + h.DiscoveryURL + "                valid\n" +
+			"         staging  m7p2w    " + h.DiscoveryURL + "  ADMIN,MEMBER  expired\n" +
+			"         p4q8r    p4q8r    " + h.DiscoveryURL + "                logged out\n"
 		require.Equal(t, want, stdout)
 	})
 

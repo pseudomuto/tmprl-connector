@@ -10,10 +10,22 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	callerv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/caller/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/auth"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/client"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/config"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
+
+// roleGlobalAdmin is the stored name of the global admin role. Commands that
+// show or hide themselves by role compare against it.
+//
+//nolint:unused // Read by the admin command, which a later change adds.
+var roleGlobalAdmin = callerv1.Role_ROLE_GLOBAL_ADMIN.String()
+
+// staticToken is per-RPC credentials holding one ID token. login uses it to
+// call the control plane before the context (and its session) exists.
+type staticToken string
 
 func (e Env) loginCommand() *cli.Command {
 	return &cli.Command{
@@ -111,6 +123,11 @@ func (e Env) login(ctx context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("logging in to account %s: %w", account, err)
 	}
 
+	roles, err := whoAmIRoles(ctx, disco.GRPCAddress, caFile, token.IDToken)
+	if err != nil {
+		return fmt.Errorf("checking your roles: %w", err)
+	}
+
 	err = config.Update(path, func(f *config.File) error {
 		f.Put(config.Context{
 			Name:        name,
@@ -120,6 +137,7 @@ func (e Env) login(ctx context.Context, cmd *cli.Command) error {
 			Issuer:      disco.Issuer,
 			CAFile:      caFile,
 			Token:       token,
+			Roles:       roles,
 		})
 		f.CurrentContext = name
 		return nil
@@ -218,7 +236,7 @@ func (e Env) contexts(_ context.Context, cmd *cli.Command) error {
 	}
 
 	tw := newTable(e.Stdout)
-	_, _ = fmt.Fprintln(tw, "CURRENT\tNAME\tACCOUNT\tURL\tSTATUS")
+	_, _ = fmt.Fprintln(tw, "CURRENT\tNAME\tACCOUNT\tURL\tROLES\tSTATUS")
 	for _, c := range f.Contexts {
 		current := ""
 		if c.Name == f.CurrentContext {
@@ -233,10 +251,56 @@ func (e Env) contexts(_ context.Context, cmd *cli.Command) error {
 			status = "valid"
 		}
 
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", current, c.Name, c.Account, c.URL, status)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
+			current, c.Name, c.Account, c.URL, roleList(c.Roles), status)
 	}
 
 	return flush(tw)
+}
+
+// GetRequestMetadata returns the bearer header for the token.
+func (t staticToken) GetRequestMetadata(context.Context, ...string) (map[string]string, error) {
+	return map[string]string{"authorization": "Bearer " + string(t)}, nil
+}
+
+// RequireTransportSecurity is true: the token must never cross a plaintext
+// connection.
+func (staticToken) RequireTransportSecurity() bool { return true }
+
+// whoAmIRoles asks the control plane at address which roles the holder of
+// idToken has, as the names the config file stores.
+func whoAmIRoles(ctx context.Context, address, caFile, idToken string) ([]string, error) {
+	conn, err := client.Dial(address, caFile, staticToken(idToken))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = conn.Close() }()
+
+	resp, err := callerv1.NewCallerServiceClient(conn).WhoAmI(ctx, callerv1.WhoAmIRequest_builder{}.Build())
+	if err != nil {
+		return nil, err
+	}
+
+	return roleNames(resp.GetRoles()), nil
+}
+
+// roleNames returns the names the config file stores for roles.
+func roleNames(roles []callerv1.Role) []string {
+	names := make([]string, len(roles))
+	for i, r := range roles {
+		names[i] = r.String()
+	}
+	return names
+}
+
+// roleList renders stored role names for a table: comma-separated, without
+// the ROLE_ prefix.
+func roleList(roles []string) string {
+	names := make([]string, len(roles))
+	for i, r := range roles {
+		names[i] = strings.TrimPrefix(r, "ROLE_")
+	}
+	return strings.Join(names, ",")
 }
 
 // knownContexts says which contexts f has, for errors about an unknown one.

@@ -284,3 +284,34 @@ func TestFile(t *testing.T) {
 		require.ErrorContains(t, err, "missing")
 	})
 }
+
+func TestContextRoles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("HasRole matches only the roles the context holds", func(t *testing.T) {
+		t.Parallel()
+		c := config.Context{Roles: []string{"ROLE_ADMIN", "ROLE_MEMBER"}}
+
+		require.True(t, c.HasRole("ROLE_ADMIN"))
+		require.False(t, c.HasRole("ROLE_GLOBAL_ADMIN"))
+		require.False(t, config.Context{}.HasRole("ROLE_ADMIN"))
+	})
+
+	t.Run("roles round-trip through the file", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "ctl.yaml")
+		c := sample("a")
+		c.Roles = []string{"ROLE_GLOBAL_ADMIN"}
+
+		require.NoError(t, config.Update(path, func(f *config.File) error {
+			f.Put(c)
+			return nil
+		}))
+
+		f, err := config.Load(path)
+		require.NoError(t, err)
+		got, err := f.Get("a")
+		require.NoError(t, err)
+		require.Equal(t, []string{"ROLE_GLOBAL_ADMIN"}, got.Roles)
+	})
+}

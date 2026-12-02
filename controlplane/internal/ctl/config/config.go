@@ -32,6 +32,10 @@ type (
 		Issuer      string `yaml:"issuer"`
 		CAFile      string `yaml:"caFile"`
 		Token       Token  `yaml:"token"`
+		// Roles are the role names (such as ROLE_ADMIN) the control plane
+		// reported for this login. They only decide what ctl shows; the
+		// server decides what the caller may do.
+		Roles []string `yaml:"roles,omitempty"`
 	}
 
 	// Token holds a context's OIDC tokens.
@@ -59,6 +63,11 @@ func DefaultPath() (string, error) {
 	}
 
 	return filepath.Join(home, ".config", "tmprl", "ctl.yaml"), nil
+}
+
+// HasRole reports whether the context was logged in with role.
+func (c Context) HasRole(role string) bool {
+	return slices.Contains(c.Roles, role)
 }
 
 // Load reads the contexts file. A missing file, or one that's empty or only

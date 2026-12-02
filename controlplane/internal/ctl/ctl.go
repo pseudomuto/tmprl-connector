@@ -85,6 +85,7 @@ func NewCommand(env Env) *cli.Command {
 			env.contextsCommand(),
 			env.sitesCommand(),
 			env.providersCommand(),
+			env.whoamiCommand(),
 		},
 	}
 }

@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	callerv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/caller/v1"
 	identityv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
 	sitesv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/authhttp"
@@ -70,9 +71,11 @@ type (
 		Interactive bool
 		// Login is the Loginer run passes in Env.
 		Login *fakeLoginer
-		// Sites and Identity are the fake services.
+		// Sites, Identity, and Caller are the fake services. Caller's
+		// WhoAmI answers a member of harnessAccount until told otherwise.
 		Sites    *fakeSites
 		Identity *fakeIdentity
+		Caller   *fakeCaller
 
 		t *testing.T
 
@@ -112,6 +115,13 @@ type (
 		List   *call[*identityv1.ListProvidersRequest, *identityv1.ListProvidersResponse]
 		Update *call[*identityv1.UpdateProviderRequest, *identityv1.UpdateProviderResponse]
 		Delete *call[*identityv1.DeleteProviderRequest, *identityv1.DeleteProviderResponse]
+	}
+
+	// fakeCaller is a CallerService, like fakeSites.
+	fakeCaller struct {
+		callerv1.UnimplementedCallerServiceServer
+
+		Who *call[*callerv1.WhoAmIRequest, *callerv1.WhoAmIResponse]
 	}
 
 	// fakeLoginer is an auth.Loginer returning a fixed token (or error).
@@ -156,6 +166,9 @@ func newHarness(t *testing.T) *harness {
 			Update: &call[*identityv1.UpdateProviderRequest, *identityv1.UpdateProviderResponse]{},
 			Delete: &call[*identityv1.DeleteProviderRequest, *identityv1.DeleteProviderResponse]{},
 		},
+		Caller: &fakeCaller{
+			Who: &call[*callerv1.WhoAmIRequest, *callerv1.WhoAmIResponse]{},
+		},
 		t:          t,
 		ConfigPath: filepath.Join(dir, "config", "ctl.yaml"),
 	}
@@ -174,6 +187,11 @@ func newHarness(t *testing.T) *harness {
 	)
 	sitesv1.RegisterSitesServiceServer(srv, h.Sites)
 	identityv1.RegisterIdentityServiceServer(srv, h.Identity)
+	callerv1.RegisterCallerServiceServer(srv, h.Caller)
+	h.Caller.Who.Respond(callerv1.WhoAmIResponse_builder{
+		AccountId: new(harnessAccount),
+		Roles:     []callerv1.Role{callerv1.Role_ROLE_MEMBER},
+	}.Build())
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
 
@@ -359,6 +377,10 @@ func (f *fakeIdentity) DeleteProvider(
 	_ context.Context, r *identityv1.DeleteProviderRequest,
 ) (*identityv1.DeleteProviderResponse, error) {
 	return f.Delete.serve(r)
+}
+
+func (f *fakeCaller) WhoAmI(_ context.Context, r *callerv1.WhoAmIRequest) (*callerv1.WhoAmIResponse, error) {
+	return f.Who.serve(r)
 }
 
 // Login records p and returns the fixed token.
