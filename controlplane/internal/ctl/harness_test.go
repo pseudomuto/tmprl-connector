@@ -26,6 +26,7 @@ import (
 	accountsv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1"
 	callerv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/caller/v1"
 	identityv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
+	identityadminv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
 	sitesv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/authhttp"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl"
@@ -72,13 +73,16 @@ type (
 		Interactive bool
 		// Login is the Loginer run passes in Env.
 		Login *fakeLoginer
-		// Sites, Identity, Accounts, and Caller are the fake services.
+		// Sites, Identity, AdminIdentity, Accounts, and Caller are the fake
+		// services.
 		// Caller's WhoAmI answers a member of harnessAccount until told
 		// otherwise.
 		Sites    *fakeSites
 		Identity *fakeIdentity
 		Accounts *fakeAccounts
 		Caller   *fakeCaller
+
+		AdminIdentity *fakeAdminIdentity
 
 		t *testing.T
 
@@ -118,6 +122,23 @@ type (
 		List   *call[*identityv1.ListProvidersRequest, *identityv1.ListProvidersResponse]
 		Update *call[*identityv1.UpdateProviderRequest, *identityv1.UpdateProviderResponse]
 		Delete *call[*identityv1.DeleteProviderRequest, *identityv1.DeleteProviderResponse]
+	}
+
+	// fakeAdminIdentity is an IdentityAdminService, like fakeSites.
+	fakeAdminIdentity struct {
+		Create *call[*identityadminv1.CreateProviderRequest, *identityadminv1.CreateProviderResponse]
+		Get    *call[*identityadminv1.GetProviderRequest, *identityadminv1.GetProviderResponse]
+		List   *call[*identityadminv1.ListProvidersRequest, *identityadminv1.ListProvidersResponse]
+		Update *call[*identityadminv1.UpdateProviderRequest, *identityadminv1.UpdateProviderResponse]
+		Delete *call[*identityadminv1.DeleteProviderRequest, *identityadminv1.DeleteProviderResponse]
+	}
+
+	// adminIdentityServer serves a fakeAdminIdentity, so the RPCs
+	// (CreateProvider, ...) don't need to share the fields' names.
+	adminIdentityServer struct {
+		identityadminv1.UnimplementedIdentityAdminServiceServer
+
+		f *fakeAdminIdentity
 	}
 
 	// fakeAccounts is an AccountsService, like fakeSites.
@@ -187,6 +208,13 @@ func newHarness(t *testing.T) *harness {
 			Update: &call[*identityv1.UpdateProviderRequest, *identityv1.UpdateProviderResponse]{},
 			Delete: &call[*identityv1.DeleteProviderRequest, *identityv1.DeleteProviderResponse]{},
 		},
+		AdminIdentity: &fakeAdminIdentity{
+			Create: &call[*identityadminv1.CreateProviderRequest, *identityadminv1.CreateProviderResponse]{},
+			Get:    &call[*identityadminv1.GetProviderRequest, *identityadminv1.GetProviderResponse]{},
+			List:   &call[*identityadminv1.ListProvidersRequest, *identityadminv1.ListProvidersResponse]{},
+			Update: &call[*identityadminv1.UpdateProviderRequest, *identityadminv1.UpdateProviderResponse]{},
+			Delete: &call[*identityadminv1.DeleteProviderRequest, *identityadminv1.DeleteProviderResponse]{},
+		},
 		Accounts: &fakeAccounts{
 			Create:   &call[*accountsv1.CreateRequest, *accountsv1.CreateResponse]{},
 			Get:      &call[*accountsv1.GetRequest, *accountsv1.GetResponse]{},
@@ -216,6 +244,7 @@ func newHarness(t *testing.T) *harness {
 	)
 	sitesv1.RegisterSitesServiceServer(srv, h.Sites)
 	identityv1.RegisterIdentityServiceServer(srv, h.Identity)
+	identityadminv1.RegisterIdentityAdminServiceServer(srv, adminIdentityServer{f: h.AdminIdentity})
 	accountsv1.RegisterAccountsServiceServer(srv, accountsServer{f: h.Accounts})
 	callerv1.RegisterCallerServiceServer(srv, h.Caller)
 	h.Caller.Who.Respond(callerv1.WhoAmIResponse_builder{
@@ -407,6 +436,36 @@ func (f *fakeIdentity) DeleteProvider(
 	_ context.Context, r *identityv1.DeleteProviderRequest,
 ) (*identityv1.DeleteProviderResponse, error) {
 	return f.Delete.serve(r)
+}
+
+func (a adminIdentityServer) CreateProvider(
+	_ context.Context, r *identityadminv1.CreateProviderRequest,
+) (*identityadminv1.CreateProviderResponse, error) {
+	return a.f.Create.serve(r)
+}
+
+func (a adminIdentityServer) GetProvider(
+	_ context.Context, r *identityadminv1.GetProviderRequest,
+) (*identityadminv1.GetProviderResponse, error) {
+	return a.f.Get.serve(r)
+}
+
+func (a adminIdentityServer) ListProviders(
+	_ context.Context, r *identityadminv1.ListProvidersRequest,
+) (*identityadminv1.ListProvidersResponse, error) {
+	return a.f.List.serve(r)
+}
+
+func (a adminIdentityServer) UpdateProvider(
+	_ context.Context, r *identityadminv1.UpdateProviderRequest,
+) (*identityadminv1.UpdateProviderResponse, error) {
+	return a.f.Update.serve(r)
+}
+
+func (a adminIdentityServer) DeleteProvider(
+	_ context.Context, r *identityadminv1.DeleteProviderRequest,
+) (*identityadminv1.DeleteProviderResponse, error) {
+	return a.f.Delete.serve(r)
 }
 
 func (a accountsServer) Create(_ context.Context, r *accountsv1.CreateRequest) (*accountsv1.CreateResponse, error) {

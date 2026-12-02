@@ -19,18 +19,7 @@ import (
 // providersCommand is the providers group, for the account's identity
 // providers.
 func (e Env) providersCommand() *cli.Command {
-	specFlags := []cli.Flag{
-		&cli.StringFlag{
-			Name:     "file",
-			Aliases:  []string{"f"},
-			Usage:    "YAML file holding the provider spec (without clientSecret).",
-			Required: true,
-		},
-		&cli.StringFlag{
-			Name:  "client-secret-file",
-			Usage: "File holding the OIDC client secret, or - to read it from standard input.",
-		},
-	}
+	specFlags := providerSpecFlags()
 
 	return &cli.Command{
 		Name:  "providers",
@@ -64,10 +53,8 @@ func (e Env) providersCommand() *cli.Command {
 				Name:      "delete",
 				Usage:     "Delete an identity provider.",
 				ArgsUsage: "<id>",
-				Flags: []cli.Flag{
-					&cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Delete without asking."},
-				},
-				Action: e.deleteProvider,
+				Flags:     deleteFlags(),
+				Action:    e.deleteProvider,
 			},
 		},
 	}
@@ -180,6 +167,29 @@ func (e Env) deleteProvider(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	return e.printProviders(cmd, resp, resp.GetProvider())
+}
+
+// providerSpecFlags are the flags of the commands that take a provider spec.
+func providerSpecFlags() []cli.Flag {
+	return []cli.Flag{
+		&cli.StringFlag{
+			Name:     "file",
+			Aliases:  []string{"f"},
+			Usage:    "YAML file holding the provider spec (without clientSecret).",
+			Required: true,
+		},
+		&cli.StringFlag{
+			Name:  "client-secret-file",
+			Usage: "File holding the OIDC client secret, or - to read it from standard input.",
+		},
+	}
+}
+
+// deleteFlags are the flags of the delete commands.
+func deleteFlags() []cli.Flag {
+	return []cli.Flag{
+		&cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Delete without asking."},
+	}
 }
 
 // readSpec loads the spec from --file and, when --client-secret-file is set,

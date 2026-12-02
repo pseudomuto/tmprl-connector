@@ -60,6 +60,7 @@ func (e Env) adminCommand() *cli.Command {
 func (e Env) adminSubcommands() []*cli.Command {
 	return []*cli.Command{
 		e.adminAccountsCommand(),
+		e.adminProvidersCommand(),
 	}
 }
 
