@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/urfave/cli/v3"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	callerv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/caller/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/auth"
@@ -121,10 +123,18 @@ func (e Env) login(ctx context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("logging in to account %s: %w", account, err)
 	}
 
-	roles, err := whoAmIRoles(ctx, disco.GRPCAddress, caFile, token.IDToken)
+	who, err := whoAmI(ctx, disco.GRPCAddress, caFile, token.IDToken)
 	if err != nil {
 		return fmt.Errorf("checking your roles: %w", err)
 	}
+
+	// The token's account comes from the identity provider, not from
+	// --account, so a mismatch means the sign-in went to another account.
+	if got := who.GetAccountId(); got != account {
+		return fmt.Errorf("signed in to account %q, not %q: use the identity provider of account %q", got, account, account)
+	}
+
+	roles := roleNames(who.GetRoles())
 
 	err = config.Update(path, func(f *config.File) error {
 		f.Put(config.Context{
@@ -265,9 +275,10 @@ func (t staticToken) GetRequestMetadata(context.Context, ...string) (map[string]
 // connection.
 func (staticToken) RequireTransportSecurity() bool { return true }
 
-// whoAmIRoles asks the control plane at address which roles the holder of
-// idToken has, as the names the config file stores.
-func whoAmIRoles(ctx context.Context, address, caFile, idToken string) ([]string, error) {
+// whoAmI asks the control plane at address who the holder of idToken is. A
+// rejection gets a hint about the identity provider, since logging in again
+// would only repeat it.
+func whoAmI(ctx context.Context, address, caFile, idToken string) (*callerv1.WhoAmIResponse, error) {
 	conn, err := client.Dial(address, caFile, staticToken(idToken))
 	if err != nil {
 		return nil, err
@@ -276,10 +287,16 @@ func whoAmIRoles(ctx context.Context, address, caFile, idToken string) ([]string
 
 	resp, err := callerv1.NewCallerServiceClient(conn).WhoAmI(ctx, callerv1.WhoAmIRequest_builder{}.Build())
 	if err != nil {
+		switch status.Code(err) {
+		case codes.Unauthenticated, codes.PermissionDenied:
+			err = client.WithHint(err,
+				"the control plane rejected this sign-in; check your identity provider's role claims")
+		default:
+		}
 		return nil, err
 	}
 
-	return roleNames(resp.GetRoles()), nil
+	return resp, nil
 }
 
 // roleNames returns the names the config file stores for roles.

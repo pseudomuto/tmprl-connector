@@ -14,6 +14,7 @@ import (
 	callerv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/caller/v1"
 	sitesv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/client"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/config"
 )
 
@@ -23,6 +24,7 @@ func TestContexts(t *testing.T) {
 	t.Run("login saves the context and makes it current", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
+		h.signsInAs("m7p2w")
 		expiry := time.Now().Add(time.Hour).Truncate(time.Second)
 		h.Login.Token = config.Token{IDToken: "new-id", RefreshToken: "new-refresh", Expiry: expiry}
 
@@ -84,9 +86,45 @@ func TestContexts(t *testing.T) {
 		require.Equal(t, string(before), string(after))
 	})
 
+	t.Run("a rejected WhoAmI hints at role claims, not at logging in again", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.Login.Token = config.Token{IDToken: "new-id", Expiry: time.Now().Add(time.Hour)}
+		h.Caller.Who.Fail(codes.Unauthenticated, "token rejected")
+
+		_, _, err := h.run("login", "--account", "m7p2w", "--url", h.DiscoveryURL, "--ca-file", h.CAFile)
+		require.Error(t, err)
+
+		msg := client.Describe(err)
+		require.Contains(t, msg, "Unauthenticated: token rejected")
+		require.Contains(t, msg,
+			"\nthe control plane rejected this sign-in; check your identity provider's role claims")
+		require.NotContains(t, msg, "run ctl login again")
+	})
+
+	t.Run("login fails when WhoAmI names another account", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.Login.Token = config.Token{IDToken: "new-id", Expiry: time.Now().Add(time.Hour)}
+		h.Caller.Who.Respond(callerv1.WhoAmIResponse_builder{
+			AccountId: new("zzzzz"),
+			Roles:     []callerv1.Role{callerv1.Role_ROLE_MEMBER},
+		}.Build())
+		before, err := os.ReadFile(h.ConfigPath)
+		require.NoError(t, err)
+
+		_, _, err = h.run("login", "--account", "m7p2w", "--url", h.DiscoveryURL, "--ca-file", h.CAFile)
+		require.ErrorContains(t, err, `signed in to account "zzzzz", not "m7p2w"`)
+
+		after, err := os.ReadFile(h.ConfigPath)
+		require.NoError(t, err)
+		require.Equal(t, string(before), string(after))
+	})
+
 	t.Run("login stores the CA file as an absolute path", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
+		h.signsInAs("m7p2w")
 
 		cwd, err := os.Getwd()
 		require.NoError(t, err)
@@ -122,6 +160,7 @@ func TestContexts(t *testing.T) {
 	t.Run("login --name keeps two contexts for one account", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
+		h.signsInAs("m7p2w")
 		args := []string{"login", "--account", "m7p2w", "--url", h.DiscoveryURL, "--ca-file", h.CAFile}
 
 		_, _, err := h.run(args...)
@@ -173,6 +212,7 @@ func TestContexts(t *testing.T) {
 	t.Run("use switches and refuses unknown names", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
+		h.signsInAs("m7p2w")
 		_, _, err := h.run("login", "--account", "m7p2w", "--url", h.DiscoveryURL, "--ca-file", h.CAFile)
 		require.NoError(t, err)
 
@@ -233,6 +273,7 @@ func TestContexts(t *testing.T) {
 	t.Run("logout clears the token; --forget removes the context", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
+		h.signsInAs("m7p2w")
 		_, _, err := h.run("login", "--account", "m7p2w", "--url", h.DiscoveryURL, "--ca-file", h.CAFile)
 		require.NoError(t, err)
 
@@ -309,4 +350,13 @@ func pad(value, header string) string {
 		out[i] = ' '
 	}
 	return string(out)
+}
+
+// signsInAs makes WhoAmI answer a member of account, as login checks it
+// matches --account.
+func (h *harness) signsInAs(account string) {
+	h.Caller.Who.Respond(callerv1.WhoAmIResponse_builder{
+		AccountId: &account,
+		Roles:     []callerv1.Role{callerv1.Role_ROLE_MEMBER},
+	}.Build())
 }

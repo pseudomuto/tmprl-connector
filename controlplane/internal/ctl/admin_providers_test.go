@@ -9,6 +9,7 @@ import (
 
 	identityv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
 	identityadminv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/client"
 )
 
 func TestAdminProviders(t *testing.T) {
@@ -134,6 +135,16 @@ func TestAdminProviders(t *testing.T) {
 		_, _, err := h.run("admin", "providers", "get", "--account", account, "acme")
 		require.ErrorContains(t, err, `getting provider "acme"`)
 		require.ErrorContains(t, err, "no such provider")
+	})
+
+	t.Run("a permission error says a global admin is needed", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.AdminIdentity.List.Fail(codes.PermissionDenied, "global admin required")
+
+		_, _, err := h.run("admin", "providers", "list", "--account", account)
+		require.Contains(t, client.Describe(err), "\nthis needs a global admin; check `ctl whoami`")
+		require.NotContains(t, client.Describe(err), "account admin")
 	})
 
 	t.Run("get without an ID fails before calling the server", func(t *testing.T) {

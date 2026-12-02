@@ -1,12 +1,20 @@
 package ctl
 
 import (
+	"context"
 	"strings"
 
 	"github.com/urfave/cli/v3"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/client"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/config"
 )
+
+// adminHint is what Describe shows under a PermissionDenied from an admin
+// command.
+const adminHint = "this needs a global admin; check `ctl whoami`"
 
 // AdminVisible reports whether ctl should list the admin group in its help:
 // whether the context a command line selects was logged in as a global admin.
@@ -56,11 +64,36 @@ func (e Env) adminCommand() *cli.Command {
 	}
 }
 
-// adminSubcommands lists the groups under admin.
+// adminSubcommands lists the groups under admin. Every command in them gets
+// adminHint on its PermissionDenied errors.
 func (e Env) adminSubcommands() []*cli.Command {
-	return []*cli.Command{
+	cmds := []*cli.Command{
 		e.adminAccountsCommand(),
 		e.adminProvidersCommand(),
+	}
+
+	for _, c := range cmds {
+		hintAdmin(c)
+	}
+	return cmds
+}
+
+// hintAdmin wraps the actions of c and its subcommands so a PermissionDenied
+// says a global admin is needed (the default hint, for account admins, would
+// mislead here).
+func hintAdmin(c *cli.Command) {
+	if action := c.Action; action != nil {
+		c.Action = func(ctx context.Context, cmd *cli.Command) error {
+			err := action(ctx, cmd)
+			if status.Code(err) == codes.PermissionDenied {
+				err = client.WithHint(err, adminHint)
+			}
+			return err
+		}
+	}
+
+	for _, sub := range c.Commands {
+		hintAdmin(sub)
 	}
 }
 

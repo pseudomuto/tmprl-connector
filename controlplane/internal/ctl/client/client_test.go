@@ -197,6 +197,15 @@ func TestDescribe(t *testing.T) {
 			fmt.Errorf("%w (after 3 tries)", status.Error(codes.Unavailable, "down")),
 			"Unavailable: rpc error: code = Unavailable desc = down (after 3 tries)\n" +
 				"can't reach the control plane; check the context's URL and your network"},
+		{"prefers a hint the caller chose over the default",
+			client.WithHint(status.Error(codes.PermissionDenied, "nope"), "this needs a global admin"),
+			"PermissionDenied: nope\nthis needs a global admin"},
+		{"prefers a chosen hint on a wrapped error and keeps the context",
+			fmt.Errorf("listing: %w", client.WithHint(status.Error(codes.Unauthenticated, "bad"), "check roles")),
+			"listing: Unauthenticated: bad\ncheck roles"},
+		{"prefers a chosen hint under outer context",
+			client.WithHint(fmt.Errorf("listing: %w", status.Error(codes.PermissionDenied, "nope")), "ask"),
+			"listing: PermissionDenied: nope\nask"},
 		{"prints an error that isn't an RPC error as is", errors.New("reading spec: no such file"),
 			"reading spec: no such file"},
 	}
@@ -206,4 +215,20 @@ func TestDescribe(t *testing.T) {
 			require.Equal(t, tt.want, client.Describe(tt.err))
 		})
 	}
+}
+
+func TestWithHint(t *testing.T) {
+	t.Parallel()
+
+	t.Run("keeps the status error reachable", func(t *testing.T) {
+		t.Parallel()
+		err := client.WithHint(status.Error(codes.PermissionDenied, "nope"), "hint")
+		require.Equal(t, codes.PermissionDenied, status.Code(err))
+		require.EqualError(t, err, "rpc error: code = PermissionDenied desc = nope")
+	})
+
+	t.Run("passes nil through", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, client.WithHint(nil, "hint"))
+	})
 }
