@@ -1,0 +1,26 @@
+edition = "2024";
+
+package caller.v1;
+
+import "caller/v1/role.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/caller/v1;caller";
+
+// WhoAmIRequest is the input to CallerService.WhoAmI.
+export message WhoAmIRequest {}
+
+// WhoAmIResponse is the result of CallerService.WhoAmI.
+export message WhoAmIResponse {
+  // The caller's account.
+  string account_id = 1;
+
+  // The roles the caller holds, in ascending order.
+  repeated Role roles = 2;
+
+  // The caller's subject, as the identity provider reports it.
+  string subject = 3;
+
+  // The caller's email address. Empty when the token has none.
+  string email = 4;
+}

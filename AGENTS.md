@@ -187,6 +187,9 @@ maintainer, not a drive-by fix.
   handler. A global admin's account is the platform account, so it can use tenant-scoped services, but only scoped to
   the platform account. Services are tenant-scoped unless listed otherwise in their plane's `policy`; `server.Policy`
   documents how it's applied.
+- `caller.v1.CallerService` is tenant-scoped and open to any signed-in user (it has no `MethodRules` entry). It returns
+  only the caller's own tenant: account, roles, subject, and email. Its `Role` enum is separate from `identity.v1.Role`,
+  which must never include global admin.
 - The exceptions are `accounts.v1.AccountsService` and `identityadmin.v1.IdentityAdminService`: their RPCs act on the
   account ID in the request, so the control plane requires a global admin for every RPC on them
   (`policy.GlobalAdminOnly`). Global-admin-only services exist only on the control plane.

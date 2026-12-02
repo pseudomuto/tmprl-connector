@@ -1,0 +1,23 @@
+edition = "2024";
+
+package caller.v1;
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/caller/v1;caller";
+
+// Role is a role the caller holds. It's separate from identity.v1.Role on
+// purpose: that one is what role claims may grant, and must never include
+// global admin.
+export enum Role {
+  ROLE_UNSPECIFIED = 0;
+
+  // ROLE_MEMBER is held by every user of an account.
+  ROLE_MEMBER = 1;
+
+  // ROLE_ADMIN is held by admins of the caller's account.
+  ROLE_ADMIN = 2;
+
+  // ROLE_GLOBAL_ADMIN is held by admins of the platform account, who can
+  // manage the control plane itself.
+  ROLE_GLOBAL_ADMIN = 3;
+}

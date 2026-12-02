@@ -1,0 +1,15 @@
+edition = "2024";
+
+package caller.v1;
+
+import "caller/v1/who_am_i.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/caller/v1;caller";
+
+// CallerService describes the caller. It's open to any signed-in user and
+// only ever returns the caller's own tenant.
+service CallerService {
+  // WhoAmI returns the caller's account, roles, subject, and email.
+  rpc WhoAmI(WhoAmIRequest) returns (WhoAmIResponse) {}
+}

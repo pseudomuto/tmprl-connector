@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/api/caller/v1"
 	identityv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
@@ -272,6 +273,7 @@ func NewServer(cfg Config) (*server.Server, error) {
 					reload:  verifier.Reload,
 					logger:  cfg.Logger.WithName("identity"),
 				}
+				caller.RegisterCallerServiceServer(srv, &CallerService{})
 				identityv1.RegisterIdentityServiceServer(srv, &IdentityService{providers: providers})
 				identityadmin.RegisterIdentityAdminServiceServer(srv, &IdentityAdminService{providers: providers})
 				if issuer != nil {

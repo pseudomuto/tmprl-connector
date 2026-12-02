@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 
 	_ "github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1"
+	_ "github.com/pseudomuto/tmprl-connector/controlplane/api/caller/v1"
 	_ "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
 	_ "github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
 	_ "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
