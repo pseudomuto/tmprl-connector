@@ -42,8 +42,9 @@ func (h *hinted) Unwrap() error { return h.err }
 // Describe formats an RPC error as "<Code>: <message>", after the context
 // the caller wrapped it with ("creating site "x": PermissionDenied: ..."). For
 // failures the user can act on (Unauthenticated, PermissionDenied,
-// Unavailable) it adds a hint on a new line (the one chosen with WithHint, else a default). An error that doesn't wrap an
-// RPC error is returned as its message.
+// Unavailable) it adds a hint on a new line: the one chosen with WithHint,
+// else a default. An error that doesn't wrap an RPC error is returned as its
+// message.
 func Describe(err error) string {
 	gs, ok := errors.AsType[grpcStatus](err)
 	if !ok {
