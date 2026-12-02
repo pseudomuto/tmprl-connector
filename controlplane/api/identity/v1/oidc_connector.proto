@@ -39,7 +39,8 @@ export message OIDCConnector {
   }
 
   // The upstream's OIDC issuer URL. Must be an https URI with a host, at
-  // most 2048 characters. Its host must resolve only to public addresses.
+  // most 2048 characters. Its host must resolve only to public addresses and
+  // can't be this service's own identity broker's.
   string issuer = 1 [
     (buf.validate.field).string = {
       uri: true

@@ -36,7 +36,9 @@ const (
 type IdentityServiceClient interface {
 	// CreateProvider registers a provider for the caller's account and returns
 	// it. spec.oidc.client_secret is required. An issuer whose host doesn't
-	// resolve only to public addresses is INVALID_ARGUMENT.
+	// resolve only to public addresses is INVALID_ARGUMENT, as is one on this
+	// service's own identity broker host ("issuer can't be this service's own
+	// identity broker").
 	CreateProvider(ctx context.Context, in *CreateProviderRequest, opts ...grpc.CallOption) (*CreateProviderResponse, error)
 	// GetProvider returns one provider of the caller's account.
 	GetProvider(ctx context.Context, in *GetProviderRequest, opts ...grpc.CallOption) (*GetProviderResponse, error)
@@ -124,7 +126,9 @@ func (c *identityServiceClient) DeleteProvider(ctx context.Context, in *DeletePr
 type IdentityServiceServer interface {
 	// CreateProvider registers a provider for the caller's account and returns
 	// it. spec.oidc.client_secret is required. An issuer whose host doesn't
-	// resolve only to public addresses is INVALID_ARGUMENT.
+	// resolve only to public addresses is INVALID_ARGUMENT, as is one on this
+	// service's own identity broker host ("issuer can't be this service's own
+	// identity broker").
 	CreateProvider(context.Context, *CreateProviderRequest) (*CreateProviderResponse, error)
 	// GetProvider returns one provider of the caller's account.
 	GetProvider(context.Context, *GetProviderRequest) (*GetProviderResponse, error)

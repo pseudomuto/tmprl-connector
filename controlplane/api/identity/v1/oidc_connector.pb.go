@@ -195,7 +195,8 @@ type OIDCConnector_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	// The upstream's OIDC issuer URL. Must be an https URI with a host, at
-	// most 2048 characters. Its host must resolve only to public addresses.
+	// most 2048 characters. Its host must resolve only to public addresses and
+	// can't be this service's own identity broker's.
 	Issuer *string
 	// The OAuth client ID the broker signs in with at the upstream, 1 to 255
 	// characters.
