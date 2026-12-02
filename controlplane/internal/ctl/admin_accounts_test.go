@@ -11,7 +11,10 @@ import (
 	"sigs.k8s.io/yaml"
 
 	accountsv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/client"
 )
+
+var errBoom = errors.New("boom")
 
 const (
 	accountsHeader = "ID     NAME  CREATED               DELETED\n"
@@ -182,6 +185,22 @@ func TestAdminAccounts(t *testing.T) {
 		require.Empty(t, out)
 	})
 
+	t.Run("list fails when the server repeats a page token", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.Accounts.List.RespondWith(func(*accountsv1.ListRequest) (*accountsv1.ListResponse, error) {
+			return accountsv1.ListResponse_builder{
+				Accounts:      []*accountsv1.Account{testAccount("k3x9q", "Acme")},
+				NextPageToken: new("same"),
+			}.Build(), nil
+		})
+
+		out, _, err := h.run("admin", "accounts", "list")
+		require.ErrorContains(t, err, "same page token")
+		require.Empty(t, out)
+		require.Len(t, h.Accounts.List.Requests(), 2)
+	})
+
 	t.Run("update sends the ID and name and prints the account", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
@@ -240,6 +259,18 @@ func TestAdminAccounts(t *testing.T) {
 		require.Equal(t, "m4y8r", h.Accounts.Undelete.Requests()[0].GetId())
 	})
 
+	t.Run("a permission error says a global admin is needed", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.Accounts.Get.Fail(codes.PermissionDenied, "global admin required")
+
+		_, _, err := h.run("admin", "accounts", "get", "zzzzz")
+		require.Equal(t,
+			"getting account \"zzzzz\": PermissionDenied: global admin required\n"+
+				"this needs a global admin; check `ctl whoami`",
+			client.Describe(err))
+	})
+
 	t.Run("a server error comes back naming what failed", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)
@@ -250,5 +281,3 @@ func TestAdminAccounts(t *testing.T) {
 		require.ErrorContains(t, err, "no such account")
 	})
 }
-
-var errBoom = errors.New("boom")

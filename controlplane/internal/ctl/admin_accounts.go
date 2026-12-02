@@ -129,9 +129,15 @@ func (e Env) listAccounts(ctx context.Context, cmd *cli.Command) error {
 		}
 
 		accounts = append(accounts, resp.GetAccounts()...)
-		if token = resp.GetNextPageToken(); token == "" {
+
+		next := resp.GetNextPageToken()
+		if next == "" {
 			break
 		}
+		if next == token {
+			return fmt.Errorf("listing accounts: the server returned the same page token %q twice", next)
+		}
+		token = next
 	}
 
 	all := accountsv1.ListResponse_builder{Accounts: accounts}.Build()
