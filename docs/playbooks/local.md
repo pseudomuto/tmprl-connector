@@ -1,0 +1,227 @@
+# Running it end to end locally
+
+**Who:** a developer, playing both roles: a platform admin who creates an account and its identity provider, then that
+account's admin (not a global admin) who registers a site and connects the operator.
+
+**When:** to try the whole flow on your machine, or to check a change against it. Everything runs in the kind cluster
+from `dev up`; nothing here is for real deployments. For those, see [Initial deployment](admin/initial-deployment.md),
+[Adding a new customer](admin/adding-a-customer.md), and [Deploying the operator](customer/deploying-the-operator.md).
+
+## Before you start
+
+You need the tools `dev up` installs (Docker, kind, kubectl, Helm, Tilt), a browser, and network access:
+`upstream-dex.localtest.me` is public DNS for `127.0.0.1`. If your resolver blocks that (some routers, Pi-hole, NextDNS,
+and corporate DNS do), add `127.0.0.1 upstream-dex.localtest.me` to `/etc/hosts`.
+
+The kind cluster plays every part:
+
+| Piece                                    | Where                                                                                                   | Notes                                               |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| Control plane gRPC API                   | `localhost:18443`                                                                                       |                                                     |
+| Control plane login (Dex behind `/auth`) | `https://localhost:18444`                                                                               | `ctl`'s default `--url`                             |
+| Data plane                               | `localhost:19443` on your machine, `tmprl-connector-api-dataplane.tmprl-system.svc:9443` in the cluster |                                                     |
+| Upstream identity provider               | `https://upstream-dex.localtest.me:25554`                                                               | Stands in for the platform's and the customer's IdP |
+| Operator                                 | `deployment/tmprl-connector` in `tmprl-system`                                                          | Deployed by Tilt                                    |
+
+The upstream Dex has three users, all with the password `password`:
+
+| User                         | Groups                  | Plays                         |
+| ---------------------------- | ----------------------- | ----------------------------- |
+| `platform-admin@example.com` | `tmprl-platform-admins` | the global admin              |
+| `owner@devacct.example.com`  | `tmprl-owners`          | the account admin             |
+| `member@devacct.example.com` | none                    | a member without admin rights |
+
+Every certificate in the cluster chains to a dev root that your browser doesn't trust: expect certificate warnings for
+`localhost:18444` and `upstream-dex.localtest.me:25554` when you sign in, and accept them. `ctl` trusts the root through
+`--ca-file`.
+
+## 1. Stand up the cluster
+
+```sh
+dev up      # creates the kind cluster, cert-manager, Postgres, and the dev PKI
+dev tilt    # builds and deploys everything; leave it running (or `tilt ci` to deploy once and exit)
+dev build   # builds ./dist/ctl
+```
+
+`dev up` only applies kind's port mappings when it creates the cluster. If it says the cluster is missing a port
+mapping, recreate it with `dev down && dev up`, which deletes everything in it.
+
+Wait until Tilt shows every resource green, then check the control plane answers:
+
+```sh
+curl --cacert hack/cluster/.certs/root.pem https://localhost:18444/.well-known/tmprl-configuration
+# {"issuer":"https://localhost:18444/auth","grpcAddress":"localhost:18443"}
+```
+
+Point `ctl` at a scratch config file for this walkthrough, so it doesn't touch your own logins:
+
+```sh
+export TMPRL_CTL_CONFIG=/tmp/ctl-local.yaml
+```
+
+## 2. Sign in as the global admin
+
+```sh
+./dist/ctl login --account platform --ca-file hack/cluster/.certs/root.pem
+```
+
+A browser tab opens. Sign in as `platform-admin@example.com`. Then check what the control plane thinks you are:
+
+```sh
+./dist/ctl whoami
+# ACCOUNT   ROLES                      EMAIL                       SUBJECT
+# platform  MEMBER,ADMIN,GLOBAL_ADMIN  platform-admin@example.com  ...
+```
+
+`GLOBAL_ADMIN` is what unlocks `ctl admin`: `./dist/ctl --help` lists it only for a context that holds that role.
+
+## 3. Create an account
+
+```sh
+./dist/ctl admin accounts create --name "Acme dev"
+# ID     NAME      CREATED               DELETED
+# xvea8  Acme dev  2026-12-02T16:35:39Z
+```
+
+Note the ID; the rest of this playbook calls it `ACCT`:
+
+```sh
+ACCT=xvea8
+```
+
+## 4. Register the account's identity provider
+
+The account's users sign in through a provider registered for it. Locally that's the same upstream Dex, through its
+`tmprl-broker` client. Save the provider's spec as `provider.yaml`:
+
+```yaml
+name: Local upstream Dex
+oidc:
+  issuer: https://upstream-dex.localtest.me:25554
+  clientId: tmprl-broker
+  # groups carries the claim the role claim below matches.
+  scopes: [profile, email, groups]
+  # The upstream Dex doesn't advertise a groups claim, so ask for it anyway.
+  insecureEnableGroups: true
+roleClaims:
+  # Members of tmprl-owners are admins of this account.
+  - name: groups
+    value: tmprl-owners
+    role: ROLE_ADMIN
+```
+
+The client secret never goes in the file. Pass it on stdin:
+
+```sh
+echo -n dev-broker-secret | ./dist/ctl admin providers create --account "$ACCT" -f provider.yaml --client-secret-file -
+./dist/ctl admin providers list --account "$ACCT"
+# ID                NAME                ISSUER                                   ROLE CLAIMS
+# xvea8.l5nq4uschc  Local upstream Dex  https://upstream-dex.localtest.me:25554  groups=tmprl-owners:admin
+```
+
+Without `groups` in `scopes`, sign-in still works but no role claim matches, so the account's users are members and
+every site command returns `PermissionDenied`.
+
+## 5. Sign in as the account admin
+
+From here on you're the account's admin, which is all a customer ever is:
+
+```sh
+./dist/ctl login --account "$ACCT" --ca-file hack/cluster/.certs/root.pem
+```
+
+Sign in as `owner@devacct.example.com`.
+
+```sh
+./dist/ctl whoami
+# ACCOUNT  ROLES         EMAIL                      SUBJECT
+# xvea8    MEMBER,ADMIN  owner@devacct.example.com  ...
+./dist/ctl contexts
+# CURRENT  NAME      ACCOUNT   URL                      ROLES                      STATUS
+#          platform  platform  https://localhost:18444  MEMBER,ADMIN,GLOBAL_ADMIN  valid
+# *        xvea8     xvea8     https://localhost:18444  MEMBER,ADMIN               valid
+```
+
+`ADMIN` without `GLOBAL_ADMIN`: this user manages their own account only, and `ctl --help` no longer lists `admin`. Both
+logins stay in the config file; `ctl use platform` switches back.
+
+## 6. Create the site and issue its certificate
+
+```sh
+./dist/ctl sites create acme-local --description "Local walkthrough site"
+mkdir -p /tmp/acme-local
+./dist/ctl sites issue-certificate acme-local --out-dir /tmp/acme-local
+# Certificate expires 2026-12-03T16:36:09Z
+# Certificate chain: /tmp/acme-local/site.pem
+# Private key: /tmp/acme-local/site-key.pem
+```
+
+`ctl` generates the private key locally and only sends a certificate request; `site-key.pem` is written `0600`.
+
+## 7. Connect the operator
+
+Tilt already runs the operator in `tmprl-system`, pointed at the in-cluster data plane and trusting the dev root. Don't
+install a second one: `Site` is cluster-scoped, so two operators would both reconcile every `Site`. On a real cluster,
+step 4 of [Deploying the operator](customer/deploying-the-operator.md) installs it.
+
+The operator reads the site's certificate from a `kubernetes.io/tls` Secret in its own namespace:
+
+```sh
+kubectl --context kind-tmprl-connector -n tmprl-system create secret tls acme-local-tls \
+  --cert=/tmp/acme-local/site.pem --key=/tmp/acme-local/site-key.pem
+```
+
+Then create the `Site`. Its name is the site's ID, and the short interval makes the check quick:
+
+```yaml
+apiVersion: tmprl.pseudomuto.com/v1alpha1
+kind: Site
+metadata:
+  name: acme-local
+spec:
+  description: Local walkthrough site
+  credentialsSecretName: acme-local-tls
+  heartbeatInterval: 10s
+```
+
+```sh
+kubectl --context kind-tmprl-connector apply -f site.yaml
+```
+
+## 8. Check it's connected
+
+```sh
+kubectl --context kind-tmprl-connector wait site/acme-local --for=condition=Ready --timeout=60s
+kubectl --context kind-tmprl-connector get site acme-local
+# NAME         ACCOUNT   READY   AGE
+# acme-local   xvea8     True    1s
+```
+
+`ACCOUNT` comes from the certificate, and `READY` means the data plane accepted a heartbeat. The data plane logs each
+one:
+
+```sh
+kubectl --context kind-tmprl-connector -n tmprl-system logs deploy/tmprl-connector-api-dataplane \
+  | grep '"heartbeat"' | tail -1
+# {"level":"info",...,"msg":"heartbeat","account":"xvea8","site":"acme-local","operatorVersion":"..."}
+```
+
+`kubectl get sites` also lists `gcp-us-east1-001` with `READY False`. That's the sample `Site` Tilt applies, which has
+no Secret until you run `dev issue-site gcp-us-east1-001 --secret`; ignore it. For a `Site` of yours that isn't ready,
+`kubectl describe site <name>` and the table in [Troubleshooting](customer/deploying-the-operator.md#troubleshooting)
+say why.
+
+## Cleaning up
+
+As the account admin, remove the site, then as the global admin, delete the account:
+
+```sh
+kubectl --context kind-tmprl-connector delete site acme-local
+kubectl --context kind-tmprl-connector -n tmprl-system delete secret acme-local-tls
+./dist/ctl sites delete acme-local --yes
+./dist/ctl --context platform admin accounts delete "$ACCT" --yes
+rm -rf /tmp/acme-local /tmp/ctl-local.yaml
+```
+
+A deleted account stays in `ctl admin accounts list --include-deleted`, and `ctl admin accounts undelete` restores it.
+`dev down` deletes the whole cluster.

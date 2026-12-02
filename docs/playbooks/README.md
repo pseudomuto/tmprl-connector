@@ -3,6 +3,12 @@
 Step-by-step procedures for running tmprl-connector. Each one says who runs it, what they need first, the steps, and how
 to check it worked. They describe the system as it is today; update them in the same change as anything they cover.
 
+## Developers
+
+| Playbook                                      | When                                                                                   |
+| --------------------------------------------- | -------------------------------------------------------------------------------------- |
+| [Running it end to end locally](local.md)     | Trying the whole flow in kind: an account, its provider, a site, and a connected operator |
+
 ## Platform admins
 
 Platform admins run the API servers and hold global admin (an admin role on the `platform` account).
