@@ -156,11 +156,13 @@ maintainer, not a drive-by fix.
   never echoes the broker's response to the caller.
 - Dex fetches the upstream issuers accounts register and has no address guard, so `dex.Client` checks every connector's
   issuer before writing it: an https URL (`identity.ValidateIssuerURL`) whose host resolves only to public addresses,
-  unless it's in `oidc.allowedPrivateHosts`. A connector's issuer can never be on the broker's own hosts
-  (`dex.Config.Issuer`'s or `dex.Config.WebURL`'s, ignoring case and port), even one in `oidc.allowedPrivateHosts`, so
-  Dex is never federated to itself; `dex.Dial` requires both. A refused issuer gets a fixed message and the cause is
-  only logged, so internal DNS results never reach the caller. The check can't stop DNS rebinding, so Dex's deployment must also block
-  its egress to those ranges with a NetworkPolicy.
+  unless it's in `oidc.allowedPrivateHosts`. Every identity provider write (create, put, update) also refuses an
+  issuer on the broker's own hosts (`dex.Config.Issuer`'s or `dex.Config.WebURL`'s, ignoring case, port, and a trailing
+  dot), even one in `oidc.allowedPrivateHosts`, so a write never federates Dex to itself; `dex.Dial` requires both.
+  Loads don't re-check it: they're all or nothing, so refusing there would stop every account's providers from
+  reloading. A refused issuer gets a fixed message and the cause is only logged, so internal DNS results never reach
+  the caller. The check can't stop DNS rebinding, so Dex's deployment must also block its egress to those ranges with
+  a NetworkPolicy.
 - The chart owns the bootstrap connector: every `helm install` and `helm upgrade` runs `controlplane bootstrap`, which
   replaces the platform account's `platform.bootstrap` connector in Dex with its flags, role claims and
   `requireRoleClaim` included. Manage any other platform provider through the API.

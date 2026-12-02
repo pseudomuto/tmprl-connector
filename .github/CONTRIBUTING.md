@@ -354,8 +354,8 @@ dev down
   it with `dev down && dev up`; `dev up` tells you when.
 - **`upstream-dex.localtest.me`:** public DNS resolves it to `127.0.0.1`, but DNS-rebinding protection (some routers,
   Pi-hole, NextDNS, and corporate resolvers) drops public names that resolve to loopback. If your browser (or
-  `ctl login`) can't resolve it, add `127.0.0.1 upstream-dex.localtest.me` to `/etc/hosts`. The cluster doesn't need this; CoreDNS rewrites the
-  name there.
+  `ctl login`) can't resolve it, add `127.0.0.1 upstream-dex.localtest.me` to `/etc/hosts`. The cluster doesn't need
+  this; CoreDNS rewrites the name there.
 - **Building `ctl`:** `go build ./controlplane/cmd/ctl` skips the version ldflags, so `ctl` reports no version or
   commit. Use `dev build`, which sets them.
 - **PKI:** cert-manager issues the chain shape the data plane requires (root, issuing CA, `devacct/dev-client` leaf).

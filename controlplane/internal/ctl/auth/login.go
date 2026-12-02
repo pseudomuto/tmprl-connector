@@ -115,9 +115,9 @@ func OpenBrowser(url string) error {
 // Login prints the authorization URL to Out, opens it with Open, and waits
 // for Dex to redirect the browser back to a loopback listener. It fails if
 // the issuer isn't one identity.ValidateIssuerURL accepts (checked before
-// anything is fetched), the callback's state doesn't match, Dex reports an error, the token
-// response has no ID token, or the ID token doesn't verify for the account
-// with this login's nonce. The listener is closed when it returns.
+// anything is fetched), the callback's state doesn't match, Dex reports an
+// error, the token response has no ID token, or the ID token doesn't verify
+// for the account with this login's nonce. The listener is closed when it returns.
 func (b BrowserLogin) Login(ctx context.Context, p LoginParams) (config.Token, error) {
 	if b.Out == nil {
 		return config.Token{}, errors.New("logging in: BrowserLogin.Out is required")
