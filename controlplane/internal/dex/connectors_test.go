@@ -409,6 +409,7 @@ func TestConnectorsRefuseTheBrokerAsIssuer(t *testing.T) {
 			allowed: []string{"dex.tmprl-system.svc"},
 		},
 		{name: "either host, ignoring case and port", issuer: "https://CP.Example.com:8443/other"},
+		{name: "a host written with a trailing dot", issuer: "https://cp.example.com./auth"},
 	}
 	for _, tt := range tests {
 		t.Run("create refuses "+tt.name, func(t *testing.T) {
@@ -421,7 +422,7 @@ func TestConnectorsRefuseTheBrokerAsIssuer(t *testing.T) {
 
 			_, err := c.CreateConnector(t.Context(), account, spec)
 
-			require.ErrorIs(t, err, dex.ErrForbiddenIssuer)
+			require.ErrorIs(t, err, dex.ErrBrokerIssuer)
 			require.Zero(t, r.calls.Load(), "refused before the host was resolved")
 			require.Empty(t, rawIDs(t, account))
 		})
@@ -437,7 +438,7 @@ func TestConnectorsRefuseTheBrokerAsIssuer(t *testing.T) {
 
 		_, err := c.PutConnector(t.Context(), dex.ConnectorID(account, "fixed"), spec)
 
-		require.ErrorIs(t, err, dex.ErrForbiddenIssuer)
+		require.ErrorIs(t, err, dex.ErrBrokerIssuer)
 		require.Empty(t, rawIDs(t, account))
 	})
 
@@ -453,7 +454,7 @@ func TestConnectorsRefuseTheBrokerAsIssuer(t *testing.T) {
 
 		_, err = c.UpdateConnector(t.Context(), account, created.ID, spec)
 
-		require.ErrorIs(t, err, dex.ErrForbiddenIssuer)
+		require.ErrorIs(t, err, dex.ErrBrokerIssuer)
 		got, err := c.GetConnector(t.Context(), account, created.ID)
 		require.NoError(t, err)
 		require.Equal(t, "https://idp.example.com", got.Spec.OIDC.Issuer)

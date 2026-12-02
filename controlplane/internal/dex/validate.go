@@ -22,10 +22,14 @@ var (
 	// ErrInvalidSpec wraps every reason a ConnectorSpec is rejected.
 	ErrInvalidSpec = errors.New("invalid connector spec")
 
-	// ErrForbiddenIssuer means Dex mustn't be told to fetch an issuer:
-	// its host doesn't resolve only to public addresses, or it's the
-	// broker's own (Config.Issuer's or Config.WebURL's host).
+	// ErrForbiddenIssuer means Dex mustn't be told to fetch an issuer
+	// because its host doesn't resolve only to public addresses.
 	ErrForbiddenIssuer = errors.New("issuer must resolve only to public addresses")
+
+	// ErrBrokerIssuer means an issuer's host is the broker's own
+	// (Config.Issuer's or Config.WebURL's host), so a connector there would
+	// federate Dex to itself.
+	ErrBrokerIssuer = errors.New("issuer is the broker's own")
 
 	// ErrIssuerLookup means an issuer's host couldn't be resolved.
 	ErrIssuerLookup = errors.New("issuer host lookup failed")
@@ -89,8 +93,9 @@ func (g GroupFromClaims) Validate() error {
 	)
 }
 
-// checkNotBroker fails with ErrForbiddenIssuer if issuer's host is one of
-// brokerHosts (ignoring case and port), the hosts Dex itself is served on.
+// checkNotBroker fails with ErrBrokerIssuer if issuer's host is one of
+// brokerHosts (ignoring case, port, and one trailing dot), the hosts Dex
+// itself is served on.
 // A connector there would federate Dex to itself, so it's refused even when
 // the host is an allowed private host.
 func checkNotBroker(issuer string, brokerHosts []string) error {
@@ -99,9 +104,10 @@ func checkNotBroker(issuer string, brokerHosts []string) error {
 		return fmt.Errorf("parsing issuer %q: %w", issuer, err)
 	}
 
-	host := u.Hostname()
-	if slices.ContainsFunc(brokerHosts, func(b string) bool { return strings.EqualFold(b, host) }) {
-		return fmt.Errorf("issuer host %q is the broker's own: %w", host, ErrForbiddenIssuer)
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	isHost := func(b string) bool { return strings.EqualFold(strings.TrimSuffix(b, "."), host) }
+	if slices.ContainsFunc(brokerHosts, isHost) {
+		return fmt.Errorf("issuer host %q is the broker's own: %w", host, ErrBrokerIssuer)
 	}
 
 	return nil

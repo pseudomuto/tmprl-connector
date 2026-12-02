@@ -232,7 +232,7 @@ func TestModuleAllowsDexWebHostOnlyForKeys(t *testing.T) {
 			identityv1.CreateProviderRequest_builder{Spec: providerSpec("https://127.0.0.1:8443")}.Build())
 
 		require.Equal(t, codes.InvalidArgument, status.Code(err), "err: %v", err)
-		require.Equal(t, "issuer must resolve only to public addresses", status.Convert(err).Message())
+		require.Equal(t, "issuer can't be this service's own identity broker", status.Convert(err).Message())
 	})
 }
 

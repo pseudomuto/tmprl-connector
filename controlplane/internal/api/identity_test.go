@@ -354,6 +354,8 @@ func TestIdentityServicesMapErrors(t *testing.T) {
 		addrs:   map[string]netip.Addr{"internal.example.com": netip.MustParseAddr("10.0.0.1")},
 		failing: map[string]bool{"missing.example.com": true},
 	}
+	// The broker's own host, as an https issuer a connector might name.
+	brokerIssuer := "https://" + strings.TrimPrefix(dexCfg.Issuer, "http://") + "/auth"
 	cfg.Dex = dialDex(t, dexCfg)
 	addr := startServer(t, cfg)
 	conn := servertest.Dial(t, addr, env.ClientTLS(nil))
@@ -366,6 +368,7 @@ func TestIdentityServicesMapErrors(t *testing.T) {
 	_, err := accounts.NewAccountsServiceClient(conn).Delete(adminCtx, accounts.DeleteRequest_builder{Id: new(gone)}.Build())
 	require.NoError(t, err)
 
+	acme := createAccount(t, conn, adminCtx, "Acme")
 	noSecret := withoutSecret(providerSpec("https://idp.acme.example.com"))
 
 	tests := []struct {
@@ -438,6 +441,32 @@ func TestIdentityServicesMapErrors(t *testing.T) {
 			wantMsg: "issuer must resolve only to public addresses",
 			exact:   true,
 			notMsg:  "10.0.0.1",
+		},
+		{
+			name: "an issuer on the broker's own host is invalid",
+			call: func() error {
+				_, err := client.CreateProvider(ctx, identityv1.CreateProviderRequest_builder{
+					Spec: providerSpec(brokerIssuer),
+				}.Build())
+				return err
+			},
+			want:    codes.InvalidArgument,
+			wantMsg: "issuer can't be this service's own identity broker",
+			exact:   true,
+			notMsg:  "public addresses",
+		},
+		{
+			name: "an issuer on the broker's own host is invalid for an admin too",
+			call: func() error {
+				_, err := admin.CreateProvider(adminCtx, identityadmin.CreateProviderRequest_builder{
+					AccountId: new(acme),
+					Spec:      providerSpec(brokerIssuer),
+				}.Build())
+				return err
+			},
+			want:    codes.InvalidArgument,
+			wantMsg: "issuer can't be this service's own identity broker",
+			exact:   true,
 		},
 		{
 			name: "an issuer whose host can't be resolved is invalid",

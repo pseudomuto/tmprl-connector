@@ -127,7 +127,7 @@ func TestBootstrapRefusesThePlatformIssuerOnTheBrokersHost(t *testing.T) {
 
 	err := runCommand(t, args...)
 
-	require.ErrorIs(t, err, dex.ErrForbiddenIssuer)
+	require.ErrorIs(t, err, dex.ErrBrokerIssuer)
 }
 
 func TestBootstrapIsIdempotent(t *testing.T) {
