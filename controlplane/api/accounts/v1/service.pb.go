@@ -24,9 +24,11 @@ var File_accounts_v1_service_proto protoreflect.FileDescriptor
 
 const file_accounts_v1_service_proto_rawDesc = "" +
 	"\n" +
-	"\x19accounts/v1/service.proto\x12\vaccounts.v1\x1a\x18accounts/v1/create.proto\x1a\x18accounts/v1/delete.proto\x1a\x1aaccounts/v1/undelete.proto\x1a\x18accounts/v1/update.proto2\xab\x02\n" +
+	"\x19accounts/v1/service.proto\x12\vaccounts.v1\x1a\x18accounts/v1/create.proto\x1a\x18accounts/v1/delete.proto\x1a\x15accounts/v1/get.proto\x1a\x16accounts/v1/list.proto\x1a\x1aaccounts/v1/undelete.proto\x1a\x18accounts/v1/update.proto2\xa6\x03\n" +
 	"\x0fAccountsService\x12C\n" +
-	"\x06Create\x12\x1a.accounts.v1.CreateRequest\x1a\x1b.accounts.v1.CreateResponse\"\x00\x12C\n" +
+	"\x06Create\x12\x1a.accounts.v1.CreateRequest\x1a\x1b.accounts.v1.CreateResponse\"\x00\x12:\n" +
+	"\x03Get\x12\x17.accounts.v1.GetRequest\x1a\x18.accounts.v1.GetResponse\"\x00\x12=\n" +
+	"\x04List\x12\x18.accounts.v1.ListRequest\x1a\x19.accounts.v1.ListResponse\"\x00\x12C\n" +
 	"\x06Update\x12\x1a.accounts.v1.UpdateRequest\x1a\x1b.accounts.v1.UpdateResponse\"\x00\x12C\n" +
 	"\x06Delete\x12\x1a.accounts.v1.DeleteRequest\x1a\x1b.accounts.v1.DeleteResponse\"\x00\x12I\n" +
 	"\bUndelete\x12\x1c.accounts.v1.UndeleteRequest\x1a\x1d.accounts.v1.UndeleteResponse\"\x00B\xbc\x01\n" +
@@ -34,28 +36,36 @@ const file_accounts_v1_service_proto_rawDesc = "" +
 
 var file_accounts_v1_service_proto_goTypes = []any{
 	(*CreateRequest)(nil),    // 0: accounts.v1.CreateRequest
-	(*UpdateRequest)(nil),    // 1: accounts.v1.UpdateRequest
-	(*DeleteRequest)(nil),    // 2: accounts.v1.DeleteRequest
-	(*UndeleteRequest)(nil),  // 3: accounts.v1.UndeleteRequest
-	(*CreateResponse)(nil),   // 4: accounts.v1.CreateResponse
-	(*UpdateResponse)(nil),   // 5: accounts.v1.UpdateResponse
-	(*DeleteResponse)(nil),   // 6: accounts.v1.DeleteResponse
-	(*UndeleteResponse)(nil), // 7: accounts.v1.UndeleteResponse
+	(*GetRequest)(nil),       // 1: accounts.v1.GetRequest
+	(*ListRequest)(nil),      // 2: accounts.v1.ListRequest
+	(*UpdateRequest)(nil),    // 3: accounts.v1.UpdateRequest
+	(*DeleteRequest)(nil),    // 4: accounts.v1.DeleteRequest
+	(*UndeleteRequest)(nil),  // 5: accounts.v1.UndeleteRequest
+	(*CreateResponse)(nil),   // 6: accounts.v1.CreateResponse
+	(*GetResponse)(nil),      // 7: accounts.v1.GetResponse
+	(*ListResponse)(nil),     // 8: accounts.v1.ListResponse
+	(*UpdateResponse)(nil),   // 9: accounts.v1.UpdateResponse
+	(*DeleteResponse)(nil),   // 10: accounts.v1.DeleteResponse
+	(*UndeleteResponse)(nil), // 11: accounts.v1.UndeleteResponse
 }
 var file_accounts_v1_service_proto_depIdxs = []int32{
-	0, // 0: accounts.v1.AccountsService.Create:input_type -> accounts.v1.CreateRequest
-	1, // 1: accounts.v1.AccountsService.Update:input_type -> accounts.v1.UpdateRequest
-	2, // 2: accounts.v1.AccountsService.Delete:input_type -> accounts.v1.DeleteRequest
-	3, // 3: accounts.v1.AccountsService.Undelete:input_type -> accounts.v1.UndeleteRequest
-	4, // 4: accounts.v1.AccountsService.Create:output_type -> accounts.v1.CreateResponse
-	5, // 5: accounts.v1.AccountsService.Update:output_type -> accounts.v1.UpdateResponse
-	6, // 6: accounts.v1.AccountsService.Delete:output_type -> accounts.v1.DeleteResponse
-	7, // 7: accounts.v1.AccountsService.Undelete:output_type -> accounts.v1.UndeleteResponse
-	4, // [4:8] is the sub-list for method output_type
-	0, // [0:4] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	0,  // 0: accounts.v1.AccountsService.Create:input_type -> accounts.v1.CreateRequest
+	1,  // 1: accounts.v1.AccountsService.Get:input_type -> accounts.v1.GetRequest
+	2,  // 2: accounts.v1.AccountsService.List:input_type -> accounts.v1.ListRequest
+	3,  // 3: accounts.v1.AccountsService.Update:input_type -> accounts.v1.UpdateRequest
+	4,  // 4: accounts.v1.AccountsService.Delete:input_type -> accounts.v1.DeleteRequest
+	5,  // 5: accounts.v1.AccountsService.Undelete:input_type -> accounts.v1.UndeleteRequest
+	6,  // 6: accounts.v1.AccountsService.Create:output_type -> accounts.v1.CreateResponse
+	7,  // 7: accounts.v1.AccountsService.Get:output_type -> accounts.v1.GetResponse
+	8,  // 8: accounts.v1.AccountsService.List:output_type -> accounts.v1.ListResponse
+	9,  // 9: accounts.v1.AccountsService.Update:output_type -> accounts.v1.UpdateResponse
+	10, // 10: accounts.v1.AccountsService.Delete:output_type -> accounts.v1.DeleteResponse
+	11, // 11: accounts.v1.AccountsService.Undelete:output_type -> accounts.v1.UndeleteResponse
+	6,  // [6:12] is the sub-list for method output_type
+	0,  // [0:6] is the sub-list for method input_type
+	0,  // [0:0] is the sub-list for extension type_name
+	0,  // [0:0] is the sub-list for extension extendee
+	0,  // [0:0] is the sub-list for field type_name
 }
 
 func init() { file_accounts_v1_service_proto_init() }
@@ -65,6 +75,8 @@ func file_accounts_v1_service_proto_init() {
 	}
 	file_accounts_v1_create_proto_init()
 	file_accounts_v1_delete_proto_init()
+	file_accounts_v1_get_proto_init()
+	file_accounts_v1_list_proto_init()
 	file_accounts_v1_undelete_proto_init()
 	file_accounts_v1_update_proto_init()
 	type x struct{}

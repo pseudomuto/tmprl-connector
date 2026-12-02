@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 
 	"github.com/go-logr/logr"
@@ -11,7 +12,11 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
+	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
+
+// defaultPageSize is the page size List uses when the request leaves it at 0.
+const defaultPageSize = 100
 
 // AccountsService implements the accounts.v1.AccountsService gRPC API.
 //
@@ -49,6 +54,56 @@ func (s *AccountsService) Create(ctx context.Context, req *accounts.CreateReques
 	}
 
 	return accounts.CreateResponse_builder{Account: accountProto(acct)}.Build(), nil
+}
+
+// Get returns an account, whether or not it's deleted.
+func (s *AccountsService) Get(ctx context.Context, req *accounts.GetRequest) (*accounts.GetResponse, error) {
+	acct, err := s.store.GetAccount(ctx, req.GetId())
+	if err != nil {
+		return nil, s.error(err, "getting account", req.GetId())
+	}
+
+	return accounts.GetResponse_builder{Account: accountProto(acct)}.Build(), nil
+}
+
+// List returns a page of accounts ordered by ID, leaving out deleted ones
+// unless the request asks for them. The page token is the base64url (no
+// padding) encoding of the last ID of the previous page; the response's token
+// is empty on the last page. A token that isn't one is InvalidArgument.
+func (s *AccountsService) List(ctx context.Context, req *accounts.ListRequest) (*accounts.ListResponse, error) {
+	after, err := decodePageToken(req.GetPageToken())
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid page token")
+	}
+
+	size := int(req.GetPageSize())
+	if size == 0 {
+		size = defaultPageSize
+	}
+
+	// Ask for one more than a page, to learn whether there's another one
+	// without returning an empty trailing page.
+	found, err := s.store.ListAccounts(ctx, store.ListAccountsParams{
+		After:          after,
+		Limit:          size + 1,
+		IncludeDeleted: req.GetIncludeDeleted(),
+	})
+	if err != nil {
+		return nil, s.error(err, "listing accounts", "")
+	}
+
+	next := ""
+	if len(found) > size {
+		found = found[:size]
+		next = base64.RawURLEncoding.EncodeToString([]byte(found[size-1].ID))
+	}
+
+	page := make([]*accounts.Account, len(found))
+	for i, a := range found {
+		page[i] = accountProto(a)
+	}
+
+	return accounts.ListResponse_builder{Accounts: page, NextPageToken: new(next)}.Build(), nil
 }
 
 // Update changes an existing account's name and returns the updated account.
@@ -118,4 +173,23 @@ func accountProto(a *store.Account) *accounts.Account {
 	}
 
 	return b.Build()
+}
+
+// decodePageToken returns the account ID a page token holds, or "" for the
+// empty token (the first page).
+func decodePageToken(token string) (string, error) {
+	if token == "" {
+		return "", nil
+	}
+
+	id, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		return "", err
+	}
+
+	if err := identity.ValidateAccountID(string(id)); err != nil {
+		return "", err
+	}
+
+	return string(id), nil
 }

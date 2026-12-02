@@ -4,6 +4,8 @@ package accounts.v1;
 
 import "accounts/v1/create.proto";
 import "accounts/v1/delete.proto";
+import "accounts/v1/get.proto";
+import "accounts/v1/list.proto";
 import "accounts/v1/undelete.proto";
 import "accounts/v1/update.proto";
 
@@ -16,6 +18,13 @@ option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/acco
 service AccountsService {
   // Create creates a new account and returns it with its server-assigned ID.
   rpc Create(CreateRequest) returns (CreateResponse) {}
+
+  // Get returns an account, whether or not it's deleted.
+  rpc Get(GetRequest) returns (GetResponse) {}
+
+  // List returns a page of accounts ordered by ID. Deleted accounts are
+  // included only if asked for.
+  rpc List(ListRequest) returns (ListResponse) {}
 
   // Update changes an existing account's name and returns the updated
   // account.

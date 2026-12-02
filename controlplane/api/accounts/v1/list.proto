@@ -1,0 +1,34 @@
+edition = "2024";
+
+package accounts.v1;
+
+import "accounts/v1/account.proto";
+import "buf/validate/validate.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts";
+
+// ListRequest is the input to AccountsService.List.
+export message ListRequest {
+  // Whether to include deleted accounts. They're left out by default.
+  bool include_deleted = 1;
+
+  // The most accounts to return, from 0 to 500. 0 means the default, 100.
+  int32 page_size = 2 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 500
+  }];
+
+  // The next_page_token of the previous response, to get the page after it.
+  // Leave it empty to get the first page.
+  string page_token = 3;
+}
+
+// ListResponse is the result of AccountsService.List.
+export message ListResponse {
+  // One page of accounts, ordered by ID.
+  repeated Account accounts = 1;
+
+  // The page_token that gets the next page, or empty if this is the last one.
+  string next_page_token = 2;
+}

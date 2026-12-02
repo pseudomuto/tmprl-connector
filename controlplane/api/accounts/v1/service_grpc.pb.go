@@ -20,6 +20,8 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	AccountsService_Create_FullMethodName   = "/accounts.v1.AccountsService/Create"
+	AccountsService_Get_FullMethodName      = "/accounts.v1.AccountsService/Get"
+	AccountsService_List_FullMethodName     = "/accounts.v1.AccountsService/List"
 	AccountsService_Update_FullMethodName   = "/accounts.v1.AccountsService/Update"
 	AccountsService_Delete_FullMethodName   = "/accounts.v1.AccountsService/Delete"
 	AccountsService_Undelete_FullMethodName = "/accounts.v1.AccountsService/Undelete"
@@ -35,6 +37,11 @@ const (
 type AccountsServiceClient interface {
 	// Create creates a new account and returns it with its server-assigned ID.
 	Create(ctx context.Context, in *CreateRequest, opts ...grpc.CallOption) (*CreateResponse, error)
+	// Get returns an account, whether or not it's deleted.
+	Get(ctx context.Context, in *GetRequest, opts ...grpc.CallOption) (*GetResponse, error)
+	// List returns a page of accounts ordered by ID. Deleted accounts are
+	// included only if asked for.
+	List(ctx context.Context, in *ListRequest, opts ...grpc.CallOption) (*ListResponse, error)
 	// Update changes an existing account's name and returns the updated
 	// account.
 	Update(ctx context.Context, in *UpdateRequest, opts ...grpc.CallOption) (*UpdateResponse, error)
@@ -60,6 +67,26 @@ func (c *accountsServiceClient) Create(ctx context.Context, in *CreateRequest, o
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CreateResponse)
 	err := c.cc.Invoke(ctx, AccountsService_Create_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accountsServiceClient) Get(ctx context.Context, in *GetRequest, opts ...grpc.CallOption) (*GetResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetResponse)
+	err := c.cc.Invoke(ctx, AccountsService_Get_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accountsServiceClient) List(ctx context.Context, in *ListRequest, opts ...grpc.CallOption) (*ListResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListResponse)
+	err := c.cc.Invoke(ctx, AccountsService_List_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -106,6 +133,11 @@ func (c *accountsServiceClient) Undelete(ctx context.Context, in *UndeleteReques
 type AccountsServiceServer interface {
 	// Create creates a new account and returns it with its server-assigned ID.
 	Create(context.Context, *CreateRequest) (*CreateResponse, error)
+	// Get returns an account, whether or not it's deleted.
+	Get(context.Context, *GetRequest) (*GetResponse, error)
+	// List returns a page of accounts ordered by ID. Deleted accounts are
+	// included only if asked for.
+	List(context.Context, *ListRequest) (*ListResponse, error)
 	// Update changes an existing account's name and returns the updated
 	// account.
 	Update(context.Context, *UpdateRequest) (*UpdateResponse, error)
@@ -129,6 +161,12 @@ type UnimplementedAccountsServiceServer struct{}
 
 func (UnimplementedAccountsServiceServer) Create(context.Context, *CreateRequest) (*CreateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Create not implemented")
+}
+func (UnimplementedAccountsServiceServer) Get(context.Context, *GetRequest) (*GetResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Get not implemented")
+}
+func (UnimplementedAccountsServiceServer) List(context.Context, *ListRequest) (*ListResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method List not implemented")
 }
 func (UnimplementedAccountsServiceServer) Update(context.Context, *UpdateRequest) (*UpdateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Update not implemented")
@@ -174,6 +212,42 @@ func _AccountsService_Create_Handler(srv interface{}, ctx context.Context, dec f
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AccountsServiceServer).Create(ctx, req.(*CreateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccountsService_Get_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccountsServiceServer).Get(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccountsService_Get_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccountsServiceServer).Get(ctx, req.(*GetRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccountsService_List_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccountsServiceServer).List(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccountsService_List_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccountsServiceServer).List(ctx, req.(*ListRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -242,6 +316,14 @@ var AccountsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Create",
 			Handler:    _AccountsService_Create_Handler,
+		},
+		{
+			MethodName: "Get",
+			Handler:    _AccountsService_Get_Handler,
+		},
+		{
+			MethodName: "List",
+			Handler:    _AccountsService_List_Handler,
 		},
 		{
 			MethodName: "Update",

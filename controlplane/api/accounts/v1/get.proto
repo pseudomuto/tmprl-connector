@@ -1,0 +1,26 @@
+edition = "2024";
+
+package accounts.v1;
+
+import "accounts/v1/account.proto";
+import "accounts/v1/validate.proto";
+import "buf/validate/validate.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1;accounts";
+
+// GetRequest is the input to AccountsService.Get.
+export message GetRequest {
+  // The ID of the account to get. Must be a valid account ID (see the
+  // account_id rule in validate.proto).
+  string id = 1 [
+    (buf.validate.field).string.(accounts.v1.account_id) = true,
+    (buf.validate.field).required = true
+  ];
+}
+
+// GetResponse is the result of AccountsService.Get.
+export message GetResponse {
+  // The account, which has deleted_at set if it's deleted.
+  Account account = 1;
+}
