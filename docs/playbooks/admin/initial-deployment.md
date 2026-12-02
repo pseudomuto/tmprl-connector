@@ -425,7 +425,8 @@ The control plane refuses to start until both have run, and refuses a Dex older 
    ctl admin providers list --account platform
    ```
 
-   `whoami` should list `GLOBAL_ADMIN`, and the list should include `platform.bootstrap`. `Unauthenticated` means the
+   `whoami` should list `GLOBAL_ADMIN`, and the list should include `platform.bootstrap`. `ctl login` checks your roles
+   as its last step, so `Unauthenticated` shows up there rather than at `admin providers list`. It means the
    token's `iss` isn't `controlplane.dex.issuer`, it wasn't issued to `acct-platform`, or its user matches none of the
    admin claims (the platform connector requires one).
 

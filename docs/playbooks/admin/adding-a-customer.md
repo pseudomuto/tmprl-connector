@@ -39,8 +39,9 @@ You also need `ctl` signed in as a global admin: `ctl login --account platform -
 ctl admin accounts create --name Acme
 ```
 
-Note the `ID` from the output (use `-o json` or `-o yaml` for the full record) (5 lowercase letters and digits, e.g. `k3x9q`). The server assigns it and it never
-changes: it ends up in the customer's site certificates. Until step 2, the account has no users.
+Note the `ID` from the output (use `-o json` or `-o yaml` for the full record). It's 5 lowercase letters and digits,
+e.g. `k3x9q`. The server assigns it and it never changes: it ends up in the customer's site certificates. Until step 2,
+the account has no users.
 
 ## 2. Register its identity provider
 
@@ -128,8 +129,9 @@ The control plane picks up the new provider right away on the replica that took 
 ctl providers list
 ```
 
-It should return the provider you created. To look from your side, run `ctl admin providers list --account k3x9q`. If Dex's sign-in fails, check the redirect URI,
-client ID, and secret at their identity provider. `Unauthenticated` from the control plane usually means the token
+It should return the provider you created. To look from your side, run
+`ctl admin providers list --account k3x9q`. If Dex's sign-in fails, check the redirect URI, client ID, and secret at
+their identity provider. `Unauthenticated` from the control plane usually means the token
 was issued to another client, was requested without the `federated:id` scope, or (with `requireRoleClaim`) its user
 matches no claim.
 
@@ -158,4 +160,5 @@ Send the customer:
    (`denylist.entries` or the ConfigMap `denylist.existingConfigMap` names). Both planes reload it every
    `trustReloadInterval`.
 
-`ctl admin accounts undelete k3x9q` restores a deleted account (`ctl admin accounts list --include-deleted` shows it); remove the denylist entry too if you added one.
+`ctl admin accounts undelete k3x9q` restores a deleted account (`ctl admin accounts list --include-deleted` shows it);
+remove the denylist entry too if you added one.
