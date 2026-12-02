@@ -416,19 +416,18 @@ The control plane refuses to start until both have run, and refuses a Dex older 
    or Dex, or an invalid issuer.
 2. Both servers are ready. Their health ports serve `/readyz` (8081 for the control plane, 9081 for the data plane);
    the Pods' readiness probes use them.
-3. A global admin can call the control plane. Get a token for the platform account's client through the auth
-   listener (see [Conventions](../README.md#conventions)) as someone with the admin claim, then list the platform
-   account's providers:
+3. A global admin can call the control plane. Sign in to the platform account as someone with the admin claim (see
+   [Conventions](../README.md#conventions)), check your roles, then list the platform account's providers:
 
    ```sh
-   buf curl --protocol grpc -H "Authorization: Bearer $TOKEN" --reflect-header '*' \
-     -d '{"accountId": "platform"}' \
-     "$CP/identityadmin.v1.IdentityAdminService/ListProviders"
+   ctl login --account platform --url <auth publicUrl>
+   ctl whoami
+   ctl admin providers list --account platform
    ```
 
-   The response lists `platform.bootstrap`. `Unauthenticated` means the token's `iss` isn't `controlplane.dex.issuer`,
-   it wasn't issued to `acct-platform`, it was requested without the `federated:id` scope, or its user matches none of
-   the admin claims (the platform connector requires one).
+   `whoami` should list `GLOBAL_ADMIN`, and the list should include `platform.bootstrap`. `Unauthenticated` means the
+   token's `iss` isn't `controlplane.dex.issuer`, it wasn't issued to `acct-platform`, or its user matches none of the
+   admin claims (the platform connector requires one).
 
 Next: [adding a new customer](adding-a-customer.md).
 

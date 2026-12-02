@@ -30,47 +30,45 @@ from them:
 Role claims can only name `groups`, `email`, or `email_verified`, the claims Dex passes through. A `groups` claim needs
 the upstream to send `groups` and the connector to set `insecureEnableGroups`, or Dex drops it.
 
-You also need a global admin token (`$TOKEN`), got through the auth listener (see
-[Conventions](../README.md#conventions)), and `$CP`, the control plane's URL.
+You also need `ctl` signed in as a global admin: `ctl login --account platform --url <auth publicUrl>` (see
+[Conventions](../README.md#conventions)). `ctl whoami` should list `GLOBAL_ADMIN`.
 
 ## 1. Create the account
 
 ```sh
-buf curl --protocol grpc -H "Authorization: Bearer $TOKEN" --reflect-header '*' \
-  -d '{"name": "Acme"}' \
-  "$CP/accounts.v1.AccountsService/Create"
+ctl admin accounts create --name Acme
 ```
 
-Note `account.id` from the response (5 lowercase letters and digits, e.g. `k3x9q`). The server assigns it and it never
+Note the `ID` from the output (use `-o json` or `-o yaml` for the full record) (5 lowercase letters and digits, e.g. `k3x9q`). The server assigns it and it never
 changes: it ends up in the customer's site certificates. Until step 2, the account has no users.
 
 ## 2. Register its identity provider
 
-```sh
-buf curl --protocol grpc -H "Authorization: Bearer $TOKEN" --reflect-header '*' -d @- \
-  "$CP/identityadmin.v1.IdentityAdminService/CreateProvider" <<'EOF'
-{
-  "accountId": "k3x9q",
-  "spec": {
-    "name": "Acme Okta",
-    "oidc": {
-      "issuer": "https://acme.okta.com",
-      "clientId": "0oa1b2c3d4",
-      "clientSecret": "...",
-      "insecureEnableGroups": true
-    },
-    "roleClaims": [
-      {"name": "groups", "value": "tmprl-owners", "role": "ROLE_ADMIN"}
-    ]
-  }
-}
-EOF
+Write the spec to a file, without the client secret:
+
+```yaml
+# acme-okta.yaml
+name: Acme Okta
+oidc:
+  issuer: https://acme.okta.com
+  clientId: 0oa1b2c3d4
+  insecureEnableGroups: true
+roleClaims:
+  - name: groups
+    value: tmprl-owners
+    role: ROLE_ADMIN
 ```
 
-The request body goes in on stdin (`-d @-`) rather than inline in `-d '{...}'`, which keeps the customer's client secret
-out of your shell history and the process listing.
+Then create the provider, passing the secret on stdin:
 
-`name` is what Dex's sign-in page shows. The response's `provider.id` is the connector's ID, the account ID plus a
+```sh
+ctl admin providers create --account k3x9q -f acme-okta.yaml --client-secret-file -
+```
+
+The secret stays out of the spec file, your shell history, and the process listing: `ctl` reads it from stdin (or from
+a file, if you give `--client-secret-file` a path) and never from the spec.
+
+`name` is what Dex's sign-in page shows. The output's provider ID is the connector's ID, the account ID plus a
 random suffix (e.g. `k3x9q.a8f2kq7m3z`). The client secret is write-only: reads never return it.
 
 `oidc.scopes` is optional. Left empty, Dex requests `openid profile email`. If you set it, include `profile`: Dex's OIDC
@@ -90,21 +88,23 @@ Any Google user can sign in to a Google OAuth client, and Google sends no `group
 Workspace domain claim, `hd`, and require a role claim on it, so personal Google accounts (which have no `hd`) are
 rejected:
 
-```json
-"spec": {
-  "name": "Acme Google",
-  "oidc": {
-    "issuer": "https://accounts.google.com",
-    "clientId": "123-abc.apps.googleusercontent.com",
-    "clientSecret": "...",
-    "groupsFromClaims": [{"claims": ["hd"], "prefix": "hd", "delimiter": ":"}]
-  },
-  "requireRoleClaim": true,
-  "roleClaims": [
-    {"name": "groups", "value": "hd:acme.com", "role": "ROLE_MEMBER"},
-    {"name": "email", "value": "alice@acme.com", "role": "ROLE_ADMIN"}
-  ]
-}
+```yaml
+name: Acme Google
+oidc:
+  issuer: https://accounts.google.com
+  clientId: 123-abc.apps.googleusercontent.com
+  groupsFromClaims:
+    - claims: [hd]
+      prefix: hd
+      delimiter: ":"
+requireRoleClaim: true
+roleClaims:
+  - name: groups
+    value: hd:acme.com
+    role: ROLE_MEMBER
+  - name: email
+    value: alice@acme.com
+    role: ROLE_ADMIN
 ```
 
 `groupsFromClaims` turns `hd` into the group `hd:acme.com`. It works without `insecureEnableGroups`, which only
@@ -121,15 +121,14 @@ Errors:
 
 The control plane picks up the new provider right away on the replica that took the write, and on the others within
 `trustReloadInterval` (10 seconds by default). Then ask one of the customer's admins to sign in through
-`<auth publicUrl>/auth` (see [Conventions](../README.md#conventions); their client is `acct-k3x9q`) and list their
-providers with their own token:
+`<auth publicUrl>/auth` with `ctl login --account k3x9q --url <auth publicUrl>` (see
+[Conventions](../README.md#conventions); their client is `acct-k3x9q`) and list their providers:
 
 ```sh
-buf curl --protocol grpc -H "Authorization: Bearer $CUSTOMER_TOKEN" --reflect-header '*' \
-  -d '{}' "$CP/identity.v1.IdentityService/ListProviders"
+ctl providers list
 ```
 
-It should return the provider with `accountId` set to their account. If Dex's sign-in fails, check the redirect URI,
+It should return the provider you created. To look from your side, run `ctl admin providers list --account k3x9q`. If Dex's sign-in fails, check the redirect URI,
 client ID, and secret at their identity provider. `Unauthenticated` from the control plane usually means the token
 was issued to another client, was requested without the `federated:id` scope, or (with `requireRoleClaim`) its user
 matches no claim.
@@ -148,9 +147,10 @@ Send the customer:
 1. Delete the account:
 
    ```sh
-   buf curl --protocol grpc -H "Authorization: Bearer $TOKEN" --reflect-header '*' \
-     -d '{"id": "k3x9q"}' "$CP/accounts.v1.AccountsService/Delete"
+   ctl admin accounts delete k3x9q
    ```
+
+   It asks for confirmation; `--yes` skips that.
 
    This is a soft delete: the control plane drops the account's providers at the next reload, so its users stop
    authenticating. Its connectors and client stay in Dex.
@@ -158,4 +158,4 @@ Send the customer:
    (`denylist.entries` or the ConfigMap `denylist.existingConfigMap` names). Both planes reload it every
    `trustReloadInterval`.
 
-`AccountsService/Undelete` restores a deleted account; remove the denylist entry too if you added one.
+`ctl admin accounts undelete k3x9q` restores a deleted account (`ctl admin accounts list --include-deleted` shows it); remove the denylist entry too if you added one.
