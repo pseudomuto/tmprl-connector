@@ -37,6 +37,10 @@ type Env struct {
 	// Login logs in with the user's browser, for login and for expired
 	// sessions.
 	Login auth.Loginer
+	// ShowAdmin lists the admin group in help. It's only a courtesy for
+	// global admins (see AdminVisible): the group works either way, and the
+	// control plane decides who may use it.
+	ShowAdmin bool
 }
 
 // NewCommand builds the ctl command tree.
@@ -86,6 +90,7 @@ func NewCommand(env Env) *cli.Command {
 			env.sitesCommand(),
 			env.providersCommand(),
 			env.whoamiCommand(),
+			env.adminCommand(),
 		},
 	}
 }

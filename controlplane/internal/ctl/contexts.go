@@ -19,8 +19,6 @@ import (
 
 // roleGlobalAdmin is the stored name of the global admin role. Commands that
 // show or hide themselves by role compare against it.
-//
-//nolint:unused // Read by the admin command, which a later change adds.
 var roleGlobalAdmin = callerv1.Role_ROLE_GLOBAL_ADMIN.String()
 
 // staticToken is per-RPC credentials holding one ID token. login uses it to

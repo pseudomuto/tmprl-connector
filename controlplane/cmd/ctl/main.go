@@ -24,6 +24,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/auth"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/client"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/config"
 )
 
 func main() {
@@ -46,6 +47,7 @@ func run() int {
 		Stderr:      os.Stderr,
 		Interactive: term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())),
 		Login:       auth.BrowserLogin{Out: os.Stderr, Open: auth.OpenBrowser},
+		ShowAdmin:   ctl.AdminVisible(os.Args[1:], configPath()),
 	}
 
 	if err := ctl.NewCommand(env).Run(ctx, os.Args); err != nil {
@@ -54,6 +56,22 @@ func run() int {
 	}
 
 	return 0
+}
+
+// configPath returns the contexts file ctl will read unless --config says
+// otherwise, for deciding whether to show the admin group: $TMPRL_CTL_CONFIG,
+// else the default location. It's empty if that can't be worked out.
+func configPath() string {
+	if p := os.Getenv("TMPRL_CTL_CONFIG"); p != "" {
+		return p
+	}
+
+	p, err := config.DefaultPath()
+	if err != nil {
+		return ""
+	}
+
+	return p
 }
 
 // describe formats err for the terminal: a login prompt as is, anything else

@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	accountsv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1"
 	callerv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/caller/v1"
 	identityv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
 	sitesv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
@@ -71,10 +72,12 @@ type (
 		Interactive bool
 		// Login is the Loginer run passes in Env.
 		Login *fakeLoginer
-		// Sites, Identity, and Caller are the fake services. Caller's
-		// WhoAmI answers a member of harnessAccount until told otherwise.
+		// Sites, Identity, Accounts, and Caller are the fake services.
+		// Caller's WhoAmI answers a member of harnessAccount until told
+		// otherwise.
 		Sites    *fakeSites
 		Identity *fakeIdentity
+		Accounts *fakeAccounts
 		Caller   *fakeCaller
 
 		t *testing.T
@@ -115,6 +118,24 @@ type (
 		List   *call[*identityv1.ListProvidersRequest, *identityv1.ListProvidersResponse]
 		Update *call[*identityv1.UpdateProviderRequest, *identityv1.UpdateProviderResponse]
 		Delete *call[*identityv1.DeleteProviderRequest, *identityv1.DeleteProviderResponse]
+	}
+
+	// fakeAccounts is an AccountsService, like fakeSites.
+	fakeAccounts struct {
+		Create   *call[*accountsv1.CreateRequest, *accountsv1.CreateResponse]
+		Get      *call[*accountsv1.GetRequest, *accountsv1.GetResponse]
+		List     *call[*accountsv1.ListRequest, *accountsv1.ListResponse]
+		Update   *call[*accountsv1.UpdateRequest, *accountsv1.UpdateResponse]
+		Delete   *call[*accountsv1.DeleteRequest, *accountsv1.DeleteResponse]
+		Undelete *call[*accountsv1.UndeleteRequest, *accountsv1.UndeleteResponse]
+	}
+
+	// accountsServer serves a fakeAccounts. It's separate because the RPCs
+	// are named like the fields (Create, Get, ...).
+	accountsServer struct {
+		accountsv1.UnimplementedAccountsServiceServer
+
+		f *fakeAccounts
 	}
 
 	// fakeCaller is a CallerService, like fakeSites.
@@ -166,6 +187,14 @@ func newHarness(t *testing.T) *harness {
 			Update: &call[*identityv1.UpdateProviderRequest, *identityv1.UpdateProviderResponse]{},
 			Delete: &call[*identityv1.DeleteProviderRequest, *identityv1.DeleteProviderResponse]{},
 		},
+		Accounts: &fakeAccounts{
+			Create:   &call[*accountsv1.CreateRequest, *accountsv1.CreateResponse]{},
+			Get:      &call[*accountsv1.GetRequest, *accountsv1.GetResponse]{},
+			List:     &call[*accountsv1.ListRequest, *accountsv1.ListResponse]{},
+			Update:   &call[*accountsv1.UpdateRequest, *accountsv1.UpdateResponse]{},
+			Delete:   &call[*accountsv1.DeleteRequest, *accountsv1.DeleteResponse]{},
+			Undelete: &call[*accountsv1.UndeleteRequest, *accountsv1.UndeleteResponse]{},
+		},
 		Caller: &fakeCaller{
 			Who: &call[*callerv1.WhoAmIRequest, *callerv1.WhoAmIResponse]{},
 		},
@@ -187,6 +216,7 @@ func newHarness(t *testing.T) *harness {
 	)
 	sitesv1.RegisterSitesServiceServer(srv, h.Sites)
 	identityv1.RegisterIdentityServiceServer(srv, h.Identity)
+	accountsv1.RegisterAccountsServiceServer(srv, accountsServer{f: h.Accounts})
 	callerv1.RegisterCallerServiceServer(srv, h.Caller)
 	h.Caller.Who.Respond(callerv1.WhoAmIResponse_builder{
 		AccountId: new(harnessAccount),
@@ -377,6 +407,32 @@ func (f *fakeIdentity) DeleteProvider(
 	_ context.Context, r *identityv1.DeleteProviderRequest,
 ) (*identityv1.DeleteProviderResponse, error) {
 	return f.Delete.serve(r)
+}
+
+func (a accountsServer) Create(_ context.Context, r *accountsv1.CreateRequest) (*accountsv1.CreateResponse, error) {
+	return a.f.Create.serve(r)
+}
+
+func (a accountsServer) Get(_ context.Context, r *accountsv1.GetRequest) (*accountsv1.GetResponse, error) {
+	return a.f.Get.serve(r)
+}
+
+func (a accountsServer) List(_ context.Context, r *accountsv1.ListRequest) (*accountsv1.ListResponse, error) {
+	return a.f.List.serve(r)
+}
+
+func (a accountsServer) Update(_ context.Context, r *accountsv1.UpdateRequest) (*accountsv1.UpdateResponse, error) {
+	return a.f.Update.serve(r)
+}
+
+func (a accountsServer) Delete(_ context.Context, r *accountsv1.DeleteRequest) (*accountsv1.DeleteResponse, error) {
+	return a.f.Delete.serve(r)
+}
+
+func (a accountsServer) Undelete(
+	_ context.Context, r *accountsv1.UndeleteRequest,
+) (*accountsv1.UndeleteResponse, error) {
+	return a.f.Undelete.serve(r)
 }
 
 func (f *fakeCaller) WhoAmI(_ context.Context, r *callerv1.WhoAmIRequest) (*callerv1.WhoAmIResponse, error) {
