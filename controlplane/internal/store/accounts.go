@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -41,6 +42,20 @@ type Account struct {
 
 	// DeletedAt is nil while the account is active.
 	DeletedAt *time.Time
+}
+
+// ListAccountsParams selects a page of accounts for ListAccounts.
+type ListAccountsParams struct {
+	// After is the last ID of the previous page; only IDs greater than it
+	// are returned. Empty starts from the beginning.
+	After string
+
+	// Limit is the most accounts to return; it must be from 1 to
+	// math.MaxInt32.
+	Limit int
+
+	// IncludeDeleted includes deleted accounts, which are skipped otherwise.
+	IncludeDeleted bool
 }
 
 // CreateAccount creates an active account named name with a new random ID.
@@ -90,6 +105,46 @@ func (s *Store) DeleteAccount(ctx context.Context, id string) (*Account, error) 
 	}
 
 	return accountFromRow(acct), nil
+}
+
+// GetAccount returns the account with the given ID, deleted or not. It
+// returns ErrNotFound if there's no such account.
+func (s *Store) GetAccount(ctx context.Context, id string) (*Account, error) {
+	row, err := s.q.GetAccount(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("getting account %q: %w", id, ErrNotFound)
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("getting account %q: %w", id, err)
+	}
+
+	return accountFromRow(row), nil
+}
+
+// ListAccounts returns up to p.Limit accounts with IDs greater than p.After,
+// ordered by ID. Deleted accounts are included only if p.IncludeDeleted is
+// set. A page shorter than p.Limit is the last one.
+func (s *Store) ListAccounts(ctx context.Context, p ListAccountsParams) ([]*Account, error) {
+	if p.Limit <= 0 || p.Limit > math.MaxInt32 {
+		return nil, fmt.Errorf("listing accounts: limit must be from 1 to %d, got %d", math.MaxInt32, p.Limit)
+	}
+
+	rows, err := s.q.ListAccounts(ctx, dbq.ListAccountsParams{
+		After:          p.After,
+		IncludeDeleted: p.IncludeDeleted,
+		Lim:            int32(p.Limit),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("listing accounts: %w", err)
+	}
+
+	accts := make([]*Account, 0, len(rows))
+	for _, row := range rows {
+		accts = append(accts, accountFromRow(row))
+	}
+
+	return accts, nil
 }
 
 // ListActiveAccountIDs returns the IDs of accounts that aren't deleted,

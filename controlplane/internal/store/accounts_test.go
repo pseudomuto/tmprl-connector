@@ -348,6 +348,123 @@ func TestListActiveAccountIDs(t *testing.T) {
 	require.Equal(t, want, ids)
 }
 
+func TestGetAccount(t *testing.T) {
+	t.Parallel()
+
+	t.Run("GetAccount returns active and deleted accounts", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+		active, err := s.CreateAccount(t.Context(), "Active")
+		require.NoError(t, err)
+		gone, err := s.CreateAccount(t.Context(), "Gone")
+		require.NoError(t, err)
+		gone, err = s.DeleteAccount(t.Context(), gone.ID)
+		require.NoError(t, err)
+
+		got, err := s.GetAccount(t.Context(), active.ID)
+		require.NoError(t, err)
+		require.Equal(t, active, got)
+
+		got, err = s.GetAccount(t.Context(), gone.ID)
+		require.NoError(t, err)
+		require.Equal(t, gone, got)
+		require.NotNil(t, got.DeletedAt)
+	})
+
+	t.Run("GetAccount of an unknown ID is ErrNotFound", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+
+		_, err := s.GetAccount(t.Context(), "nosuchacct")
+		require.ErrorIs(t, err, store.ErrNotFound)
+	})
+}
+
+func TestListAccounts(t *testing.T) {
+	t.Parallel()
+
+	// createAccounts makes n accounts and returns their IDs, sorted.
+	createAccounts := func(t *testing.T, s *store.Store, n int) []string {
+		t.Helper()
+
+		ids := make([]string, 0, n)
+		for range n {
+			acct, err := s.CreateAccount(t.Context(), "Acme")
+			require.NoError(t, err)
+			ids = append(ids, acct.ID)
+		}
+
+		slices.Sort(ids)
+		return ids
+	}
+
+	idsOf := func(accts []*store.Account) []string {
+		ids := make([]string, 0, len(accts))
+		for _, a := range accts {
+			ids = append(ids, a.ID)
+		}
+
+		return ids
+	}
+
+	t.Run("ListAccounts pages in ID order", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+		want := createAccounts(t, s, 5)
+
+		var got [][]string
+		after := ""
+		for {
+			page, err := s.ListAccounts(t.Context(), store.ListAccountsParams{After: after, Limit: 2})
+			require.NoError(t, err)
+			if len(page) == 0 {
+				break
+			}
+
+			got = append(got, idsOf(page))
+			after = page[len(page)-1].ID
+		}
+
+		require.Equal(t, [][]string{want[0:2], want[2:4], want[4:5]}, got)
+	})
+
+	t.Run("ListAccounts skips deleted accounts unless asked", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+		storetest.Bootstrap(t, s)
+		ids := createAccounts(t, s, 2)
+		_, err := s.DeleteAccount(t.Context(), ids[0])
+		require.NoError(t, err)
+
+		active, err := s.ListAccounts(t.Context(), store.ListAccountsParams{Limit: 10})
+		require.NoError(t, err)
+		wantActive := []string{identity.PlatformAccountID, ids[1]}
+		slices.Sort(wantActive)
+		require.Equal(t, wantActive, idsOf(active))
+
+		all, err := s.ListAccounts(t.Context(), store.ListAccountsParams{Limit: 10, IncludeDeleted: true})
+		require.NoError(t, err)
+		wantAll := []string{identity.PlatformAccountID, ids[0], ids[1]}
+		slices.Sort(wantAll)
+		require.Equal(t, wantAll, idsOf(all))
+	})
+
+	t.Run("ListAccounts rejects a non-positive limit", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+
+		for _, limit := range []int{0, -1} {
+			_, err := s.ListAccounts(t.Context(), store.ListAccountsParams{Limit: limit})
+			require.Error(t, err, "limit %d", limit)
+		}
+	})
+}
+
 // connect opens a connection to databaseURL that's closed when t finishes.
 func connect(t *testing.T, databaseURL string) *pgx.Conn {
 	t.Helper()

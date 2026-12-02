@@ -49,6 +49,24 @@ func (q *Queries) CreatePlatformAccount(ctx context.Context) error {
 	return err
 }
 
+const getAccount = `-- name: GetAccount :one
+SELECT id, name, created_at, updated_at, deleted_at FROM accounts WHERE id = $1
+`
+
+// Reads an account in any state, without locking it.
+func (q *Queries) GetAccount(ctx context.Context, id string) (Account, error) {
+	row := q.db.QueryRow(ctx, getAccount, id)
+	var i Account
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const getAccountForUpdate = `-- name: GetAccountForUpdate :one
 SELECT id, name, created_at, updated_at, deleted_at FROM accounts WHERE id = $1 FOR UPDATE
 `
@@ -68,6 +86,47 @@ func (q *Queries) GetAccountForUpdate(ctx context.Context, id string) (Account, 
 		&i.DeletedAt,
 	)
 	return i, err
+}
+
+const listAccounts = `-- name: ListAccounts :many
+SELECT id, name, created_at, updated_at, deleted_at FROM accounts
+WHERE id > $1 AND ($2::bool OR deleted_at IS NULL)
+ORDER BY id
+LIMIT $3
+`
+
+type ListAccountsParams struct {
+	After          string
+	IncludeDeleted bool
+	Lim            int32
+}
+
+// Pages through accounts in ID order: those after @after, at most @lim of
+// them, with deleted ones only when @include_deleted is set.
+func (q *Queries) ListAccounts(ctx context.Context, arg ListAccountsParams) ([]Account, error) {
+	rows, err := q.db.Query(ctx, listAccounts, arg.After, arg.IncludeDeleted, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Account
+	for rows.Next() {
+		var i Account
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listActiveAccountIDs = `-- name: ListActiveAccountIDs :many

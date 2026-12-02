@@ -31,3 +31,15 @@ ON CONFLICT (id) DO NOTHING;
 
 -- name: ListActiveAccountIDs :many
 SELECT id FROM accounts WHERE deleted_at IS NULL ORDER BY id;
+
+-- name: GetAccount :one
+-- Reads an account in any state, without locking it.
+SELECT * FROM accounts WHERE id = $1;
+
+-- name: ListAccounts :many
+-- Pages through accounts in ID order: those after @after, at most @lim of
+-- them, with deleted ones only when @include_deleted is set.
+SELECT * FROM accounts
+WHERE id > @after AND (@include_deleted::bool OR deleted_at IS NULL)
+ORDER BY id
+LIMIT @lim;
