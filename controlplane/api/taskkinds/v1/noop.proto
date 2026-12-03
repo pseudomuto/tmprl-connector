@@ -1,0 +1,9 @@
+edition = "2024";
+
+package taskkinds.v1;
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/taskkinds/v1;taskkinds";
+
+// NoopParams are the parameters of the noop task kind, which takes none.
+export message NoopParams {}
