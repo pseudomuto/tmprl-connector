@@ -1,0 +1,291 @@
+package task_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/workflows/task"
+	"github.com/pseudomuto/tmprl-connector/internal/temporal/taskwf"
+)
+
+const testTaskID = "0b7c9f6e-3a52-4d1e-9c2a-6f1e8d4b5a73"
+
+type (
+	// harness runs the task workflow in a test environment with its
+	// activities mocked, recording when each was called.
+	harness struct {
+		t   *testing.T
+		env *testsuite.TestWorkflowEnvironment
+
+		mu sync.Mutex
+		// load answers the nth LoadTask call (from 1), given the time of the
+		// call and how many ExpireTask calls came before it.
+		load      func(n int, now time.Time, expires int) task.Snapshot
+		loads     []call
+		evaluates []call
+		expires   []call
+	}
+
+	// call is one activity invocation and when it happened.
+	call struct {
+		accountID string
+		taskID    string
+		at        time.Time
+	}
+)
+
+func TestWorkflow(t *testing.T) {
+	t.Parallel()
+
+	t.Run("no row ends without evaluating", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		h.load = func(int, time.Time, int) task.Snapshot { return task.Snapshot{} }
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
+		require.Len(t, h.loads, 1)
+		require.Equal(t, "acmeco", h.loads[0].accountID)
+		require.Equal(t, testTaskID, h.loads[0].taskID)
+		require.Empty(t, h.evaluates)
+		require.Empty(t, h.expires)
+	})
+
+	t.Run("a finished task ends", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		h.load = func(_ int, now time.Time, _ int) task.Snapshot {
+			return task.Snapshot{Found: true, Finished: true, CreatedAt: now}
+		}
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
+		require.Len(t, h.loads, 1)
+		require.Empty(t, h.evaluates)
+		require.Empty(t, h.expires)
+	})
+
+	t.Run("each nudge re-evaluates", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		var created time.Time
+		h.load = func(n int, now time.Time, _ int) task.Snapshot {
+			if n == 1 {
+				created = now
+			}
+
+			return task.Snapshot{Found: true, Finished: n > 3, CreatedAt: created}
+		}
+		h.nudge(time.Minute)
+		h.nudge(2 * time.Minute)
+		h.nudge(3 * time.Minute)
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
+		require.Len(t, h.loads, 4)
+		require.Len(t, h.evaluates, 3)
+		for _, c := range h.evaluates {
+			require.Equal(t, "acmeco", c.accountID)
+			require.Equal(t, testTaskID, c.taskID)
+		}
+		require.Empty(t, h.expires)
+	})
+
+	t.Run("nudges that arrive together re-evaluate once", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		var created time.Time
+		h.load = func(n int, now time.Time, _ int) task.Snapshot {
+			if n == 1 {
+				created = now
+			}
+
+			return task.Snapshot{Found: true, Finished: n > 2, CreatedAt: created}
+		}
+		h.env.RegisterDelayedCallback(func() {
+			// Buffer two nudges, then deliver all three in one workflow task.
+			h.env.SignalWorkflowSkippingWorkflowTask(taskwf.NudgeSignal, nil)
+			h.env.SignalWorkflowSkippingWorkflowTask(taskwf.NudgeSignal, nil)
+			h.env.SignalWorkflow(taskwf.NudgeSignal, nil)
+		}, time.Minute)
+		// Ends the workflow if the extra nudges weren't drained.
+		h.nudge(2 * time.Minute)
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
+		require.Len(t, h.evaluates, 2)
+		require.Equal(t, created.Add(2*time.Minute), h.loads[2].at)
+	})
+
+	t.Run("the deadline expires the task", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		var created time.Time
+		h.load = func(n int, now time.Time, expires int) task.Snapshot {
+			if n == 1 {
+				created = now
+			}
+
+			return task.Snapshot{Found: true, Finished: expires > 0, CreatedAt: created}
+		}
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
+		require.Len(t, h.expires, 1)
+		require.Equal(t, created.Add(store.TaskDeliveryDeadline+time.Minute), h.expires[0].at)
+		require.Equal(t, "acmeco", h.expires[0].accountID)
+		require.Equal(t, testTaskID, h.expires[0].taskID)
+		require.Len(t, h.loads, 2)
+		require.Len(t, h.evaluates, 1)
+	})
+
+	t.Run("too early to expire waits a minute", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		var created time.Time
+		h.load = func(n int, now time.Time, expires int) task.Snapshot {
+			if n == 1 {
+				created = now
+			}
+
+			// The first expiry finds the task not yet due; the second
+			// expires it.
+			return task.Snapshot{Found: true, Finished: expires > 1, CreatedAt: created}
+		}
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
+		require.Len(t, h.expires, 2)
+		require.Equal(t, time.Minute, h.expires[1].at.Sub(h.expires[0].at))
+		require.Len(t, h.loads, 3)
+		require.Len(t, h.evaluates, 2)
+	})
+
+	t.Run("continue-as-new when suggested", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		h.load = func(_ int, now time.Time, _ int) task.Snapshot {
+			return task.Snapshot{Found: true, CreatedAt: now}
+		}
+		h.env.RegisterDelayedCallback(func() {
+			h.env.SetContinueAsNewSuggested(true)
+		}, time.Minute)
+		h.nudge(2 * time.Minute)
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		canErr, ok := errors.AsType[*workflow.ContinueAsNewError](h.env.GetWorkflowError())
+		require.True(t, ok, "want continue-as-new, got %v", h.env.GetWorkflowError())
+		require.Equal(t, taskwf.WorkflowType, canErr.WorkflowType.Name)
+		require.Nil(t, canErr.Input)
+		require.Len(t, h.loads, 1)
+		require.Len(t, h.evaluates, 1)
+	})
+
+	t.Run("a malformed workflow ID fails", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, "task/acmeco/not-a-uuid")
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.ErrorContains(t, h.env.GetWorkflowError(), "invalid task ID")
+		require.Empty(t, h.loads)
+		require.Empty(t, h.evaluates)
+		require.Empty(t, h.expires)
+	})
+}
+
+// newHarness returns a harness for a workflow with the given ID. The test
+// sets load before running it.
+func newHarness(t *testing.T, workflowID string) *harness {
+	t.Helper()
+
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID})
+
+	h := &harness{t: t, env: env}
+	a := &task.Activities{}
+	task.Register(env, a)
+
+	env.OnActivity(a.LoadTask, mock.Anything, mock.Anything, mock.Anything).Return(
+		func(_ context.Context, accountID, taskID string) (task.Snapshot, error) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+
+			c := h.record(&h.loads, accountID, taskID)
+
+			return h.load(len(h.loads), c.at, len(h.expires)), nil
+		},
+	)
+	env.OnActivity(a.EvaluateTask, mock.Anything, mock.Anything, mock.Anything).Return(
+		func(_ context.Context, accountID, taskID string) error {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+
+			h.record(&h.evaluates, accountID, taskID)
+
+			return nil
+		},
+	)
+	env.OnActivity(a.ExpireTask, mock.Anything, mock.Anything, mock.Anything).Return(
+		func(_ context.Context, accountID, taskID string) error {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+
+			h.record(&h.expires, accountID, taskID)
+
+			return nil
+		},
+	)
+
+	return h
+}
+
+// nudge sends the workflow a nudge, with no payload, after delay.
+func (h *harness) nudge(delay time.Duration) {
+	h.env.RegisterDelayedCallback(func() {
+		h.env.SignalWorkflow(taskwf.NudgeSignal, nil)
+	}, delay)
+}
+
+// record appends a call made now to calls and returns it. The caller holds
+// h.mu.
+func (h *harness) record(calls *[]call, accountID, taskID string) call {
+	// The test clock is local time; activity arguments arrive in UTC.
+	c := call{accountID: accountID, taskID: taskID, at: h.env.Now().UTC()}
+	*calls = append(*calls, c)
+
+	return c
+}
+
+// run executes the workflow. A workflow still running after thirty days is
+// canceled, so a test whose workflow never ends still finishes.
+func (h *harness) run() {
+	h.env.RegisterDelayedCallback(h.env.CancelWorkflow, 30*24*time.Hour)
+	h.env.ExecuteWorkflow(taskwf.WorkflowType)
+}

@@ -1,8 +1,11 @@
 package site_test
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +17,14 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/workflows/site"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/sitewf"
 )
+
+// fakeNudger records the tasks it's asked to nudge, as
+// "<account>/<task>", failing for any task ID in fail.
+type fakeNudger struct {
+	mu     sync.Mutex
+	fail   map[string]error
+	nudged []string
+}
 
 func TestMain(m *testing.M) {
 	os.Exit(storetest.Run(m))
@@ -87,4 +98,82 @@ func TestRecordSiteStatus(t *testing.T) {
 		require.Equal(t, sitewf.ErrTypeUnknownSite, appErr.Type())
 		require.True(t, appErr.NonRetryable())
 	})
+}
+
+func TestNudgeTasks(t *testing.T) {
+	t.Parallel()
+
+	s := storetest.NewStore(t)
+	acct, err := s.CreateAccount(t.Context(), "Acme")
+	require.NoError(t, err)
+	for _, id := range []string{"gcp-1", "gcp-2"} {
+		_, err = s.CreateSite(t.Context(), acct.ID, id, "")
+		require.NoError(t, err)
+	}
+
+	first := createTask(t, s, acct.ID, "gcp-1")
+	second := createTask(t, s, acct.ID, "gcp-1")
+	cancelled := createTask(t, s, acct.ID, "gcp-1")
+	_, err = s.CancelTask(t.Context(), acct.ID, cancelled.ID)
+	require.NoError(t, err)
+	createTask(t, s, acct.ID, "gcp-2")
+
+	t.Run("each unfinished task of the site is nudged", func(t *testing.T) {
+		t.Parallel()
+
+		n := &fakeNudger{}
+		a := &site.Activities{Store: s, Tasks: n}
+
+		require.NoError(t, a.NudgeTasks(t.Context(), acct.ID, "gcp-1"))
+		require.ElementsMatch(t, []string{acct.ID + "/" + first.ID, acct.ID + "/" + second.ID}, n.nudged)
+	})
+
+	t.Run("a failed nudge doesn't stop the rest", func(t *testing.T) {
+		t.Parallel()
+
+		boom := errors.New("boom")
+		n := &fakeNudger{fail: map[string]error{first.ID: boom}}
+		a := &site.Activities{Store: s, Tasks: n}
+
+		require.ErrorIs(t, a.NudgeTasks(t.Context(), acct.ID, "gcp-1"), boom)
+		require.ElementsMatch(t, []string{acct.ID + "/" + first.ID, acct.ID + "/" + second.ID}, n.nudged)
+	})
+
+	t.Run("a missing site nudges nothing", func(t *testing.T) {
+		t.Parallel()
+
+		n := &fakeNudger{}
+		a := &site.Activities{Store: s, Tasks: n}
+
+		require.NoError(t, a.NudgeTasks(t.Context(), acct.ID, "gcp-3"))
+		require.Empty(t, n.nudged)
+	})
+}
+
+// Nudge records the task and returns its error from f.fail.
+func (f *fakeNudger) Nudge(_ context.Context, accountID, taskID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.nudged = append(f.nudged, accountID+"/"+taskID)
+
+	return f.fail[taskID]
+}
+
+// createTask creates a BLOCKED task for the account's existing site.
+func createTask(t *testing.T, s *store.Store, accountID, siteID string) *store.Task {
+	t.Helper()
+
+	tk, err := s.CreateTask(t.Context(), store.NewTask{
+		AccountID: accountID,
+		SiteID:    siteID,
+		Kind:      "noop",
+		Params:    json.RawMessage(`{}`),
+		Manifest:  json.RawMessage(`{"kind":"Job"}`),
+		Images:    []string{"example.com/noop:1"},
+		CreatedBy: "user-1",
+	})
+	require.NoError(t, err)
+
+	return tk
 }

@@ -11,5 +11,10 @@
 // When the site is deleted under it, the write fails with
 // sitewf.ErrTypeUnknownSite and the workflow completes.
 //
+// Once a write records a new allowlist or tasks flag, or the site's first
+// contact, the workflow nudges the workflow of each of the site's unfinished
+// tasks (NudgeTasks lists them from the store), so each re-evaluates whether
+// it's blocked against the row just written.
+//
 // The workflow continues as new when Temporal suggests it, carrying its State.
 package site

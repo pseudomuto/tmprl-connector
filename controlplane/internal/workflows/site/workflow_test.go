@@ -30,8 +30,13 @@ type (
 		mu          sync.Mutex
 		exists      bool
 		recordErr   error
+		recordDelay time.Duration
 		existsCalls []call
 		records     []call
+		nudges      []call
+		// events is every RecordSiteStatus ("record") and NudgeTasks
+		// ("nudge") call, in order.
+		events []string
 	}
 
 	// call is one activity invocation.
@@ -178,6 +183,100 @@ func TestWorkflow(t *testing.T) {
 		}, state)
 	})
 
+	t.Run("a changed allowlist nudges tasks after recording", func(t *testing.T) {
+		t.Parallel()
+
+		changed := hb
+		changed.AllowedImages = []string{"ghcr.io/acme/*", "docker.io/acme/*"}
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.heartbeat(time.Second, changed)
+		h.runFrom(h.priorState(hb))
+
+		require.Equal(t, []string{"record", "nudge"}, h.events)
+		require.Equal(t, []call{{accountID: "acmeco", siteID: "gcp-1"}}, h.nudges)
+	})
+
+	t.Run("a changed tasks flag nudges tasks after recording", func(t *testing.T) {
+		t.Parallel()
+
+		changed := hb
+		changed.TasksEnabled = false
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.heartbeat(time.Second, changed)
+		h.runFrom(h.priorState(hb))
+
+		require.Equal(t, []string{"record", "nudge"}, h.events)
+	})
+
+	t.Run("the first heartbeat nudges tasks", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.heartbeat(time.Second, hb)
+		h.heartbeat(61*time.Second, hb)
+		h.run()
+
+		require.Equal(t, []string{"record", "nudge", "record"}, h.events)
+		require.Equal(t, []call{{accountID: "acmeco", siteID: "gcp-1"}}, h.nudges)
+	})
+
+	t.Run("a change during recording nudges after its own record", func(t *testing.T) {
+		t.Parallel()
+
+		changed := hb
+		changed.AllowedImages = []string{"docker.io/acme/*"}
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.recordDelay = 10 * time.Second
+		h.heartbeat(time.Second, hb)
+		h.heartbeat(5*time.Second, changed)
+		h.run()
+
+		require.Equal(t, []string{"record", "nudge", "record", "nudge"}, h.events)
+		require.Equal(t, changed.AllowedImages, h.records[1].status.AllowedImages)
+	})
+
+	t.Run("a version-only change doesn't nudge", func(t *testing.T) {
+		t.Parallel()
+
+		changed := hb
+		changed.OperatorVersion = "v1.2.4"
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.heartbeat(time.Second, changed)
+		h.runFrom(h.priorState(hb))
+
+		require.Equal(t, []string{"record"}, h.events)
+		require.Equal(t, changed.OperatorVersion, h.records[0].status.OperatorVersion)
+	})
+
+	t.Run("a contact-only write doesn't nudge", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.heartbeat(time.Second, hb)
+		h.runFrom(h.priorState(hb))
+
+		require.Equal(t, []string{"record"}, h.events)
+	})
+
+	t.Run("a site deleted during recording doesn't nudge", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.recordErr = temporal.NewNonRetryableApplicationError(
+			"site is gone", sitewf.ErrTypeUnknownSite, nil,
+		)
+		h.heartbeat(time.Second, hb)
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
+		require.Equal(t, []string{"record"}, h.events)
+	})
+
 	t.Run("a malformed workflow ID fails the workflow", func(t *testing.T) {
 		t.Parallel()
 
@@ -220,8 +319,25 @@ func newHarness(t *testing.T, workflowID string) *harness {
 			defer h.mu.Unlock()
 
 			h.records = append(h.records, call{accountID: accountID, siteID: siteID, status: st})
+			h.events = append(h.events, "record")
 
 			return h.recordErr
+		},
+	).AfterFn(func() time.Duration {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+
+		return h.recordDelay
+	})
+	env.OnActivity(a.NudgeTasks, mock.Anything, mock.Anything, mock.Anything).Return(
+		func(_ context.Context, accountID, siteID string) error {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+
+			h.nudges = append(h.nudges, call{accountID: accountID, siteID: siteID})
+			h.events = append(h.events, "nudge")
+
+			return nil
 		},
 	)
 
@@ -251,6 +367,27 @@ func (h *harness) heartbeat(delay time.Duration, hb sitewf.Heartbeat) *sent {
 func (h *harness) run() {
 	h.env.RegisterDelayedCallback(h.env.CancelWorkflow, 10*time.Minute)
 	h.env.ExecuteWorkflow(sitewf.WorkflowType)
+}
+
+// runFrom executes the workflow as if continued from a run that left state,
+// written to the store an hour before the test's start.
+func (h *harness) runFrom(state site.State) {
+	h.env.RegisterDelayedCallback(h.env.CancelWorkflow, 10*time.Minute)
+	h.env.ExecuteWorkflow(sitewf.WorkflowType, &state)
+}
+
+// priorState returns a state whose contact was written an hour ago with hb's
+// status.
+func (h *harness) priorState(hb sitewf.Heartbeat) site.State {
+	contact := h.env.Now().UTC().Add(-time.Hour)
+
+	return site.State{
+		LastContactAt:        contact,
+		LastWrittenContactAt: contact,
+		OperatorVersion:      hb.OperatorVersion,
+		TasksEnabled:         hb.TasksEnabled,
+		AllowedImages:        hb.AllowedImages,
+	}
 }
 
 // requireUnknownSite checks that err is the workflow's unknown site failure.

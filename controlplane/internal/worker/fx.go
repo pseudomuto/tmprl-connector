@@ -17,7 +17,9 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/workflows/site"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/workflows/task"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal"
+	"github.com/pseudomuto/tmprl-connector/internal/temporal/taskwf"
 )
 
 const (
@@ -37,8 +39,9 @@ const (
 // When the app starts it checks, in this order, that the database has every
 // migration (so a worker never runs against an old schema), that Temporal
 // answers, and then starts a worker on temporal.TaskQueue running the site
-// workflow and its activities. It serves /healthz (always 200) and /readyz
-// (200 once the worker has started, 503 while stopping) on Config.Health.Addr.
+// and task workflows and their activities. It serves /healthz (always 200)
+// and /readyz (200 once the worker has started, 503 while stopping) on
+// Config.Health.Addr.
 // If the worker fails while running, it logs why and shuts the app down with
 // exit code 1.
 var Module = fx.Module("worker",
@@ -116,7 +119,8 @@ func run(p runParams) {
 					_ = p.Shutdowner.Shutdown(fx.ExitCode(1))
 				},
 			})
-			site.Register(w, &site.Activities{Store: p.Store})
+			site.Register(w, &site.Activities{Store: p.Store, Tasks: taskwf.NewClient(p.Client)})
+			task.Register(w, &task.Activities{Store: p.Store})
 			if err := w.Start(); err != nil {
 				_ = lis.Close()
 				return fmt.Errorf("starting the Temporal worker: %w", err)

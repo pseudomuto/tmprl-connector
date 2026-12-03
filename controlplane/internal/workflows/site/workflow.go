@@ -51,6 +51,11 @@ type (
 
 		// dirty is set when state has something the store doesn't.
 		dirty bool
+
+		// nudge is set when state has a change the site's tasks must be
+		// re-evaluated against once it's written: a new allowlist or tasks
+		// flag, or the site's first contact. It's only ever set with dirty.
+		nudge bool
 	}
 )
 
@@ -90,8 +95,21 @@ func Workflow(ctx workflow.Context, state *State) error {
 		}
 
 		if r.dirty {
+			// The nudge goes with the write it covers. A heartbeat during the
+			// write sets it again, for the write that heartbeat needs.
+			nudge := r.nudge
+			r.nudge = false
+
 			if err := r.record(ctx, a, accountID, siteID); err != nil {
 				return err
+			}
+
+			// Tasks re-read the site, so they're nudged only once it's
+			// written, and not at all once it's gone.
+			if nudge && r.exists {
+				if err := workflow.ExecuteActivity(ctx, a.NudgeTasks, accountID, siteID).Get(ctx, nil); err != nil {
+					return fmt.Errorf("nudging the site's tasks: %w", err)
+				}
 			}
 
 			continue
@@ -123,7 +141,9 @@ func Register(w worker.Registry, a *Activities) {
 // heartbeat handles a sitewf.HeartbeatUpdate. It waits for the existence
 // check, rejects the heartbeat if the site doesn't exist, and otherwise
 // updates the state and marks it for writing if the status changed or the
-// last written contact is at least contactInterval old.
+// last written contact is at least contactInterval old. It also marks the
+// site's tasks for a nudge if the allowlist or tasks flag changed or this is
+// the site's first contact.
 func (r *run) heartbeat(ctx workflow.Context, hb sitewf.Heartbeat) error {
 	if err := workflow.Await(ctx, func() bool { return r.checked }); err != nil {
 		return err
@@ -134,9 +154,10 @@ func (r *run) heartbeat(ctx workflow.Context, hb sitewf.Heartbeat) error {
 	}
 
 	now := workflow.Now(ctx)
-	changed := hb.OperatorVersion != r.state.OperatorVersion ||
-		hb.TasksEnabled != r.state.TasksEnabled ||
+	firstContact := r.state.LastContactAt.IsZero()
+	tasksChanged := hb.TasksEnabled != r.state.TasksEnabled ||
 		!slices.Equal(hb.AllowedImages, r.state.AllowedImages)
+	changed := tasksChanged || hb.OperatorVersion != r.state.OperatorVersion
 
 	r.state.LastContactAt = now
 	r.state.OperatorVersion = hb.OperatorVersion
@@ -145,6 +166,11 @@ func (r *run) heartbeat(ctx workflow.Context, hb sitewf.Heartbeat) error {
 
 	if changed || now.Sub(r.state.LastWrittenContactAt) >= contactInterval {
 		r.dirty = true
+	}
+
+	// A first contact is always written: LastWrittenContactAt is zero too.
+	if tasksChanged || firstContact {
+		r.nudge = true
 	}
 
 	return nil
