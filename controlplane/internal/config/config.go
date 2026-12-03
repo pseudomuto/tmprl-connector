@@ -10,6 +10,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/serde"
+	"github.com/pseudomuto/tmprl-connector/internal/temporal"
 )
 
 // DefaultHealthAddr is the health listener's address when the file doesn't
@@ -43,6 +44,11 @@ type Config struct {
 	// Dex says how to reach the Dex broker, which signs users' ID tokens and
 	// holds their identity providers (key dex). It's required.
 	Dex Dex `yaml:"dex"`
+
+	// Temporal says how to reach the Temporal frontend the server starts and
+	// ends site workflows through (key temporal). It's required. The server
+	// is only a client: the worker command runs the workflows.
+	Temporal temporal.Config `yaml:"temporal"`
 
 	// DenylistFile optionally lists identities issuance must refuse, one per
 	// line (see identity.Denylist for the format; key denylistFile).
@@ -99,7 +105,7 @@ func (c *Config) Default() {
 
 // Validate checks c and reports every problem at once, as a validate.Errors:
 // Listener, Health, Auth, OIDC, Dex, and IssuingCA (when set) must each pass
-// their own Validate, DatabaseURL is required, DenylistFile must exist if
+// their own Validate (as must Temporal), DatabaseURL is required, DenylistFile must exist if
 // set, and the durations can't be negative.
 //
 // Paths are the YAML keys, so an error names what to fix in the file: the
@@ -116,6 +122,7 @@ func (c *Config) Validate() error {
 		validate.Nested("oidc", &c.OIDC),
 		validate.Nested("dex", &c.Dex),
 		validate.Group("dex", validate.Field("issuer", c.Dex.Issuer, c.issuerMatchesAuth())),
+		validate.Nested("temporal", &c.Temporal),
 		validate.Field("denylistFile", c.DenylistFile, fileExists()),
 		validate.When(c.IssuingCA != nil, validate.Nested("issuingCA", c.IssuingCA)),
 		validate.Field("trustReloadInterval", c.TrustReloadInterval, validate.GTE[time.Duration](0)),

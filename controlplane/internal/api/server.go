@@ -73,6 +73,10 @@ type Config struct {
 	// the server has stopped.
 	Dex *dex.Client
 
+	// SiteWorkflows ends a site's workflow when the site is deleted.
+	// Required. In production it's a *sitewf.Client.
+	SiteWorkflows siteWorkflows
+
 	// CertFile and KeyFile are the server's TLS certificate and private key
 	// (PEM). They're reloaded when the files change, so rotated certificates
 	// are picked up without a restart.
@@ -183,6 +187,10 @@ func NewServer(cfg Config) (*server.Server, error) {
 		return nil, errors.New("a Dex client is required: identity providers live in the Dex broker")
 	}
 
+	if cfg.SiteWorkflows == nil {
+		return nil, errors.New("site workflows are required: deleting a site ends its workflow")
+	}
+
 	if err := cfg.Store.CheckBootstrapped(ctx); err != nil {
 		return nil, fmt.Errorf("checking the platform account is bootstrapped: %w", err)
 	}
@@ -278,9 +286,10 @@ func NewServer(cfg Config) (*server.Server, error) {
 				identityadmin.RegisterIdentityAdminServiceServer(srv, &IdentityAdminService{providers: providers})
 				if issuer != nil {
 					sites.RegisterSitesServiceServer(srv, &SitesService{
-						store:  cfg.Store,
-						signer: server.NewCertificateSigner(issuer, denylist, cfg.Logger.WithName("sites")),
-						logger: cfg.Logger.WithName("sites"),
+						store:     cfg.Store,
+						workflows: cfg.SiteWorkflows,
+						signer:    server.NewCertificateSigner(issuer, denylist, cfg.Logger.WithName("sites")),
+						logger:    cfg.Logger.WithName("sites"),
 					})
 				}
 			},

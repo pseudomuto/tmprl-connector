@@ -3,8 +3,10 @@ package api_test
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +15,8 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/api"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
 )
@@ -53,6 +57,93 @@ func TestServerManagesSites(t *testing.T) {
 
 	_, err = client.GetSite(ctx, sites.GetSiteRequest_builder{Id: new("edge-1")}.Build())
 	require.Equal(t, codes.NotFound, status.Code(err), "error: %v", err)
+}
+
+func TestServerShowsSiteStatus(t *testing.T) {
+	t.Parallel()
+
+	client, ctx, cfg := sitesServer(t, servertest.NewEnv(t))
+	createSite(t, client, ctx, "edge-1")
+	createSite(t, client, ctx, "edge-2")
+
+	contact := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	require.NoError(t, cfg.Store.RecordSiteStatus(t.Context(), acmeAccountID, "edge-1", store.SiteStatus{
+		LastContactAt:   contact,
+		OperatorVersion: "v1.2.3",
+		TasksEnabled:    true,
+		AllowedImages:   []string{"registry.example.com/a", "registry.example.com/b"},
+	}))
+
+	t.Run("GetSite shows the recorded status", func(t *testing.T) {
+		got, err := client.GetSite(ctx, sites.GetSiteRequest_builder{Id: new("edge-1")}.Build())
+		require.NoError(t, err)
+
+		site := got.GetSite()
+		require.True(t, site.HasLastContactTime())
+		require.True(t, contact.Equal(site.GetLastContactTime().AsTime()))
+		require.Equal(t, "v1.2.3", site.GetOperatorVersion())
+		require.True(t, site.GetTasksEnabled())
+		require.Equal(t, []string{"registry.example.com/a", "registry.example.com/b"}, site.GetAllowedImages())
+	})
+
+	t.Run("GetSite leaves last contact unset for a site never heard from", func(t *testing.T) {
+		got, err := client.GetSite(ctx, sites.GetSiteRequest_builder{Id: new("edge-2")}.Build())
+		require.NoError(t, err)
+		require.False(t, got.GetSite().HasLastContactTime())
+		require.False(t, got.GetSite().GetTasksEnabled())
+		require.Empty(t, got.GetSite().GetAllowedImages())
+	})
+
+	t.Run("ListSites shows each site's status", func(t *testing.T) {
+		list, err := client.ListSites(ctx, sites.ListSitesRequest_builder{}.Build())
+		require.NoError(t, err)
+		require.Len(t, list.GetSites(), 2)
+
+		require.True(t, list.GetSites()[0].HasLastContactTime())
+		require.Equal(t, "v1.2.3", list.GetSites()[0].GetOperatorVersion())
+		require.False(t, list.GetSites()[1].HasLastContactTime())
+	})
+}
+
+func TestServerEndsTheWorkflowWhenDeletingASite(t *testing.T) {
+	t.Parallel()
+
+	t.Run("it ends the site's workflow after deleting the row", func(t *testing.T) {
+		t.Parallel()
+
+		client, ctx, cfg := sitesServer(t, servertest.NewEnv(t))
+		createSite(t, client, ctx, "edge-1")
+
+		_, err := client.DeleteSite(ctx, sites.DeleteSiteRequest_builder{Id: new("edge-1")}.Build())
+		require.NoError(t, err)
+
+		require.Equal(t, []endCall{{accountID: acmeAccountID, siteID: "edge-1"}},
+			cfg.SiteWorkflows.(*fakeSiteWorkflows).calls())
+	})
+
+	t.Run("it succeeds and removes the site when ending the workflow fails", func(t *testing.T) {
+		t.Parallel()
+
+		client, ctx, cfg := sitesServerWith(t, servertest.NewEnv(t), &fakeSiteWorkflows{err: errors.New("temporal is down")})
+		createSite(t, client, ctx, "edge-1")
+
+		_, err := client.DeleteSite(ctx, sites.DeleteSiteRequest_builder{Id: new("edge-1")}.Build())
+		require.NoError(t, err)
+		require.Len(t, cfg.SiteWorkflows.(*fakeSiteWorkflows).calls(), 1)
+
+		_, err = client.GetSite(ctx, sites.GetSiteRequest_builder{Id: new("edge-1")}.Build())
+		require.Equal(t, codes.NotFound, status.Code(err), "error: %v", err)
+	})
+
+	t.Run("it doesn't end a workflow for a site that doesn't exist", func(t *testing.T) {
+		t.Parallel()
+
+		client, ctx, cfg := sitesServer(t, servertest.NewEnv(t))
+
+		_, err := client.DeleteSite(ctx, sites.DeleteSiteRequest_builder{Id: new("nope")}.Build())
+		require.Equal(t, codes.NotFound, status.Code(err), "error: %v", err)
+		require.Empty(t, cfg.SiteWorkflows.(*fakeSiteWorkflows).calls())
+	})
 }
 
 func TestServerRejectsDuplicateSites(t *testing.T) {
@@ -269,11 +360,63 @@ func TestServerWithoutIssuingCADoesNotServeSites(t *testing.T) {
 func sitesClient(t *testing.T, env *servertest.Env) (sites.SitesServiceClient, context.Context) {
 	t.Helper()
 
+	client, ctx, _ := sitesServer(t, env)
+	return client, ctx
+}
+
+// sitesServer is sitesClient that also returns the server's config, for its
+// store and its recording fake SiteWorkflows.
+func sitesServer(t *testing.T, env *servertest.Env) (sites.SitesServiceClient, context.Context, api.Config) {
+	t.Helper()
+
+	return sitesServerWith(t, env, &fakeSiteWorkflows{})
+}
+
+// sitesServerWith is sitesServer using workflows as the SiteWorkflows.
+func sitesServerWith(
+	t *testing.T,
+	env *servertest.Env,
+	workflows *fakeSiteWorkflows,
+) (sites.SitesServiceClient, context.Context, api.Config) {
+	t.Helper()
+
 	broker := servertest.NewBroker(t)
-	addr := startServer(t, withIssuance(t, env, config(t, env, broker)))
+	cfg := withIssuance(t, env, config(t, env, broker))
+	cfg.SiteWorkflows = workflows
+	addr := startServer(t, cfg)
 
 	return sites.NewSitesServiceClient(servertest.Dial(t, addr, env.ClientTLS(nil))),
-		servertest.TokenContext(t, broker.AccountAdmin(t))
+		servertest.TokenContext(t, broker.AccountAdmin(t)), cfg
+}
+
+type (
+	// endCall is one call to fakeSiteWorkflows.End.
+	endCall struct{ accountID, siteID string }
+
+	// fakeSiteWorkflows records End calls and returns err from each.
+	fakeSiteWorkflows struct {
+		err error
+
+		mu    sync.Mutex
+		ended []endCall
+	}
+)
+
+// End records the call and returns f's error.
+func (f *fakeSiteWorkflows) End(_ context.Context, accountID, siteID, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.ended = append(f.ended, endCall{accountID, siteID})
+	return f.err
+}
+
+// calls returns the End calls so far.
+func (f *fakeSiteWorkflows) calls() []endCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return append([]endCall(nil), f.ended...)
 }
 
 // createSite creates a site with the given ID, failing the test if it can't.

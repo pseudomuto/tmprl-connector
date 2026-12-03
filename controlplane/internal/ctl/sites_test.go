@@ -25,7 +25,10 @@ func testSite() *sitesv1.Site {
 	}.Build()
 }
 
-const siteRow = "berlin  Berlin office  2026-03-04T05:06:07Z\n"
+const (
+	siteHeader = "ID      DESCRIPTION    CREATED               LAST CONTACT\n"
+	siteRow    = "berlin  Berlin office  2026-03-04T05:06:07Z  never\n"
+)
 
 func TestSites(t *testing.T) {
 	t.Parallel()
@@ -37,7 +40,7 @@ func TestSites(t *testing.T) {
 
 		out, _, err := h.run("sites", "create", "berlin", "--description", "Berlin office")
 		require.NoError(t, err)
-		require.Equal(t, "ID      DESCRIPTION    CREATED\n"+siteRow, out)
+		require.Equal(t, siteHeader+siteRow, out)
 
 		reqs := h.Sites.Create.Requests()
 		require.Len(t, reqs, 1)
@@ -71,7 +74,7 @@ func TestSites(t *testing.T) {
 
 		out, _, err := h.run("sites", "get", "berlin")
 		require.NoError(t, err)
-		require.Equal(t, "ID      DESCRIPTION    CREATED\n"+siteRow, out)
+		require.Equal(t, siteHeader+siteRow, out)
 		require.Equal(t, "berlin", h.Sites.Get.Requests()[0].GetId())
 	})
 
@@ -81,15 +84,16 @@ func TestSites(t *testing.T) {
 		h.Sites.List.Respond(sitesv1.ListSitesResponse_builder{Sites: []*sitesv1.Site{
 			testSite(),
 			sitesv1.Site_builder{
-				Id:          new("paris"),
-				Description: new("Paris"),
-				CreatedAt:   timestamppb.New(time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)),
+				Id:              new("paris"),
+				Description:     new("Paris"),
+				CreatedAt:       timestamppb.New(time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)),
+				LastContactTime: timestamppb.New(time.Date(2026, 6, 7, 8, 9, 10, 0, time.UTC)),
 			}.Build(),
 		}}.Build())
 
 		out, _, err := h.run("sites", "list")
 		require.NoError(t, err)
-		require.Equal(t, "ID      DESCRIPTION    CREATED\n"+siteRow+"paris   Paris          2026-05-06T07:08:09Z\n", out)
+		require.Equal(t, siteHeader+siteRow+"paris   Paris          2026-05-06T07:08:09Z  2026-06-07T08:09:10Z\n", out)
 	})
 
 	t.Run("update sends the ID and description", func(t *testing.T) {
@@ -99,7 +103,7 @@ func TestSites(t *testing.T) {
 
 		out, _, err := h.run("sites", "update", "berlin", "--description", "Berlin office")
 		require.NoError(t, err)
-		require.Equal(t, "ID      DESCRIPTION    CREATED\n"+siteRow, out)
+		require.Equal(t, siteHeader+siteRow, out)
 
 		reqs := h.Sites.Update.Requests()
 		require.Len(t, reqs, 1)

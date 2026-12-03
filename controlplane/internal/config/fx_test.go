@@ -11,6 +11,7 @@ import (
 	"go.uber.org/fx/fxtest"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
+	"github.com/pseudomuto/tmprl-connector/internal/temporal"
 )
 
 func TestFromFileProvidesTheLoadedConfig(t *testing.T) {
@@ -29,6 +30,7 @@ func TestFromFileProvidesTheLoadedConfig(t *testing.T) {
 		Health:      config.Listener{Addr: config.DefaultHealthAddr},
 		Auth:        validAuth(),
 		Dex:         validDex(t),
+		Temporal:    temporal.Config{HostPort: "temporal:7233", Namespace: "tmprl"},
 	}, got)
 }
 

@@ -30,6 +30,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
+	"github.com/pseudomuto/tmprl-connector/internal/temporal"
 )
 
 // moduleUsers are tokens for the users moduleDeps sets up, as Dex would
@@ -398,6 +399,8 @@ func moduleConfig(t *testing.T, env *servertest.Env, broker *servertest.Broker) 
 			GRPCAddress: "cp.example.com:443",
 		},
 		OIDC: cpconfig.OIDC{CAFile: web.caFile, AllowedPrivateHosts: []string{"127.0.0.1"}},
+		// The client is lazy, so nothing needs to listen here.
+		Temporal: temporal.Config{HostPort: "127.0.0.1:7233", Namespace: "tmprl"},
 		Dex: cpconfig.Dex{
 			Issuer:            broker.Issuer(),
 			WebURL:            web.url,

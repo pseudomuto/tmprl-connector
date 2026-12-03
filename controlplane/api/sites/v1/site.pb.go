@@ -25,15 +25,19 @@ const (
 // account and appears in the site's certificate (tmprl://sites/<id>), so it
 // never changes.
 type Site struct {
-	state                  protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Id          *string                `protobuf:"bytes,1,opt,name=id"`
-	xxx_hidden_Description *string                `protobuf:"bytes,2,opt,name=description"`
-	xxx_hidden_CreatedAt   *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=created_at,json=createdAt"`
-	xxx_hidden_UpdatedAt   *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=updated_at,json=updatedAt"`
-	XXX_raceDetectHookData protoimpl.RaceDetectHookData
-	XXX_presence           [1]uint32
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	state                      protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Id              *string                `protobuf:"bytes,1,opt,name=id"`
+	xxx_hidden_Description     *string                `protobuf:"bytes,2,opt,name=description"`
+	xxx_hidden_CreatedAt       *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=created_at,json=createdAt"`
+	xxx_hidden_UpdatedAt       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=updated_at,json=updatedAt"`
+	xxx_hidden_LastContactTime *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_contact_time,json=lastContactTime"`
+	xxx_hidden_OperatorVersion *string                `protobuf:"bytes,6,opt,name=operator_version,json=operatorVersion"`
+	xxx_hidden_TasksEnabled    bool                   `protobuf:"varint,7,opt,name=tasks_enabled,json=tasksEnabled"`
+	xxx_hidden_AllowedImages   []string               `protobuf:"bytes,8,rep,name=allowed_images,json=allowedImages"`
+	XXX_raceDetectHookData     protoimpl.RaceDetectHookData
+	XXX_presence               [1]uint32
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *Site) Reset() {
@@ -95,14 +99,45 @@ func (x *Site) GetUpdatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Site) GetLastContactTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.xxx_hidden_LastContactTime
+	}
+	return nil
+}
+
+func (x *Site) GetOperatorVersion() string {
+	if x != nil {
+		if x.xxx_hidden_OperatorVersion != nil {
+			return *x.xxx_hidden_OperatorVersion
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *Site) GetTasksEnabled() bool {
+	if x != nil {
+		return x.xxx_hidden_TasksEnabled
+	}
+	return false
+}
+
+func (x *Site) GetAllowedImages() []string {
+	if x != nil {
+		return x.xxx_hidden_AllowedImages
+	}
+	return nil
+}
+
 func (x *Site) SetId(v string) {
 	x.xxx_hidden_Id = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 4)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
 }
 
 func (x *Site) SetDescription(v string) {
 	x.xxx_hidden_Description = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 4)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
 }
 
 func (x *Site) SetCreatedAt(v *timestamppb.Timestamp) {
@@ -111,6 +146,24 @@ func (x *Site) SetCreatedAt(v *timestamppb.Timestamp) {
 
 func (x *Site) SetUpdatedAt(v *timestamppb.Timestamp) {
 	x.xxx_hidden_UpdatedAt = v
+}
+
+func (x *Site) SetLastContactTime(v *timestamppb.Timestamp) {
+	x.xxx_hidden_LastContactTime = v
+}
+
+func (x *Site) SetOperatorVersion(v string) {
+	x.xxx_hidden_OperatorVersion = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 8)
+}
+
+func (x *Site) SetTasksEnabled(v bool) {
+	x.xxx_hidden_TasksEnabled = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 8)
+}
+
+func (x *Site) SetAllowedImages(v []string) {
+	x.xxx_hidden_AllowedImages = v
 }
 
 func (x *Site) HasId() bool {
@@ -141,6 +194,27 @@ func (x *Site) HasUpdatedAt() bool {
 	return x.xxx_hidden_UpdatedAt != nil
 }
 
+func (x *Site) HasLastContactTime() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_LastContactTime != nil
+}
+
+func (x *Site) HasOperatorVersion() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 5)
+}
+
+func (x *Site) HasTasksEnabled() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 6)
+}
+
 func (x *Site) ClearId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_Id = nil
@@ -159,6 +233,20 @@ func (x *Site) ClearUpdatedAt() {
 	x.xxx_hidden_UpdatedAt = nil
 }
 
+func (x *Site) ClearLastContactTime() {
+	x.xxx_hidden_LastContactTime = nil
+}
+
+func (x *Site) ClearOperatorVersion() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 5)
+	x.xxx_hidden_OperatorVersion = nil
+}
+
+func (x *Site) ClearTasksEnabled() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 6)
+	x.xxx_hidden_TasksEnabled = false
+}
+
 type Site_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -168,6 +256,18 @@ type Site_builder struct {
 	Description *string
 	CreatedAt   *timestamppb.Timestamp
 	UpdatedAt   *timestamppb.Timestamp
+	// When the site's operator last sent a heartbeat. Unset until the first
+	// one.
+	LastContactTime *timestamppb.Timestamp
+	// The operator version from the site's last heartbeat. Empty until the
+	// first one.
+	OperatorVersion *string
+	// Whether the site's operator reported that it runs tasks, as of its last
+	// heartbeat.
+	TasksEnabled *bool
+	// The images the site's operator reported it may run tasks with, as of
+	// its last heartbeat.
+	AllowedImages []string
 }
 
 func (b0 Site_builder) Build() *Site {
@@ -175,15 +275,25 @@ func (b0 Site_builder) Build() *Site {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Id != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 4)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
 		x.xxx_hidden_Id = b.Id
 	}
 	if b.Description != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 4)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
 		x.xxx_hidden_Description = b.Description
 	}
 	x.xxx_hidden_CreatedAt = b.CreatedAt
 	x.xxx_hidden_UpdatedAt = b.UpdatedAt
+	x.xxx_hidden_LastContactTime = b.LastContactTime
+	if b.OperatorVersion != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 8)
+		x.xxx_hidden_OperatorVersion = b.OperatorVersion
+	}
+	if b.TasksEnabled != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 8)
+		x.xxx_hidden_TasksEnabled = *b.TasksEnabled
+	}
+	x.xxx_hidden_AllowedImages = b.AllowedImages
 	return m0
 }
 
@@ -191,14 +301,18 @@ var File_sites_v1_site_proto protoreflect.FileDescriptor
 
 const file_sites_v1_site_proto_rawDesc = "" +
 	"\n" +
-	"\x13sites/v1/site.proto\x12\bsites.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xb0\x01\n" +
+	"\x13sites/v1/site.proto\x12\bsites.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xef\x02\n" +
 	"\x04Site\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x129\n" +
 	"\n" +
 	"created_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAtX\x02B\xa4\x01\n" +
+	"updated_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12F\n" +
+	"\x11last_contact_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x0flastContactTime\x12)\n" +
+	"\x10operator_version\x18\x06 \x01(\tR\x0foperatorVersion\x12#\n" +
+	"\rtasks_enabled\x18\a \x01(\bR\ftasksEnabled\x12%\n" +
+	"\x0eallowed_images\x18\b \x03(\tR\rallowedImagesX\x02B\xa4\x01\n" +
 	"\fcom.sites.v1B\tSiteProtoP\x01ZEgithub.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1;sites\xa2\x02\x03SXX\xaa\x02\bSites.V1\xca\x02\bSites\\V1\xe2\x02\x14Sites\\V1\\GPBMetadata\xea\x02\tSites::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_sites_v1_site_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
@@ -209,11 +323,12 @@ var file_sites_v1_site_proto_goTypes = []any{
 var file_sites_v1_site_proto_depIdxs = []int32{
 	1, // 0: sites.v1.Site.created_at:type_name -> google.protobuf.Timestamp
 	1, // 1: sites.v1.Site.updated_at:type_name -> google.protobuf.Timestamp
-	2, // [2:2] is the sub-list for method output_type
-	2, // [2:2] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	1, // 2: sites.v1.Site.last_contact_time:type_name -> google.protobuf.Timestamp
+	3, // [3:3] is the sub-list for method output_type
+	3, // [3:3] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_sites_v1_site_proto_init() }

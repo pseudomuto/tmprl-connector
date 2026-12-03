@@ -22,6 +22,8 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/internal/server"
+	"github.com/pseudomuto/tmprl-connector/internal/temporal"
+	"github.com/pseudomuto/tmprl-connector/internal/temporal/sitewf"
 )
 
 const (
@@ -53,6 +55,10 @@ const (
 // provides all three), and provides the *server.Server and the *dex.Client
 // it manages identity providers with. The Dex client is dialed, and Dex's
 // version checked, when the graph is built, and closed when the app stops.
+// The server is also a Temporal client (Config.Temporal), used to end a
+// deleted site's workflow; the client connects lazily, so Temporal needn't
+// be up at startup, and closes when the app stops. The server never runs a
+// worker.
 //
 // The server starts listening, on Config.Listener.Addr for gRPC and
 // Config.Health.Addr for health checks, and Config.Auth.Listener.Addr for
@@ -63,7 +69,7 @@ const (
 // It stops before the store closes, since it depends on it. If the server
 // fails while running, it logs why and shuts the app down with exit code 1.
 var Module = fx.Module("api",
-	fx.Provide(provideDex, provideServer),
+	fx.Provide(provideDex, provideSiteWorkflows, provideServer),
 	fx.Invoke(run),
 )
 
@@ -83,7 +89,17 @@ type (
 		Config *config.Config
 		Store  *store.Store
 		Dex    *dex.Client
+		Sites  *sitewf.Client
 		Logger logr.Logger
+	}
+
+	// siteWorkflowsParams is what provideSiteWorkflows needs from the graph.
+	siteWorkflowsParams struct {
+		fx.In
+
+		Lifecycle fx.Lifecycle
+		Config    *config.Config
+		Logger    logr.Logger
 	}
 
 	// logWriter adapts a logr.Logger to the io.Writer a log.Logger wants,
@@ -134,6 +150,18 @@ func provideDex(p dexParams) (*dex.Client, error) {
 	return client, nil
 }
 
+// provideSiteWorkflows creates the lazy Temporal client from the temporal
+// block and wraps it for ending site workflows.
+func provideSiteWorkflows(p siteWorkflowsParams) (*sitewf.Client, error) {
+	c, err := temporal.NewClient(p.Config.Temporal, p.Logger.WithName("temporal"))
+	if err != nil {
+		return nil, fmt.Errorf("creating the Temporal client: %w", err)
+	}
+
+	p.Lifecycle.Append(fx.StopHook(c.Close))
+	return sitewf.NewClient(c), nil
+}
+
 // provideServer builds the server from the loaded config, the store, and
 // the Dex client. Users are verified against the registrations in Dex
 // (Broker is left nil), for tokens from the dex block's issuer.
@@ -141,6 +169,7 @@ func provideServer(p serverParams) (*server.Server, error) {
 	cfg := Config{
 		Store:                   p.Store,
 		Dex:                     p.Dex,
+		SiteWorkflows:           p.Sites,
 		CertFile:                p.Config.Listener.CertFile,
 		KeyFile:                 p.Config.Listener.KeyFile,
 		BrokerIssuer:            p.Config.Dex.Issuer,

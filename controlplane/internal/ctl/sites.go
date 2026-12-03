@@ -234,13 +234,17 @@ func siteArg(cmd *cli.Command) (string, error) {
 
 func siteTable(sites []*sitesv1.Site) func(*tabwriter.Writer) {
 	return func(tw *tabwriter.Writer) {
-		_, _ = fmt.Fprintln(tw, "ID\tDESCRIPTION\tCREATED")
+		_, _ = fmt.Fprintln(tw, "ID\tDESCRIPTION\tCREATED\tLAST CONTACT")
 		for _, s := range sites {
 			created := ""
 			if s.HasCreatedAt() {
 				created = s.GetCreatedAt().AsTime().UTC().Format(time.RFC3339)
 			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", s.GetId(), s.GetDescription(), created)
+			contact := "never"
+			if s.HasLastContactTime() {
+				contact = s.GetLastContactTime().AsTime().UTC().Format(time.RFC3339)
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", s.GetId(), s.GetDescription(), created, contact)
 		}
 	}
 }

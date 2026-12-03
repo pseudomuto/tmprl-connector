@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
+	"github.com/pseudomuto/tmprl-connector/internal/temporal"
 )
 
 // Decoding rules (strictness, URLs, empty documents) are tested in serde.
@@ -59,6 +60,9 @@ dex:
   certFile: ` + dexCert + `
   keyFile: ` + dexKey + `
   ignoredConnectors: [local]
+temporal:
+  hostPort: temporal.example.com:7233
+  namespace: tmprl
 denylistFile: ` + denylist + `
 issuingCA:
   caCert: ` + caCert + `
@@ -95,6 +99,7 @@ shutdownTimeout: 25s
 			KeyFile:           dexKey,
 			IgnoredConnectors: []string{"local"},
 		},
+		Temporal:            temporal.Config{HostPort: "temporal.example.com:7233", Namespace: "tmprl"},
 		DenylistFile:        denylist,
 		IssuingCA:           &config.IssuingCA{CACert: caCert, CAKey: caKey, CertLifetime: 12 * time.Hour},
 		TrustReloadInterval: time.Minute,
@@ -137,6 +142,15 @@ func TestLoadRequiresDex(t *testing.T) {
 
 	require.ErrorContains(t, err, "dex.issuer: ")
 	require.ErrorContains(t, err, "dex.grpcAddr: is required")
+}
+
+func TestLoadRequiresTemporal(t *testing.T) {
+	t.Parallel()
+
+	doc := strings.Replace(minimalConfig(t), "temporal:\n  hostPort: temporal:7233\n  namespace: tmprl\n", "", 1)
+	_, err := config.Load(strings.NewReader(doc))
+
+	require.ErrorContains(t, err, "temporal.hostPort: is required")
 }
 
 func TestLoadDefaultsTheHealthAddress(t *testing.T) {
@@ -182,6 +196,7 @@ func TestConfigValidateChecksTheAPISettings(t *testing.T) {
 			Health:      config.Listener{Addr: ":8081"},
 			Auth:        validAuth(),
 			Dex:         validDex(t),
+			Temporal:    temporal.Config{HostPort: "temporal:7233", Namespace: "tmprl"},
 		}
 	}
 
@@ -273,7 +288,7 @@ func TestLoadRejectsAnInvalidConfig(t *testing.T) {
 	require.True(t, errors.As(err, &verrs), "err: %v", err)
 	// Field is the leaf key; the dex ones are nested under dex (their
 	// messages carry the full path, see TestConfigValidate).
-	require.Equal(t, []string{"addr", "key", "databaseUrl", "addr", "publicUrl", "grpcAddress", "issuer", "webUrl", "grpcAddr", "caFile", "certFile", "keyFile"}, slices.Map(verrs, validate.Error.Field))
+	require.Equal(t, []string{"addr", "key", "databaseUrl", "addr", "publicUrl", "grpcAddress", "issuer", "webUrl", "grpcAddr", "caFile", "certFile", "keyFile", "hostPort", "namespace"}, slices.Map(verrs, validate.Error.Field))
 }
 
 func TestLoadRejectsANestedListener(t *testing.T) {
@@ -316,6 +331,7 @@ func TestLoadFile(t *testing.T) {
 				Health:      config.Listener{Addr: config.DefaultHealthAddr},
 				Auth:        validAuth(),
 				Dex:         validDex(t),
+				Temporal:    temporal.Config{HostPort: "temporal:7233", Namespace: "tmprl"},
 			},
 		},
 		{
@@ -363,6 +379,7 @@ func TestConfigValidate(t *testing.T) {
 		Health:      config.Listener{Addr: ":8081"},
 		Auth:        validAuth(),
 		Dex:         validDex(t),
+		Temporal:    temporal.Config{HostPort: "temporal:7233", Namespace: "tmprl"},
 	}
 	require.NoError(t, valid.Validate())
 
@@ -384,6 +401,8 @@ func TestConfigValidate(t *testing.T) {
 		"dex.caFile: is required",
 		"dex.certFile: is required",
 		"dex.keyFile: is required",
+		"temporal.hostPort: is required",
+		"temporal.namespace: is required",
 	}, slices.Map(verrs, validate.Error.Error))
 }
 
@@ -418,6 +437,7 @@ func TestConfigValidateChecksTheDexIssuerAgainstTheAuthURL(t *testing.T) {
 				Health:      config.Listener{Addr: ":8081"},
 				Auth:        validAuth(),
 				Dex:         validDex(t),
+				Temporal:    temporal.Config{HostPort: "temporal:7233", Namespace: "tmprl"},
 			}
 			c.Dex.Issuer = tt.issuer
 			err := c.Validate()
@@ -442,6 +462,7 @@ func minimalConfig(t *testing.T) string {
 
 	return "addr: :8443\ndatabaseUrl: postgres://x\n" +
 		"auth:\n  addr: " + a.Listener.Addr + "\n  publicUrl: " + a.PublicURL + "\n  grpcAddress: " + a.GRPCAddress + "\n" +
+		"temporal:\n  hostPort: temporal:7233\n  namespace: tmprl\n" +
 		"dex:\n  issuer: " + d.Issuer + "\n  webUrl: " + d.WebURL + "\n  grpcAddr: " + d.GRPCAddr + "\n" +
 		"  caFile: " + d.CAFile + "\n  certFile: " + d.CertFile + "\n  keyFile: " + d.KeyFile + "\n"
 }

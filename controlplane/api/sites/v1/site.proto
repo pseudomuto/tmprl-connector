@@ -19,4 +19,20 @@ export message Site {
 
   google.protobuf.Timestamp created_at = 3;
   google.protobuf.Timestamp updated_at = 4;
+
+  // When the site's operator last sent a heartbeat. Unset until the first
+  // one.
+  google.protobuf.Timestamp last_contact_time = 5;
+
+  // The operator version from the site's last heartbeat. Empty until the
+  // first one.
+  string operator_version = 6;
+
+  // Whether the site's operator reported that it runs tasks, as of its last
+  // heartbeat.
+  bool tasks_enabled = 7;
+
+  // The images the site's operator reported it may run tasks with, as of
+  // its last heartbeat.
+  repeated string allowed_images = 8;
 }

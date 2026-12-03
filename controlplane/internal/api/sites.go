@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/go-logr/logr"
 	"google.golang.org/grpc/codes"
@@ -14,6 +15,15 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/server"
 )
+
+// endWorkflowTimeout bounds ending a deleted site's workflow, so a slow
+// Temporal can't hold up DeleteSite.
+const endWorkflowTimeout = 5 * time.Second
+
+// siteWorkflows ends sites' workflows; *sitewf.Client implements it.
+type siteWorkflows interface {
+	End(ctx context.Context, accountID, siteID, reason string) error
+}
 
 // SitesService implements the sites.v1.SitesService gRPC API: account admins
 // manage their account's sites and issue each site's first certificate.
@@ -34,9 +44,10 @@ import (
 type SitesService struct {
 	sites.UnimplementedSitesServiceServer
 
-	store  *store.Store
-	signer *server.CertificateSigner
-	logger logr.Logger
+	store     *store.Store
+	workflows siteWorkflows
+	signer    *server.CertificateSigner
+	logger    logr.Logger
 }
 
 // CreateSite creates a site in the caller's account and returns it.
@@ -51,10 +62,23 @@ func (s *SitesService) CreateSite(ctx context.Context, req *sites.CreateSiteRequ
 
 // DeleteSite deletes a site of the caller's account and returns it. It
 // doesn't revoke the site's certificates.
+//
+// The row goes first, then the site's workflow is ended so a reused site ID
+// starts fresh. If ending it fails the failure is logged, not returned: the
+// row is already gone, and the workflow ends itself at its next write.
 func (s *SitesService) DeleteSite(ctx context.Context, req *sites.DeleteSiteRequest) (*sites.DeleteSiteResponse, error) {
 	site, err := s.store.DeleteSite(ctx, accountID(ctx), req.GetId())
 	if err != nil {
 		return nil, s.error(err, "deleting site", req.GetId())
+	}
+
+	// The caller's context may end with the RPC; ending the workflow
+	// shouldn't depend on it, but does keep its values.
+	endCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endWorkflowTimeout)
+	defer cancel()
+
+	if err := s.workflows.End(endCtx, accountID(ctx), req.GetId(), "site deleted"); err != nil {
+		s.logger.Error(err, "ending the site's workflow", "site", req.GetId())
 	}
 
 	return sites.DeleteSiteResponse_builder{Site: siteProto(site)}.Build(), nil
@@ -144,10 +168,19 @@ func accountID(ctx context.Context) string {
 
 // siteProto converts a stored site to its API form.
 func siteProto(s *store.Site) *sites.Site {
-	return sites.Site_builder{
-		Id:          new(s.ID),
-		Description: new(s.Description),
-		CreatedAt:   timestamppb.New(s.CreatedAt),
-		UpdatedAt:   timestamppb.New(s.UpdatedAt),
+	site := sites.Site_builder{
+		Id:              new(s.ID),
+		Description:     new(s.Description),
+		CreatedAt:       timestamppb.New(s.CreatedAt),
+		UpdatedAt:       timestamppb.New(s.UpdatedAt),
+		OperatorVersion: new(s.OperatorVersion),
+		TasksEnabled:    new(s.TasksEnabled),
+		AllowedImages:   s.AllowedImages,
 	}.Build()
+
+	if s.LastContactAt != nil {
+		site.SetLastContactTime(timestamppb.New(*s.LastContactAt))
+	}
+
+	return site
 }

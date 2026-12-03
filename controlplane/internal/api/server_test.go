@@ -330,6 +330,14 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 			wantErr: "a Dex client is required",
 		},
 		{
+			name: "no site workflows",
+			cfg: func(c api.Config) api.Config {
+				c.SiteWorkflows = nil
+				return c
+			},
+			wantErr: "site workflows are required",
+		},
+		{
 			name: "no store",
 			cfg: func(c api.Config) api.Config {
 				c.Store = nil
@@ -405,6 +413,7 @@ func config(t *testing.T, env *servertest.Env, broker *servertest.Broker) api.Co
 		OIDCHTTPClient:  broker.HTTPClient(),
 		Logger:          testr.New(t),
 		ShutdownTimeout: 5 * time.Second,
+		SiteWorkflows:   &fakeSiteWorkflows{},
 	}
 }
 
