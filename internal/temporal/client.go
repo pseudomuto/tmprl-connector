@@ -18,7 +18,9 @@ import (
 // bundle and server name if set), mTLS credentials for a certificate pair or
 // API key credentials for an API key file, and logger as the SDK's logger. It
 // reads the files cfg names, and fails if one can't be read or parsed, or if
-// the API key file is empty.
+// the API key file is empty. It also rejects credentials (a certificate pair
+// or an API key file) without tls.enabled, and an API key file combined with
+// a certificate pair.
 func ClientOptions(cfg Config, logger logr.Logger) (client.Options, error) {
 	hasCert := cfg.TLS.CertFile != "" || cfg.TLS.KeyFile != ""
 	if (hasCert || cfg.APIKeyFile != "") && !cfg.TLS.Enabled {

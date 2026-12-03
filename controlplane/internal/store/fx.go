@@ -15,9 +15,9 @@ const openConnectTimeout = 30 * time.Second
 
 // Module adds a *Store to an fx app, connected to the Postgres database at
 // the config.DatabaseURL the graph provides (config.FromFile and
-// config.WorkerFromFile both do, through app.Run's Options.Config). The app fails to build if the database can't be
-// reached within 30 seconds. Like Open, it doesn't check or change the
-// schema.
+// config.WorkerFromFile both do, through app.Run's Options.Config). The app
+// fails to build if the database can't be reached within 30 seconds. Like
+// Open, it doesn't check or change the schema.
 //
 // The store is closed when the app stops, after everything that depends on
 // it has stopped (fx stops in reverse dependency order), so a server draining

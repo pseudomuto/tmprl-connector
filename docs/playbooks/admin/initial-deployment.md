@@ -457,6 +457,10 @@ Next: [adding a new customer](adding-a-customer.md).
 `requireRoleClaim` to the values above, discarding changes made through the API. Manage any other platform providers
 through the API.
 
+This release makes Temporal a hard requirement for both planes, including releases that run only the data plane. Set
+`temporal.hostPort` (a reachable Temporal frontend) and `temporal.namespace` before `helm upgrade`, or the chart refuses
+to render. The control plane also runs a worker Deployment now, so expect an extra pod once the upgrade finishes.
+
 Upgrading from a release that kept identity providers in the control plane's database is a breaking change, and not a
 rolling one: its migration drops the providers' table, which the old release's pods still read. The chart and server
 also refuse the old settings. See "Upgrading to the Dex broker" in `.github/CONTRIBUTING.md` for the whole procedure;

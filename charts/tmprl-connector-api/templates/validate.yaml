@@ -26,6 +26,9 @@ rather than crash-looping the pods. */ -}}
 {{- if not .hostPort }}
 {{- fail "temporal.hostPort is required: the data plane sends heartbeats to Temporal, and the control plane server and worker use it too" }}
 {{- end }}
+{{- if not .namespace }}
+{{- fail "temporal.namespace is required: the data plane and the control plane use it for the site workflows" }}
+{{- end }}
 {{- if not .tls.enabled }}
 {{- range $k := list "secretName" "caCert" "clientCert" "serverName" }}
 {{- if index $.Values.temporal.tls $k }}

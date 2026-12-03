@@ -115,6 +115,16 @@ tests:
       - hasDocuments:
           count: 0
 
+  - it: requires a Temporal namespace
+    set:
+      dataplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      temporal.namespace: ""
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "temporal.namespace is required"
+
   - it: fails a Temporal API key without TLS
     set:
       dataplane.enabled: true

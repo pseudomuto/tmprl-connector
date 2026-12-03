@@ -23,16 +23,18 @@ var (
 	configFileTag = fx.ResultTags(`name:"configFile"`)
 )
 
-// DatabaseURL is the Postgres connection URL the store opens. Both FromFile
-// and WorkerFromFile provide it, so the store doesn't depend on which config
-// file format the process reads.
-type DatabaseURL string
+type (
+	// DatabaseURL is the Postgres connection URL the store opens. Both
+	// FromFile and WorkerFromFile provide it, so the store doesn't depend on
+	// which config file format the process reads.
+	DatabaseURL string
 
-// configParams is what the module's provider needs from the graph.
-type configParams struct {
-	fx.In
-	ConfigFile string `name:"configFile"`
-}
+	// configParams is what the module's provider needs from the graph.
+	configParams struct {
+		fx.In
+		ConfigFile string `name:"configFile"`
+	}
+)
 
 // FromFile adds the *Config loaded from the YAML file at path to an fx app,
 // as LoadFile would load it. The app fails to build if the file can't be
