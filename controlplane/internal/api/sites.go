@@ -16,8 +16,8 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/server"
 )
 
-// endWorkflowTimeout bounds ending a deleted site's workflow and nudging its
-// tasks' workflows, together, so a slow Temporal can't hold up DeleteSite.
+// endWorkflowTimeout bounds each call DeleteSite makes to Temporal: ending
+// the site's workflow and nudging each of its tasks' workflows.
 const endWorkflowTimeout = 5 * time.Second
 
 // siteWorkflows ends sites' workflows; *sitewf.Client implements it.
@@ -76,17 +76,20 @@ func (s *SitesService) DeleteSite(ctx context.Context, req *sites.DeleteSiteRequ
 		return nil, s.error(err, "deleting site", req.GetId())
 	}
 
-	// The caller's context may end with the RPC; ending the workflow
-	// shouldn't depend on it, but does keep its values.
-	endCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endWorkflowTimeout)
-	defer cancel()
+	account := accountID(ctx)
 
-	if err := s.workflows.End(endCtx, accountID(ctx), req.GetId(), "site deleted"); err != nil {
+	endCtx, cancel := endContext(ctx)
+	err = s.workflows.End(endCtx, account, req.GetId(), "site deleted")
+	cancel()
+	if err != nil {
 		s.logger.Error(err, "ending the site's workflow", "site", req.GetId())
 	}
 
 	for _, id := range unfinished {
-		if err := s.tasks.Nudge(endCtx, accountID(ctx), id); err != nil {
+		nudgeCtx, cancel := endContext(ctx)
+		err := s.tasks.Nudge(nudgeCtx, account, id)
+		cancel()
+		if err != nil {
 			s.logger.Error(err, "nudging the deleted site's task's workflow", "site", req.GetId(), "task", id)
 		}
 	}
@@ -167,6 +170,14 @@ func (s *SitesService) error(err error, what, siteID string) error {
 		s.logger.Error(err, what, "site", siteID)
 		return status.Error(codes.Internal, what+" failed")
 	}
+}
+
+// endContext returns a context for one of DeleteSite's calls to Temporal.
+// The caller's context may end with the RPC, and the call shouldn't depend
+// on it, but does keep its values. Each call gets its own deadline, so a
+// slow one can't use up the others' time.
+func endContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), endWorkflowTimeout)
 }
 
 // accountID returns the caller's account. The policy requires one before any

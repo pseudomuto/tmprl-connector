@@ -41,9 +41,18 @@ type (
 	fakeTaskWorkflows struct {
 		startErr, nudgeErr error
 
+		// blockStart makes Start wait for its context to end, like the
+		// lazy Temporal client does when Temporal is down, and return its
+		// error.
+		blockStart bool
+
 		mu      sync.Mutex
 		started []taskCall
 		nudged  []taskCall
+
+		// nudgedLive records, per Nudge call, whether its context was
+		// still live when it was made.
+		nudgedLive []bool
 	}
 
 	// tasksServer is a running control plane with clients for both task
@@ -129,6 +138,27 @@ func TestServerCreatesTasks(t *testing.T) {
 		require.Equal(t, tasksv1.State_STATE_FAILED, got.GetTask().GetState())
 		require.Equal(t, "couldn't schedule the task", got.GetTask().GetStateReason())
 		require.True(t, got.GetTask().HasFinishedAt())
+	})
+
+	t.Run("a start that times out still fails the task", func(t *testing.T) {
+		t.Parallel()
+
+		ts := newTasksServer(t, &fakeTaskWorkflows{blockStart: true})
+		ts.createSite(t, acmeAccountID, "edge-1")
+
+		_, err := ts.admin.CreateTask(ts.globalAdmin, taskadmin.CreateTaskRequest_builder{
+			AccountId: new(acmeAccountID), SiteId: new("edge-1"), Kind: new("noop"),
+		}.Build())
+		require.Equal(t, codes.Unavailable, status.Code(err), "error: %v", err)
+
+		starts := ts.workflows.startCalls()
+		require.Len(t, starts, 1)
+		got, err := ts.admin.GetTask(ts.globalAdmin, taskadmin.GetTaskRequest_builder{
+			AccountId: new(acmeAccountID), Id: new(starts[0].taskID),
+		}.Build())
+		require.NoError(t, err)
+		require.Equal(t, tasksv1.State_STATE_FAILED, got.GetTask().GetState())
+		require.Equal(t, "couldn't schedule the task", got.GetTask().GetStateReason())
 	})
 
 	t.Run("rejected requests", func(t *testing.T) {
@@ -296,7 +326,7 @@ func TestServerCancelsTasks(t *testing.T) {
 
 		_, err = cancel()
 		require.Equal(t, codes.FailedPrecondition, status.Code(err), "a second cancel: %v", err)
-		require.Equal(t, "task has already finished", status.Convert(err).Message())
+		require.Equal(t, "task can no longer be cancelled", status.Convert(err).Message())
 	})
 
 	t.Run("a nudge failure still returns the cancelled task", func(t *testing.T) {
@@ -502,11 +532,11 @@ func TestServerPagesTasks(t *testing.T) {
 			})
 
 			t.Run("another account's token returns only the listed account's tasks", func(t *testing.T) {
+				// globex's tasks are all newer than acmeco's, so the cursor
+				// is past every acmeco task: the whole account comes back.
 				page, _, err := svc.list(svc.ctx, acmeAccountID, 0, foreignToken)
 				require.NoError(t, err)
-				for _, task := range page {
-					require.Equal(t, acmeAccountID, task.GetAccountId())
-				}
+				require.Equal(t, slices.Concat(newest, oldest), taskIDs(page))
 			})
 
 			tokens := map[string]string{
@@ -526,22 +556,39 @@ func TestServerPagesTasks(t *testing.T) {
 	}
 }
 
-// Nudge records the call and returns f's nudgeErr.
-func (f *fakeTaskWorkflows) Nudge(_ context.Context, accountID, taskID string) error {
+// Nudge records the call, and whether ctx was live, and returns f's
+// nudgeErr.
+func (f *fakeTaskWorkflows) Nudge(ctx context.Context, accountID, taskID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	f.nudged = append(f.nudged, taskCall{accountID, taskID})
+	f.nudgedLive = append(f.nudgedLive, ctx.Err() == nil)
 	return f.nudgeErr
 }
 
-// Start records the call and returns f's startErr.
-func (f *fakeTaskWorkflows) Start(_ context.Context, accountID, taskID string) error {
+// Start records the call and returns f's startErr, or, with blockStart,
+// waits for ctx to end and returns its error.
+func (f *fakeTaskWorkflows) Start(ctx context.Context, accountID, taskID string) error {
+	f.mu.Lock()
+	f.started = append(f.started, taskCall{accountID, taskID})
+	f.mu.Unlock()
+
+	if f.blockStart {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	return f.startErr
+}
+
+// nudgeContextsLive reports, per Nudge call so far, whether its context
+// was live.
+func (f *fakeTaskWorkflows) nudgeContextsLive() []bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	f.started = append(f.started, taskCall{accountID, taskID})
-	return f.startErr
+	return append([]bool(nil), f.nudgedLive...)
 }
 
 // nudgeCalls returns the Nudge calls so far.

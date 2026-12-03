@@ -91,10 +91,10 @@ type (
 	// gRPC status errors: NotFound for an unknown task, site, or account,
 	// InvalidArgument for an unknown kind, params the kind rejects, or a
 	// bad page token, FailedPrecondition for a kind without an image, a
-	// deleted account, or cancelling a finished task, Unavailable when a
-	// new task's workflow couldn't be started (the task is then FAILED),
-	// and Internal (logged, with the cause kept out of the response)
-	// otherwise.
+	// deleted account, or cancelling a task already delivered to its site
+	// or finished, Unavailable when a new task's workflow couldn't be
+	// started (the task is then FAILED), and Internal (logged, with the
+	// cause kept out of the response) otherwise.
 	TaskAdminService struct {
 		taskadmin.UnimplementedTaskAdminServiceServer
 		taskService
@@ -146,9 +146,11 @@ func (s *TasksService) ListTasks(ctx context.Context, req *tasksv1.ListTasksRequ
 }
 
 // CancelTask cancels a task of the requested account that hasn't been
-// delivered to its site yet, then nudges its workflow so it notices. A
-// failed nudge is logged, not returned: the task is already cancelled, and
-// the workflow finds it cancelled the next time it reads it.
+// delivered to its site yet (BLOCKED or PENDING), then nudges its workflow
+// so it notices. Any other task is FailedPrecondition: once the site has it,
+// it can no longer be cancelled. A failed nudge is logged, not returned: the
+// task is already cancelled, and the workflow finds it cancelled the next
+// time it reads it.
 func (s *TaskAdminService) CancelTask(
 	ctx context.Context,
 	req *taskadmin.CancelTaskRequest,
@@ -185,7 +187,14 @@ func (s *TaskAdminService) CreateTask(
 		return nil, s.prepareError(err, req.GetKind())
 	}
 
-	tenant, _ := identity.TenantFromContext(ctx)
+	// The policy only lets a global admin in, so a missing tenant means the
+	// wiring is broken: refuse rather than record a task nobody created.
+	tenant, ok := identity.TenantFromContext(ctx)
+	if !ok || tenant.AccountID == "" {
+		s.logger.Error(errors.New("no tenant in context"), "creating task")
+		return nil, status.Error(codes.Internal, "creating task failed")
+	}
+
 	nt := store.NewTask{
 		AccountID:      req.GetAccountId(),
 		SiteID:         req.GetSiteId(),
@@ -209,15 +218,9 @@ func (s *TaskAdminService) CreateTask(
 		return nil, s.error(err, "creating task", "")
 	}
 
-	// The task exists now, so starting its workflow, or failing it, mustn't
-	// depend on the caller staying connected.
-	wfCtx, cancel := workflowContext(ctx)
-	defer cancel()
-	if err := s.workflows.Start(wfCtx, t.AccountID, t.ID); err != nil {
+	if err := s.start(ctx, t); err != nil {
 		s.logger.Error(err, "starting the task's workflow", "account", t.AccountID, "task", t.ID)
-		if _, err := s.store.FailTask(wfCtx, t.AccountID, t.ID, scheduleFailedReason); err != nil {
-			s.logger.Error(err, "failing the unscheduled task", "account", t.AccountID, "task", t.ID)
-		}
+		s.failUnscheduled(ctx, t)
 		return nil, status.Error(codes.Unavailable, "couldn't schedule the task, try again")
 	}
 
@@ -286,10 +289,23 @@ func (s *taskService) error(err error, what, taskID string) error {
 	case errors.Is(err, store.ErrAccountDeleted):
 		return status.Error(codes.FailedPrecondition, "account is deleted")
 	case errors.Is(err, store.ErrInvalidTransition):
-		return status.Error(codes.FailedPrecondition, "task has already finished")
+		return status.Error(codes.FailedPrecondition, "task can no longer be cancelled")
 	default:
 		s.logger.Error(err, what, "task", taskID)
 		return status.Error(codes.Internal, what+" failed")
+	}
+}
+
+// failUnscheduled moves t, whose workflow couldn't be started, to FAILED.
+// It gets its own context, detached from the caller's and from the start's,
+// which may have run out: otherwise the task would stay BLOCKED with no
+// workflow to run or expire it. A failure here is only logged.
+func (s *taskService) failUnscheduled(ctx context.Context, t *store.Task) {
+	failCtx, cancel := workflowContext(ctx)
+	defer cancel()
+
+	if _, err := s.store.FailTask(failCtx, t.AccountID, t.ID, scheduleFailedReason); err != nil {
+		s.logger.Error(err, "failing the unscheduled task", "account", t.AccountID, "task", t.ID)
 	}
 }
 
@@ -376,6 +392,15 @@ func (s *taskService) prepareError(err error, kind string) error {
 		s.logger.Error(err, "preparing task", "kind", kind)
 		return status.Error(codes.Internal, "preparing task failed")
 	}
+}
+
+// start starts t's workflow. The task exists now, so starting it mustn't
+// depend on the caller staying connected.
+func (s *taskService) start(ctx context.Context, t *store.Task) error {
+	startCtx, cancel := workflowContext(ctx)
+	defer cancel()
+
+	return s.workflows.Start(startCtx, t.AccountID, t.ID)
 }
 
 // proto converts t to its API form, logging and returning Internal if its
@@ -505,8 +530,9 @@ func taskProto(t *store.Task) (*tasksv1.Task, error) {
 	return b.Build(), nil
 }
 
-// workflowContext returns a context for a call to Temporal that outlives
-// the caller's (keeping its values) but is bounded by workflowCallTimeout.
+// workflowContext returns a context for work that must outlive the
+// caller's context (keeping its values), such as a call to Temporal or
+// cleaning up after one, bounded by workflowCallTimeout.
 func workflowContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), workflowCallTimeout)
 }

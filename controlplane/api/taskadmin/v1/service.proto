@@ -16,8 +16,9 @@ option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/task
 // account.
 service TaskAdminService {
   // CreateTask creates a task for a site of the account named in the request
-  // and returns it. An unknown kind or site is NOT_FOUND, and params the kind
-  // rejects are INVALID_ARGUMENT.
+  // and returns it. An unknown site is NOT_FOUND, an unknown kind or params
+  // the kind rejects are INVALID_ARGUMENT, and a kind that isn't available
+  // (it has no image configured) is FAILED_PRECONDITION.
   rpc CreateTask(CreateTaskRequest) returns (CreateTaskResponse) {}
 
   // GetTask returns one task of the account named in the request.
@@ -27,8 +28,9 @@ service TaskAdminService {
   // optionally limited to one site or state.
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse) {}
 
-  // CancelTask cancels a task that hasn't finished and returns it. A task
-  // that already finished is FAILED_PRECONDITION.
+  // CancelTask cancels a task that hasn't been delivered to its site yet and
+  // returns it. Any other task, delivered or finished, is
+  // FAILED_PRECONDITION.
   rpc CancelTask(CancelTaskRequest) returns (CancelTaskResponse) {}
 
   // ListTaskKinds returns the kinds of task that can be created.

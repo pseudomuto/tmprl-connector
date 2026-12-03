@@ -150,13 +150,18 @@ func TestServerEndsTheWorkflowWhenDeletingASite(t *testing.T) {
 func TestServerNudgesTasksWhenDeletingASite(t *testing.T) {
 	t.Parallel()
 
-	newServer := func(t *testing.T, workflows *fakeTaskWorkflows) (*tasksServer, sites.SitesServiceClient, context.Context) {
+	newServer := func(
+		t *testing.T,
+		workflows *fakeTaskWorkflows,
+		siteWorkflows *fakeSiteWorkflows,
+	) (*tasksServer, sites.SitesServiceClient, context.Context) {
 		t.Helper()
 
 		env := servertest.NewEnv(t)
 		broker := servertest.NewBroker(t)
 		cfg := withIssuance(t, env, config(t, env, broker))
 		cfg.TaskWorkflows = workflows
+		cfg.SiteWorkflows = siteWorkflows
 		addr := startServer(t, cfg)
 		conn := servertest.Dial(t, addr, env.ClientTLS(nil))
 
@@ -173,7 +178,7 @@ func TestServerNudgesTasksWhenDeletingASite(t *testing.T) {
 	t.Run("it nudges each unfinished task of the site", func(t *testing.T) {
 		t.Parallel()
 
-		ts, client, ctx := newServer(t, &fakeTaskWorkflows{})
+		ts, client, ctx := newServer(t, &fakeTaskWorkflows{}, &fakeSiteWorkflows{})
 		ts.createSite(t, acmeAccountID, "edge-1")
 		ts.createSite(t, acmeAccountID, "edge-2")
 		first := ts.createTask(t, acmeAccountID, "edge-1")
@@ -198,7 +203,7 @@ func TestServerNudgesTasksWhenDeletingASite(t *testing.T) {
 	t.Run("it succeeds when nudging fails", func(t *testing.T) {
 		t.Parallel()
 
-		ts, client, ctx := newServer(t, &fakeTaskWorkflows{nudgeErr: errors.New("temporal is down")})
+		ts, client, ctx := newServer(t, &fakeTaskWorkflows{nudgeErr: errors.New("temporal is down")}, &fakeSiteWorkflows{})
 		ts.createSite(t, acmeAccountID, "edge-1")
 		ts.createTask(t, acmeAccountID, "edge-1")
 
@@ -208,6 +213,18 @@ func TestServerNudgesTasksWhenDeletingASite(t *testing.T) {
 
 		_, err = client.GetSite(ctx, sites.GetSiteRequest_builder{Id: new("edge-1")}.Build())
 		require.Equal(t, codes.NotFound, status.Code(err), "error: %v", err)
+	})
+
+	t.Run("a slow end doesn't use up the nudges' time", func(t *testing.T) {
+		t.Parallel()
+
+		ts, client, ctx := newServer(t, &fakeTaskWorkflows{}, &fakeSiteWorkflows{block: true})
+		ts.createSite(t, acmeAccountID, "edge-1")
+		ts.createTask(t, acmeAccountID, "edge-1")
+
+		_, err := client.DeleteSite(ctx, sites.DeleteSiteRequest_builder{Id: new("edge-1")}.Build())
+		require.NoError(t, err)
+		require.Equal(t, []bool{true}, ts.workflows.nudgeContextsLive())
 	})
 }
 
@@ -462,17 +479,27 @@ type (
 	fakeSiteWorkflows struct {
 		err error
 
+		// block makes End wait for its context to end and return its
+		// error, like a Temporal that doesn't answer.
+		block bool
+
 		mu    sync.Mutex
 		ended []endCall
 	}
 )
 
-// End records the call and returns f's error.
-func (f *fakeSiteWorkflows) End(_ context.Context, accountID, siteID, _ string) error {
+// End records the call and returns f's error, or, with block, waits for
+// ctx to end and returns its error.
+func (f *fakeSiteWorkflows) End(ctx context.Context, accountID, siteID, _ string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-
 	f.ended = append(f.ended, endCall{accountID, siteID})
+	f.mu.Unlock()
+
+	if f.block {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
 	return f.err
 }
 

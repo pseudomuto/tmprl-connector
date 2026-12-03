@@ -35,16 +35,18 @@ const (
 // account.
 type TaskAdminServiceClient interface {
 	// CreateTask creates a task for a site of the account named in the request
-	// and returns it. An unknown kind or site is NOT_FOUND, and params the kind
-	// rejects are INVALID_ARGUMENT.
+	// and returns it. An unknown site is NOT_FOUND, an unknown kind or params
+	// the kind rejects are INVALID_ARGUMENT, and a kind that isn't available
+	// (it has no image configured) is FAILED_PRECONDITION.
 	CreateTask(ctx context.Context, in *CreateTaskRequest, opts ...grpc.CallOption) (*CreateTaskResponse, error)
 	// GetTask returns one task of the account named in the request.
 	GetTask(ctx context.Context, in *GetTaskRequest, opts ...grpc.CallOption) (*GetTaskResponse, error)
 	// ListTasks returns a page of the account's tasks, newest first,
 	// optionally limited to one site or state.
 	ListTasks(ctx context.Context, in *ListTasksRequest, opts ...grpc.CallOption) (*ListTasksResponse, error)
-	// CancelTask cancels a task that hasn't finished and returns it. A task
-	// that already finished is FAILED_PRECONDITION.
+	// CancelTask cancels a task that hasn't been delivered to its site yet and
+	// returns it. Any other task, delivered or finished, is
+	// FAILED_PRECONDITION.
 	CancelTask(ctx context.Context, in *CancelTaskRequest, opts ...grpc.CallOption) (*CancelTaskResponse, error)
 	// ListTaskKinds returns the kinds of task that can be created.
 	ListTaskKinds(ctx context.Context, in *ListTaskKindsRequest, opts ...grpc.CallOption) (*ListTaskKindsResponse, error)
@@ -117,16 +119,18 @@ func (c *taskAdminServiceClient) ListTaskKinds(ctx context.Context, in *ListTask
 // account.
 type TaskAdminServiceServer interface {
 	// CreateTask creates a task for a site of the account named in the request
-	// and returns it. An unknown kind or site is NOT_FOUND, and params the kind
-	// rejects are INVALID_ARGUMENT.
+	// and returns it. An unknown site is NOT_FOUND, an unknown kind or params
+	// the kind rejects are INVALID_ARGUMENT, and a kind that isn't available
+	// (it has no image configured) is FAILED_PRECONDITION.
 	CreateTask(context.Context, *CreateTaskRequest) (*CreateTaskResponse, error)
 	// GetTask returns one task of the account named in the request.
 	GetTask(context.Context, *GetTaskRequest) (*GetTaskResponse, error)
 	// ListTasks returns a page of the account's tasks, newest first,
 	// optionally limited to one site or state.
 	ListTasks(context.Context, *ListTasksRequest) (*ListTasksResponse, error)
-	// CancelTask cancels a task that hasn't finished and returns it. A task
-	// that already finished is FAILED_PRECONDITION.
+	// CancelTask cancels a task that hasn't been delivered to its site yet and
+	// returns it. Any other task, delivered or finished, is
+	// FAILED_PRECONDITION.
 	CancelTask(context.Context, *CancelTaskRequest) (*CancelTaskResponse, error)
 	// ListTaskKinds returns the kinds of task that can be created.
 	ListTaskKinds(context.Context, *ListTaskKindsRequest) (*ListTaskKindsResponse, error)
