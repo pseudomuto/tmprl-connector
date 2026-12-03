@@ -50,25 +50,34 @@ operator/              The Kubernetes operator, self-contained:
   api/v1alpha1/          API types for the tmprl.pseudomuto.com group (Site, ...)
   cmd/operator/          Operator entrypoint (manager wiring)
   config/                Kustomize manifests (CRDs, RBAC, Deployment)
+  internal/dataplane/    The client the operator uses to call the data plane API
   internal/reconciler/   Reconcilers, one subpackage per kind (sites/, ...), with their envtest tests
 controlplane/          The control plane (users), self-contained:
-  api/                   Protobuf definitions plus generated Go code (a buf module)
+  api/                   Protobuf definitions plus generated Go code (a buf module), one directory per API package
+                         (accounts, caller, identity, identityadmin, sites, tasks, taskadmin, taskkinds, each v1)
   cmd/server/            gRPC server entrypoint: the `serve`, `migrate`, and `worker` (Temporal worker) commands
   cmd/ctl/               The `ctl` command line client's entrypoint (`dev build` puts it in `dist/ctl`)
   db/                    Desired database schema (schema.sql), the migrations generated from it, and the
                          store's queries (queries/)
   internal/api/          Server wiring (Config, NewServer, policy) and service implementations
+  internal/app/          The fx application that assembles and runs the control plane's dependency graph
   internal/authhttp/     The auth listener's HTTP handler: login discovery and a proxy to the Dex broker's login paths
   internal/ctl/          The `ctl` client: commands, the browser login and token refresh (auth/), the control plane
                          gRPC client (client/), and the contexts file (config/)
   internal/dex/          Accounts' identity providers in the Dex broker, over Dex's gRPC API
   internal/store/        The control plane's records in Postgres: internal/dbq/ is sqlc's generated query code,
                          storetest/ has the test helpers
-  internal/workflows/    Temporal workflows and activities the worker runs, one package per workflow (site/)
+  internal/tasks/        Task kinds, the registry of those with an image configured, and the rule that decides
+                         whether a waiting task is blocked or pending
+  internal/worker/       The Temporal worker (`controlplane worker`) that polls the task queue and runs the workflows
+  internal/workflows/    Temporal workflows and activities the worker runs, one package per workflow (site/, task/)
 dataplane/             The data plane (sites), laid out the same way as controlplane/
 internal/server/       gRPC server plumbing shared by the API servers (TLS, interceptors, authorization, health)
 internal/identity/     Client trust (root CAs, denylist, verifying the Dex broker's tokens) and tenant identity
-internal/temporal/     Temporal client config shared by both planes, and the site workflow's contract (sitewf/)
+internal/temporal/     Temporal client config shared by both planes, and the workflow contracts: sitewf/ (each site's
+                       workflow) and taskwf/ (each task's workflow)
+internal/serde/        Strict YAML config decoding
+internal/build/        Build metadata (version, commit) set at link time
 charts/                Helm charts: tmprl-connector (the operator) and tmprl-connector-api (the API planes)
 hack/devassertion/     Mints site assertions for local dev (`dev curl-sa`)
 hack/cluster/          kind config plus dev-only manifests: infra/ (applied by `dev up`) and app/ (deployed by Tilt)

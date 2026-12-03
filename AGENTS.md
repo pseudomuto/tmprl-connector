@@ -75,7 +75,9 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 - `controlplane/internal/workflows` holds the workflows and activities the control plane worker runs, one package per
   workflow (`site`, `task`). Only `controlplane worker` registers them; the servers only start, update, signal, and end
   workflows through `sitewf.Client` and `taskwf.Client`. Activities reach Postgres through `store`, like the rest of
-  the control plane.
+  the control plane. Workflows aren't versioned (no `workflow.GetVersion` shims; there are no users). When a change to
+  a workflow's code can't replay old histories, terminate its running workflows on upgrade: site workflows restart on
+  the next heartbeat through update-with-start, and task workflows restart from their rows via `taskwf.Client.Start`.
 - `controlplane/internal/tasks` owns the task kinds (`Kind`, and the `Registry` of those with an image configured under
   `tasks.images`) and the evaluation rule (`Evaluate`) that decides whether a waiting task is `BLOCKED` or `PENDING`.
   It generates the manifests the operator will run (`Registry.Prepare`) and never talks to Temporal.
