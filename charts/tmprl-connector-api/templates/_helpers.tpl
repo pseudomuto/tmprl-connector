@@ -84,4 +84,109 @@ issuingCA:
 {{- end }}
 trustReloadInterval: {{ .Values.trustReloadInterval }}
 shutdownTimeout: {{ .Values.shutdownTimeout }}
+{{ include "tmprl-connector-api.temporalConfig" . }}
+{{- end }}
+
+{{/*
+The control plane worker's config file (see controlplane/internal/config's
+Worker). It holds only the health listener and Temporal: the database URL
+comes from $DATABASE_URL, and the worker refuses any other key, so it can't be
+handed the server's secrets.
+*/}}
+{{- define "tmprl-connector-api.workerConfig" -}}
+health:
+  addr: {{ printf ":%v" .Values.controlplane.worker.healthPort | quote }}
+{{ include "tmprl-connector-api.temporalConfig" . }}
+{{- end }}
+
+{{/*
+The temporal block of the control plane's and worker's config files (see
+internal/temporal's Config), with paths matching the temporalVolumeMounts.
+validate.yaml checks the values first.
+*/}}
+{{- define "tmprl-connector-api.temporalConfig" -}}
+{{- $t := .Values.temporal -}}
+temporal:
+  hostPort: {{ $t.hostPort | quote }}
+  namespace: {{ $t.namespace | quote }}
+  {{- if $t.tls.enabled }}
+  tls:
+    enabled: true
+    {{- if $t.tls.caCert }}
+    caFile: /etc/tmprl/temporal-tls/ca.crt
+    {{- end }}
+    {{- if $t.tls.clientCert }}
+    certFile: /etc/tmprl/temporal-tls/tls.crt
+    keyFile: /etc/tmprl/temporal-tls/tls.key
+    {{- end }}
+    {{- with $t.tls.serverName }}
+    serverName: {{ . | quote }}
+    {{- end }}
+  {{- end }}
+  {{- if $t.apiKey.secretName }}
+  apiKeyFile: /etc/tmprl/temporal-api-key/api-key
+  {{- end }}
+{{- end }}
+
+{{/* The data plane's --temporal-* flags, matching temporalConfig. */}}
+{{- define "tmprl-connector-api.temporalArgs" -}}
+{{- $t := .Values.temporal -}}
+- --temporal-host-port={{ $t.hostPort }}
+- --temporal-namespace={{ $t.namespace }}
+{{- if $t.tls.enabled }}
+- --temporal-tls
+{{- if $t.tls.caCert }}
+- --temporal-ca-file=/etc/tmprl/temporal-tls/ca.crt
+{{- end }}
+{{- if $t.tls.clientCert }}
+- --temporal-cert-file=/etc/tmprl/temporal-tls/tls.crt
+- --temporal-key-file=/etc/tmprl/temporal-tls/tls.key
+{{- end }}
+{{- with $t.tls.serverName }}
+- --temporal-server-name={{ . }}
+{{- end }}
+{{- end }}
+{{- if $t.apiKey.secretName }}
+- --temporal-api-key-file=/etc/tmprl/temporal-api-key/api-key
+{{- end }}
+{{- end }}
+
+{{/* The Temporal Secrets' volumeMounts, for any pod that talks to Temporal. */}}
+{{- define "tmprl-connector-api.temporalVolumeMounts" -}}
+{{- $t := .Values.temporal -}}
+{{- if $t.tls.secretName }}
+- name: temporal-tls
+  mountPath: /etc/tmprl/temporal-tls
+  readOnly: true
+{{- end }}
+{{- if $t.apiKey.secretName }}
+- name: temporal-api-key
+  mountPath: /etc/tmprl/temporal-api-key
+  readOnly: true
+{{- end }}
+{{- end }}
+
+{{/* The Temporal Secrets' volumes, matching temporalVolumeMounts. */}}
+{{- define "tmprl-connector-api.temporalVolumes" -}}
+{{- $t := .Values.temporal -}}
+{{- with $t.tls.secretName }}
+- name: temporal-tls
+  secret:
+    secretName: {{ . }}
+    items:
+      {{- if $t.tls.caCert }}
+      - {key: ca.crt, path: ca.crt}
+      {{- end }}
+      {{- if $t.tls.clientCert }}
+      - {key: tls.crt, path: tls.crt}
+      - {key: tls.key, path: tls.key}
+      {{- end }}
+{{- end }}
+{{- with $t.apiKey.secretName }}
+- name: temporal-api-key
+  secret:
+    secretName: {{ . }}
+    items:
+      - {key: {{ $t.apiKey.key }}, path: api-key}
+{{- end }}
 {{- end }}

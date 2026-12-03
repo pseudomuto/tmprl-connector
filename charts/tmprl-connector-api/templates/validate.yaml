@@ -19,3 +19,30 @@
 {{- if .Values.controlplane.bootstrap.platform.audience }}
 {{- fail (printf "controlplane.bootstrap.platform.audience was removed: Dex signs in at the platform issuer as an OAuth client. Set controlplane.bootstrap.platform.clientId and clientSecret.secretName instead; %s" $upgrading) }}
 {{- end }}
+{{- /* Temporal: both planes use it, so every release needs it. These mirror
+internal/temporal's Config.Validate, so a bad combination fails the release
+rather than crash-looping the pods. */ -}}
+{{- with .Values.temporal }}
+{{- if not .hostPort }}
+{{- fail "temporal.hostPort is required: the data plane sends heartbeats to Temporal, and the control plane server and worker use it too" }}
+{{- end }}
+{{- if not .tls.enabled }}
+{{- range $k := list "secretName" "caCert" "clientCert" "serverName" }}
+{{- if index $.Values.temporal.tls $k }}
+{{- fail (printf "temporal.tls.%s requires temporal.tls.enabled" $k) }}
+{{- end }}
+{{- end }}
+{{- if .apiKey.secretName }}
+{{- fail "temporal.apiKey.secretName requires temporal.tls.enabled: an API key is only sent over TLS" }}
+{{- end }}
+{{- end }}
+{{- if and (or .tls.caCert .tls.clientCert) (not .tls.secretName) }}
+{{- fail "temporal.tls.caCert and temporal.tls.clientCert need temporal.tls.secretName: the Secret holding ca.crt, or tls.crt and tls.key" }}
+{{- end }}
+{{- if and .tls.secretName (not (or .tls.caCert .tls.clientCert)) }}
+{{- fail "temporal.tls.secretName is set but neither temporal.tls.caCert nor temporal.tls.clientCert is: say which of the Secret's keys to use" }}
+{{- end }}
+{{- if and .apiKey.secretName .tls.clientCert }}
+{{- fail "temporal.apiKey.secretName can't be combined with temporal.tls.clientCert: authenticate with one or the other" }}
+{{- end }}
+{{- end }}

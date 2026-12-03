@@ -6,6 +6,11 @@
 issuingCA:
   secretName: issuing-ca
 
+# The Temporal dev server (hack/cluster/infra/temporal.yaml): plaintext, in
+# its default namespace.
+temporal:
+  hostPort: temporal.tmprl-system.svc:7233
+
 dataplane:
   enabled: true
   tls:

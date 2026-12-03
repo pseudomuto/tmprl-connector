@@ -53,7 +53,7 @@ operator/              The Kubernetes operator, self-contained:
   internal/reconciler/   Reconcilers, one subpackage per kind (sites/, ...), with their envtest tests
 controlplane/          The control plane (users), self-contained:
   api/                   Protobuf definitions plus generated Go code (a buf module)
-  cmd/server/            gRPC server entrypoint: the `serve` and `migrate` commands
+  cmd/server/            gRPC server entrypoint: the `serve`, `migrate`, and `worker` (Temporal worker) commands
   cmd/ctl/               The `ctl` command line client's entrypoint (`dev build` puts it in `dist/ctl`)
   db/                    Desired database schema (schema.sql), the migrations generated from it, and the
                          store's queries (queries/)
@@ -64,9 +64,11 @@ controlplane/          The control plane (users), self-contained:
   internal/dex/          Accounts' identity providers in the Dex broker, over Dex's gRPC API
   internal/store/        The control plane's records in Postgres: internal/dbq/ is sqlc's generated query code,
                          storetest/ has the test helpers
+  internal/workflows/    Temporal workflows and activities the worker runs, one package per workflow (site/)
 dataplane/             The data plane (sites), laid out the same way as controlplane/
 internal/server/       gRPC server plumbing shared by the API servers (TLS, interceptors, authorization, health)
 internal/identity/     Client trust (root CAs, denylist, verifying the Dex broker's tokens) and tenant identity
+internal/temporal/     Temporal client config shared by both planes, and the site workflow's contract (sitewf/)
 charts/                Helm charts: tmprl-connector (the operator) and tmprl-connector-api (the API planes)
 hack/devassertion/     Mints site assertions for local dev (`dev curl-sa`)
 hack/cluster/          kind config plus dev-only manifests: infra/ (applied by `dev up`) and app/ (deployed by Tilt)
@@ -326,13 +328,14 @@ each part changes:
   `dev.yaml`, so `dev up` only does the work when something's missing, and `dev down` deletes the cluster and the
   registry. CI skips it, since it never needs a cluster. Docker has to be running. After changing
   `hack/cluster/infra/`, run `scripts/dev-cluster.sh up` to apply it to an existing cluster.
-- **`dev tilt` deploys our services and keeps them up to date**: the control plane and data plane (from the
-  `tmprl-connector-api` chart with `hack/cluster/api-values.yaml`), the broker Dex (from Dex's own chart, `dex/dex`,
-  with `hack/cluster/dex-values.yaml`) and its NetworkPolicy, the upstream Dex (`hack/cluster/app/`), and the operator
-  (from the `tmprl-connector` chart, with the sample Site applied; it shows `Ready=False CredentialsInvalid` until
-  `dev issue-site gcp-us-east1-001 --secret` gives it a certificate). It runs `tilt up` with the `Tiltfile`, which
-  rebuilds and redeploys whatever you change, and shows each service's status and logs at http://localhost:10350.
-  Stopping it leaves everything deployed. `tilt ci` deploys once and exits when everything's ready.
+- **`dev tilt` deploys our services and keeps them up to date**: the control plane, its Temporal worker, and the
+  data plane (from the `tmprl-connector-api` chart with `hack/cluster/api-values.yaml`), the broker Dex (from Dex's
+  own chart, `dex/dex`, with `hack/cluster/dex-values.yaml`) and its NetworkPolicy, the upstream Dex
+  (`hack/cluster/app/`), and the operator (from the `tmprl-connector` chart, with the sample Site applied; it shows
+  `Ready=False CredentialsInvalid` until `dev issue-site gcp-us-east1-001 --secret` gives it a certificate). It runs
+  `tilt up` with the `Tiltfile`, which rebuilds and redeploys whatever you change, and shows each service's status and
+  logs at http://localhost:10350. Stopping it leaves everything deployed. `tilt ci` deploys once and exits when
+  everything's ready.
 
 ```sh
 dev up

@@ -112,6 +112,9 @@ tests:
             denylistFile: /etc/tmprl/denylist/denied.txt
             trustReloadInterval: 10s
             shutdownTimeout: 30s
+            temporal:
+              hostPort: "temporal.temporal.svc:7233"
+              namespace: "default"
 
   - it: rolls the pods when the config file changes
     documentSelector:
@@ -389,6 +392,9 @@ tests:
             denylistFile: /etc/tmprl/denylist/denied.txt
             trustReloadInterval: 10s
             shutdownTimeout: 30s
+            temporal:
+              hostPort: "temporal.temporal.svc:7233"
+              namespace: "default"
         documentSelector:
           path: metadata.name
           value: tmprl-connector-api-controlplane-config
@@ -460,3 +466,96 @@ tests:
             port: 8444
             targetPort: auth
             nodePort: 30444
+
+  - it: renders the Temporal block from values
+    set:
+      temporal.hostPort: temporal.example.com:7233
+      temporal.namespace: tmprl
+      temporal.tls.enabled: true
+      temporal.tls.serverName: temporal.example.com
+    documentSelector:
+      path: metadata.name
+      value: tmprl-connector-api-controlplane-config
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^temporal:\n  hostPort: \"temporal.example.com:7233\"\n  namespace: \"tmprl\"\n  tls:\n    enabled: true\n    serverName: \"temporal.example.com\"\n\\z"
+
+  - it: mounts no Temporal Secrets by default
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "temporal-tls")]
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "temporal-api-key")]
+
+  - it: mounts the Temporal mTLS Secret and points the config at it
+    set:
+      temporal.tls.enabled: true
+      temporal.tls.secretName: temporal-tls
+      temporal.tls.caCert: true
+      temporal.tls.clientCert: true
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^  tls:\n    enabled: true\n    caFile: /etc/tmprl/temporal-tls/ca.crt\n    certFile: /etc/tmprl/temporal-tls/tls.crt\n    keyFile: /etc/tmprl/temporal-tls/tls.key\n"
+        documentSelector:
+          path: metadata.name
+          value: tmprl-connector-api-controlplane-config
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: temporal-tls
+            secret:
+              secretName: temporal-tls
+              items:
+                - {key: ca.crt, path: ca.crt}
+                - {key: tls.crt, path: tls.crt}
+                - {key: tls.key, path: tls.key}
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: temporal-tls
+            mountPath: /etc/tmprl/temporal-tls
+            readOnly: true
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: mounts the Temporal API key Secret from the configured key
+    set:
+      temporal.tls.enabled: true
+      temporal.apiKey.secretName: temporal-cloud
+      temporal.apiKey.key: key
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^  apiKeyFile: /etc/tmprl/temporal-api-key/api-key$"
+        documentSelector:
+          path: metadata.name
+          value: tmprl-connector-api-controlplane-config
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: temporal-api-key
+            secret:
+              secretName: temporal-cloud
+              items:
+                - {key: key, path: api-key}
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: temporal-api-key
+            mountPath: /etc/tmprl/temporal-api-key
+            readOnly: true
+        documentSelector:
+          path: kind
+          value: Deployment

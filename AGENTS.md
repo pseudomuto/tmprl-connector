@@ -65,6 +65,14 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 - `controlplane/internal/authhttp` owns the control plane's auth listener handler: the login discovery document and a
   reverse proxy to Dex for only the allowlisted login paths. It makes no trust decisions and talks to nothing but Dex's
   web endpoint (`dex.webUrl`).
+- `internal/temporal` owns the Temporal client configuration (`Config`, the control plane's `temporal:` config key and
+  the data plane's `--temporal-*` flags), the lazy `NewClient` every process builds its client with, and the task queue
+  (`TaskQueue`). Its `sitewf` package is the contract for each site's workflow (`WorkflowID`, the heartbeat update, and
+  `Client`, which wraps the only calls the planes make: the data plane's heartbeat and the control plane's `End` when a
+  site is deleted). Nothing else builds a Temporal client or a site workflow ID.
+- `controlplane/internal/workflows` holds the workflows and activities the control plane worker runs, one package per
+  workflow (`site`). Only `controlplane worker` registers them; the servers only start, update, and end workflows
+  through `sitewf.Client`. Activities reach Postgres through `store`, like the rest of the control plane.
 - `internal/identity/identitytest` builds throwaway X.509 hierarchies and OIDC issuers for tests. Use it instead of
   hand-rolling certs or tokens.
 - `operator/internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls
@@ -193,6 +201,15 @@ maintainer, not a drive-by fix.
 - The exceptions are `accounts.v1.AccountsService` and `identityadmin.v1.IdentityAdminService`: their RPCs act on the
   account ID in the request, so the control plane requires a global admin for every RPC on them
   (`policy.GlobalAdminOnly`). Global-admin-only services exist only on the control plane.
+- Every site workflow ID (`sitewf.WorkflowID`, `site/<account-id>/<site-id>`) comes from the caller's tenant: on the
+  data plane, `status.v1.StatusService.Heartbeat` takes the account and site from the verified site identity (mTLS
+  or an assertion), never from the request; on the control plane, `DeleteSite` takes the account from
+  `identity.TenantFromContext`. The site workflow takes its account and site only from its own ID, never from its input
+  or an update's arguments, so a caller can only reach its own site's workflow.
+- Only `controlplane worker` executes workflows and activities. The servers and the data plane are only Temporal
+  clients. The worker's config file (`config.Worker`) holds only `databaseUrl`, `health`, and `temporal`, and refuses
+  any other key, and the chart's worker Deployment mounts only its config and the Temporal Secrets, so the worker is
+  never given the issuing CA, Dex's API client certificate, or serving TLS material.
 
 ## Code conventions
 

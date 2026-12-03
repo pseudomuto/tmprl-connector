@@ -53,6 +53,7 @@ tests:
   - it: renders the denylist entries one per line for the data plane alone
     set:
       dataplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
       denylist.entries:
         - account globex
         - site acmeco/ci
@@ -70,6 +71,7 @@ tests:
   - it: renders an empty denylist for the control plane alone
     set:
       controlplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
     template: templates/denylist-configmap.yaml
     asserts:
       - hasDocuments:
@@ -81,8 +83,89 @@ tests:
   - it: leaves the denylist to an existing ConfigMap when one is named
     set:
       dataplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
       denylist.existingConfigMap: shared-denylist
     template: templates/denylist-configmap.yaml
     asserts:
       - hasDocuments:
           count: 0
+
+  - it: requires the Temporal frontend for the data plane
+    set:
+      dataplane.enabled: true
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "temporal.hostPort is required"
+
+  - it: requires the Temporal frontend for the control plane
+    set:
+      controlplane.enabled: true
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "temporal.hostPort is required"
+
+  - it: accepts a release with a Temporal frontend
+    set:
+      dataplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+    template: templates/validate.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: fails a Temporal API key without TLS
+    set:
+      dataplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      temporal.apiKey.secretName: temporal-cloud
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "temporal.apiKey.secretName requires temporal.tls.enabled"
+
+  - it: fails a Temporal API key combined with a client certificate
+    set:
+      dataplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      temporal.tls.enabled: true
+      temporal.tls.secretName: temporal-tls
+      temporal.tls.clientCert: true
+      temporal.apiKey.secretName: temporal-cloud
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "temporal.apiKey.secretName can't be combined with temporal.tls.clientCert"
+
+  - it: fails Temporal TLS settings without TLS enabled
+    set:
+      dataplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      temporal.tls.serverName: temporal.example.com
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "temporal.tls.serverName requires temporal.tls.enabled"
+
+  - it: fails a Temporal CA or client certificate without a Secret
+    set:
+      dataplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      temporal.tls.enabled: true
+      temporal.tls.caCert: true
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "temporal.tls.caCert and temporal.tls.clientCert need temporal.tls.secretName"
+
+  - it: fails a Temporal TLS Secret that nothing uses
+    set:
+      dataplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      temporal.tls.enabled: true
+      temporal.tls.secretName: temporal-tls
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "temporal.tls.secretName is set but neither temporal.tls.caCert nor temporal.tls.clientCert is"

@@ -21,3 +21,5 @@ controlplane:
       clientSecret:
         secretName: platform-client
       adminClaims: [groups=tmprl-platform-admins]
+temporal:
+  hostPort: temporal.temporal.svc:7233

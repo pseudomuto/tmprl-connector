@@ -44,6 +44,10 @@ You need:
    whose upstream ID token has no `name` claim, which most providers only send for `profile`, so the upstream must
    allow those scopes. Its issuer must resolve to a public address unless you list its host in
    `controlplane.oidc.allowedPrivateHosts`.
+7. **A Temporal frontend** both planes can reach (self-hosted or Temporal Cloud), and a namespace in it. The data plane
+   sends each site's heartbeats to a workflow there, and the control plane's worker runs those workflows. For TLS, a
+   Secret with `ca.crt` (to replace the system roots) and/or `tls.crt` and `tls.key` (mTLS); for Temporal Cloud's API
+   keys, a Secret holding the key.
 
 ## 1. Deploy Dex
 
@@ -326,6 +330,20 @@ issuingCA:
   secretName: tmprl-issuing-ca
   certLifetime: 24h
 
+temporal:
+  hostPort: temporal-frontend.temporal.svc:7233
+  namespace: tmprl
+  # Optional: TLS, with a CA and/or a client certificate from a Secret.
+  # tls:
+  #   enabled: true
+  #   secretName: tmprl-temporal-tls
+  #   caCert: true     # the Secret has ca.crt
+  #   clientCert: true # the Secret has tls.crt and tls.key (mTLS)
+  # Optional: a Temporal Cloud API key (needs tls.enabled, not clientCert).
+  # apiKey:
+  #   secretName: tmprl-temporal-api-key
+  #   key: api-key
+
 dataplane:
   enabled: true
   tls:
@@ -414,8 +432,9 @@ The control plane refuses to start until both have run, and refuses a Dex older 
 
 1. Both Jobs completed: `kubectl -n tmprl-system get jobs`. A failed Job's logs say why, e.g. an unreachable database
    or Dex, or an invalid issuer.
-2. Both servers are ready. Their health ports serve `/readyz` (8081 for the control plane, 9081 for the data plane);
-   the Pods' readiness probes use them.
+2. Both servers and the control plane's worker are ready. Their health ports serve `/readyz` (8081 for the control
+   plane, 8082 for its worker, 9081 for the data plane); the Pods' readiness probes use them. The worker is only ready
+   once it reaches Temporal.
 3. A global admin can call the control plane. Sign in to the platform account as someone with the admin claim (see
    [Conventions](../README.md#conventions)), check your roles, then list the platform account's providers:
 

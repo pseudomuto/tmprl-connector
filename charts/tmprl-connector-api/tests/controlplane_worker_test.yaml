@@ -1,0 +1,186 @@
+suite: controlplane worker
+templates:
+  - templates/controlplane-worker.yaml
+release:
+  name: tmprl-connector-api
+  namespace: tmprl-system
+values:
+  - ../ci/controlplane-only-values.yaml
+tests:
+  - it: renders nothing when the control plane is disabled
+    set:
+      controlplane.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: requires a database Secret
+    set:
+      controlplane.database.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: controlplane.database.secretName is required when the control plane is enabled
+
+  - it: renders only the worker's settings, leaving the database URL to the Secret
+    documentSelector:
+      path: metadata.name
+      value: tmprl-connector-api-controlplane-worker-config
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - equal:
+          path: data["config.yaml"]
+          value: |
+            health:
+              addr: ":8082"
+            temporal:
+              hostPort: "temporal.temporal.svc:7233"
+              namespace: "default"
+
+  - it: runs the worker subcommand with the database URL from the server's Secret
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: metadata.name
+          value: tmprl-connector-api-controlplane-worker
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: tmprl-controlplane:0.1.0
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - worker
+            - --config=/etc/tmprl/config/config.yaml
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: controlplane-database
+                  key: url
+
+  - it: passes extra flags before the subcommand
+    set:
+      controlplane.extraArgs: [--zap-log-level=debug]
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [--zap-log-level=debug, worker, --config=/etc/tmprl/config/config.yaml]
+
+  - it: probes the health port
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: health
+              containerPort: 8082
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value:
+            path: /readyz
+            port: health
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value:
+            path: /healthz
+            port: health
+
+  - it: mounts only its config, never the issuing CA, Dex, or serving TLS Secrets
+    set:
+      issuingCA.secretName: issuing-ca
+      controlplane.auth.tls.secretName: auth-cert
+      controlplane.oidc.ca.secretName: idp-ca
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: config
+              configMap:
+                name: tmprl-connector-api-controlplane-worker-config
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: config
+              mountPath: /etc/tmprl/config
+              readOnly: true
+
+  - it: mounts the Temporal TLS and API key Secrets when configured
+    set:
+      temporal.tls.enabled: true
+      temporal.tls.secretName: temporal-tls
+      temporal.tls.caCert: true
+      temporal.apiKey.secretName: temporal-api-key
+    asserts:
+      - equal:
+          path: data["config.yaml"]
+          value: |
+            health:
+              addr: ":8082"
+            temporal:
+              hostPort: "temporal.temporal.svc:7233"
+              namespace: "default"
+              tls:
+                enabled: true
+                caFile: /etc/tmprl/temporal-tls/ca.crt
+              apiKeyFile: /etc/tmprl/temporal-api-key/api-key
+        documentSelector:
+          path: metadata.name
+          value: tmprl-connector-api-controlplane-worker-config
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: temporal-tls
+            secret:
+              secretName: temporal-tls
+              items:
+                - {key: ca.crt, path: ca.crt}
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: temporal-api-key
+            secret:
+              secretName: temporal-api-key
+              items:
+                - {key: api-key, path: api-key}
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: rolls the pods when the config file changes
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - matchRegex:
+          path: spec.template.metadata.annotations["checksum/config"]
+          pattern: ^[0-9a-f]{64}$
+
+  - it: selects only worker pods
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: tmprl-connector-api
+            app.kubernetes.io/instance: tmprl-connector-api
+            app.kubernetes.io/component: controlplane-worker

@@ -5,3 +5,5 @@ dataplane:
     secretName: dataplane-tls
   clientCA:
     secretName: client-root-ca
+temporal:
+  hostPort: temporal.temporal.svc:7233

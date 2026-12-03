@@ -37,6 +37,7 @@ spec:
             - --denylist-file=/etc/tmprl/denylist/denied.txt
             - --trust-reload-interval={{ .Values.trustReloadInterval }}
             - --shutdown-timeout={{ .Values.shutdownTimeout }}
+            {{- include "tmprl-connector-api.temporalArgs" . | nindent 12 }}
             {{- with $dp.assertionAudience }}
             - --site-assertion-audience={{ . }}
             {{- end }}
@@ -88,6 +89,9 @@ spec:
               mountPath: /etc/tmprl/issuing-ca
               readOnly: true
             {{- end }}
+            {{- with include "tmprl-connector-api.temporalVolumeMounts" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: server-tls
           secret:
@@ -111,6 +115,9 @@ spec:
             items:
               - {key: tls.crt, path: tls.crt}
               - {key: tls.key, path: tls.key}
+        {{- end }}
+        {{- with include "tmprl-connector-api.temporalVolumes" $ }}
+        {{- . | nindent 8 }}
         {{- end }}
       {{- with $dp.nodeSelector }}
       nodeSelector:

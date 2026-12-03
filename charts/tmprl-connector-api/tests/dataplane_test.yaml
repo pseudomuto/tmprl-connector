@@ -47,6 +47,8 @@ tests:
             - --denylist-file=/etc/tmprl/denylist/denied.txt
             - --trust-reload-interval=10s
             - --shutdown-timeout=30s
+            - --temporal-host-port=temporal.temporal.svc:7233
+            - --temporal-namespace=default
       - notContains:
           path: spec.template.spec.volumes
           content:
@@ -192,3 +194,83 @@ tests:
     asserts:
       - notExists:
           path: spec.ports[0].nodePort
+
+  - it: passes the Temporal TLS settings as flags and mounts the Secret
+    set:
+      temporal.hostPort: temporal.example.com:7233
+      temporal.namespace: tmprl
+      temporal.tls.enabled: true
+      temporal.tls.secretName: temporal-tls
+      temporal.tls.caCert: true
+      temporal.tls.clientCert: true
+      temporal.tls.serverName: temporal.example.com
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --bind-address=:9443
+            - --health-bind-address=:9081
+            - --tls-cert-file=/etc/tmprl/server/tls.crt
+            - --tls-key-file=/etc/tmprl/server/tls.key
+            - --tls-client-ca-file=/etc/tmprl/client-ca/ca.pem
+            - --denylist-file=/etc/tmprl/denylist/denied.txt
+            - --trust-reload-interval=10s
+            - --shutdown-timeout=30s
+            - --temporal-host-port=temporal.example.com:7233
+            - --temporal-namespace=tmprl
+            - --temporal-tls
+            - --temporal-ca-file=/etc/tmprl/temporal-tls/ca.crt
+            - --temporal-cert-file=/etc/tmprl/temporal-tls/tls.crt
+            - --temporal-key-file=/etc/tmprl/temporal-tls/tls.key
+            - --temporal-server-name=temporal.example.com
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: temporal-tls
+            secret:
+              secretName: temporal-tls
+              items:
+                - {key: ca.crt, path: ca.crt}
+                - {key: tls.crt, path: tls.crt}
+                - {key: tls.key, path: tls.key}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: temporal-tls
+            mountPath: /etc/tmprl/temporal-tls
+            readOnly: true
+
+  - it: passes the Temporal API key file as a flag and mounts the Secret
+    set:
+      temporal.tls.enabled: true
+      temporal.apiKey.secretName: temporal-cloud
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --temporal-api-key-file=/etc/tmprl/temporal-api-key/api-key
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: temporal-api-key
+            secret:
+              secretName: temporal-cloud
+              items:
+                - {key: api-key, path: api-key}
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "temporal-tls")]
+
+  - it: mounts no Temporal Secrets by default
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "temporal-tls")]
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "temporal-api-key")]

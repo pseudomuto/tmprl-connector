@@ -1,0 +1,110 @@
+{{- if .Values.controlplane.enabled }}
+{{- $cp := .Values.controlplane -}}
+{{- $name := include "tmprl-connector-api.componentName" (dict "ctx" . "component" "controlplane-worker") -}}
+{{- $dbSecret := required "controlplane.database.secretName is required when the control plane is enabled: it keeps its records in Postgres" $cp.database.secretName -}}
+# The worker's settings (see controlplane/internal/config's Worker). Like the
+# server, it reads the database URL from $DATABASE_URL.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tmprl-connector-api.labels" (dict "ctx" . "component" "controlplane-worker") | nindent 4 }}
+data:
+  config.yaml: |
+    {{- include "tmprl-connector-api.workerConfig" . | nindent 4 }}
+---
+# The Temporal worker: the only process that runs workflows and activities.
+# It needs the database and Temporal, nothing else, so it never mounts the
+# issuing CA, Dex's API client certificate, or a serving certificate.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tmprl-connector-api.labels" (dict "ctx" . "component" "controlplane-worker") | nindent 4 }}
+spec:
+  replicas: {{ $cp.worker.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "tmprl-connector-api.selectorLabels" (dict "ctx" . "component" "controlplane-worker") | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        # ConfigMap changes don't restart pods on their own.
+        checksum/config: {{ include "tmprl-connector-api.workerConfig" . | sha256sum }}
+      labels:
+        {{- include "tmprl-connector-api.selectorLabels" (dict "ctx" . "component" "controlplane-worker") | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: {{ include "tmprl-connector-api.image" (dict "ctx" . "image" $cp.image) | quote }}
+          imagePullPolicy: {{ $cp.image.pullPolicy }}
+          # Flags (e.g. log level from extraArgs) must come before the
+          # subcommand.
+          args:
+            {{- range $cp.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+            - worker
+            - --config=/etc/tmprl/config/config.yaml
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: {{ $cp.database.key }}
+          ports:
+            - name: health
+              containerPort: {{ $cp.worker.healthPort }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml $cp.worker.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/tmprl/config
+              readOnly: true
+            {{- with include "tmprl-connector-api.temporalVolumeMounts" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}-config
+        {{- with include "tmprl-connector-api.temporalVolumes" . }}
+        {{- . | nindent 8 }}
+        {{- end }}
+      {{- with $cp.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $cp.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $cp.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
