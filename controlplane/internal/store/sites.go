@@ -24,6 +24,26 @@ type Site struct {
 	Description string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+
+	// LastContactAt is when the site last reported in, or nil until the first
+	// recorded heartbeat.
+	LastContactAt *time.Time
+	// OperatorVersion is the operator version the site last reported.
+	OperatorVersion string
+	// TasksEnabled is whether the site last reported that it runs tasks.
+	TasksEnabled bool
+	// AllowedImages is the task image allowlist the site last reported. It is
+	// never nil.
+	AllowedImages []string
+}
+
+// SiteStatus is what a site's heartbeat reports, as recorded by
+// RecordSiteStatus. Each recording replaces the previous status.
+type SiteStatus struct {
+	LastContactAt   time.Time
+	OperatorVersion string
+	TasksEnabled    bool
+	AllowedImages   []string
 }
 
 // CreateSite creates a site with the given ID in the active account
@@ -97,6 +117,34 @@ func (s *Store) ListSites(ctx context.Context, accountID string) ([]*Site, error
 	return sites, nil
 }
 
+// RecordSiteStatus replaces the status of accountID's site with the given ID
+// and leaves its updated_at alone, since that tracks user edits. It returns
+// ErrNotFound if the account has no such site.
+func (s *Store) RecordSiteStatus(ctx context.Context, accountID, id string, st SiteStatus) error {
+	images := st.AllowedImages
+	if images == nil {
+		images = []string{}
+	}
+
+	n, err := s.q.SetSiteStatus(ctx, dbq.SetSiteStatusParams{
+		AccountID:       accountID,
+		ID:              id,
+		LastContactAt:   &st.LastContactAt,
+		OperatorVersion: st.OperatorVersion,
+		TasksEnabled:    st.TasksEnabled,
+		AllowedImages:   images,
+	})
+	if err != nil {
+		return fmt.Errorf("recording status of site %q: %w", id, err)
+	}
+
+	if n == 0 {
+		return fmt.Errorf("recording status of site %q: %w", id, ErrNotFound)
+	}
+
+	return nil
+}
+
 // UpdateSiteDescription sets the description of accountID's site with the
 // given ID and returns the site. It returns ErrNotFound if the account has no
 // such site.
@@ -131,5 +179,10 @@ func siteFromRow(row dbq.Site) *Site {
 		Description: row.Description,
 		CreatedAt:   row.CreatedAt,
 		UpdatedAt:   row.UpdatedAt,
+
+		LastContactAt:   row.LastContactAt,
+		OperatorVersion: row.OperatorVersion,
+		TasksEnabled:    row.TasksEnabled,
+		AllowedImages:   row.AllowedImages,
 	}
 }

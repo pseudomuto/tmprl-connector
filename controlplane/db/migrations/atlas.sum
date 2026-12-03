@@ -1,5 +1,6 @@
-h1:Zbuj/MY6Km95dPdlv1zY9sJ1sjTEX36YSJBtmfttrcQ=
+h1:+Y+17z+H19t0Z+g6EKJuBT6IBoB2lEAeNtQ6dCDCMlQ=
 20261124234402_add_accounts.sql h1:EPh/YFu7+R989yHodklQKAYsNWfAXqiAFRX47r40CHA=
 20261126130512_identity_providers.sql h1:aS919frLRrja63kqWU4aXh/3nLssBKKlgV+3Gq232gk=
 20261127204132_drop_identity_providers.sql h1:jLaq5JoLod/608RPEgjxHKxKLf/G091P+i3fqJYD/Ws=
 20261130190213_add_sites.sql h1:8+nULm42s0J5BH1CFtT2mAV1VqXe1s4CdlZyUdyqB6E=
+20261203152908_add_site_status.sql h1:t+fHA/2IUf14+37yCx3qPXlbEFn9HmvAH5BP5zSKGKI=

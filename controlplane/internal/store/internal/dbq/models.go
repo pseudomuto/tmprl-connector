@@ -17,9 +17,13 @@ type Account struct {
 }
 
 type Site struct {
-	AccountID   string
-	ID          string
-	Description string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	AccountID       string
+	ID              string
+	Description     string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	LastContactAt   *time.Time
+	OperatorVersion string
+	TasksEnabled    bool
+	AllowedImages   []string
 }

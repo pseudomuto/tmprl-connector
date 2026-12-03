@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -29,6 +30,11 @@ func TestCreateSite(t *testing.T) {
 	require.Equal(t, "Edge cluster", site.Description)
 	require.False(t, site.CreatedAt.IsZero())
 	require.Equal(t, site.CreatedAt, site.UpdatedAt)
+	require.Nil(t, site.LastContactAt, "no heartbeat has been recorded")
+	require.Empty(t, site.OperatorVersion)
+	require.False(t, site.TasksEnabled)
+	require.NotNil(t, site.AllowedImages)
+	require.Empty(t, site.AllowedImages)
 
 	tests := []struct {
 		name      string
@@ -146,6 +152,106 @@ func TestDeleteSite(t *testing.T) {
 	other, err := s.GetSite(t.Context(), globex.ID, "edge-1")
 	require.NoError(t, err, "another account's site with the same ID survives")
 	require.Equal(t, "Globex edge", other.Description)
+}
+
+func TestCreateSiteAfterDeletingOneWithStatus(t *testing.T) {
+	t.Parallel()
+
+	s := storetest.NewStore(t)
+	acme, _ := twoAccounts(t, s)
+
+	_, err := s.CreateSite(t.Context(), acme.ID, "edge-1", "")
+	require.NoError(t, err)
+	require.NoError(t, s.RecordSiteStatus(t.Context(), acme.ID, "edge-1", store.SiteStatus{
+		LastContactAt:   time.Now(),
+		OperatorVersion: "v1.2.3",
+		TasksEnabled:    true,
+		AllowedImages:   []string{"a"},
+	}))
+	_, err = s.DeleteSite(t.Context(), acme.ID, "edge-1")
+	require.NoError(t, err)
+
+	site, err := s.CreateSite(t.Context(), acme.ID, "edge-1", "")
+	require.NoError(t, err)
+	require.Nil(t, site.LastContactAt)
+	require.Empty(t, site.OperatorVersion)
+	require.False(t, site.TasksEnabled)
+	require.NotNil(t, site.AllowedImages)
+	require.Empty(t, site.AllowedImages)
+}
+
+func TestRecordSiteStatus(t *testing.T) {
+	t.Parallel()
+
+	s := storetest.NewStore(t)
+	acme, globex := twoAccounts(t, s)
+
+	created, err := s.CreateSite(t.Context(), acme.ID, "edge-1", "Edge")
+	require.NoError(t, err)
+
+	contact := time.Now().UTC().Truncate(time.Microsecond)
+	first := store.SiteStatus{
+		LastContactAt:   contact,
+		OperatorVersion: "v1.2.3",
+		TasksEnabled:    true,
+		AllowedImages:   []string{"example.com/a:1", "example.com/b:2"},
+	}
+
+	t.Run("recording sets the status and leaves UpdatedAt alone", func(t *testing.T) {
+		require.NoError(t, s.RecordSiteStatus(t.Context(), acme.ID, "edge-1", first))
+
+		got, err := s.GetSite(t.Context(), acme.ID, "edge-1")
+		require.NoError(t, err)
+		require.NotNil(t, got.LastContactAt)
+		require.True(t, contact.Equal(*got.LastContactAt))
+		require.Equal(t, "v1.2.3", got.OperatorVersion)
+		require.True(t, got.TasksEnabled)
+		require.Equal(t, first.AllowedImages, got.AllowedImages)
+		require.Equal(t, created.UpdatedAt, got.UpdatedAt)
+
+		sites, err := s.ListSites(t.Context(), acme.ID)
+		require.NoError(t, err)
+		require.Len(t, sites, 1)
+		require.Equal(t, got, sites[0])
+	})
+
+	t.Run("recording again replaces the status", func(t *testing.T) {
+		later := contact.Add(time.Minute)
+		require.NoError(t, s.RecordSiteStatus(t.Context(), acme.ID, "edge-1", store.SiteStatus{
+			LastContactAt:   later,
+			OperatorVersion: "v1.2.4",
+			AllowedImages:   []string{"example.com/a:1"},
+		}))
+
+		got, err := s.GetSite(t.Context(), acme.ID, "edge-1")
+		require.NoError(t, err)
+		require.True(t, later.Equal(*got.LastContactAt))
+		require.Equal(t, "v1.2.4", got.OperatorVersion)
+		require.False(t, got.TasksEnabled)
+		require.Equal(t, []string{"example.com/a:1"}, got.AllowedImages)
+	})
+
+	t.Run("a nil allowlist reads back as empty, not nil", func(t *testing.T) {
+		require.NoError(t, s.RecordSiteStatus(t.Context(), acme.ID, "edge-1", store.SiteStatus{LastContactAt: contact}))
+
+		got, err := s.GetSite(t.Context(), acme.ID, "edge-1")
+		require.NoError(t, err)
+		require.NotNil(t, got.AllowedImages)
+		require.Empty(t, got.AllowedImages)
+	})
+
+	t.Run("another account's site is not found", func(t *testing.T) {
+		err := s.RecordSiteStatus(t.Context(), globex.ID, "edge-1", first)
+		require.ErrorIs(t, err, store.ErrNotFound)
+	})
+
+	t.Run("a deleted site is not found", func(t *testing.T) {
+		_, err := s.DeleteSite(t.Context(), acme.ID, "edge-1")
+		require.NoError(t, err)
+
+		err = s.RecordSiteStatus(t.Context(), acme.ID, "edge-1", first)
+		require.ErrorIs(t, err, store.ErrNotFound)
+	})
 }
 
 // twoAccounts creates two active accounts.

@@ -19,5 +19,11 @@ UPDATE sites SET description = $3, updated_at = now()
 WHERE account_id = $1 AND id = $2
 RETURNING *;
 
+-- SetSiteStatus doesn't touch updated_at, which tracks user edits.
+-- name: SetSiteStatus :execrows
+UPDATE sites
+SET last_contact_at = $3, operator_version = $4, tasks_enabled = $5, allowed_images = $6
+WHERE account_id = $1 AND id = $2;
+
 -- name: DeleteSite :one
 DELETE FROM sites WHERE account_id = $1 AND id = $2 RETURNING *;

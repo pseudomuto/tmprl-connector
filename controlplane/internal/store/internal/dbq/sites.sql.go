@@ -7,11 +7,12 @@ package dbq
 
 import (
 	"context"
+	"time"
 )
 
 const createSite = `-- name: CreateSite :one
 
-INSERT INTO sites (account_id, id, description) VALUES ($1, $2, $3) RETURNING account_id, id, description, created_at, updated_at
+INSERT INTO sites (account_id, id, description) VALUES ($1, $2, $3) RETURNING account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images
 `
 
 type CreateSiteParams struct {
@@ -35,12 +36,16 @@ func (q *Queries) CreateSite(ctx context.Context, arg CreateSiteParams) (Site, e
 		&i.Description,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.LastContactAt,
+		&i.OperatorVersion,
+		&i.TasksEnabled,
+		&i.AllowedImages,
 	)
 	return i, err
 }
 
 const deleteSite = `-- name: DeleteSite :one
-DELETE FROM sites WHERE account_id = $1 AND id = $2 RETURNING account_id, id, description, created_at, updated_at
+DELETE FROM sites WHERE account_id = $1 AND id = $2 RETURNING account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images
 `
 
 type DeleteSiteParams struct {
@@ -57,12 +62,16 @@ func (q *Queries) DeleteSite(ctx context.Context, arg DeleteSiteParams) (Site, e
 		&i.Description,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.LastContactAt,
+		&i.OperatorVersion,
+		&i.TasksEnabled,
+		&i.AllowedImages,
 	)
 	return i, err
 }
 
 const getSite = `-- name: GetSite :one
-SELECT account_id, id, description, created_at, updated_at FROM sites WHERE account_id = $1 AND id = $2
+SELECT account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images FROM sites WHERE account_id = $1 AND id = $2
 `
 
 type GetSiteParams struct {
@@ -79,12 +88,16 @@ func (q *Queries) GetSite(ctx context.Context, arg GetSiteParams) (Site, error) 
 		&i.Description,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.LastContactAt,
+		&i.OperatorVersion,
+		&i.TasksEnabled,
+		&i.AllowedImages,
 	)
 	return i, err
 }
 
 const listSites = `-- name: ListSites :many
-SELECT account_id, id, description, created_at, updated_at FROM sites WHERE account_id = $1 ORDER BY id
+SELECT account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images FROM sites WHERE account_id = $1 ORDER BY id
 `
 
 func (q *Queries) ListSites(ctx context.Context, accountID string) ([]Site, error) {
@@ -102,6 +115,10 @@ func (q *Queries) ListSites(ctx context.Context, accountID string) ([]Site, erro
 			&i.Description,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.LastContactAt,
+			&i.OperatorVersion,
+			&i.TasksEnabled,
+			&i.AllowedImages,
 		); err != nil {
 			return nil, err
 		}
@@ -116,7 +133,7 @@ func (q *Queries) ListSites(ctx context.Context, accountID string) ([]Site, erro
 const setSiteDescription = `-- name: SetSiteDescription :one
 UPDATE sites SET description = $3, updated_at = now()
 WHERE account_id = $1 AND id = $2
-RETURNING account_id, id, description, created_at, updated_at
+RETURNING account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images
 `
 
 type SetSiteDescriptionParams struct {
@@ -134,6 +151,41 @@ func (q *Queries) SetSiteDescription(ctx context.Context, arg SetSiteDescription
 		&i.Description,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.LastContactAt,
+		&i.OperatorVersion,
+		&i.TasksEnabled,
+		&i.AllowedImages,
 	)
 	return i, err
+}
+
+const setSiteStatus = `-- name: SetSiteStatus :execrows
+UPDATE sites
+SET last_contact_at = $3, operator_version = $4, tasks_enabled = $5, allowed_images = $6
+WHERE account_id = $1 AND id = $2
+`
+
+type SetSiteStatusParams struct {
+	AccountID       string
+	ID              string
+	LastContactAt   *time.Time
+	OperatorVersion string
+	TasksEnabled    bool
+	AllowedImages   []string
+}
+
+// SetSiteStatus doesn't touch updated_at, which tracks user edits.
+func (q *Queries) SetSiteStatus(ctx context.Context, arg SetSiteStatusParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setSiteStatus,
+		arg.AccountID,
+		arg.ID,
+		arg.LastContactAt,
+		arg.OperatorVersion,
+		arg.TasksEnabled,
+		arg.AllowedImages,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
