@@ -80,15 +80,39 @@ func (s *Store) CreateSite(ctx context.Context, accountID, id, description strin
 }
 
 // DeleteSite deletes accountID's site with the given ID and returns it, so
-// the ID can be reused. It returns ErrNotFound if the account has no such
-// site.
-func (s *Store) DeleteSite(ctx context.Context, accountID, id string) (*Site, error) {
-	row, err := s.q.DeleteSite(ctx, dbq.DeleteSiteParams{AccountID: accountID, ID: id})
-	if err != nil {
-		return nil, siteError(err, "deleting", id)
+// the ID can be reused, along with the IDs of its tasks that weren't
+// finished, whose workflows the caller should end. Every task of the site
+// goes with it. It returns ErrNotFound if the account has no such site.
+func (s *Store) DeleteSite(ctx context.Context, accountID, id string) (*Site, []string, error) {
+	var (
+		row     dbq.Site
+		taskIDs []string
+	)
+
+	if err := s.inTx(ctx, func(q *dbq.Queries) error {
+		// CreateTask holds the account's lock too, so no task can appear
+		// between listing the unfinished ones and deleting the site.
+		if _, err := q.GetAccountForUpdate(ctx, accountID); err != nil {
+			return err
+		}
+
+		var err error
+		taskIDs, err = q.ListUnfinishedTaskIDs(ctx, dbq.ListUnfinishedTaskIDsParams{AccountID: accountID, SiteID: id})
+		if err != nil {
+			return fmt.Errorf("listing its unfinished tasks: %w", err)
+		}
+
+		row, err = q.DeleteSite(ctx, dbq.DeleteSiteParams{AccountID: accountID, ID: id})
+		return err
+	}); err != nil {
+		return nil, nil, siteError(err, "deleting", id)
 	}
 
-	return siteFromRow(row), nil
+	if taskIDs == nil {
+		taskIDs = []string{}
+	}
+
+	return siteFromRow(row), taskIDs, nil
 }
 
 // GetSite returns accountID's site with the given ID. It returns ErrNotFound

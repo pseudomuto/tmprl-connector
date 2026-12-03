@@ -17,7 +17,8 @@ CREATE TABLE accounts (
 -- account. Its ID appears in the site's certificate (tmprl://sites/<id>), so
 -- it never changes, and the CHECK mirrors identity.ValidateSiteID. IDs are
 -- unique per account, since every certificate also carries the account.
--- Deleting a site removes the row, so its ID can be reused.
+-- Deleting a site removes the row, so its ID can be reused, along with its
+-- tasks.
 --
 -- The status columns are written by the site workflow from the site's
 -- heartbeats, never by users. last_contact_at is NULL until the first
@@ -34,3 +35,35 @@ CREATE TABLE sites (
   allowed_images   text[] NOT NULL DEFAULT '{}',
   PRIMARY KEY (account_id, id)
 );
+
+-- A task is a Kubernetes Job a global admin has asked a site to run, with a
+-- Temporal workflow driving it. The store is the authority on the state
+-- machine (see store.Task): every transition runs under the row lock and is
+-- checked there, so nothing holding the workflow's credentials can move a
+-- task somewhere it couldn't go. IDs are unique per account, and a task
+-- belongs to a site, whose deletion takes its tasks with it. The state CHECK
+-- lists every state; finished_at is set on entering a finished one.
+-- permissions is a JSON array of {verb, group, resource, name} objects, and
+-- retention is how long the site keeps the finished Job (NULL for its
+-- default).
+CREATE TABLE tasks (
+  account_id       text NOT NULL,
+  site_id          text NOT NULL,
+  id               uuid NOT NULL DEFAULT gen_random_uuid(),
+  kind             text NOT NULL,
+  params           jsonb NOT NULL,
+  manifest         jsonb NOT NULL,
+  images           text[] NOT NULL,
+  permissions      jsonb NOT NULL,
+  state            text NOT NULL CHECK (state IN ('BLOCKED', 'PENDING', 'ACCEPTED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'EXPIRED')),
+  state_reason     text NOT NULL DEFAULT '',
+  created_by       text NOT NULL,
+  created_by_email text NOT NULL DEFAULT '',
+  retention        interval,
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  updated_at       timestamptz NOT NULL DEFAULT now(),
+  finished_at      timestamptz,
+  PRIMARY KEY (account_id, id),
+  FOREIGN KEY (account_id, site_id) REFERENCES sites (account_id, id) ON DELETE CASCADE
+);
+CREATE INDEX tasks_by_site_and_state ON tasks (account_id, site_id, state);

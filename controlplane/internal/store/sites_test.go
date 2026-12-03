@@ -139,19 +139,48 @@ func TestDeleteSite(t *testing.T) {
 	_, err = s.CreateSite(t.Context(), globex.ID, "edge-1", "Globex edge")
 	require.NoError(t, err)
 
-	deleted, err := s.DeleteSite(t.Context(), acme.ID, "edge-1")
+	deleted, taskIDs, err := s.DeleteSite(t.Context(), acme.ID, "edge-1")
 	require.NoError(t, err)
 	require.Equal(t, created, deleted)
+	require.Empty(t, taskIDs)
 
 	_, err = s.GetSite(t.Context(), acme.ID, "edge-1")
 	require.ErrorIs(t, err, store.ErrNotFound)
 
-	_, err = s.DeleteSite(t.Context(), acme.ID, "edge-1")
+	_, _, err = s.DeleteSite(t.Context(), acme.ID, "edge-1")
 	require.ErrorIs(t, err, store.ErrNotFound, "deleting again")
 
 	other, err := s.GetSite(t.Context(), globex.ID, "edge-1")
 	require.NoError(t, err, "another account's site with the same ID survives")
 	require.Equal(t, "Globex edge", other.Description)
+}
+
+func TestDeleteSiteTasks(t *testing.T) {
+	t.Parallel()
+
+	s := storetest.NewStore(t)
+	acme, _ := twoAccounts(t, s)
+
+	blocked := createTask(t, s, acme.ID, "edge-1")
+	pending := createTask(t, s, acme.ID, "edge-1")
+	_, err := s.SetTaskWaitState(t.Context(), acme.ID, pending.ID, store.TaskPending, "")
+	require.NoError(t, err)
+	cancelled := createTask(t, s, acme.ID, "edge-1")
+	_, err = s.CancelTask(t.Context(), acme.ID, cancelled.ID)
+	require.NoError(t, err)
+	survivor := createTask(t, s, acme.ID, "edge-2")
+
+	_, taskIDs, err := s.DeleteSite(t.Context(), acme.ID, "edge-1")
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{blocked.ID, pending.ID}, taskIDs, "only the unfinished tasks")
+
+	for _, id := range []string{blocked.ID, pending.ID, cancelled.ID} {
+		_, err := s.GetTask(t.Context(), acme.ID, id)
+		require.ErrorIs(t, err, store.ErrNotFound, "task %s goes with its site", id)
+	}
+
+	_, err = s.GetTask(t.Context(), acme.ID, survivor.ID)
+	require.NoError(t, err, "another site's task survives")
 }
 
 func TestCreateSiteAfterDeletingOneWithStatus(t *testing.T) {
@@ -168,7 +197,7 @@ func TestCreateSiteAfterDeletingOneWithStatus(t *testing.T) {
 		TasksEnabled:    true,
 		AllowedImages:   []string{"a"},
 	}))
-	_, err = s.DeleteSite(t.Context(), acme.ID, "edge-1")
+	_, _, err = s.DeleteSite(t.Context(), acme.ID, "edge-1")
 	require.NoError(t, err)
 
 	site, err := s.CreateSite(t.Context(), acme.ID, "edge-1", "")
@@ -246,7 +275,7 @@ func TestRecordSiteStatus(t *testing.T) {
 	})
 
 	t.Run("a deleted site is not found", func(t *testing.T) {
-		_, err := s.DeleteSite(t.Context(), acme.ID, "edge-1")
+		_, _, err := s.DeleteSite(t.Context(), acme.ID, "edge-1")
 		require.NoError(t, err)
 
 		err = s.RecordSiteStatus(t.Context(), acme.ID, "edge-1", first)

@@ -1,0 +1,54 @@
+-- Queries for the tasks table. sqlc generates
+-- controlplane/internal/store/internal/dbq from these (`dev generate`).
+--
+-- Every query is scoped to one account, so a task ID from another account is
+-- never found. A change that depends on a task's current state runs in a
+-- transaction that locks the row first with GetTaskForUpdate; see the store.
+
+-- name: CreateTask :one
+INSERT INTO tasks (
+  account_id, site_id, kind, params, manifest, images, permissions, state,
+  state_reason, created_by, created_by_email, retention
+) VALUES (
+  $1, $2, $3, $4, $5, $6, $7, 'BLOCKED', 'not yet scheduled', $8, $9, $10
+) RETURNING *;
+
+-- name: GetTask :one
+SELECT * FROM tasks WHERE account_id = $1 AND id = $2;
+
+-- name: GetTaskForUpdate :one
+-- Reads a task and locks its row until the transaction ends, so a transition
+-- checks the state it then writes over.
+SELECT * FROM tasks WHERE account_id = $1 AND id = $2 FOR UPDATE;
+
+-- name: ListTasks :many
+-- Pages through an account's tasks, newest first: those strictly after the
+-- (@after_created_at, @after_id) cursor when @has_after is set, at most @lim
+-- of them. An empty @site_id or @state matches every site or state.
+SELECT * FROM tasks
+WHERE account_id = @account_id
+  AND (@site_id::text = '' OR site_id = @site_id)
+  AND (@state::text = '' OR state = @state)
+  AND (NOT @has_after::bool OR (created_at, id) < (@after_created_at::timestamptz, @after_id::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT @lim;
+
+-- name: SetTaskWaitState :one
+UPDATE tasks SET state = $3, state_reason = $4, updated_at = now()
+WHERE account_id = $1 AND id = $2
+RETURNING *;
+
+-- name: SetTaskFinished :one
+-- Moves a task to a finished state, which also stamps finished_at.
+UPDATE tasks
+SET state = $3, state_reason = $4, updated_at = now(), finished_at = now()
+WHERE account_id = $1 AND id = $2
+RETURNING *;
+
+-- name: ListUnfinishedTaskIDs :many
+-- A site's tasks that aren't in a finished state, which still have a
+-- workflow to end if the site goes away.
+SELECT id::text FROM tasks
+WHERE account_id = $1 AND site_id = $2
+  AND state NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED', 'EXPIRED')
+ORDER BY created_at, id;

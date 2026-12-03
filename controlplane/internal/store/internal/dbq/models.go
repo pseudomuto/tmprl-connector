@@ -6,6 +6,8 @@ package dbq
 
 import (
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Account struct {
@@ -26,4 +28,23 @@ type Site struct {
 	OperatorVersion string
 	TasksEnabled    bool
 	AllowedImages   []string
+}
+
+type Task struct {
+	AccountID      string
+	SiteID         string
+	ID             string
+	Kind           string
+	Params         []byte
+	Manifest       []byte
+	Images         []string
+	Permissions    []byte
+	State          string
+	StateReason    string
+	CreatedBy      string
+	CreatedByEmail string
+	Retention      pgtype.Interval
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	FinishedAt     *time.Time
 }

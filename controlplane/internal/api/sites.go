@@ -67,7 +67,7 @@ func (s *SitesService) CreateSite(ctx context.Context, req *sites.CreateSiteRequ
 // starts fresh. If ending it fails the failure is logged, not returned: the
 // row is already gone, and the workflow ends itself at its next write.
 func (s *SitesService) DeleteSite(ctx context.Context, req *sites.DeleteSiteRequest) (*sites.DeleteSiteResponse, error) {
-	site, err := s.store.DeleteSite(ctx, accountID(ctx), req.GetId())
+	site, _, err := s.store.DeleteSite(ctx, accountID(ctx), req.GetId())
 	if err != nil {
 		return nil, s.error(err, "deleting site", req.GetId())
 	}
