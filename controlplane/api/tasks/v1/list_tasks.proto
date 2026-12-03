@@ -1,0 +1,45 @@
+edition = "2024";
+
+package tasks.v1;
+
+import "buf/validate/validate.proto";
+import "sites/v1/validate.proto";
+import "tasks/v1/state.proto";
+import "tasks/v1/task.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/tasks/v1;tasks";
+
+// ListTasksRequest is the input to TasksService.ListTasks.
+export message ListTasksRequest {
+  // Only return tasks of this site. Leave it unset for every site. When set
+  // it must be a valid site ID (see the site_id rule in
+  // sites/v1/validate.proto).
+  string site_id = 1 [(buf.validate.field).string.(sites.v1.site_id) = true];
+
+  // Only return tasks in this state. Leave it unset for every state. When
+  // set it must be a defined state other than STATE_UNSPECIFIED.
+  State state = 2 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+
+  // The most tasks to return, from 0 to 500. 0 means the default, 100.
+  int32 page_size = 3 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 500
+  }];
+
+  // The next_page_token of the previous response, to get the page after it.
+  // Leave it empty to get the first page.
+  string page_token = 4;
+}
+
+// ListTasksResponse is the result of TasksService.ListTasks.
+export message ListTasksResponse {
+  // One page of tasks, newest first.
+  repeated Task tasks = 1;
+
+  // The page_token that gets the next page, or empty if this is the last one.
+  string next_page_token = 2;
+}

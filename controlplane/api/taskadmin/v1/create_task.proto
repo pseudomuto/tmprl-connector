@@ -1,0 +1,54 @@
+edition = "2024";
+
+package taskadmin.v1;
+
+import "accounts/v1/validate.proto";
+import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/struct.proto";
+import "sites/v1/validate.proto";
+import "tasks/v1/task.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/taskadmin/v1;taskadmin";
+
+// CreateTaskRequest is the input to TaskAdminService.CreateTask.
+export message CreateTaskRequest {
+  // The ID of the account that owns the site. Must be a valid account ID
+  // (see the account_id rule in accounts/v1/validate.proto).
+  string account_id = 1 [
+    (buf.validate.field).string.(accounts.v1.account_id) = true,
+    (buf.validate.field).required = true
+  ];
+
+  // The ID of the site that runs the task. Must be a valid site ID (see the
+  // site_id rule in sites/v1/validate.proto).
+  string site_id = 2 [
+    (buf.validate.field).string.(sites.v1.site_id) = true,
+    (buf.validate.field).required = true
+  ];
+
+  // The name of the task's kind, as ListTaskKinds returns it: a lowercase
+  // letter, then up to 62 lowercase letters, digits, and hyphens.
+  string kind = 3 [
+    (buf.validate.field).string.pattern = "^[a-z][a-z0-9-]{0,62}$",
+    (buf.validate.field).required = true
+  ];
+
+  // The kind's parameters. They're checked against the kind's own rules, and
+  // unknown fields are rejected. Leave it unset for a kind without any.
+  google.protobuf.Struct params = 4;
+
+  // How long the finished task is kept before it's removed, from 1h to 720h.
+  // Leave it unset for the default.
+  google.protobuf.Duration retention = 5 [(buf.validate.field).duration = {
+    gte: {seconds: 3600}
+    lte: {seconds: 2592000}
+  }];
+}
+
+// CreateTaskResponse is the result of TaskAdminService.CreateTask.
+export message CreateTaskResponse {
+  // The created task.
+  tasks.v1.Task task = 1;
+}

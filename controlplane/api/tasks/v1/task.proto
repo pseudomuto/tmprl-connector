@@ -1,0 +1,65 @@
+edition = "2024";
+
+package tasks.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "tasks/v1/permission.proto";
+import "tasks/v1/state.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/tasks/v1;tasks";
+
+// Task is a constrained Job that a global admin asked one site to run.
+export message Task {
+  // The ID of the account the task belongs to.
+  string account_id = 1;
+
+  // The ID of the site that runs the task.
+  string site_id = 2;
+
+  // The task's ID, a UUID.
+  string id = 3;
+
+  // The name of the task's kind, such as "noop".
+  string kind = 4;
+
+  // Where the task is in its life.
+  State state = 5;
+
+  // Why the task is in its state, such as what blocks it. Empty when there's
+  // nothing to add.
+  string state_reason = 6;
+
+  // The kind's parameters, as they were validated when the task was created.
+  google.protobuf.Struct params = 7;
+
+  // The Job manifest the site's operator runs.
+  google.protobuf.Struct manifest = 8;
+
+  // The container images the Job uses, each pinned by digest.
+  repeated string images = 9;
+
+  // The RBAC rules the Job is granted at the site.
+  repeated Permission permissions = 10;
+
+  // The subject of the user who created the task.
+  string created_by = 11;
+
+  // The email of the user who created the task, if they have one.
+  string created_by_email = 12;
+
+  // How long the finished task is kept before it's removed. Unset when the
+  // task is kept for the default time.
+  google.protobuf.Duration retention = 13;
+
+  // When the task was created.
+  google.protobuf.Timestamp created_at = 14;
+
+  // When the task last changed.
+  google.protobuf.Timestamp updated_at = 15;
+
+  // When the task finished. Unset until it does.
+  google.protobuf.Timestamp finished_at = 16;
+}

@@ -1,0 +1,32 @@
+edition = "2024";
+
+package taskadmin.v1;
+
+import "accounts/v1/validate.proto";
+import "buf/validate/validate.proto";
+import "tasks/v1/task.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/taskadmin/v1;taskadmin";
+
+// CancelTaskRequest is the input to TaskAdminService.CancelTask.
+export message CancelTaskRequest {
+  // The ID of the account that owns the task. Must be a valid account ID
+  // (see the account_id rule in accounts/v1/validate.proto).
+  string account_id = 1 [
+    (buf.validate.field).string.(accounts.v1.account_id) = true,
+    (buf.validate.field).required = true
+  ];
+
+  // The task's ID, a UUID.
+  string id = 2 [
+    (buf.validate.field).string.uuid = true,
+    (buf.validate.field).required = true
+  ];
+}
+
+// CancelTaskResponse is the result of TaskAdminService.CancelTask.
+export message CancelTaskResponse {
+  // The task.
+  tasks.v1.Task task = 1;
+}

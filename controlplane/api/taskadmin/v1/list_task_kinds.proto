@@ -1,0 +1,17 @@
+edition = "2024";
+
+package taskadmin.v1;
+
+import "taskadmin/v1/task_kind.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/taskadmin/v1;taskadmin";
+
+// ListTaskKindsRequest is the input to TaskAdminService.ListTaskKinds.
+export message ListTaskKindsRequest {}
+
+// ListTaskKindsResponse is the result of TaskAdminService.ListTaskKinds.
+export message ListTaskKindsResponse {
+  // The kinds that can be created, ordered by name.
+  repeated TaskKind kinds = 1;
+}

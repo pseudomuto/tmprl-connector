@@ -1,0 +1,24 @@
+edition = "2024";
+
+package tasks.v1;
+
+import "buf/validate/validate.proto";
+import "tasks/v1/task.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/tasks/v1;tasks";
+
+// GetTaskRequest is the input to TasksService.GetTask.
+export message GetTaskRequest {
+  // The task's ID, a UUID.
+  string id = 1 [
+    (buf.validate.field).string.uuid = true,
+    (buf.validate.field).required = true
+  ];
+}
+
+// GetTaskResponse is the result of TasksService.GetTask.
+export message GetTaskResponse {
+  // The requested task.
+  Task task = 1;
+}

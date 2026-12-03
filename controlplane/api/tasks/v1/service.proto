@@ -1,0 +1,22 @@
+edition = "2024";
+
+package tasks.v1;
+
+import "tasks/v1/get_task.proto";
+import "tasks/v1/list_tasks.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/tasks/v1;tasks";
+
+// TasksService lets any signed-in user read their own account's tasks. It
+// only ever touches the caller's own account: another account's task ID is
+// NOT_FOUND. Global admins create and cancel tasks with
+// taskadmin.v1.TaskAdminService.
+service TasksService {
+  // GetTask returns one task of the caller's account.
+  rpc GetTask(GetTaskRequest) returns (GetTaskResponse) {}
+
+  // ListTasks returns a page of the caller's account's tasks, newest first,
+  // optionally limited to one site or state.
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse) {}
+}

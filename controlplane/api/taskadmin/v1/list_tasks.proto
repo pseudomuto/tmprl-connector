@@ -1,0 +1,53 @@
+edition = "2024";
+
+package taskadmin.v1;
+
+import "accounts/v1/validate.proto";
+import "buf/validate/validate.proto";
+import "sites/v1/validate.proto";
+import "tasks/v1/state.proto";
+import "tasks/v1/task.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/taskadmin/v1;taskadmin";
+
+// ListTasksRequest is the input to TaskAdminService.ListTasks.
+export message ListTasksRequest {
+  // The ID of the account whose tasks to list. Must be a valid account ID
+  // (see the account_id rule in accounts/v1/validate.proto).
+  string account_id = 1 [
+    (buf.validate.field).string.(accounts.v1.account_id) = true,
+    (buf.validate.field).required = true
+  ];
+
+  // Only return tasks of this site. Leave it unset for every site. When set
+  // it must be a valid site ID (see the site_id rule in
+  // sites/v1/validate.proto).
+  string site_id = 2 [(buf.validate.field).string.(sites.v1.site_id) = true];
+
+  // Only return tasks in this state. Leave it unset for every state. When
+  // set it must be a defined state other than STATE_UNSPECIFIED.
+  tasks.v1.State state = 3 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+
+  // The most tasks to return, from 0 to 500. 0 means the default, 100.
+  int32 page_size = 4 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 500
+  }];
+
+  // The next_page_token of the previous response, to get the page after it.
+  // Leave it empty to get the first page.
+  string page_token = 5;
+}
+
+// ListTasksResponse is the result of TaskAdminService.ListTasks.
+export message ListTasksResponse {
+  // One page of tasks, newest first.
+  repeated tasks.v1.Task tasks = 1;
+
+  // The page_token that gets the next page, or empty if this is the last one.
+  string next_page_token = 2;
+}

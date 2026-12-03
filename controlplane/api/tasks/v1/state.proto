@@ -1,0 +1,37 @@
+edition = "2024";
+
+package tasks.v1;
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/tasks/v1;tasks";
+
+// State is where a task is in its life. BLOCKED, PENDING, ACCEPTED, and
+// RUNNING are active; SUCCEEDED, FAILED, CANCELLED, and EXPIRED are finished.
+export enum State {
+  // The zero value; never a real state, and not valid as a filter.
+  STATE_UNSPECIFIED = 0;
+
+  // The site can't run the task yet; Task.state_reason says why.
+  STATE_BLOCKED = 1;
+
+  // The task waits for the site's operator to pick it up.
+  STATE_PENDING = 2;
+
+  // The site's operator has accepted the task.
+  STATE_ACCEPTED = 3;
+
+  // The task's Job is running at the site.
+  STATE_RUNNING = 4;
+
+  // The Job finished successfully.
+  STATE_SUCCEEDED = 5;
+
+  // The Job failed, or the site couldn't run it.
+  STATE_FAILED = 6;
+
+  // A global admin cancelled the task.
+  STATE_CANCELLED = 7;
+
+  // The site didn't accept the task in time.
+  STATE_EXPIRED = 8;
+}

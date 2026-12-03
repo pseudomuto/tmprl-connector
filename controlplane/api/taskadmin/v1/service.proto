@@ -1,0 +1,36 @@
+edition = "2024";
+
+package taskadmin.v1;
+
+import "taskadmin/v1/cancel_task.proto";
+import "taskadmin/v1/create_task.proto";
+import "taskadmin/v1/get_task.proto";
+import "taskadmin/v1/list_task_kinds.proto";
+import "taskadmin/v1/list_tasks.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/taskadmin/v1;taskadmin";
+
+// TaskAdminService creates, reads, and cancels site tasks for any account.
+// It's intended for global admins only, which is why requests name the target
+// account.
+service TaskAdminService {
+  // CreateTask creates a task for a site of the account named in the request
+  // and returns it. An unknown kind or site is NOT_FOUND, and params the kind
+  // rejects are INVALID_ARGUMENT.
+  rpc CreateTask(CreateTaskRequest) returns (CreateTaskResponse) {}
+
+  // GetTask returns one task of the account named in the request.
+  rpc GetTask(GetTaskRequest) returns (GetTaskResponse) {}
+
+  // ListTasks returns a page of the account's tasks, newest first,
+  // optionally limited to one site or state.
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse) {}
+
+  // CancelTask cancels a task that hasn't finished and returns it. A task
+  // that already finished is FAILED_PRECONDITION.
+  rpc CancelTask(CancelTaskRequest) returns (CancelTaskResponse) {}
+
+  // ListTaskKinds returns the kinds of task that can be created.
+  rpc ListTaskKinds(ListTaskKindsRequest) returns (ListTaskKindsResponse) {}
+}

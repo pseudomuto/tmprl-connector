@@ -1,0 +1,23 @@
+edition = "2024";
+
+package taskadmin.v1;
+
+import "tasks/v1/permission.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/taskadmin/v1;taskadmin";
+
+// TaskKind is a kind of task the control plane can create.
+export message TaskKind {
+  // The kind's name, which CreateTaskRequest.kind refers to.
+  string name = 1;
+
+  // What the kind does.
+  string description = 2;
+
+  // The container image, pinned by digest, that tasks of this kind run.
+  string image = 3;
+
+  // The RBAC rules tasks of this kind are granted at the site.
+  repeated tasks.v1.Permission permissions = 4;
+}
