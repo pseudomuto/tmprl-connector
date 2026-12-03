@@ -1,16 +1,119 @@
 package api_test
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/go-logr/logr/funcr"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	statusv1 "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
+	"github.com/pseudomuto/tmprl-connector/internal/temporal/sitewf"
 )
+
+// fakeHeartbeats records the heartbeats it receives and returns err.
+type fakeHeartbeats struct {
+	mu       sync.Mutex
+	err      error
+	account  string
+	site     string
+	hb       sitewf.Heartbeat
+	deadline time.Time
+	hasDL    bool
+	calls    int
+}
+
+func (f *fakeHeartbeats) Heartbeat(ctx context.Context, accountID, siteID string, hb sitewf.Heartbeat) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.calls++
+	f.account, f.site, f.hb = accountID, siteID, hb
+	f.deadline, f.hasDL = ctx.Deadline()
+	return f.err
+}
+
+func TestHeartbeatGoesToTheSiteWorkflow(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	fake := &fakeHeartbeats{}
+	cfg := config(t, env)
+	cfg.Heartbeats = fake
+	addr := startServer(t, cfg)
+	site := env.Issuing.IssueSite(t, "acmeco", "gcp-1")
+
+	conn := servertest.Dial(t, addr, env.ClientTLS(&site))
+	_, err := statusv1.NewStatusServiceClient(conn).Heartbeat(t.Context(), statusv1.HeartbeatRequest_builder{
+		OperatorVersion: new("v1.2.3"),
+		TasksEnabled:    new(true),
+		AllowedImages:   []string{"ghcr.io/acme/app@sha256:" + strings.Repeat("a", 64)},
+	}.Build())
+	require.NoError(t, err)
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	require.Equal(t, "acmeco", fake.account)
+	require.Equal(t, "gcp-1", fake.site)
+	require.Equal(t, sitewf.Heartbeat{
+		OperatorVersion: "v1.2.3",
+		TasksEnabled:    true,
+		AllowedImages:   []string{"ghcr.io/acme/app@sha256:" + strings.Repeat("a", 64)},
+	}, fake.hb)
+	require.True(t, fake.hasDL, "the heartbeat context has no deadline")
+	require.LessOrEqual(t, time.Until(fake.deadline), 10*time.Second)
+}
+
+func TestHeartbeatMapsWorkflowErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		err         error
+		wantCode    codes.Code
+		wantMessage string
+	}{
+		{
+			name:        "an unknown site is a failed precondition",
+			err:         sitewf.ErrUnknownSite,
+			wantCode:    codes.FailedPrecondition,
+			wantMessage: "site isn't registered on the control plane",
+		},
+		{
+			name:        "any other error is unavailable without its cause",
+			err:         errors.New("dial tcp 10.0.0.5:7233: refused"),
+			wantCode:    codes.Unavailable,
+			wantMessage: "couldn't record the heartbeat, try again later",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			env := servertest.NewEnv(t)
+			cfg := config(t, env)
+			cfg.Heartbeats = &fakeHeartbeats{err: tt.err}
+			addr := startServer(t, cfg)
+
+			conn := servertest.Dial(t, addr, env.ClientTLS(env.AccountClient(t)))
+			_, err := statusv1.NewStatusServiceClient(conn).Heartbeat(t.Context(), statusv1.HeartbeatRequest_builder{}.Build())
+
+			st, ok := status.FromError(err)
+			require.True(t, ok, "expected a gRPC status error, got: %v", err)
+			require.Equal(t, tt.wantCode, st.Code())
+			require.Equal(t, tt.wantMessage, st.Message())
+			require.NotContains(t, st.Message(), "10.0.0.5")
+		})
+	}
+}
 
 // The Server's interceptors (validation, recovery, mTLS) are tested in
 // server_test.go. These tests cover the status handler itself.

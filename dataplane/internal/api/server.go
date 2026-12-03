@@ -14,7 +14,14 @@ import (
 	"github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/server"
+	"github.com/pseudomuto/tmprl-connector/internal/temporal/sitewf"
 )
+
+// heartbeater delivers a site's heartbeat to its workflow. *sitewf.Client
+// implements it.
+type heartbeater interface {
+	Heartbeat(ctx context.Context, accountID, siteID string, hb sitewf.Heartbeat) error
+}
 
 // policy is who may call what, once authenticated. Only sites can
 // authenticate to the data plane at all; requiring one again here keeps that
@@ -77,6 +84,11 @@ type Config struct {
 	// re-read. Defaults to identity.DefaultTrustReloadInterval when zero.
 	TrustReloadInterval time.Duration
 
+	// Heartbeats receives the heartbeats sites send, which go to each site's
+	// workflow on the control plane's worker. Required. Typically a
+	// *sitewf.Client.
+	Heartbeats heartbeater
+
 	// Logger receives RPC logs, failed handshakes, and recovered panics.
 	Logger logr.Logger
 
@@ -90,6 +102,10 @@ type Config struct {
 func NewServer(cfg Config) (*server.Server, error) {
 	if cfg.ClientCAFile == "" {
 		return nil, errors.New("ClientCAFile is required: the data plane authenticates sites by certificate")
+	}
+
+	if cfg.Heartbeats == nil {
+		return nil, errors.New("config Heartbeats is required: the data plane sends site heartbeats to Temporal")
 	}
 
 	trust, err := identity.NewTrustStore(cfg.ClientCAFile, cfg.DenylistFile, cfg.Logger.WithName("trust"))
@@ -149,7 +165,10 @@ func NewServer(cfg Config) (*server.Server, error) {
 			Authenticator: identity.NewSiteAuthenticator(assertions, cfg.Logger.WithName("auth")),
 			Policy:        policy,
 			Register: func(srv grpc.ServiceRegistrar) {
-				status.RegisterStatusServiceServer(srv, &StatusService{logger: cfg.Logger.WithName("status")})
+				status.RegisterStatusServiceServer(srv, &StatusService{
+					heartbeats: cfg.Heartbeats,
+					logger:     cfg.Logger.WithName("status"),
+				})
 				if issuer != nil {
 					certificates.RegisterCertificatesServiceServer(srv, &CertificatesService{
 						signer: server.NewCertificateSigner(issuer, trust, cfg.Logger.WithName("certificates")),

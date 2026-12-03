@@ -26,6 +26,8 @@ const (
 type HeartbeatRequest struct {
 	state                      protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_OperatorVersion *string                `protobuf:"bytes,1,opt,name=operator_version,json=operatorVersion"`
+	xxx_hidden_AllowedImages   []string               `protobuf:"bytes,2,rep,name=allowed_images,json=allowedImages"`
+	xxx_hidden_TasksEnabled    bool                   `protobuf:"varint,3,opt,name=tasks_enabled,json=tasksEnabled"`
 	XXX_raceDetectHookData     protoimpl.RaceDetectHookData
 	XXX_presence               [1]uint32
 	unknownFields              protoimpl.UnknownFields
@@ -67,9 +69,32 @@ func (x *HeartbeatRequest) GetOperatorVersion() string {
 	return ""
 }
 
+func (x *HeartbeatRequest) GetAllowedImages() []string {
+	if x != nil {
+		return x.xxx_hidden_AllowedImages
+	}
+	return nil
+}
+
+func (x *HeartbeatRequest) GetTasksEnabled() bool {
+	if x != nil {
+		return x.xxx_hidden_TasksEnabled
+	}
+	return false
+}
+
 func (x *HeartbeatRequest) SetOperatorVersion(v string) {
 	x.xxx_hidden_OperatorVersion = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 1)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 3)
+}
+
+func (x *HeartbeatRequest) SetAllowedImages(v []string) {
+	x.xxx_hidden_AllowedImages = v
+}
+
+func (x *HeartbeatRequest) SetTasksEnabled(v bool) {
+	x.xxx_hidden_TasksEnabled = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 3)
 }
 
 func (x *HeartbeatRequest) HasOperatorVersion() bool {
@@ -79,9 +104,21 @@ func (x *HeartbeatRequest) HasOperatorVersion() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
 }
 
+func (x *HeartbeatRequest) HasTasksEnabled() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
+}
+
 func (x *HeartbeatRequest) ClearOperatorVersion() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_OperatorVersion = nil
+}
+
+func (x *HeartbeatRequest) ClearTasksEnabled() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
+	x.xxx_hidden_TasksEnabled = false
 }
 
 type HeartbeatRequest_builder struct {
@@ -90,6 +127,12 @@ type HeartbeatRequest_builder struct {
 	// The operator's version, for the platform's logs. Optional, at most 64
 	// characters.
 	OperatorVersion *string
+	// The image references tasks may run, each pinned by digest
+	// (repo@sha256:<64 lowercase hex>). At most 100, each at most 512
+	// characters.
+	AllowedImages []string
+	// Whether the operator runs tasks.
+	TasksEnabled *bool
 }
 
 func (b0 HeartbeatRequest_builder) Build() *HeartbeatRequest {
@@ -97,8 +140,13 @@ func (b0 HeartbeatRequest_builder) Build() *HeartbeatRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.OperatorVersion != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 1)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 3)
 		x.xxx_hidden_OperatorVersion = b.OperatorVersion
+	}
+	x.xxx_hidden_AllowedImages = b.AllowedImages
+	if b.TasksEnabled != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 3)
+		x.xxx_hidden_TasksEnabled = *b.TasksEnabled
 	}
 	return m0
 }
@@ -151,9 +199,11 @@ var File_status_v1_heartbeat_proto protoreflect.FileDescriptor
 
 const file_status_v1_heartbeat_proto_rawDesc = "" +
 	"\n" +
-	"\x19status/v1/heartbeat.proto\x12\tstatus.v1\x1a\x1bbuf/validate/validate.proto\"H\n" +
+	"\x19status/v1/heartbeat.proto\x12\tstatus.v1\x1a\x1bbuf/validate/validate.proto\"\xbf\x01\n" +
 	"\x10HeartbeatRequest\x122\n" +
-	"\x10operator_version\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x18@R\x0foperatorVersionX\x02\"\x15\n" +
+	"\x10operator_version\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x18@R\x0foperatorVersion\x12P\n" +
+	"\x0eallowed_images\x18\x02 \x03(\tB)\xbaH&\x92\x01#\x10d\"\x1fr\x1d\x18\x80\x042\x18^.+@sha256:[0-9a-f]{64}$R\rallowedImages\x12#\n" +
+	"\rtasks_enabled\x18\x03 \x01(\bR\ftasksEnabledX\x02\"\x15\n" +
 	"\x11HeartbeatResponseX\x02B\xad\x01\n" +
 	"\rcom.status.v1B\x0eHeartbeatProtoP\x01ZDgithub.com/pseudomuto/tmprl-connector/dataplane/api/status/v1;status\xa2\x02\x03SXX\xaa\x02\tStatus.V1\xca\x02\tStatus\\V1\xe2\x02\x15Status\\V1\\GPBMetadata\xea\x02\n" +
 	"Status::V1\x92\x03\x00b\beditionsp\xe9\a"

@@ -215,6 +215,14 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 			wantErr: "no PEM certificates found",
 		},
 		{
+			name: "no heartbeat sink",
+			cfg: func(c api.Config) api.Config {
+				c.Heartbeats = nil
+				return c
+			},
+			wantErr: "config Heartbeats is required",
+		},
+		{
 			name: "no TLS files",
 			cfg: func(c api.Config) api.Config {
 				c.CertFile, c.KeyFile = "", ""
@@ -261,6 +269,7 @@ func config(t *testing.T, env *servertest.Env) api.Config {
 		CertFile:        env.ServerCertFile,
 		KeyFile:         env.ServerKeyFile,
 		ClientCAFile:    env.RootFile,
+		Heartbeats:      &fakeHeartbeats{},
 		Logger:          testr.New(t),
 		ShutdownTimeout: 5 * time.Second,
 	}
