@@ -26,9 +26,12 @@ const (
 // Workflow is a task's entity workflow, registered as taskwf.WorkflowType.
 // It has no input: it takes the task's account and ID only from its workflow
 // ID and reads the task from the store. It loops: re-read the task, end if
-// there's no row or the task has finished, otherwise evaluate it against its
-// site, then wait for a nudge or the delivery deadline, which expires it. It
-// fails if its workflow ID isn't a valid task workflow ID.
+// there's no row or the task has finished, otherwise, while the task waits
+// for delivery (BLOCKED or PENDING), evaluate it against its site, then wait
+// for a nudge or the delivery deadline, which expires it. A task its site has
+// taken past waiting is neither evaluated nor expired: the workflow waits for
+// nudges alone until it finishes. It fails if its workflow ID isn't a valid
+// task workflow ID.
 func Workflow(ctx workflow.Context) error {
 	// The workflow ID is the only source of the task's identity.
 	accountID, taskID, err := taskwf.ParseWorkflowID(workflow.GetInfo(ctx).WorkflowExecution.ID)
@@ -56,12 +59,19 @@ func Workflow(ctx workflow.Context) error {
 			return nil
 		}
 
-		if err := workflow.ExecuteActivity(ctx, a.EvaluateTask, accountID, taskID).Get(ctx, nil); err != nil {
-			return fmt.Errorf("evaluating task: %w", err)
+		// Only a waiting task is the control plane's to evaluate and expire;
+		// the store would refuse either for any other.
+		var expireAfter time.Duration
+		if snap.Waiting {
+			if err := workflow.ExecuteActivity(ctx, a.EvaluateTask, accountID, taskID).Get(ctx, nil); err != nil {
+				return fmt.Errorf("evaluating task: %w", err)
+			}
+
+			due := snap.CreatedAt.Add(store.TaskDeliveryDeadline + expiryGrace)
+			expireAfter = max(due.Sub(workflow.Now(ctx)), expiryGrace)
 		}
 
-		due := snap.CreatedAt.Add(store.TaskDeliveryDeadline + expiryGrace)
-		expire, err := waitForNudge(ctx, nudges, max(due.Sub(workflow.Now(ctx)), expiryGrace))
+		expire, err := waitForNudge(ctx, nudges, expireAfter)
 		if err != nil {
 			return err
 		}
@@ -86,27 +96,40 @@ func Register(w worker.Registry, a *Activities) {
 	w.RegisterActivity(a)
 }
 
-// waitForNudge waits up to d for a nudge, receiving it without decoding its
-// payload. It reports whether d passed first, and cancels the timer if a
-// nudge came first.
-func waitForNudge(ctx workflow.Context, nudges workflow.ReceiveChannel, d time.Duration) (bool, error) {
+// waitForNudge waits for a nudge, receiving it without decoding its payload,
+// or for expireAfter to pass when it's positive. It reports whether
+// expireAfter passed first, cancels the timer if a nudge came first, and
+// fails if the workflow is canceled while it waits.
+func waitForNudge(ctx workflow.Context, nudges workflow.ReceiveChannel, expireAfter time.Duration) (bool, error) {
 	timerCtx, cancel := workflow.WithCancel(ctx)
 	defer cancel()
 
 	var (
 		expired  bool
+		canceled bool
 		timerErr error
 	)
 
-	workflow.NewSelector(ctx).
+	sel := workflow.NewSelector(ctx).
 		AddReceive(nudges, func(c workflow.ReceiveChannel, _ bool) {
 			c.Receive(ctx, nil)
 		}).
-		AddFuture(workflow.NewTimer(timerCtx, d), func(f workflow.Future) {
+		AddReceive(ctx.Done(), func(workflow.ReceiveChannel, bool) {
+			canceled = true
+		})
+
+	if expireAfter > 0 {
+		sel.AddFuture(workflow.NewTimer(timerCtx, expireAfter), func(f workflow.Future) {
 			expired = true
 			timerErr = f.Get(ctx, nil)
-		}).
-		Select(ctx)
+		})
+	}
+
+	sel.Select(ctx)
+
+	if canceled {
+		return false, fmt.Errorf("waiting for a nudge: %w", ctx.Err())
+	}
 
 	if timerErr != nil {
 		return false, fmt.Errorf("waiting for a nudge: %w", timerErr)

@@ -1,11 +1,13 @@
 package task_test
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
@@ -34,7 +36,7 @@ func TestLoadTask(t *testing.T) {
 
 		got, err := a.LoadTask(t.Context(), acct.ID, tk.ID)
 		require.NoError(t, err)
-		require.Equal(t, task.Snapshot{Found: true, CreatedAt: tk.CreatedAt}, got)
+		require.Equal(t, task.Snapshot{Found: true, Waiting: true, CreatedAt: tk.CreatedAt}, got)
 	})
 
 	t.Run("a missing task isn't found", func(t *testing.T) {
@@ -67,6 +69,20 @@ func TestLoadTaskFinished(t *testing.T) {
 	got, err := (&task.Activities{Store: s}).LoadTask(t.Context(), acct.ID, tk.ID)
 	require.NoError(t, err)
 	require.Equal(t, task.Snapshot{Found: true, Finished: true, CreatedAt: tk.CreatedAt}, got)
+}
+
+func TestLoadTaskDelivered(t *testing.T) {
+	t.Parallel()
+
+	databaseURL, s := newStore(t)
+	acct, err := s.CreateAccount(t.Context(), "Acme")
+	require.NoError(t, err)
+	tk := createTask(t, s, acct.ID, "gcp-1")
+	execSQL(t, databaseURL, `UPDATE tasks SET state = 'ACCEPTED' WHERE id = $1`, tk.ID)
+
+	got, err := (&task.Activities{Store: s}).LoadTask(t.Context(), acct.ID, tk.ID)
+	require.NoError(t, err)
+	require.Equal(t, task.Snapshot{Found: true, CreatedAt: tk.CreatedAt}, got)
 }
 
 func TestEvaluateTask(t *testing.T) {
@@ -117,6 +133,25 @@ func TestEvaluateTask(t *testing.T) {
 		require.NoError(t, err)
 
 		require.NoError(t, (&task.Activities{Store: s}).EvaluateTask(t.Context(), acct.ID, testTaskID))
+	})
+
+	t.Run("a task whose site is missing is left unchanged", func(t *testing.T) {
+		t.Parallel()
+
+		databaseURL, s := newStore(t)
+		acct, err := s.CreateAccount(t.Context(), "Acme")
+		require.NoError(t, err)
+		tk := createTask(t, s, acct.ID, "gcp-1")
+		execSQL(t, databaseURL, `UPDATE tasks SET state_reason = 'unchanged' WHERE id = $1`, tk.ID)
+
+		// The foreign key cascades a site's deletion to its tasks, so delete
+		// the site with foreign key triggers off to leave the task behind.
+		execSQL(t, databaseURL, `DELETE FROM sites WHERE id = $1`, "gcp-1")
+		_, err = s.GetSite(t.Context(), acct.ID, "gcp-1")
+		require.ErrorIs(t, err, store.ErrNotFound)
+
+		require.NoError(t, (&task.Activities{Store: s}).EvaluateTask(t.Context(), acct.ID, tk.ID))
+		requireState(t, s, acct.ID, tk.ID, store.TaskBlocked, "unchanged")
 	})
 }
 
@@ -184,6 +219,36 @@ func createTask(t *testing.T, s *store.Store, accountID, siteID string) *store.T
 	require.NoError(t, err)
 
 	return tk
+}
+
+// newStore returns a migrated store on a new database and the database's
+// URL, for tests that need to go around the store.
+func newStore(t *testing.T) (string, *store.Store) {
+	t.Helper()
+
+	databaseURL := storetest.NewDatabase(t)
+	s := storetest.OpenStore(t, databaseURL)
+	_, err := s.Migrate(t.Context())
+	require.NoError(t, err)
+
+	return databaseURL, s
+}
+
+// execSQL runs sql on databaseURL with foreign key triggers off
+// (session_replication_role replica), to set up rows the store can't
+// produce.
+func execSQL(t *testing.T, databaseURL, sql string, args ...any) {
+	t.Helper()
+
+	conn, err := pgx.Connect(t.Context(), databaseURL)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close(context.Background()) }()
+
+	_, err = conn.Exec(t.Context(), `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	tag, err := conn.Exec(t.Context(), sql, args...)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), tag.RowsAffected())
 }
 
 // requireState checks the task's state and reason in the store.

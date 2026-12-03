@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
@@ -89,7 +90,7 @@ func TestWorkflow(t *testing.T) {
 				created = now
 			}
 
-			return task.Snapshot{Found: true, Finished: n > 3, CreatedAt: created}
+			return task.Snapshot{Found: true, Finished: n > 3, Waiting: n <= 3, CreatedAt: created}
 		}
 		h.nudge(time.Minute)
 		h.nudge(2 * time.Minute)
@@ -117,7 +118,7 @@ func TestWorkflow(t *testing.T) {
 				created = now
 			}
 
-			return task.Snapshot{Found: true, Finished: n > 2, CreatedAt: created}
+			return task.Snapshot{Found: true, Finished: n > 2, Waiting: n <= 2, CreatedAt: created}
 		}
 		h.env.RegisterDelayedCallback(func() {
 			// Buffer two nudges, then deliver all three in one workflow task.
@@ -145,7 +146,7 @@ func TestWorkflow(t *testing.T) {
 				created = now
 			}
 
-			return task.Snapshot{Found: true, Finished: expires > 0, CreatedAt: created}
+			return task.Snapshot{Found: true, Finished: expires > 0, Waiting: expires == 0, CreatedAt: created}
 		}
 		h.run()
 
@@ -171,7 +172,7 @@ func TestWorkflow(t *testing.T) {
 
 			// The first expiry finds the task not yet due; the second
 			// expires it.
-			return task.Snapshot{Found: true, Finished: expires > 1, CreatedAt: created}
+			return task.Snapshot{Found: true, Finished: expires > 1, Waiting: expires <= 1, CreatedAt: created}
 		}
 		h.run()
 
@@ -183,12 +184,55 @@ func TestWorkflow(t *testing.T) {
 		require.Len(t, h.evaluates, 2)
 	})
 
-	t.Run("continue-as-new when suggested", func(t *testing.T) {
+	t.Run("a delivered task waits only for nudges", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		var start time.Time
+		h.load = func(n int, now time.Time, _ int) task.Snapshot {
+			if n == 1 {
+				start = now
+			}
+
+			// Accepted by the site and past its delivery deadline, until it
+			// finishes on the third load.
+			return task.Snapshot{Found: true, Finished: n > 2, CreatedAt: start.Add(-8 * 24 * time.Hour)}
+		}
+		h.nudge(time.Hour)
+		h.nudge(10 * 24 * time.Hour)
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
+		require.Empty(t, h.evaluates)
+		require.Empty(t, h.expires)
+		// Only the nudges woke it: no timer re-loaded it in between.
+		require.Len(t, h.loads, 3)
+		require.Equal(t, start.Add(time.Hour), h.loads[1].at)
+		require.Equal(t, start.Add(10*24*time.Hour), h.loads[2].at)
+	})
+
+	t.Run("canceling a delivered task's workflow ends it", func(t *testing.T) {
 		t.Parallel()
 
 		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
 		h.load = func(_ int, now time.Time, _ int) task.Snapshot {
 			return task.Snapshot{Found: true, CreatedAt: now}
+		}
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.True(t, temporal.IsCanceledError(h.env.GetWorkflowError()),
+			"want canceled, got %v", h.env.GetWorkflowError())
+		require.Len(t, h.loads, 1)
+	})
+
+	t.Run("continue-as-new when suggested", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		h.load = func(_ int, now time.Time, _ int) task.Snapshot {
+			return task.Snapshot{Found: true, Waiting: true, CreatedAt: now}
 		}
 		h.env.RegisterDelayedCallback(func() {
 			h.env.SetContinueAsNewSuggested(true)

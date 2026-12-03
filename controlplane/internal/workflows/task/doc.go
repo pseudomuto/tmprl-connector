@@ -7,7 +7,9 @@
 // task waits for its site, the workflow keeps it BLOCKED (with the reason) or
 // PENDING according to the site's last reported status, re-reading both on
 // every taskwf.NudgeSignal, and expires it once store.TaskDeliveryDeadline
-// has passed. It ends when the task has finished or its row is gone.
+// has passed. Once the site takes the task past waiting, the workflow
+// neither evaluates nor expires it, and only re-reads it on a nudge. It ends
+// when the task has finished or its row is gone.
 //
 // Its activities take only IDs and change a task only through the store's
 // guarded transitions, since anything holding the namespace's credentials

@@ -1,0 +1,85 @@
+package taskwf_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+	enumspb "go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/serviceerror"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/mocks"
+
+	"github.com/pseudomuto/tmprl-connector/internal/temporal"
+	"github.com/pseudomuto/tmprl-connector/internal/temporal/taskwf"
+)
+
+func TestClientStart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("the task's workflow starts with no input", func(t *testing.T) {
+		t.Parallel()
+
+		c := mocks.NewClient(t)
+		// Exactly three arguments: any workflow input would be a fourth.
+		c.On("ExecuteWorkflow", mock.Anything, client.StartWorkflowOptions{
+			ID:                       "task/acmeco/" + taskID,
+			TaskQueue:                temporal.TaskQueue,
+			WorkflowIDConflictPolicy: enumspb.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING,
+			WorkflowIDReusePolicy:    enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
+		}, taskwf.WorkflowType).Return(nil, nil).Once()
+
+		require.NoError(t, taskwf.NewClient(c).Start(t.Context(), "acmeco", taskID))
+	})
+
+	t.Run("a failed start is wrapped", func(t *testing.T) {
+		t.Parallel()
+
+		boom := errors.New("boom")
+		c := mocks.NewClient(t)
+		c.On("ExecuteWorkflow", mock.Anything, mock.Anything, taskwf.WorkflowType).Return(nil, boom).Once()
+
+		err := taskwf.NewClient(c).Start(t.Context(), "acmeco", taskID)
+		require.ErrorIs(t, err, boom)
+		require.ErrorContains(t, err, "starting workflow task/acmeco/"+taskID)
+	})
+}
+
+func TestClientNudge(t *testing.T) {
+	t.Parallel()
+
+	boom := errors.New("boom")
+
+	tests := []struct {
+		name    string
+		err     error
+		wantErr error
+	}{
+		{name: "a nudge is sent with no payload"},
+		{
+			name: "a workflow that isn't running isn't an error",
+			err:  serviceerror.NewNotFound("workflow execution already completed"),
+		},
+		{name: "another failure is wrapped", err: boom, wantErr: boom},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := mocks.NewClient(t)
+			c.On("SignalWorkflow", mock.Anything, "task/acmeco/"+taskID, "", taskwf.NudgeSignal, nil).
+				Return(tt.err).Once()
+
+			err := taskwf.NewClient(c).Nudge(t.Context(), "acmeco", taskID)
+			if tt.wantErr == nil {
+				require.NoError(t, err)
+				return
+			}
+
+			require.ErrorIs(t, err, tt.wantErr)
+			require.ErrorContains(t, err, "nudging workflow task/acmeco/"+taskID)
+		})
+	}
+}

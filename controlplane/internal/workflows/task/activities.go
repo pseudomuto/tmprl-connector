@@ -12,12 +12,17 @@ import (
 
 type (
 	// Snapshot is what the workflow needs to know about its task to decide
-	// whether to keep going and when the task's delivery deadline is.
+	// whether to keep going, whether the task is still the control plane's
+	// to evaluate and expire, and when its delivery deadline is.
 	Snapshot struct {
 		// Found is false when the account has no such task.
 		Found bool
 		// Finished is whether the task is in a final state.
 		Finished bool
+		// Waiting is whether the task is BLOCKED or PENDING: not yet
+		// delivered to its site, so it's evaluated against the site and
+		// expires at its delivery deadline.
+		Waiting bool
 		// CreatedAt is when the task was created.
 		CreatedAt time.Time
 	}
@@ -47,7 +52,12 @@ func (a *Activities) LoadTask(ctx context.Context, accountID, taskID string) (Sn
 		return Snapshot{}, fmt.Errorf("loading task %q: %w", taskID, err)
 	}
 
-	return Snapshot{Found: true, Finished: t.State.Finished(), CreatedAt: t.CreatedAt}, nil
+	return Snapshot{
+		Found:     true,
+		Finished:  t.State.Finished(),
+		Waiting:   t.State == store.TaskBlocked || t.State == store.TaskPending,
+		CreatedAt: t.CreatedAt,
+	}, nil
 }
 
 // EvaluateTask reads accountID's task taskID and its site, applies
