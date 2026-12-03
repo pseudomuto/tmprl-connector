@@ -210,7 +210,9 @@ type ListTasksRequest_builder struct {
 	// The most tasks to return, from 0 to 500. 0 means the default, 100.
 	PageSize *int32
 	// The next_page_token of the previous response, to get the page after it.
-	// Leave it empty to get the first page.
+	// Leave it empty to get the first page. A token that isn't one this RPC
+	// returned, or that is malformed, is INVALID_ARGUMENT ("invalid page
+	// token").
 	PageToken *string
 }
 

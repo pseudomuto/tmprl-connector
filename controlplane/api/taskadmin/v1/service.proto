@@ -18,7 +18,9 @@ service TaskAdminService {
   // CreateTask creates a task for a site of the account named in the request
   // and returns it. An unknown site is NOT_FOUND, an unknown kind or params
   // the kind rejects are INVALID_ARGUMENT, and a kind that isn't available
-  // (it has no image configured) is FAILED_PRECONDITION.
+  // (it has no image configured) or a deleted account is
+  // FAILED_PRECONDITION. If the task's workflow can't be started the RPC is
+  // UNAVAILABLE and the task is left FAILED.
   rpc CreateTask(CreateTaskRequest) returns (CreateTaskResponse) {}
 
   // GetTask returns one task of the account named in the request.

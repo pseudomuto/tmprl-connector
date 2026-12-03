@@ -156,6 +156,9 @@ func (s *TaskAdminService) CancelTask(
 	req *taskadmin.CancelTaskRequest,
 ) (*taskadmin.CancelTaskResponse, error) {
 	t, err := s.store.CancelTask(ctx, req.GetAccountId(), req.GetId())
+	if errors.Is(err, store.ErrInvalidTransition) {
+		return nil, status.Error(codes.FailedPrecondition, "task can no longer be cancelled")
+	}
 	if err != nil {
 		return nil, s.error(err, "cancelling task", req.GetId())
 	}
@@ -289,7 +292,7 @@ func (s *taskService) error(err error, what, taskID string) error {
 	case errors.Is(err, store.ErrAccountDeleted):
 		return status.Error(codes.FailedPrecondition, "account is deleted")
 	case errors.Is(err, store.ErrInvalidTransition):
-		return status.Error(codes.FailedPrecondition, "task can no longer be cancelled")
+		return status.Error(codes.FailedPrecondition, "task isn't in a state that allows this")
 	default:
 		s.logger.Error(err, what, "task", taskID)
 		return status.Error(codes.Internal, what+" failed")

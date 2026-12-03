@@ -39,7 +39,9 @@ export message ListTasksRequest {
   }];
 
   // The next_page_token of the previous response, to get the page after it.
-  // Leave it empty to get the first page.
+  // Leave it empty to get the first page. A token that isn't one this RPC
+  // returned, or that is malformed, is INVALID_ARGUMENT ("invalid page
+  // token").
   string page_token = 5;
 }
 

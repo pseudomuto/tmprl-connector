@@ -37,7 +37,9 @@ type TaskAdminServiceClient interface {
 	// CreateTask creates a task for a site of the account named in the request
 	// and returns it. An unknown site is NOT_FOUND, an unknown kind or params
 	// the kind rejects are INVALID_ARGUMENT, and a kind that isn't available
-	// (it has no image configured) is FAILED_PRECONDITION.
+	// (it has no image configured) or a deleted account is
+	// FAILED_PRECONDITION. If the task's workflow can't be started the RPC is
+	// UNAVAILABLE and the task is left FAILED.
 	CreateTask(ctx context.Context, in *CreateTaskRequest, opts ...grpc.CallOption) (*CreateTaskResponse, error)
 	// GetTask returns one task of the account named in the request.
 	GetTask(ctx context.Context, in *GetTaskRequest, opts ...grpc.CallOption) (*GetTaskResponse, error)
@@ -121,7 +123,9 @@ type TaskAdminServiceServer interface {
 	// CreateTask creates a task for a site of the account named in the request
 	// and returns it. An unknown site is NOT_FOUND, an unknown kind or params
 	// the kind rejects are INVALID_ARGUMENT, and a kind that isn't available
-	// (it has no image configured) is FAILED_PRECONDITION.
+	// (it has no image configured) or a deleted account is
+	// FAILED_PRECONDITION. If the task's workflow can't be started the RPC is
+	// UNAVAILABLE and the task is left FAILED.
 	CreateTask(context.Context, *CreateTaskRequest) (*CreateTaskResponse, error)
 	// GetTask returns one task of the account named in the request.
 	GetTask(context.Context, *GetTaskRequest) (*GetTaskResponse, error)
