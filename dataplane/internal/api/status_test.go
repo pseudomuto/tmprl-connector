@@ -28,16 +28,23 @@ type fakeHeartbeats struct {
 	deadline time.Time
 	hasDL    bool
 	calls    int
+	// block makes Heartbeat wait for its context, like a hung Temporal call.
+	block bool
 }
 
 func (f *fakeHeartbeats) Heartbeat(ctx context.Context, accountID, siteID string, hb sitewf.Heartbeat) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-
 	f.calls++
 	f.account, f.site, f.hb = accountID, siteID, hb
 	f.deadline, f.hasDL = ctx.Deadline()
-	return f.err
+	block, err := f.block, f.err
+	f.mu.Unlock()
+
+	if block {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return err
 }
 
 func TestHeartbeatGoesToTheSiteWorkflow(t *testing.T) {
@@ -68,7 +75,62 @@ func TestHeartbeatGoesToTheSiteWorkflow(t *testing.T) {
 		AllowedImages:   []string{"ghcr.io/acme/app@sha256:" + strings.Repeat("a", 64)},
 	}, fake.hb)
 	require.True(t, fake.hasDL, "the heartbeat context has no deadline")
-	require.LessOrEqual(t, time.Until(fake.deadline), 10*time.Second)
+	require.Positive(t, time.Until(fake.deadline))
+	require.LessOrEqual(t, time.Until(fake.deadline), 5*time.Second)
+}
+
+func TestHeartbeatAnswersBeforeTheCallersDeadline(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		callerLimit time.Duration
+		wantWithin  time.Duration
+		wantCalled  bool
+	}{
+		{
+			name:        "a hung Temporal call fails before the operator's 10s deadline",
+			callerLimit: 10 * time.Second,
+			wantWithin:  7 * time.Second,
+			wantCalled:  true,
+		},
+		{
+			name:        "a caller with less time than the margin fails fast",
+			callerLimit: time.Second,
+			wantWithin:  500 * time.Millisecond,
+			wantCalled:  false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			env := servertest.NewEnv(t)
+			fake := &fakeHeartbeats{block: true}
+			cfg := config(t, env)
+			cfg.Heartbeats = fake
+			addr := startServer(t, cfg)
+
+			conn := servertest.Dial(t, addr, env.ClientTLS(env.AccountClient(t)))
+			ctx, cancel := context.WithTimeout(t.Context(), tt.callerLimit)
+			defer cancel()
+
+			start := time.Now()
+			_, err := statusv1.NewStatusServiceClient(conn).Heartbeat(ctx, statusv1.HeartbeatRequest_builder{}.Build())
+			elapsed := time.Since(start)
+
+			st, ok := status.FromError(err)
+			require.True(t, ok, "expected a gRPC status error, got: %v", err)
+			require.Equal(t, codes.Unavailable, st.Code(), "got: %v", err)
+			require.Equal(t, "couldn't record the heartbeat, try again later", st.Message())
+			require.Less(t, elapsed, tt.wantWithin)
+
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			require.Equal(t, tt.wantCalled, fake.calls > 0)
+		})
+	}
 }
 
 func TestHeartbeatMapsWorkflowErrors(t *testing.T) {
