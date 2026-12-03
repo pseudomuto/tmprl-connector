@@ -84,8 +84,8 @@ func TestModuleFailsTheAppWhenTheDatabaseIsUnreachable(t *testing.T) {
 	require.Nil(t, s)
 }
 
-// moduleWithURL adds store.Module with a config holding only databaseURL,
-// the one setting the store reads.
+// moduleWithURL adds store.Module with only the database URL, the one setting
+// the store reads.
 func moduleWithURL(databaseURL string) fx.Option {
-	return fx.Options(fx.Supply(&config.Config{DatabaseURL: databaseURL}), store.Module)
+	return fx.Options(fx.Supply(config.DatabaseURL(databaseURL)), store.Module)
 }

@@ -16,6 +16,15 @@
 //	controlplane [flags] migrate up      apply pending migrations
 //	controlplane [flags] migrate status  exit non-zero if any are pending
 //
+// The worker command runs the Temporal worker that executes the site
+// workflow. It's a separate process with its own small config file (only
+// databaseUrl, health, and temporal; see config.Worker), so it never receives
+// the issuing CA key, Dex credentials, or serving TLS material. It refuses to
+// start until the database has every migration and Temporal answers, and
+// stops gracefully on SIGINT or SIGTERM:
+//
+//	controlplane worker --config /etc/tmprl/worker.yaml
+//
 // The bootstrap command creates the platform account and puts the connector
 // whose users can act as global admin, platform.bootstrap, in Dex. Run it once
 // after the first migration (the server refuses to start until it has), and
@@ -61,6 +70,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/worker"
 	"github.com/pseudomuto/tmprl-connector/internal/build"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
@@ -167,6 +177,20 @@ func newCommand(log *logr.Logger) *cli.Command {
 				},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					return serve(ctx, cmd.String("config"), *log)
+				},
+			},
+			{
+				Name:  "worker",
+				Usage: "Run the Temporal worker until interrupted.",
+				Flags: []cli.Flag{
+					&cli.StringFlag{
+						Name:     "config",
+						Usage:    "YAML file of the worker's settings (databaseUrl, health, temporal).",
+						Required: true,
+					},
+				},
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					return runWorker(ctx, cmd.String("config"), *log)
 				},
 			},
 			{
@@ -296,6 +320,29 @@ func serve(ctx context.Context, configFile string, log logr.Logger) error {
 	}
 
 	log.Info("server stopped")
+	return nil
+}
+
+// runWorker runs the Temporal worker with the settings in configFile until ctx
+// is cancelled.
+func runWorker(ctx context.Context, configFile string, log logr.Logger) error {
+	log.Info("starting worker",
+		"version", build.Version,
+		"commit", build.Commit,
+		"buildTime", build.BuildTime,
+	)
+
+	err := app.Run(app.Options{
+		Context: ctx,
+		Config:  config.WorkerFromFile(configFile),
+		Logger:  log,
+		Store:   store.Module,
+	}, worker.Module)
+	if err != nil {
+		return fmt.Errorf("worker exited with error: %w", err)
+	}
+
+	log.Info("worker stopped")
 	return nil
 }
 

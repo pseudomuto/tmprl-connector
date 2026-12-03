@@ -14,8 +14,8 @@ import (
 const openConnectTimeout = 30 * time.Second
 
 // Module adds a *Store to an fx app, connected to the Postgres database at
-// the *config.Config's DatabaseURL (which the graph must provide; app.Run's
-// Options.Config does). The app fails to build if the database can't be
+// the config.DatabaseURL the graph provides (config.FromFile and
+// config.WorkerFromFile both do, through app.Run's Options.Config). The app fails to build if the database can't be
 // reached within 30 seconds. Like Open, it doesn't check or change the
 // schema.
 //
@@ -28,8 +28,8 @@ var Module = fx.Module("store", fx.Provide(provideStore))
 type storeParams struct {
 	fx.In
 
-	Config    *config.Config
-	Lifecycle fx.Lifecycle
+	DatabaseURL config.DatabaseURL
+	Lifecycle   fx.Lifecycle
 }
 
 // provideStore opens the store for the fx graph and closes it when the app
@@ -38,7 +38,7 @@ func provideStore(p storeParams) (*Store, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), openConnectTimeout)
 	defer cancel()
 
-	s, err := Open(ctx, p.Config.DatabaseURL)
+	s, err := Open(ctx, string(p.DatabaseURL))
 	if err != nil {
 		return nil, err
 	}

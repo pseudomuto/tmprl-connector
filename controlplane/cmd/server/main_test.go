@@ -278,3 +278,11 @@ func migratedDatabase(t *testing.T) string {
 
 	return url
 }
+
+func TestWorkerRequiresAConfigFile(t *testing.T) {
+	t.Parallel()
+
+	err := runCommand(t, "worker")
+
+	require.ErrorContains(t, err, "config")
+}
