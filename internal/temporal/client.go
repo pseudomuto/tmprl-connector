@@ -3,6 +3,7 @@ package temporal
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -19,6 +20,15 @@ import (
 // reads the files cfg names, and fails if one can't be read or parsed, or if
 // the API key file is empty.
 func ClientOptions(cfg Config, logger logr.Logger) (client.Options, error) {
+	hasCert := cfg.TLS.CertFile != "" || cfg.TLS.KeyFile != ""
+	if (hasCert || cfg.APIKeyFile != "") && !cfg.TLS.Enabled {
+		return client.Options{}, errors.New("client credentials: requires tls.enabled")
+	}
+
+	if hasCert && cfg.APIKeyFile != "" {
+		return client.Options{}, errors.New("apiKeyFile cannot be combined with tls.certFile and tls.keyFile")
+	}
+
 	opts := client.Options{
 		HostPort:  cfg.HostPort,
 		Namespace: cfg.Namespace,

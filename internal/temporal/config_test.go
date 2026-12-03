@@ -56,6 +56,10 @@ func TestConfigValidate(t *testing.T) {
 		{"an apiKeyFile without tls is rejected", base(func(c *temporal.Config) {
 			c.APIKeyFile = file
 		}), "apiKeyFile"},
+		{"an apiKeyFile with a cert pair is rejected", base(func(c *temporal.Config) {
+			c.TLS = temporal.TLSConfig{Enabled: true, CertFile: file, KeyFile: file}
+			c.APIKeyFile = file
+		}), "apiKeyFile: cannot be combined with tls.certFile and tls.keyFile"},
 		{"a missing caFile is rejected", base(func(c *temporal.Config) {
 			c.TLS = temporal.TLSConfig{Enabled: true, CAFile: missing}
 		}), "tls.caFile"},

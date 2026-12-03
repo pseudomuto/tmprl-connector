@@ -109,6 +109,37 @@ func TestClientOptions(t *testing.T) {
 		require.NotNil(t, opts.Credentials)
 	})
 
+	t.Run("a cert pair without tls.enabled is an error", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := base
+		cfg.TLS = temporal.TLSConfig{CertFile: certFile, KeyFile: keyFile}
+
+		_, err := temporal.ClientOptions(cfg, logr.Discard())
+		require.ErrorContains(t, err, "requires tls.enabled")
+	})
+
+	t.Run("an API key without tls.enabled is an error", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := base
+		cfg.APIKeyFile = writeKey("secret")
+
+		_, err := temporal.ClientOptions(cfg, logr.Discard())
+		require.ErrorContains(t, err, "requires tls.enabled")
+	})
+
+	t.Run("an API key with a cert pair is an error", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := base
+		cfg.TLS = temporal.TLSConfig{Enabled: true, CertFile: certFile, KeyFile: keyFile}
+		cfg.APIKeyFile = writeKey("secret")
+
+		_, err := temporal.ClientOptions(cfg, logr.Discard())
+		require.ErrorContains(t, err, "cannot be combined")
+	})
+
 	t.Run("an empty API key file is an error", func(t *testing.T) {
 		t.Parallel()
 

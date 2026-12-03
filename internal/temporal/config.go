@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/pseudomuto/go/validate"
 )
@@ -55,7 +54,8 @@ type (
 // Validate checks c and reports every problem at once, as a validate.Errors
 // whose paths are the YAML keys: hostPort and namespace are required, the
 // tls.* fields and apiKeyFile need tls.enabled, certFile and keyFile are set
-// together, and every file named must exist.
+// together, apiKeyFile can't be combined with a cert pair, and every file
+// named must exist.
 func (c *Config) Validate() error {
 	t := c.TLS
 
@@ -65,6 +65,8 @@ func (c *Config) Validate() error {
 		validate.Field("apiKeyFile", c.APIKeyFile, fileExists()),
 		validate.When(c.APIKeyFile != "" && !t.Enabled,
 			validate.Field("apiKeyFile", c.APIKeyFile, requiresTLS())),
+		validate.When(c.APIKeyFile != "" && (t.CertFile != "" || t.KeyFile != ""),
+			validate.Field("apiKeyFile", c.APIKeyFile, errCombined())),
 		validate.Group("tls",
 			validate.Field("caFile", t.CAFile, fileExists()),
 			validate.Field("certFile", t.CertFile, fileExists()),
@@ -82,6 +84,14 @@ func (c *Config) Validate() error {
 	)
 }
 
+// errCombined fails if a value is set, for an API key that was combined with
+// a client certificate pair.
+func errCombined() validate.Check[string] {
+	return func(string) error {
+		return errors.New("cannot be combined with tls.certFile and tls.keyFile")
+	}
+}
+
 // requiresTLS fails if a value is set, for fields that only apply when TLS is
 // enabled.
 func requiresTLS() validate.Check[string] {
@@ -97,7 +107,6 @@ func requiresTLS() validate.Check[string] {
 // fileExists fails if a non-empty path doesn't name an existing file.
 func fileExists() validate.Check[string] {
 	return func(path string) error {
-		path = strings.TrimSpace(path)
 		if path == "" {
 			return nil
 		}
