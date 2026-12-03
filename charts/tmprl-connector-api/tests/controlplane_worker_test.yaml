@@ -37,6 +37,18 @@ tests:
               hostPort: "temporal.temporal.svc:7233"
               namespace: "default"
 
+  - it: leaves the task kinds out of the worker's config, which refuses them
+    set:
+      controlplane.tasks.images:
+        noop: registry.example.com/noop@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    documentSelector:
+      path: metadata.name
+      value: tmprl-connector-api-controlplane-worker-config
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: tasks
+
   - it: runs the worker subcommand with the database URL from the server's Secret
     documentSelector:
       path: kind

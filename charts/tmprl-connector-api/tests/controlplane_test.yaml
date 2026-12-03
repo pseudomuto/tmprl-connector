@@ -203,6 +203,27 @@ tests:
           path: data["config.yaml"]
           pattern: "(?m)^  ignoredConnectors:\n  - local\n  - staging$"
 
+  - it: renders the task kinds' images when set
+    set:
+      controlplane.tasks.images:
+        noop: registry.example.com/noop@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    documentSelector:
+      path: metadata.name
+      value: tmprl-connector-api-controlplane-config
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^tasks:\n  images:\n    noop: registry.example.com/noop@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef$"
+
+  - it: leaves tasks out of the config without images, so no kind is offered
+    documentSelector:
+      path: metadata.name
+      value: tmprl-connector-api-controlplane-config
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^tasks:"
+
   - it: requires the Dex issuer
     set:
       controlplane.dex.issuer: ""

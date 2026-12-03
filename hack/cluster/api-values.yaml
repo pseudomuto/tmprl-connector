@@ -75,6 +75,11 @@ controlplane:
     allowedPrivateHosts:
       - upstream-dex.tmprl-system.svc
       - upstream-dex.localtest.me
+  # Offers the noop task kind. Nothing runs its image yet, so any public
+  # image pinned by digest works: busybox 1.37.0's multi-arch index.
+  tasks:
+    images:
+      noop: docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
   service:
     type: NodePort
     nodePort: 30443

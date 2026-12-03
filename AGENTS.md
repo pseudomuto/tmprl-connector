@@ -69,10 +69,16 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   the data plane's `--temporal-*` flags), the lazy `NewClient` every process builds its client with, and the task queue
   (`TaskQueue`). Its `sitewf` package is the contract for each site's workflow (`WorkflowID`, the heartbeat update, and
   `Client`, which wraps the only calls the planes make: the data plane's heartbeat and the control plane's `End` when a
-  site is deleted). Nothing else builds a Temporal client or a site workflow ID.
+  site is deleted). Its `taskwf` package is the same for each task's workflow (`WorkflowID`, `NudgeSignal`, and
+  `Client`, whose `Start` and `Nudge` the control plane calls). Nothing else builds a Temporal client or a site or task
+  workflow ID.
 - `controlplane/internal/workflows` holds the workflows and activities the control plane worker runs, one package per
-  workflow (`site`). Only `controlplane worker` registers them; the servers only start, update, and end workflows
-  through `sitewf.Client`. Activities reach Postgres through `store`, like the rest of the control plane.
+  workflow (`site`, `task`). Only `controlplane worker` registers them; the servers only start, update, signal, and end
+  workflows through `sitewf.Client` and `taskwf.Client`. Activities reach Postgres through `store`, like the rest of
+  the control plane.
+- `controlplane/internal/tasks` owns the task kinds (`Kind`, and the `Registry` of those with an image configured under
+  `tasks.images`) and the evaluation rule (`Evaluate`) that decides whether a waiting task is `BLOCKED` or `PENDING`.
+  It generates the manifests the operator will run (`Registry.Prepare`) and never talks to Temporal.
 - `internal/identity/identitytest` builds throwaway X.509 hierarchies and OIDC issuers for tests. Use it instead of
   hand-rolling certs or tokens.
 - `operator/internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls
@@ -198,14 +204,24 @@ maintainer, not a drive-by fix.
 - `caller.v1.CallerService` is tenant-scoped and open to any signed-in user (it has no `MethodRules` entry). It returns
   only the caller's own tenant: account, roles, subject, and email. Its `Role` enum is separate from `identity.v1.Role`,
   which must never include global admin.
-- The exceptions are `accounts.v1.AccountsService` and `identityadmin.v1.IdentityAdminService`: their RPCs act on the
-  account ID in the request, so the control plane requires a global admin for every RPC on them
-  (`policy.GlobalAdminOnly`). Global-admin-only services exist only on the control plane.
+- `tasks.v1.TasksService` is tenant-scoped and open to any user of the account (it has no `MethodRules` entry). It
+  returns only the caller's account's tasks: its RPCs take the account from `identity.TenantFromContext`, so another
+  account's task is `NotFound`.
+- The exceptions are `accounts.v1.AccountsService`, `identityadmin.v1.IdentityAdminService`, and
+  `taskadmin.v1.TaskAdminService`: their RPCs act on the account ID in the request, so the control plane requires a
+  global admin for every RPC on them (`policy.GlobalAdminOnly`). Global-admin-only services exist only on the control
+  plane.
 - Every site workflow ID (`sitewf.WorkflowID`, `site/<account-id>/<site-id>`) comes from the caller's tenant: on the
   data plane, `status.v1.StatusService.Heartbeat` takes the account and site from the verified site identity (mTLS
   or an assertion), never from the request; on the control plane, `DeleteSite` takes the account from
   `identity.TenantFromContext`. The site workflow takes its account and site only from its own ID, never from its input
   or an update's arguments, so a caller can only reach its own site's workflow.
+- A task's workflow (`taskwf.WorkflowID`, `task/<account-id>/<task-id>`) has no input and takes its account and task
+  only from its own ID. Its activities take only those IDs, read their authority (the task and its site's last
+  reported status) from Postgres, and change a task's state only through the store's guarded transitions
+  (`SetTaskWaitState`, `ExpireTask`, ...), which lock the row and refuse any move its current state doesn't allow,
+  since anything holding the namespace's credentials can schedule them. Signals carry no data: `taskwf.NudgeSignal`
+  only tells the workflow to re-read its task.
 - Only `controlplane worker` executes workflows and activities. The servers and the data plane are only Temporal
   clients. The worker's config file (`config.Worker`) holds only `databaseUrl`, `health`, and `temporal`, and refuses
   any other key, and the chart's worker Deployment mounts only its config and the Temporal Secrets, so the worker is

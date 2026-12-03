@@ -265,8 +265,19 @@ controlplane:
       limits:
         memory: 128Mi
 
+  # The task kinds global admins can create (TaskAdminService), as each
+  # kind's name and the image its Jobs run, pinned by digest
+  # (repo@sha256:<64 lowercase hex>), e.g.
+  #   images:
+  #     noop: registry.example.com/noop@sha256:...
+  # A kind without an image isn't offered, so the default offers none. The
+  # server refuses to start on an unknown kind or an image not pinned by
+  # digest. Only the server gets these, not the worker.
+  tasks:
+    images: {}
+
   # The Temporal worker (`controlplane worker`), which runs the site
-  # workflows and their activities. It uses the server's image, database
+  # and task workflows and their activities. It uses the server's image, database
   # Secret, extraArgs, and scheduling (nodeSelector, tolerations, affinity),
   # and reaches Temporal through the top-level temporal values. It never
   # gets the issuing CA, Dex's API client certificate, or the serving

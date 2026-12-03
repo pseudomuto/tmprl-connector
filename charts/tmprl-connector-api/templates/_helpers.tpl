@@ -82,6 +82,11 @@ issuingCA:
   caKey: /etc/tmprl/issuing-ca/tls.key
   certLifetime: {{ .Values.issuingCA.certLifetime }}
 {{- end }}
+{{- with $cp.tasks.images }}
+tasks:
+  images:
+    {{- toYaml . | nindent 4 }}
+{{- end }}
 trustReloadInterval: {{ .Values.trustReloadInterval }}
 shutdownTimeout: {{ .Values.shutdownTimeout }}
 {{ include "tmprl-connector-api.temporalConfig" . }}
