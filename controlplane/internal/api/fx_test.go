@@ -22,6 +22,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/accounts/v1"
 	identityv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/api/taskadmin/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/api"
 	cpconfig "github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
@@ -276,6 +277,39 @@ func TestModuleFailsToStartWhenAPortIsTaken(t *testing.T) {
 			require.ErrorContains(t, err, tt.take(cfg))
 		})
 	}
+}
+
+func TestModuleServesTheConfiguredTaskKinds(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	broker := servertest.NewBroker(t)
+	cfg := moduleConfig(t, env, broker)
+	cfg.Tasks.Images = map[string]string{"noop": noopImage}
+
+	deps, users := moduleDeps(t, cfg, broker)
+	app := fxtest.New(t, deps, api.Module)
+	app.RequireStart()
+	t.Cleanup(app.RequireStop)
+
+	resp, err := taskadmin.NewTaskAdminServiceClient(servertest.Dial(t, cfg.Listener.Addr, env.ClientTLS(nil))).
+		ListTaskKinds(servertest.TokenContext(t, users.globalAdmin), taskadmin.ListTaskKindsRequest_builder{}.Build())
+	require.NoError(t, err)
+	require.Len(t, resp.GetKinds(), 1)
+	require.Equal(t, noopImage, resp.GetKinds()[0].GetImage())
+}
+
+func TestModuleFailsToStartWithAnUnknownTaskKind(t *testing.T) {
+	t.Parallel()
+
+	broker := servertest.NewBroker(t)
+	cfg := moduleConfig(t, servertest.NewEnv(t), broker)
+	cfg.Tasks.Images = map[string]string{"nope": noopImage}
+
+	deps, _ := moduleDeps(t, cfg, broker)
+	app := fx.New(deps, api.Module)
+
+	require.ErrorContains(t, app.Err(), `task kind "nope"`)
 }
 
 func TestModuleStopsServingWhenTheAppStops(t *testing.T) {

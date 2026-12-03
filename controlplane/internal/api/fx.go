@@ -21,9 +21,11 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/tasks"
 	"github.com/pseudomuto/tmprl-connector/internal/server"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/sitewf"
+	"github.com/pseudomuto/tmprl-connector/internal/temporal/taskwf"
 )
 
 const (
@@ -56,9 +58,10 @@ const (
 // it manages identity providers with. The Dex client is dialed, and Dex's
 // version checked, when the graph is built, and closed when the app stops.
 // The server is also a Temporal client (Config.Temporal), used to end a
-// deleted site's workflow; the client connects lazily, so Temporal needn't
-// be up at startup, and closes when the app stops. The server never runs a
-// worker.
+// deleted site's workflow and to start and nudge tasks' workflows; the
+// client connects lazily, so Temporal needn't be up at startup, and closes
+// when the app stops. The server never runs a worker. The task kinds' images
+// come from Config.Tasks; one for a kind that doesn't exist fails startup.
 //
 // The server starts listening, on Config.Listener.Addr for gRPC and
 // Config.Health.Addr for health checks, and Config.Auth.Listener.Addr for
@@ -69,7 +72,7 @@ const (
 // It stops before the store closes, since it depends on it. If the server
 // fails while running, it logs why and shuts the app down with exit code 1.
 var Module = fx.Module("api",
-	fx.Provide(provideDex, provideSiteWorkflows, provideServer),
+	fx.Provide(provideDex, provideWorkflows, provideServer),
 	fx.Invoke(run),
 )
 
@@ -90,16 +93,26 @@ type (
 		Store  *store.Store
 		Dex    *dex.Client
 		Sites  *sitewf.Client
+		Tasks  *taskwf.Client
 		Logger logr.Logger
 	}
 
-	// siteWorkflowsParams is what provideSiteWorkflows needs from the graph.
-	siteWorkflowsParams struct {
+	// workflowsParams is what provideWorkflows needs from the graph.
+	workflowsParams struct {
 		fx.In
 
 		Lifecycle fx.Lifecycle
 		Config    *config.Config
 		Logger    logr.Logger
+	}
+
+	// workflows is what provideWorkflows adds to the graph: clients for
+	// site and task workflows, sharing one Temporal client.
+	workflows struct {
+		fx.Out
+
+		Sites *sitewf.Client
+		Tasks *taskwf.Client
 	}
 
 	// logWriter adapts a logr.Logger to the io.Writer a log.Logger wants,
@@ -150,26 +163,35 @@ func provideDex(p dexParams) (*dex.Client, error) {
 	return client, nil
 }
 
-// provideSiteWorkflows creates the lazy Temporal client from the temporal
-// block and wraps it for ending site workflows.
-func provideSiteWorkflows(p siteWorkflowsParams) (*sitewf.Client, error) {
+// provideWorkflows creates the lazy Temporal client from the temporal block
+// and wraps it for site and task workflows. The raw client stays out of the
+// graph, so nothing else can start workflows through it.
+func provideWorkflows(p workflowsParams) (workflows, error) {
 	c, err := temporal.NewClient(p.Config.Temporal, p.Logger.WithName("temporal"))
 	if err != nil {
-		return nil, fmt.Errorf("creating the Temporal client: %w", err)
+		return workflows{}, fmt.Errorf("creating the Temporal client: %w", err)
 	}
 
 	p.Lifecycle.Append(fx.StopHook(c.Close))
-	return sitewf.NewClient(c), nil
+	return workflows{Sites: sitewf.NewClient(c), Tasks: taskwf.NewClient(c)}, nil
 }
 
 // provideServer builds the server from the loaded config, the store, and
 // the Dex client. Users are verified against the registrations in Dex
-// (Broker is left nil), for tokens from the dex block's issuer.
+// (Broker is left nil), for tokens from the dex block's issuer. The task
+// registry has the built-in kinds, with the tasks block's images.
 func provideServer(p serverParams) (*server.Server, error) {
+	registry, err := tasks.NewRegistry(p.Config.Tasks.Images, tasks.Builtin())
+	if err != nil {
+		return nil, fmt.Errorf("building the task registry from tasks.images: %w", err)
+	}
+
 	cfg := Config{
 		Store:                   p.Store,
 		Dex:                     p.Dex,
 		SiteWorkflows:           p.Sites,
+		Tasks:                   registry,
+		TaskWorkflows:           p.Tasks,
 		CertFile:                p.Config.Listener.CertFile,
 		KeyFile:                 p.Config.Listener.KeyFile,
 		BrokerIssuer:            p.Config.Dex.Issuer,

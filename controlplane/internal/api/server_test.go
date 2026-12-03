@@ -338,6 +338,22 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 			wantErr: "site workflows are required",
 		},
 		{
+			name: "no task registry",
+			cfg: func(c api.Config) api.Config {
+				c.Tasks = nil
+				return c
+			},
+			wantErr: "a task registry is required",
+		},
+		{
+			name: "no task workflows",
+			cfg: func(c api.Config) api.Config {
+				c.TaskWorkflows = nil
+				return c
+			},
+			wantErr: "task workflows are required",
+		},
+		{
 			name: "no store",
 			cfg: func(c api.Config) api.Config {
 				c.Store = nil
@@ -414,6 +430,8 @@ func config(t *testing.T, env *servertest.Env, broker *servertest.Broker) api.Co
 		Logger:          testr.New(t),
 		ShutdownTimeout: 5 * time.Second,
 		SiteWorkflows:   &fakeSiteWorkflows{},
+		Tasks:           testRegistry(t),
+		TaskWorkflows:   &fakeTaskWorkflows{},
 	}
 }
 

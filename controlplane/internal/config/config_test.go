@@ -68,6 +68,9 @@ issuingCA:
   caCert: ` + caCert + `
   caKey: ` + caKey + `
   certLifetime: 12h
+tasks:
+  images:
+    noop: registry.example.com/noop@sha256:` + strings.Repeat("a", 64) + `
 trustReloadInterval: 1m
 shutdownTimeout: 25s
 `))
@@ -99,9 +102,12 @@ shutdownTimeout: 25s
 			KeyFile:           dexKey,
 			IgnoredConnectors: []string{"local"},
 		},
-		Temporal:            temporal.Config{HostPort: "temporal.example.com:7233", Namespace: "tmprl"},
-		DenylistFile:        denylist,
-		IssuingCA:           &config.IssuingCA{CACert: caCert, CAKey: caKey, CertLifetime: 12 * time.Hour},
+		Temporal:     temporal.Config{HostPort: "temporal.example.com:7233", Namespace: "tmprl"},
+		DenylistFile: denylist,
+		IssuingCA:    &config.IssuingCA{CACert: caCert, CAKey: caKey, CertLifetime: 12 * time.Hour},
+		Tasks: config.Tasks{Images: map[string]string{
+			"noop": "registry.example.com/noop@sha256:" + strings.Repeat("a", 64),
+		}},
 		TrustReloadInterval: time.Minute,
 		ShutdownTimeout:     25 * time.Second,
 	}, got)
@@ -208,6 +214,24 @@ func TestConfigValidateChecksTheAPISettings(t *testing.T) {
 		{
 			name:   "no issuingCA block isn't validated",
 			change: func(c *config.Config) { c.IssuingCA = nil },
+		},
+		{
+			name:   "no tasks block is valid",
+			change: func(c *config.Config) { c.Tasks = config.Tasks{} },
+		},
+		{
+			name: "a task image pinned by digest is valid",
+			change: func(c *config.Config) {
+				c.Tasks.Images = map[string]string{"noop": "registry.example.com/noop@sha256:" + strings.Repeat("a", 64)}
+			},
+		},
+		{
+			name: "a task image without a digest is invalid, at its path",
+			change: func(c *config.Config) {
+				c.Tasks.Images = map[string]string{"noop": "registry.example.com/noop:latest"}
+			},
+			wantErr: `tasks.images.noop: "registry.example.com/noop:latest" must be pinned by digest ` +
+				"(repo@sha256:<64 lowercase hex>)",
 		},
 		{
 			name:    "a missing denylist file is invalid",

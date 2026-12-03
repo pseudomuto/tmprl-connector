@@ -16,8 +16,8 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/server"
 )
 
-// endWorkflowTimeout bounds ending a deleted site's workflow, so a slow
-// Temporal can't hold up DeleteSite.
+// endWorkflowTimeout bounds ending a deleted site's workflow and nudging its
+// tasks' workflows, together, so a slow Temporal can't hold up DeleteSite.
 const endWorkflowTimeout = 5 * time.Second
 
 // siteWorkflows ends sites' workflows; *sitewf.Client implements it.
@@ -46,6 +46,7 @@ type SitesService struct {
 
 	store     *store.Store
 	workflows siteWorkflows
+	tasks     taskWorkflows
 	signer    *server.CertificateSigner
 	logger    logr.Logger
 }
@@ -64,10 +65,13 @@ func (s *SitesService) CreateSite(ctx context.Context, req *sites.CreateSiteRequ
 // doesn't revoke the site's certificates.
 //
 // The row goes first, then the site's workflow is ended so a reused site ID
-// starts fresh. If ending it fails the failure is logged, not returned: the
-// row is already gone, and the workflow ends itself at its next write.
+// starts fresh, and each of the site's unfinished tasks' workflows is nudged
+// so it notices its task went with the site. If ending or nudging fails the
+// failure is logged, not returned: the row is already gone, the site's
+// workflow ends itself at its next write, and a task's workflow that misses
+// its nudge finds its task gone the next time it reads it.
 func (s *SitesService) DeleteSite(ctx context.Context, req *sites.DeleteSiteRequest) (*sites.DeleteSiteResponse, error) {
-	site, _, err := s.store.DeleteSite(ctx, accountID(ctx), req.GetId())
+	site, unfinished, err := s.store.DeleteSite(ctx, accountID(ctx), req.GetId())
 	if err != nil {
 		return nil, s.error(err, "deleting site", req.GetId())
 	}
@@ -79,6 +83,12 @@ func (s *SitesService) DeleteSite(ctx context.Context, req *sites.DeleteSiteRequ
 
 	if err := s.workflows.End(endCtx, accountID(ctx), req.GetId(), "site deleted"); err != nil {
 		s.logger.Error(err, "ending the site's workflow", "site", req.GetId())
+	}
+
+	for _, id := range unfinished {
+		if err := s.tasks.Nudge(endCtx, accountID(ctx), id); err != nil {
+			s.logger.Error(err, "nudging the deleted site's task's workflow", "site", req.GetId(), "task", id)
+		}
 	}
 
 	return sites.DeleteSiteResponse_builder{Site: siteProto(site)}.Build(), nil

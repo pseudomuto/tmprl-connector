@@ -58,6 +58,10 @@ type Config struct {
 	// issuingCA key) means sites.v1.SitesService isn't served.
 	IssuingCA *IssuingCA `yaml:"issuingCA"`
 
+	// Tasks configures the task kinds global admins can create (key tasks).
+	// Leave it out and no kind is available.
+	Tasks Tasks `yaml:"tasks"`
+
 	// TrustReloadInterval is how often the identity providers (from Dex) and
 	// the denylist file are reloaded. Zero means the server's default, 10
 	// seconds (key trustReloadInterval, e.g. 1m).
@@ -104,8 +108,8 @@ func (c *Config) Default() {
 }
 
 // Validate checks c and reports every problem at once, as a validate.Errors:
-// Listener, Health, Auth, OIDC, Dex, and IssuingCA (when set) must each pass
-// their own Validate (as must Temporal), DatabaseURL is required,
+// Listener, Health, Auth, OIDC, Dex, IssuingCA (when set), and Tasks must
+// each pass their own Validate (as must Temporal), DatabaseURL is required,
 // DenylistFile must exist if set, and the durations can't be negative.
 //
 // Paths are the YAML keys, so an error names what to fix in the file: the
@@ -125,6 +129,7 @@ func (c *Config) Validate() error {
 		validate.Nested("temporal", &c.Temporal),
 		validate.Field("denylistFile", c.DenylistFile, fileExists()),
 		validate.When(c.IssuingCA != nil, validate.Nested("issuingCA", c.IssuingCA)),
+		validate.Nested("tasks", &c.Tasks),
 		validate.Field("trustReloadInterval", c.TrustReloadInterval, validate.GTE[time.Duration](0)),
 		validate.Field("shutdownTimeout", c.ShutdownTimeout, validate.GTE[time.Duration](0)),
 	)

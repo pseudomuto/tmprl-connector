@@ -20,8 +20,11 @@ import (
 	identityv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/api/taskadmin/v1"
+	tasksv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/tasks/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/dex"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/tasks"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/server"
 )
@@ -31,15 +34,17 @@ import (
 // load of the registrations.
 const startupCheckTimeout = 10 * time.Second
 
-// policy is who may call what, once authenticated. AccountsService and
-// IdentityAdminService act on the account ID in the request, so only global
-// admins may call them. SitesService mints identities and
-// IdentityService decides who can sign in to the caller's account, so each of
-// their RPCs needs an account admin.
+// policy is who may call what, once authenticated. AccountsService,
+// IdentityAdminService, and TaskAdminService act on the account ID in the
+// request, so only global admins may call them. SitesService mints
+// identities and IdentityService decides who can sign in to the caller's
+// account, so each of their RPCs needs an account admin. TasksService only
+// reads the caller's own account's tasks, so any of its users may call it.
 var policy = server.Policy{
 	GlobalAdminOnly: []string{
 		accounts.AccountsService_ServiceDesc.ServiceName,
 		identityadmin.IdentityAdminService_ServiceDesc.ServiceName,
+		taskadmin.TaskAdminService_ServiceDesc.ServiceName,
 	},
 	Tenant: identity.RequireAccount,
 	MethodRules: map[string]map[string]func(context.Context) error{
@@ -76,6 +81,16 @@ type Config struct {
 	// SiteWorkflows ends a site's workflow when the site is deleted.
 	// Required. In production it's a *sitewf.Client.
 	SiteWorkflows siteWorkflows
+
+	// Tasks is the registry of task kinds global admins can create, and
+	// the image each runs in. Required, though it may have no available
+	// kinds, in which case creating a task fails.
+	Tasks *tasks.Registry
+
+	// TaskWorkflows starts a new task's workflow and nudges a task's
+	// workflow when the task is cancelled or its site deleted. Required. In
+	// production it's a *taskwf.Client.
+	TaskWorkflows taskWorkflows
 
 	// CertFile and KeyFile are the server's TLS certificate and private key
 	// (PEM). They're reloaded when the files change, so rotated certificates
@@ -191,6 +206,14 @@ func NewServer(cfg Config) (*server.Server, error) {
 		return nil, errors.New("site workflows are required: deleting a site ends its workflow")
 	}
 
+	if cfg.Tasks == nil {
+		return nil, errors.New("a task registry is required: it decides which tasks can be created")
+	}
+
+	if cfg.TaskWorkflows == nil {
+		return nil, errors.New("task workflows are required: every task runs in a workflow")
+	}
+
 	if err := cfg.Store.CheckBootstrapped(ctx); err != nil {
 		return nil, fmt.Errorf("checking the platform account is bootstrapped: %w", err)
 	}
@@ -284,10 +307,19 @@ func NewServer(cfg Config) (*server.Server, error) {
 				caller.RegisterCallerServiceServer(srv, &CallerService{})
 				identityv1.RegisterIdentityServiceServer(srv, &IdentityService{providers: providers})
 				identityadmin.RegisterIdentityAdminServiceServer(srv, &IdentityAdminService{providers: providers})
+				taskService := taskService{
+					store:     cfg.Store,
+					registry:  cfg.Tasks,
+					workflows: cfg.TaskWorkflows,
+					logger:    cfg.Logger.WithName("tasks"),
+				}
+				tasksv1.RegisterTasksServiceServer(srv, &TasksService{taskService: taskService})
+				taskadmin.RegisterTaskAdminServiceServer(srv, &TaskAdminService{taskService: taskService})
 				if issuer != nil {
 					sites.RegisterSitesServiceServer(srv, &SitesService{
 						store:     cfg.Store,
 						workflows: cfg.SiteWorkflows,
+						tasks:     cfg.TaskWorkflows,
 						signer:    server.NewCertificateSigner(issuer, denylist, cfg.Logger.WithName("sites")),
 						logger:    cfg.Logger.WithName("sites"),
 					})

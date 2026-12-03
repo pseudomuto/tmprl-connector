@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/api/taskadmin/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/api"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
@@ -143,6 +144,70 @@ func TestServerEndsTheWorkflowWhenDeletingASite(t *testing.T) {
 		_, err := client.DeleteSite(ctx, sites.DeleteSiteRequest_builder{Id: new("nope")}.Build())
 		require.Equal(t, codes.NotFound, status.Code(err), "error: %v", err)
 		require.Empty(t, cfg.SiteWorkflows.(*fakeSiteWorkflows).calls())
+	})
+}
+
+func TestServerNudgesTasksWhenDeletingASite(t *testing.T) {
+	t.Parallel()
+
+	newServer := func(t *testing.T, workflows *fakeTaskWorkflows) (*tasksServer, sites.SitesServiceClient, context.Context) {
+		t.Helper()
+
+		env := servertest.NewEnv(t)
+		broker := servertest.NewBroker(t)
+		cfg := withIssuance(t, env, config(t, env, broker))
+		cfg.TaskWorkflows = workflows
+		addr := startServer(t, cfg)
+		conn := servertest.Dial(t, addr, env.ClientTLS(nil))
+
+		ts := &tasksServer{
+			cfg:         cfg,
+			broker:      broker,
+			workflows:   workflows,
+			admin:       taskadmin.NewTaskAdminServiceClient(conn),
+			globalAdmin: servertest.TokenContext(t, broker.GlobalAdmin(t)),
+		}
+		return ts, sites.NewSitesServiceClient(conn), servertest.TokenContext(t, broker.AccountAdmin(t))
+	}
+
+	t.Run("it nudges each unfinished task of the site", func(t *testing.T) {
+		t.Parallel()
+
+		ts, client, ctx := newServer(t, &fakeTaskWorkflows{})
+		ts.createSite(t, acmeAccountID, "edge-1")
+		ts.createSite(t, acmeAccountID, "edge-2")
+		first := ts.createTask(t, acmeAccountID, "edge-1")
+		second := ts.createTask(t, acmeAccountID, "edge-1")
+		finished := ts.createTask(t, acmeAccountID, "edge-1")
+		ts.createTask(t, acmeAccountID, "edge-2")
+		_, err := ts.admin.CancelTask(ts.globalAdmin, taskadmin.CancelTaskRequest_builder{
+			AccountId: new(acmeAccountID), Id: new(finished.GetId()),
+		}.Build())
+		require.NoError(t, err)
+		before := len(ts.workflows.nudgeCalls())
+
+		_, err = client.DeleteSite(ctx, sites.DeleteSiteRequest_builder{Id: new("edge-1")}.Build())
+		require.NoError(t, err)
+
+		require.ElementsMatch(t, []taskCall{
+			{accountID: acmeAccountID, taskID: first.GetId()},
+			{accountID: acmeAccountID, taskID: second.GetId()},
+		}, ts.workflows.nudgeCalls()[before:])
+	})
+
+	t.Run("it succeeds when nudging fails", func(t *testing.T) {
+		t.Parallel()
+
+		ts, client, ctx := newServer(t, &fakeTaskWorkflows{nudgeErr: errors.New("temporal is down")})
+		ts.createSite(t, acmeAccountID, "edge-1")
+		ts.createTask(t, acmeAccountID, "edge-1")
+
+		_, err := client.DeleteSite(ctx, sites.DeleteSiteRequest_builder{Id: new("edge-1")}.Build())
+		require.NoError(t, err)
+		require.Len(t, ts.workflows.nudgeCalls(), 1)
+
+		_, err = client.GetSite(ctx, sites.GetSiteRequest_builder{Id: new("edge-1")}.Build())
+		require.Equal(t, codes.NotFound, status.Code(err), "error: %v", err)
 	})
 }
 

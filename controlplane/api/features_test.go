@@ -17,8 +17,8 @@ import (
 	_ "github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
 	_ "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
 	_ "github.com/pseudomuto/tmprl-connector/controlplane/api/taskadmin/v1"
-	_ "github.com/pseudomuto/tmprl-connector/controlplane/api/tasks/v1"
 	_ "github.com/pseudomuto/tmprl-connector/controlplane/api/taskkinds/v1"
+	_ "github.com/pseudomuto/tmprl-connector/controlplane/api/tasks/v1"
 )
 
 // strictVisibility matches the option on a line of its own, so a commented
