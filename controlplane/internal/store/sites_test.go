@@ -158,13 +158,18 @@ func TestDeleteSite(t *testing.T) {
 func TestDeleteSiteTasks(t *testing.T) {
 	t.Parallel()
 
-	s := storetest.NewStore(t)
+	databaseURL := storetest.NewDatabase(t)
+	s := storetest.OpenStore(t, databaseURL)
+	_, err := s.Migrate(t.Context())
+	require.NoError(t, err)
 	acme, _ := twoAccounts(t, s)
 
 	blocked := createTask(t, s, acme.ID, "edge-1")
 	pending := createTask(t, s, acme.ID, "edge-1")
-	_, err := s.SetTaskWaitState(t.Context(), acme.ID, pending.ID, store.TaskPending, "")
+	_, err = s.SetTaskWaitState(t.Context(), acme.ID, pending.ID, store.TaskPending, "")
 	require.NoError(t, err)
+	accepted := insertTasks(t, databaseURL, acme.ID, "edge-1", store.TaskAccepted, 1)
+	running := insertTasks(t, databaseURL, acme.ID, "edge-1", store.TaskRunning, 1)
 	cancelled := createTask(t, s, acme.ID, "edge-1")
 	_, err = s.CancelTask(t.Context(), acme.ID, cancelled.ID)
 	require.NoError(t, err)
@@ -172,9 +177,10 @@ func TestDeleteSiteTasks(t *testing.T) {
 
 	_, taskIDs, err := s.DeleteSite(t.Context(), acme.ID, "edge-1")
 	require.NoError(t, err)
-	require.ElementsMatch(t, []string{blocked.ID, pending.ID}, taskIDs, "only the unfinished tasks")
+	require.ElementsMatch(t, []string{blocked.ID, pending.ID, accepted[0], running[0]}, taskIDs,
+		"only the unfinished tasks")
 
-	for _, id := range []string{blocked.ID, pending.ID, cancelled.ID} {
+	for _, id := range []string{blocked.ID, pending.ID, accepted[0], running[0], cancelled.ID} {
 		_, err := s.GetTask(t.Context(), acme.ID, id)
 		require.ErrorIs(t, err, store.ErrNotFound, "task %s goes with its site", id)
 	}

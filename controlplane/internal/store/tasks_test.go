@@ -91,6 +91,11 @@ func TestGetTask(t *testing.T) {
 		require.ErrorIs(t, err, store.ErrNotFound)
 	})
 
+	t.Run("an ID with the wrong separators is not found", func(t *testing.T) {
+		_, err := s.GetTask(t.Context(), acme.ID, "12345678x1234x1234x1234x123456789012")
+		require.ErrorIs(t, err, store.ErrNotFound)
+	})
+
 	t.Run("an unknown ID is not found", func(t *testing.T) {
 		_, err := s.GetTask(t.Context(), acme.ID, "00000000-0000-0000-0000-000000000000")
 		require.ErrorIs(t, err, store.ErrNotFound)
@@ -151,7 +156,7 @@ func TestListTasks(t *testing.T) {
 		require.Error(t, err)
 	})
 
-	t.Run("paging returns every task once, in order", func(t *testing.T) {
+	t.Run("paging returns every task once, in order, across tied created_at", func(t *testing.T) {
 		databaseURL := storetest.NewDatabase(t)
 		s := storetest.OpenStore(t, databaseURL)
 		_, err := s.Migrate(t.Context())
@@ -161,36 +166,49 @@ func TestListTasks(t *testing.T) {
 		_, err = s.CreateSite(t.Context(), acct.ID, "edge-1", "")
 		require.NoError(t, err)
 
-		// Two tasks share a transaction, so they share created_at.
-		var want []string
-		for range 3 {
-			want = append([]string{createTask(t, s, acct.ID, "edge-1").ID}, want...)
-		}
+		// The two tasks created in one transaction share created_at and sit
+		// in the middle, so with a limit of 2 they straddle the page
+		// boundary, and with 1 every boundary falls inside or next to them.
+		oldest := createTask(t, s, acct.ID, "edge-1")
+		tied := insertTasks(t, databaseURL, acct.ID, "edge-1", store.TaskBlocked, 2)
+		newest := createTask(t, s, acct.ID, "edge-1")
 
-		sameTime := createTasksInOneTx(t, databaseURL, acct.ID, "edge-1", 2)
 		all, err := s.ListTasks(t.Context(), acct.ID, store.TaskFilter{Limit: 10})
 		require.NoError(t, err)
-		require.Len(t, all, 5)
-		require.Equal(t, all[0].CreatedAt, all[1].CreatedAt, "two tasks created together")
-		require.ElementsMatch(t, sameTime, ids(all[:2]))
+		require.Len(t, all, 4)
+		require.Equal(t, newest.ID, all[0].ID)
+		require.Equal(t, oldest.ID, all[3].ID)
+		require.Equal(t, all[1].CreatedAt, all[2].CreatedAt, "two tasks created together")
+		require.ElementsMatch(t, tied, ids(all[1:3]))
+		require.Greater(t, all[1].ID, all[2].ID, "ties break by ID, descending")
 
-		var got []string
-		var after *store.TaskCursor
-		for range 10 {
-			page, err := s.ListTasks(t.Context(), acct.ID, store.TaskFilter{After: after, Limit: 2})
-			require.NoError(t, err)
-			if len(page) == 0 {
-				break
+		for _, limit := range []int{1, 2, 3} {
+			var got []string
+			var after *store.TaskCursor
+			for range 10 {
+				page, err := s.ListTasks(t.Context(), acct.ID, store.TaskFilter{After: after, Limit: limit})
+				require.NoError(t, err)
+				if len(page) == 0 {
+					break
+				}
+
+				got = append(got, ids(page)...)
+				last := page[len(page)-1]
+				after = &store.TaskCursor{CreatedAt: last.CreatedAt, ID: last.ID}
 			}
 
-			got = append(got, ids(page)...)
-			last := page[len(page)-1]
-			after = &store.TaskCursor{CreatedAt: last.CreatedAt, ID: last.ID}
+			require.Equal(t, ids(all), got, "limit %d", limit)
 		}
+	})
 
-		require.Equal(t, ids(all), got)
-		require.Len(t, got, 5)
-		require.Equal(t, want, got[2:])
+	t.Run("a cursor whose ID isn't a canonical UUID is refused", func(t *testing.T) {
+		for _, id := range []string{"", "not-a-uuid", "12345678x1234x1234x1234x123456789012"} {
+			_, err := s.ListTasks(t.Context(), acme.ID, store.TaskFilter{
+				After: &store.TaskCursor{CreatedAt: first.CreatedAt, ID: id},
+				Limit: 10,
+			})
+			require.ErrorIs(t, err, store.ErrInvalidCursor, "ID %q", id)
+		}
 	})
 }
 
@@ -253,6 +271,12 @@ func TestSetTaskWaitState(t *testing.T) {
 
 	t.Run("a malformed ID is not found", func(t *testing.T) {
 		_, err := s.SetTaskWaitState(t.Context(), acme.ID, "not-a-uuid", store.TaskPending, "")
+		require.ErrorIs(t, err, store.ErrNotFound)
+	})
+
+	t.Run("an ID with the wrong separators is not found", func(t *testing.T) {
+		_, err := s.SetTaskWaitState(t.Context(), acme.ID, "12345678x1234x1234x1234x123456789012",
+			store.TaskPending, "")
 		require.ErrorIs(t, err, store.ErrNotFound)
 	})
 }
@@ -370,21 +394,27 @@ func TestFailTask(t *testing.T) {
 func TestListUnfinishedTaskIDs(t *testing.T) {
 	t.Parallel()
 
-	s := storetest.NewStore(t)
+	databaseURL := storetest.NewDatabase(t)
+	s := storetest.OpenStore(t, databaseURL)
+	_, err := s.Migrate(t.Context())
+	require.NoError(t, err)
 	acme, _ := twoAccounts(t, s)
 
 	blocked := createTask(t, s, acme.ID, "edge-1")
 	pending := createTask(t, s, acme.ID, "edge-1")
-	_, err := s.SetTaskWaitState(t.Context(), acme.ID, pending.ID, store.TaskPending, "")
+	_, err = s.SetTaskWaitState(t.Context(), acme.ID, pending.ID, store.TaskPending, "")
 	require.NoError(t, err)
+	accepted := insertTasks(t, databaseURL, acme.ID, "edge-1", store.TaskAccepted, 1)
+	running := insertTasks(t, databaseURL, acme.ID, "edge-1", store.TaskRunning, 1)
 	cancelled := createTask(t, s, acme.ID, "edge-1")
 	_, err = s.CancelTask(t.Context(), acme.ID, cancelled.ID)
 	require.NoError(t, err)
+	insertTasks(t, databaseURL, acme.ID, "edge-1", store.TaskSucceeded, 1)
 	createTask(t, s, acme.ID, "edge-2")
 
 	ids, err := s.ListUnfinishedTaskIDs(t.Context(), acme.ID, "edge-1")
 	require.NoError(t, err)
-	require.ElementsMatch(t, []string{blocked.ID, pending.ID}, ids)
+	require.ElementsMatch(t, []string{blocked.ID, pending.ID, accepted[0], running[0]}, ids)
 }
 
 func TestTaskStateFinished(t *testing.T) {
@@ -438,10 +468,11 @@ func createTask(t *testing.T, s *store.Store, accountID, siteID string) *store.T
 	return task
 }
 
-// createTasksInOneTx inserts n tasks in a single transaction, so they share a
-// created_at, and returns their IDs. The store has no such operation, so this
-// goes around it.
-func createTasksInOneTx(t *testing.T, databaseURL, accountID, siteID string, n int) []string {
+// insertTasks inserts n tasks in the given state in a single transaction, so
+// they share a created_at, and returns their IDs. The store has no such
+// operation (and can't create ACCEPTED or RUNNING tasks), so this goes around
+// it.
+func insertTasks(t *testing.T, databaseURL, accountID, siteID string, state store.TaskState, n int) []string {
 	t.Helper()
 
 	conn, err := pgx.Connect(t.Context(), databaseURL)
@@ -456,8 +487,8 @@ func createTasksInOneTx(t *testing.T, databaseURL, accountID, siteID string, n i
 		var id string
 		require.NoError(t, tx.QueryRow(t.Context(),
 			`INSERT INTO tasks (account_id, site_id, kind, params, manifest, images, permissions, state, created_by)
-			 VALUES ($1, $2, 'restart', '{}', '{}', '{}', '[]', 'BLOCKED', 'user-1') RETURNING id::text`,
-			accountID, siteID).Scan(&id))
+			 VALUES ($1, $2, 'restart', '{}', '{}', '{}', '[]', $3, 'user-1') RETURNING id::text`,
+			accountID, siteID, string(state)).Scan(&id))
 		ids = append(ids, id)
 	}
 

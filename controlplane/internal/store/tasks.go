@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -33,9 +34,6 @@ const (
 	TaskCancelled TaskState = "CANCELLED"
 	TaskExpired   TaskState = "EXPIRED"
 
-	// nilUUID is the all-zero UUID, a placeholder for an unused cursor.
-	nilUUID = "00000000-0000-0000-0000-000000000000"
-
 	// taskExpiredReason is the reason ExpireTask records.
 	taskExpiredReason = "not accepted within 7 days"
 
@@ -43,10 +41,20 @@ const (
 	foreignKeyViolation = "23503"
 )
 
-// ErrInvalidTransition means a task isn't in a state the requested change
-// can start from, or the change isn't one the store allows. The store is the
-// authority on the task state machine, so callers can't skip it.
-var ErrInvalidTransition = errors.New("invalid task state transition")
+var (
+	// ErrInvalidCursor means a TaskCursor's ID isn't a task ID, so it can't
+	// mark a position in ListTasks's order.
+	ErrInvalidCursor = errors.New("invalid task cursor")
+
+	// ErrInvalidTransition means a task isn't in a state the requested
+	// change can start from, or the change isn't one the store allows. The
+	// store is the authority on the task state machine, so callers can't
+	// skip it.
+	ErrInvalidTransition = errors.New("invalid task state transition")
+
+	// taskIDPattern matches a canonical task ID.
+	taskIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+)
 
 type (
 	// TaskState is where a task is in its life.
@@ -274,19 +282,19 @@ func (s *Store) ListTasks(ctx context.Context, accountID string, f TaskFilter) (
 		SiteID:    f.SiteID,
 		State:     string(f.State),
 		Lim:       int32(f.Limit),
-
-		// Postgres casts the cursor ID to a UUID even when HasAfter is
-		// unset, so it can't be empty.
-		AfterID: nilUUID,
 	}
 	if f.After != nil {
 		if !validTaskID(f.After.ID) {
-			return nil, fmt.Errorf("listing tasks: cursor ID %q isn't a task ID", f.After.ID)
+			return nil, fmt.Errorf("listing tasks: cursor ID %q isn't a task ID: %w", f.After.ID, ErrInvalidCursor)
+		}
+
+		// The ID is already checked, so Scan can't fail.
+		if err := params.AfterID.Scan(f.After.ID); err != nil {
+			return nil, fmt.Errorf("listing tasks: cursor ID %q: %w", f.After.ID, ErrInvalidCursor)
 		}
 
 		params.HasAfter = true
 		params.AfterCreatedAt = f.After.CreatedAt
-		params.AfterID = f.After.ID
 	}
 
 	rows, err := s.q.ListTasks(ctx, params)
@@ -427,9 +435,10 @@ func taskFromRow(row dbq.Task) (*Task, error) {
 	return task, nil
 }
 
-// validTaskID reports whether id is a UUID, so a malformed one is answered as
-// not found instead of reaching Postgres, which rejects it with an error.
+// validTaskID reports whether id is a UUID in the canonical lowercase
+// hyphenated form Postgres returns, so a malformed one is answered as not
+// found instead of reaching Postgres, which rejects it with an error.
+// pgtype.UUID.Scan isn't strict enough: it doesn't check the separators.
 func validTaskID(id string) bool {
-	var u pgtype.UUID
-	return u.Scan(id) == nil
+	return taskIDPattern.MatchString(id)
 }

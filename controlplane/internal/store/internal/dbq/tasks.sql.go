@@ -160,7 +160,7 @@ type ListTasksParams struct {
 	State          string
 	HasAfter       bool
 	AfterCreatedAt time.Time
-	AfterID        string
+	AfterID        pgtype.UUID
 	Lim            int32
 }
 

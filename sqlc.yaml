@@ -13,7 +13,7 @@ sql:
         out: controlplane/internal/store/internal/dbq
         sql_package: pgx/v5
         overrides:
-          - db_type: uuid
+          - column: tasks.id
             go_type: string
           - db_type: timestamptz
             go_type: time.Time
