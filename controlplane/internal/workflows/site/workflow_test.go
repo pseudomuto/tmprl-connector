@@ -1,0 +1,263 @@
+package site_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/workflows/site"
+	"github.com/pseudomuto/tmprl-connector/internal/temporal/sitewf"
+)
+
+type (
+	// harness runs the site workflow in a test environment with its
+	// activities mocked, recording every call they get.
+	harness struct {
+		t   *testing.T
+		env *testsuite.TestWorkflowEnvironment
+
+		mu          sync.Mutex
+		exists      bool
+		recordErr   error
+		existsCalls []call
+		records     []call
+	}
+
+	// call is one activity invocation.
+	call struct {
+		accountID string
+		siteID    string
+		status    store.SiteStatus
+	}
+
+	// sent is a heartbeat sent by the harness and its outcome.
+	sent struct {
+		at   time.Time
+		done bool
+		err  error
+	}
+)
+
+func TestWorkflow(t *testing.T) {
+	t.Parallel()
+
+	hb := sitewf.Heartbeat{
+		OperatorVersion: "v1.2.3",
+		TasksEnabled:    true,
+		AllowedImages:   []string{"ghcr.io/acme/*"},
+	}
+
+	t.Run("the first heartbeat records status", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		first := h.heartbeat(time.Second, hb)
+		h.run()
+
+		require.True(t, first.done)
+		require.NoError(t, first.err)
+		require.Len(t, h.records, 1)
+		require.Equal(t, call{
+			accountID: "acmeco",
+			siteID:    "gcp-1",
+			status: store.SiteStatus{
+				LastContactAt:   first.at,
+				OperatorVersion: hb.OperatorVersion,
+				TasksEnabled:    hb.TasksEnabled,
+				AllowedImages:   hb.AllowedImages,
+			},
+		}, h.records[0])
+		require.Equal(t, []call{{accountID: "acmeco", siteID: "gcp-1"}}, h.existsCalls)
+	})
+
+	t.Run("a repeat heartbeat within a minute writes nothing", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.heartbeat(time.Second, hb)
+		repeat := h.heartbeat(31*time.Second, hb)
+		h.run()
+
+		require.True(t, repeat.done)
+		require.NoError(t, repeat.err)
+		require.Len(t, h.records, 1)
+	})
+
+	t.Run("a heartbeat a minute later records contact", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		first := h.heartbeat(time.Second, hb)
+		later := h.heartbeat(61*time.Second, hb)
+		h.run()
+
+		require.Len(t, h.records, 2)
+		require.Equal(t, time.Minute, later.at.Sub(first.at))
+		require.Equal(t, later.at, h.records[1].status.LastContactAt)
+	})
+
+	t.Run("a changed allowlist is recorded immediately", func(t *testing.T) {
+		t.Parallel()
+
+		changed := hb
+		changed.AllowedImages = []string{"ghcr.io/acme/*", "docker.io/acme/*"}
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.heartbeat(time.Second, hb)
+		second := h.heartbeat(6*time.Second, changed)
+		h.run()
+
+		require.Len(t, h.records, 2)
+		require.Equal(t, second.at, h.records[1].status.LastContactAt)
+		require.Equal(t, changed.AllowedImages, h.records[1].status.AllowedImages)
+	})
+
+	t.Run("an unknown site rejects heartbeats and completes", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.exists = false
+		first := h.heartbeat(0, hb)
+		h.run()
+
+		require.True(t, first.done)
+		requireUnknownSite(t, first.err)
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
+		require.Empty(t, h.records)
+	})
+
+	t.Run("a site deleted while running completes the workflow", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.recordErr = temporal.NewNonRetryableApplicationError(
+			"site is gone", sitewf.ErrTypeUnknownSite, nil,
+		)
+		h.heartbeat(time.Second, hb)
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
+		require.Len(t, h.records, 1)
+	})
+
+	t.Run("continue-as-new carries state", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		first := h.heartbeat(time.Second, hb)
+		h.env.RegisterDelayedCallback(func() {
+			h.env.SetContinueAsNewSuggested(true)
+		}, 10*time.Second)
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		canErr, ok := errors.AsType[*workflow.ContinueAsNewError](h.env.GetWorkflowError())
+		require.True(t, ok, "want continue-as-new, got %v", h.env.GetWorkflowError())
+
+		var state *site.State
+		require.NoError(t, converter.GetDefaultDataConverter().FromPayloads(canErr.Input, &state))
+		require.Equal(t, &site.State{
+			LastContactAt:        first.at,
+			LastWrittenContactAt: first.at,
+			OperatorVersion:      hb.OperatorVersion,
+			TasksEnabled:         hb.TasksEnabled,
+			AllowedImages:        hb.AllowedImages,
+		}, state)
+	})
+
+	t.Run("a malformed workflow ID fails the workflow", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, "site/acmeco/gcp-1/extra")
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.ErrorContains(t, h.env.GetWorkflowError(), "not a site workflow ID")
+		require.Empty(t, h.existsCalls)
+		require.Empty(t, h.records)
+	})
+}
+
+// newHarness returns a harness for a workflow with the given ID, whose site
+// exists and whose status writes succeed until the test says otherwise.
+func newHarness(t *testing.T, workflowID string) *harness {
+	t.Helper()
+
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: workflowID})
+
+	h := &harness{t: t, env: env, exists: true}
+	a := &site.Activities{}
+	site.Register(env, a)
+
+	env.OnActivity(a.SiteExists, mock.Anything, mock.Anything, mock.Anything).Return(
+		func(_ context.Context, accountID, siteID string) (bool, error) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+
+			h.existsCalls = append(h.existsCalls, call{accountID: accountID, siteID: siteID})
+
+			return h.exists, nil
+		},
+	)
+	env.OnActivity(a.RecordSiteStatus, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(
+		func(_ context.Context, accountID, siteID string, st store.SiteStatus) error {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+
+			h.records = append(h.records, call{accountID: accountID, siteID: siteID, status: st})
+
+			return h.recordErr
+		},
+	)
+
+	return h
+}
+
+// heartbeat sends hb as a heartbeat update after delay and returns its
+// outcome, which is filled in by the time run returns.
+func (h *harness) heartbeat(delay time.Duration, hb sitewf.Heartbeat) *sent {
+	s := &sent{}
+	h.env.RegisterDelayedCallback(func() {
+		// The test clock is local time; activity arguments arrive in UTC.
+		s.at = h.env.Now().UTC()
+		h.env.UpdateWorkflow(sitewf.HeartbeatUpdate, "", &testsuite.TestUpdateCallback{
+			OnReject: func(err error) { s.done, s.err = true, err },
+			OnComplete: func(_ any, err error) {
+				s.done, s.err = true, err
+			},
+		}, hb)
+	}, delay)
+
+	return s
+}
+
+// run executes the workflow. A workflow still running after ten minutes is
+// canceled, so tests of the long-running path end.
+func (h *harness) run() {
+	h.env.RegisterDelayedCallback(h.env.CancelWorkflow, 10*time.Minute)
+	h.env.ExecuteWorkflow(sitewf.WorkflowType)
+}
+
+// requireUnknownSite checks that err is the workflow's unknown site failure.
+func requireUnknownSite(t *testing.T, err error) {
+	t.Helper()
+
+	appErr, ok := errors.AsType[*temporal.ApplicationError](err)
+	require.True(t, ok, "want an application error, got %v", err)
+	require.Equal(t, sitewf.ErrTypeUnknownSite, appErr.Type())
+}
