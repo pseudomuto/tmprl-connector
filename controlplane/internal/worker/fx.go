@@ -17,6 +17,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/workflows/site"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/workflows/sweeper"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/workflows/task"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/taskwf"
@@ -38,10 +39,12 @@ const (
 //
 // When the app starts it checks, in this order, that the database has every
 // migration (so a worker never runs against an old schema), that Temporal
-// answers, and then starts a worker on temporal.TaskQueue running the site
-// and task workflows and their activities. It serves /healthz (always 200)
-// and /readyz (200 once the worker has started, 503 while stopping) on
-// Config.Health.Addr.
+// answers, and then starts a worker on temporal.TaskQueue running the site,
+// task, and sweeper workflows and their activities. Once the worker runs it
+// starts the sweeper, which is a no-op while one already runs in the
+// namespace; a failure to start it is logged, not fatal. It serves /healthz
+// (always 200) and /readyz (200 once the worker has started, 503 while
+// stopping) on Config.Health.Addr.
 // If the worker fails while running, it logs why and shuts the app down with
 // exit code 1.
 var Module = fx.Module("worker",
@@ -121,11 +124,23 @@ func run(p runParams) {
 			})
 			site.Register(w, &site.Activities{Store: p.Store, Tasks: taskwf.NewClient(p.Client)})
 			task.Register(w, &task.Activities{Store: p.Store})
+			sweeper.Register(w, &sweeper.Activities{Store: p.Store, Tasks: taskwf.NewClient(p.Client)})
 			if err := w.Start(); err != nil {
 				_ = lis.Close()
 				return fmt.Errorf("starting the Temporal worker: %w", err)
 			}
 			ready.Store(true)
+
+			// Temporal answered moments ago, so this rarely fails, and when it
+			// does the sweeper most likely already runs, started by another
+			// worker or an earlier start. Failing the worker over it would
+			// stop task workflows running too; every worker start tries again.
+			sweepCtx, cancel := context.WithTimeout(ctx, checkTimeout)
+			err = sweeper.NewClient(p.Client).Start(sweepCtx)
+			cancel()
+			if err != nil {
+				p.Logger.Error(err, "starting the task sweeper; it starts again with the next worker")
+			}
 
 			health = &http.Server{Handler: healthHandler(&ready), ReadHeaderTimeout: healthReadHeaderTimeout}
 			go func() {

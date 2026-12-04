@@ -169,6 +169,13 @@ type (
 		CreatedAt time.Time
 		ID        string
 	}
+
+	// TaskKey names a task in any account: ListUnfinishedTasks's result,
+	// and the cursor that pages through it.
+	TaskKey struct {
+		AccountID string
+		ID        string
+	}
 )
 
 // Finished reports whether s is a final state: a task in it never changes
@@ -429,6 +436,47 @@ func (s *Store) ListUnfinishedTaskIDs(ctx context.Context, accountID, siteID str
 	}
 
 	return ids, nil
+}
+
+// ListUnfinishedTasks returns up to limit tasks that aren't in a finished
+// state, ordered by account and then ID, strictly after after (nil for the
+// first page). A page shorter than limit is the last one.
+//
+// It's the one method not scoped to an account, by design: the sweeper uses
+// it to restart every unfinished task's workflow, whatever its account. It
+// returns only the tasks' keys, never their contents, so nothing tenant
+// scoped should call it.
+func (s *Store) ListUnfinishedTasks(ctx context.Context, after *TaskKey, limit int) ([]TaskKey, error) {
+	if limit <= 0 || limit > math.MaxInt32 {
+		return nil, fmt.Errorf("listing unfinished tasks: limit must be from 1 to %d, got %d", math.MaxInt32, limit)
+	}
+
+	params := dbq.ListUnfinishedTasksParams{Lim: int32(limit)}
+	if after != nil {
+		if !validTaskID(after.ID) {
+			return nil, fmt.Errorf("listing unfinished tasks: cursor ID %q isn't a task ID: %w", after.ID, ErrInvalidCursor)
+		}
+
+		// The ID is already checked, so Scan can't fail.
+		if err := params.AfterID.Scan(after.ID); err != nil {
+			return nil, fmt.Errorf("listing unfinished tasks: cursor ID %q: %w", after.ID, ErrInvalidCursor)
+		}
+
+		params.HasAfter = true
+		params.AfterAccountID = after.AccountID
+	}
+
+	rows, err := s.q.ListUnfinishedTasks(ctx, params)
+	if err != nil {
+		return nil, fmt.Errorf("listing unfinished tasks: %w", err)
+	}
+
+	keys := make([]TaskKey, 0, len(rows))
+	for _, row := range rows {
+		keys = append(keys, TaskKey{AccountID: row.AccountID, ID: row.ID})
+	}
+
+	return keys, nil
 }
 
 // ReportTask records siteID's report on accountID's task. The store is the

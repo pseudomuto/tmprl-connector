@@ -74,11 +74,14 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   `ReportUpdate`, and `Client`, whose `Start` and `Nudge` the control plane calls and whose `Report` the data plane
   calls). Nothing else builds a Temporal client or a site or task workflow ID.
 - `controlplane/internal/workflows` holds the workflows and activities the control plane worker runs, one package per
-  workflow (`site`, `task`). Only `controlplane worker` registers them; the servers only start, update, signal, and end
-  workflows through `sitewf.Client` and `taskwf.Client`. Activities reach Postgres through `store`, like the rest of
-  the control plane. Workflows aren't versioned (no `workflow.GetVersion` shims; there are no users). When a change to
-  a workflow's code can't replay old histories, terminate its running workflows on upgrade: site workflows restart on
-  the next heartbeat through update-with-start, and task workflows restart from their rows via `taskwf.Client.Start`.
+  workflow (`site`, `task`, `sweeper`). Only `controlplane worker` registers them; the servers only start, update,
+  signal, and end workflows through `sitewf.Client` and `taskwf.Client`. Activities reach Postgres through `store`, like
+  the rest of the control plane. Workflows aren't versioned (no `workflow.GetVersion` shims; there are no users). When
+  a change to a workflow's code can't replay old histories, terminate its running workflows on upgrade: site workflows
+  restart on the next heartbeat through update-with-start, and task workflows restart from their rows via
+  `taskwf.Client.Start`. Terminating task workflows on deploy is safe because the sweeper (`sweeper`, one `task-sweeper`
+  workflow per namespace that every worker starts) restarts every unfinished task's workflow within 5 minutes; it also
+  recovers a task whose start failed in `CreateTask`.
 - `controlplane/internal/tasks` owns the task kinds (`Kind`, and the `Registry` of those with an image configured under
   `tasks.images`) and the evaluation rule (`Evaluate`) that decides whether a waiting task is `BLOCKED` or `PENDING`.
   It generates the manifests the operator runs (`Registry.Prepare`) and never talks to Temporal. A kind's Job must

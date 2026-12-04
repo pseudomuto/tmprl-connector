@@ -1,9 +1,11 @@
 -- Queries for the tasks table. sqlc generates
 -- controlplane/internal/store/internal/dbq from these (`dev generate`).
 --
--- Every query is scoped to one account, so a task ID from another account is
--- never found. A change that depends on a task's current state runs in a
--- transaction that locks the row first with GetTaskForUpdate; see the store.
+-- Every query but ListUnfinishedTasks is scoped to one account, so a task ID
+-- from another account is never found. ListUnfinishedTasks is the sweeper's,
+-- which restarts every unfinished task's workflow whatever its account. A
+-- change that depends on a task's current state runs in a transaction that
+-- locks the row first with GetTaskForUpdate; see the store.
 
 -- name: CreateTask :one
 INSERT INTO tasks (
@@ -100,4 +102,15 @@ WHERE account_id = @account_id AND site_id = @site_id
   AND state IN ('ACCEPTED', 'RUNNING')
   AND cancel_requested_at IS NOT NULL
 ORDER BY cancel_requested_at, id
+LIMIT @lim;
+
+-- name: ListUnfinishedTasks :many
+-- Pages through every account's tasks that aren't in a finished state, by
+-- account and then ID: those strictly after the (@after_account_id,
+-- @after_id) cursor when @has_after is set, at most @lim of them. The primary
+-- key serves the order.
+SELECT account_id, id::text FROM tasks
+WHERE state NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED', 'EXPIRED')
+  AND (NOT @has_after::bool OR (account_id, id) > (@after_account_id::text, @after_id::uuid))
+ORDER BY account_id, id
 LIMIT @lim;

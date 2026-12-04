@@ -38,9 +38,11 @@ type CreateTaskParams struct {
 // Queries for the tasks table. sqlc generates
 // controlplane/internal/store/internal/dbq from these (`dev generate`).
 //
-// Every query is scoped to one account, so a task ID from another account is
-// never found. A change that depends on a task's current state runs in a
-// transaction that locks the row first with GetTaskForUpdate; see the store.
+// Every query but ListUnfinishedTasks is scoped to one account, so a task ID
+// from another account is never found. ListUnfinishedTasks is the sweeper's,
+// which restarts every unfinished task's workflow whatever its account. A
+// change that depends on a task's current state runs in a transaction that
+// locks the row first with GetTaskForUpdate; see the store.
 func (q *Queries) CreateTask(ctx context.Context, arg CreateTaskParams) (Task, error) {
 	row := q.db.QueryRow(ctx, createTask,
 		arg.AccountID,
@@ -342,6 +344,55 @@ func (q *Queries) ListUnfinishedTaskIDs(ctx context.Context, arg ListUnfinishedT
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnfinishedTasks = `-- name: ListUnfinishedTasks :many
+SELECT account_id, id::text FROM tasks
+WHERE state NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED', 'EXPIRED')
+  AND (NOT $1::bool OR (account_id, id) > ($2::text, $3::uuid))
+ORDER BY account_id, id
+LIMIT $4
+`
+
+type ListUnfinishedTasksParams struct {
+	HasAfter       bool
+	AfterAccountID string
+	AfterID        pgtype.UUID
+	Lim            int32
+}
+
+type ListUnfinishedTasksRow struct {
+	AccountID string
+	ID        string
+}
+
+// Pages through every account's tasks that aren't in a finished state, by
+// account and then ID: those strictly after the (@after_account_id,
+// @after_id) cursor when @has_after is set, at most @lim of them. The primary
+// key serves the order.
+func (q *Queries) ListUnfinishedTasks(ctx context.Context, arg ListUnfinishedTasksParams) ([]ListUnfinishedTasksRow, error) {
+	rows, err := q.db.Query(ctx, listUnfinishedTasks,
+		arg.HasAfter,
+		arg.AfterAccountID,
+		arg.AfterID,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnfinishedTasksRow
+	for rows.Next() {
+		var i ListUnfinishedTasksRow
+		if err := rows.Scan(&i.AccountID, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

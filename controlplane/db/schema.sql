@@ -74,3 +74,5 @@ CREATE TABLE tasks (
   FOREIGN KEY (account_id, site_id) REFERENCES sites (account_id, id) ON DELETE CASCADE
 );
 CREATE INDEX tasks_by_site_and_state ON tasks (account_id, site_id, state);
+-- Serves ListTasks's account-wide page, newest first.
+CREATE INDEX tasks_by_account_created ON tasks (account_id, created_at DESC, id DESC);

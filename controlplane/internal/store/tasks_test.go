@@ -1,8 +1,10 @@
 package store_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -960,6 +962,86 @@ func TestListUnfinishedTaskIDs(t *testing.T) {
 	ids, err := s.ListUnfinishedTaskIDs(t.Context(), acme.ID, "edge-1")
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{blocked.ID, pending.ID, accepted[0], running[0]}, ids)
+}
+
+func TestListUnfinishedTasks(t *testing.T) {
+	t.Parallel()
+
+	databaseURL := storetest.NewDatabase(t)
+	s := storetest.OpenStore(t, databaseURL)
+	_, err := s.Migrate(t.Context())
+	require.NoError(t, err)
+	acme, globex := twoAccounts(t, s)
+
+	var want []store.TaskKey
+	for _, acct := range []string{acme.ID, globex.ID} {
+		blocked := createTask(t, s, acct, "edge-1")
+		pending := createTask(t, s, acct, "edge-1")
+		_, err = s.SetTaskWaitState(t.Context(), acct, pending.ID, store.TaskPending, "")
+		require.NoError(t, err)
+		accepted := insertTasks(t, databaseURL, acct, "edge-1", store.TaskAccepted, 1)
+		running := insertTasks(t, databaseURL, acct, "edge-1", store.TaskRunning, 1)
+
+		cancelled := createTask(t, s, acct, "edge-1")
+		_, err = s.CancelTask(t.Context(), acct, cancelled.ID)
+		require.NoError(t, err)
+		for _, state := range []store.TaskState{store.TaskSucceeded, store.TaskFailed, store.TaskExpired} {
+			insertTasks(t, databaseURL, acct, "edge-1", state, 1)
+		}
+
+		for _, id := range []string{blocked.ID, pending.ID, accepted[0], running[0]} {
+			want = append(want, store.TaskKey{AccountID: acct, ID: id})
+		}
+	}
+
+	// The order the sweeper pages in: account, then task ID.
+	slices.SortFunc(want, func(a, b store.TaskKey) int {
+		return cmp.Or(cmp.Compare(a.AccountID, b.AccountID), cmp.Compare(a.ID, b.ID))
+	})
+
+	t.Run("pages cover every unfinished task in order", func(t *testing.T) {
+		t.Parallel()
+
+		var (
+			got   []store.TaskKey
+			after *store.TaskKey
+		)
+		for {
+			page, err := s.ListUnfinishedTasks(t.Context(), after, 3)
+			require.NoError(t, err)
+			require.LessOrEqual(t, len(page), 3)
+			got = append(got, page...)
+			if len(page) < 3 {
+				break
+			}
+
+			after = &page[len(page)-1]
+		}
+
+		require.Equal(t, want, got)
+	})
+
+	t.Run("a page after the last task is empty", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := s.ListUnfinishedTasks(t.Context(), &want[len(want)-1], 10)
+		require.NoError(t, err)
+		require.Empty(t, got)
+	})
+
+	t.Run("a cursor ID that isn't a task ID is refused", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := s.ListUnfinishedTasks(t.Context(), &store.TaskKey{AccountID: acme.ID, ID: "nope"}, 10)
+		require.ErrorIs(t, err, store.ErrInvalidCursor)
+	})
+
+	t.Run("a limit out of range is refused", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := s.ListUnfinishedTasks(t.Context(), nil, 0)
+		require.ErrorContains(t, err, "limit must be from 1")
+	})
 }
 
 func TestTaskStateFinished(t *testing.T) {
