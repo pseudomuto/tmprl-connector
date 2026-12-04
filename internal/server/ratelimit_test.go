@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -110,6 +111,9 @@ func TestNewRejectsInvalidRateLimits(t *testing.T) {
 	}{
 		{name: "a negative rate is rejected", limit: server.RateLimit{PerSecond: -1, Burst: 5}},
 		{name: "a rate without a burst is rejected", limit: server.RateLimit{PerSecond: 1}},
+		{name: "a NaN rate is rejected", limit: server.RateLimit{PerSecond: math.NaN(), Burst: 5}},
+		{name: "an infinite rate is rejected", limit: server.RateLimit{PerSecond: math.Inf(1), Burst: 5}},
+		{name: "a negative infinite rate is rejected", limit: server.RateLimit{PerSecond: math.Inf(-1), Burst: 5}},
 	}
 
 	env := servertest.NewEnv(t)

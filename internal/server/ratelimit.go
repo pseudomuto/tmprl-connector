@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -41,9 +42,9 @@ type (
 	// RateLimit is a per-site request limit. Each authenticated site gets its
 	// own token bucket, in memory on each replica.
 	RateLimit struct {
-		// PerSecond is the sustained requests per second each site may make.
-		// Zero disables limiting; a plane's RateLimit is better left nil for
-		// that.
+		// PerSecond is the sustained requests per second each site may make,
+		// a finite number. Zero disables limiting; a plane's RateLimit is
+		// better left nil for that.
 		PerSecond float64
 
 		// Burst is how many requests a site may make at once. It must be at
@@ -76,6 +77,8 @@ type (
 // validate rejects limits that can't work, so a bad flag fails at startup.
 func (l RateLimit) validate() error {
 	switch {
+	case math.IsNaN(l.PerSecond) || math.IsInf(l.PerSecond, 0):
+		return fmt.Errorf("rate limit per second must be a finite number, got %v", l.PerSecond)
 	case l.PerSecond < 0:
 		return fmt.Errorf("rate limit per second must not be negative, got %v", l.PerSecond)
 	case l.PerSecond > 0 && l.Burst < 1:
