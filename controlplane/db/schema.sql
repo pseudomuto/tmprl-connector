@@ -47,7 +47,9 @@ CREATE TABLE sites (
 -- retention is how long the site keeps the finished Job (NULL for its
 -- default). result is the JSON object a site reported with a SUCCEEDED or
 -- FAILED state; cancel_requested_at is when an admin asked for a delivered
--- task to stop (the site then reports CANCELLED).
+-- task to stop (the site then reports CANCELLED); last_reported_at is when
+-- the site last sent an accepted report for it, repeats included, which is
+-- what the silent-site timeout counts from (always set on a delivered task).
 CREATE TABLE tasks (
   account_id       text NOT NULL,
   site_id          text NOT NULL,
@@ -67,6 +69,7 @@ CREATE TABLE tasks (
   finished_at      timestamptz,
   result           jsonb,
   cancel_requested_at timestamptz,
+  last_reported_at timestamptz,
   PRIMARY KEY (account_id, id),
   FOREIGN KEY (account_id, site_id) REFERENCES sites (account_id, id) ON DELETE CASCADE
 );

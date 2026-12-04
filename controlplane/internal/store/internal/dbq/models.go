@@ -49,4 +49,5 @@ type Task struct {
 	FinishedAt        *time.Time
 	Result            []byte
 	CancelRequestedAt *time.Time
+	LastReportedAt    *time.Time
 }

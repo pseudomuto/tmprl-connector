@@ -315,6 +315,8 @@ func TestCancelTask(t *testing.T) {
 		t.Run("a "+string(state)+" task keeps its state and records the request", func(t *testing.T) {
 			ensureSite(t, s, acme.ID, "edge-1")
 			id := insertTasks(t, databaseURL, acme.ID, "edge-1", state, 1)[0]
+			orig, err := s.GetTask(t.Context(), acme.ID, id)
+			require.NoError(t, err)
 
 			got, err := s.CancelTask(t.Context(), acme.ID, id)
 			require.NoError(t, err)
@@ -325,6 +327,10 @@ func TestCancelTask(t *testing.T) {
 			again, err := s.CancelTask(t.Context(), acme.ID, id)
 			require.NoError(t, err)
 			require.Equal(t, got, again)
+
+			require.NotNil(t, orig.LastReportedAt)
+			require.Equal(t, orig.UpdatedAt, got.UpdatedAt)
+			require.Equal(t, orig.LastReportedAt, got.LastReportedAt)
 		})
 	}
 
@@ -516,6 +522,9 @@ func TestReportTask(t *testing.T) {
 		again, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
 			store.TaskReport{State: store.TaskSucceeded, Reason: "other", Result: json.RawMessage(`{"ok":false}`)})
 		require.NoError(t, err)
+		require.True(t, again.LastReportedAt.After(*first.LastReportedAt))
+
+		again.LastReportedAt = first.LastReportedAt
 		require.Equal(t, first, again)
 	})
 
@@ -527,6 +536,8 @@ func TestReportTask(t *testing.T) {
 		again, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
 			store.TaskReport{State: store.TaskRunning, Reason: "later"})
 		require.NoError(t, err)
+
+		again.LastReportedAt = first.LastReportedAt
 		require.Equal(t, first, again)
 	})
 
@@ -621,6 +632,91 @@ func TestReportTask(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.JSONEq(t, string(bigObject(262144)), string(got.Result)) // jsonb adds a space
+	})
+
+	t.Run("a repeated report moves LastReportedAt and nothing else, postponing the timeout", func(t *testing.T) {
+		id := start(t, store.TaskRunning)
+		first, err := s.GetTask(t.Context(), acme.ID, id)
+		require.NoError(t, err)
+
+		time.Sleep(10 * time.Millisecond)
+		again, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskRunning, Reason: "ignored"})
+		require.NoError(t, err)
+		require.True(t, again.LastReportedAt.After(*first.LastReportedAt))
+
+		want := *first
+		want.LastReportedAt = again.LastReportedAt
+		require.Equal(t, want, *again)
+
+		_, err = s.TimeOutTask(t.Context(), acme.ID, id, first.LastReportedAt.Add(store.TaskReportTimeout))
+		require.ErrorIs(t, err, store.ErrInvalidTransition)
+	})
+
+	t.Run("every accepted report sets LastReportedAt", func(t *testing.T) {
+		id := start(t, store.TaskPending)
+
+		got, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1", store.TaskReport{State: store.TaskAccepted})
+		require.NoError(t, err)
+		require.NotNil(t, got.LastReportedAt)
+
+		done, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1", store.TaskReport{State: store.TaskFailed})
+		require.NoError(t, err)
+		require.True(t, done.LastReportedAt.After(*got.LastReportedAt))
+	})
+
+	t.Run("a refused report doesn't set LastReportedAt", func(t *testing.T) {
+		id := start(t, store.TaskRunning)
+		before, err := s.GetTask(t.Context(), acme.ID, id)
+		require.NoError(t, err)
+
+		_, err = s.ReportTask(t.Context(), acme.ID, id, "edge-1", store.TaskReport{State: store.TaskAccepted})
+		require.ErrorIs(t, err, store.ErrInvalidTransition)
+
+		after, err := s.GetTask(t.Context(), acme.ID, id)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+	})
+
+	t.Run("a NUL escape in the result is invalid, not a database error", func(t *testing.T) {
+		id := start(t, store.TaskRunning)
+
+		_, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskSucceeded, Result: json.RawMessage(`{"a":"x\u0000y"}`)})
+		require.ErrorIs(t, err, store.ErrInvalidReport)
+	})
+
+	t.Run("a NUL escape in a result key is invalid", func(t *testing.T) {
+		id := start(t, store.TaskRunning)
+
+		_, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskSucceeded, Result: json.RawMessage(`{"a\u0000":1}`)})
+		require.ErrorIs(t, err, store.ErrInvalidReport)
+	})
+
+	t.Run("a NUL byte in the reason is invalid, not a database error", func(t *testing.T) {
+		id := start(t, store.TaskRunning)
+
+		_, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskFailed, Reason: "bad\x00reason"})
+		require.ErrorIs(t, err, store.ErrInvalidReport)
+	})
+
+	t.Run("invalid UTF-8 in the reason is invalid, not a database error", func(t *testing.T) {
+		id := start(t, store.TaskRunning)
+
+		_, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskFailed, Reason: "bad\xffreason"})
+		require.ErrorIs(t, err, store.ErrInvalidReport)
+	})
+
+	t.Run("an escaped backslash before u0000 is fine", func(t *testing.T) {
+		id := start(t, store.TaskRunning)
+
+		got, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskSucceeded, Result: json.RawMessage(`{"a":"\\u0000"}`)})
+		require.NoError(t, err)
+		require.NotNil(t, got.Result)
 	})
 
 	t.Run("an empty result is no result", func(t *testing.T) {
@@ -764,10 +860,13 @@ func TestTimeOutTask(t *testing.T) {
 			task, err := s.GetTask(t.Context(), acme.ID, id)
 			require.NoError(t, err)
 
-			_, err = s.TimeOutTask(t.Context(), acme.ID, id, task.UpdatedAt.Add(store.TaskReportTimeout-time.Second))
+			require.NotNil(t, task.LastReportedAt)
+			last := *task.LastReportedAt
+
+			_, err = s.TimeOutTask(t.Context(), acme.ID, id, last.Add(store.TaskReportTimeout-time.Second))
 			require.ErrorIs(t, err, store.ErrInvalidTransition)
 
-			got, err := s.TimeOutTask(t.Context(), acme.ID, id, task.UpdatedAt.Add(store.TaskReportTimeout))
+			got, err := s.TimeOutTask(t.Context(), acme.ID, id, last.Add(store.TaskReportTimeout))
 			require.NoError(t, err)
 			require.Equal(t, store.TaskFailed, got.State)
 			require.Equal(t, "site stopped reporting", got.StateReason)
@@ -892,8 +991,10 @@ func insertTasks(t *testing.T, databaseURL, accountID, siteID string, state stor
 	for range n {
 		var id string
 		require.NoError(t, tx.QueryRow(t.Context(),
-			`INSERT INTO tasks (account_id, site_id, kind, params, manifest, images, permissions, state, created_by)
-			 VALUES ($1, $2, 'restart', '{}', '{}', '{}', '[]', $3, 'user-1') RETURNING id::text`,
+			`INSERT INTO tasks (account_id, site_id, kind, params, manifest, images, permissions, state, created_by,
+			                    last_reported_at)
+			 VALUES ($1, $2, 'restart', '{}', '{}', '{}', '[]', $3, 'user-1',
+			         CASE WHEN $3 IN ('ACCEPTED', 'RUNNING') THEN now() END) RETURNING id::text`,
 			accountID, siteID, string(state)).Scan(&id))
 		ids = append(ids, id)
 	}

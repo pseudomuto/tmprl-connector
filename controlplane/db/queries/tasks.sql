@@ -55,7 +55,8 @@ ORDER BY created_at, id;
 
 -- name: SetTaskState :one
 -- Moves a task to an unfinished state the site reported.
-UPDATE tasks SET state = $3, state_reason = $4, updated_at = now()
+UPDATE tasks
+SET state = $3, state_reason = $4, updated_at = now(), last_reported_at = now()
 WHERE account_id = $1 AND id = $2
 RETURNING *;
 
@@ -63,7 +64,15 @@ RETURNING *;
 -- Moves a task to a finished state the site reported, with its result (NULL
 -- for none), which also stamps finished_at.
 UPDATE tasks
-SET state = $3, state_reason = $4, result = $5, updated_at = now(), finished_at = now()
+SET state = $3, state_reason = $4, result = $5, updated_at = now(),
+    finished_at = now(), last_reported_at = now()
+WHERE account_id = $1 AND id = $2
+RETURNING *;
+
+-- name: SetTaskReportedAgain :one
+-- Notes that the site repeated the state a task is already in. Nothing else
+-- changes, but the site is still talking, so the silence timer restarts.
+UPDATE tasks SET last_reported_at = now()
 WHERE account_id = $1 AND id = $2
 RETURNING *;
 

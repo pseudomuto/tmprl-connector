@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -127,6 +129,11 @@ type (
 		// CancelRequestedAt is nil unless cancelling the task was requested
 		// after the site was delivered it.
 		CancelRequestedAt *time.Time
+
+		// LastReportedAt is when the site last sent an accepted report for
+		// the task, a repeat of its current state included. It's set on
+		// every delivered task, and TimeOutTask counts silence from it.
+		LastReportedAt *time.Time
 	}
 
 	// TaskReport is what a site reports about a task it was delivered.
@@ -433,9 +440,13 @@ func (s *Store) ListUnfinishedTaskIDs(ctx context.Context, accountID, siteID str
 // SUCCEEDED, or FAILED, RUNNING to SUCCEEDED or FAILED, and ACCEPTED or
 // RUNNING to CANCELLED once cancelling was requested; anything else is
 // ErrInvalidTransition. Reporting the state the task is already in changes
-// nothing, so a site retrying a report whose response was lost succeeds. The
-// result is kept only with SUCCEEDED or FAILED. It returns ErrInvalidReport
-// for a report that's malformed whatever the task's state.
+// nothing but LastReportedAt, so a site retrying a report whose response was
+// lost succeeds. That also means success doesn't prove the report was used:
+// repeating the state of a finished task is ignored, so a late FAILED with a
+// result after a timeout keeps the first outcome. The result is kept only
+// with SUCCEEDED or FAILED. It returns ErrInvalidReport for a report that's
+// malformed whatever the task's state (a result that isn't a JSON object or
+// holds a NUL, a reason that isn't valid text, or either one too big).
 func (s *Store) ReportTask(ctx context.Context, accountID, id, siteID string, r TaskReport) (*Task, error) {
 	if err := validateReport(r); err != nil {
 		return nil, fmt.Errorf("reporting task %q: %w", id, err)
@@ -457,7 +468,7 @@ func (s *Store) ReportTask(ctx context.Context, accountID, id, siteID string, r 
 		}
 
 		if from == r.State {
-			return cur, nil
+			return q.SetTaskReportedAgain(ctx, dbq.SetTaskReportedAgainParams{AccountID: accountID, ID: id})
 		}
 
 		if !r.State.Finished() {
@@ -495,8 +506,9 @@ func (s *Store) SetTaskWaitState(ctx context.Context, accountID, id string, stat
 }
 
 // TimeOutTask fails accountID's ACCEPTED or RUNNING task once
-// TaskReportTimeout has passed since it last changed, judged by now, with the
-// reason "site stopped reporting". It returns ErrInvalidTransition otherwise,
+// TaskReportTimeout has passed since its site last reported on it
+// (LastReportedAt, which any accepted report moves, repeats included), judged
+// by now, with the reason "site stopped reporting". It returns ErrInvalidTransition otherwise,
 // and ErrNotFound if the account has no such task.
 func (s *Store) TimeOutTask(ctx context.Context, accountID, id string, now time.Time) (*Task, error) {
 	return s.transitionTask(ctx, "timing out", accountID, id, func(q *dbq.Queries, cur dbq.Task) (dbq.Task, error) {
@@ -504,7 +516,11 @@ func (s *Store) TimeOutTask(ctx context.Context, accountID, id string, now time.
 			return dbq.Task{}, invalidTransition(cur.State, TaskFailed)
 		}
 
-		if due := cur.UpdatedAt.Add(TaskReportTimeout); now.Before(due) {
+		if cur.LastReportedAt == nil {
+			return dbq.Task{}, fmt.Errorf("%s task has no report time", cur.State)
+		}
+
+		if due := cur.LastReportedAt.Add(TaskReportTimeout); now.Before(due) {
 			return dbq.Task{}, fmt.Errorf("%w: %s task isn't due to time out until %s",
 				ErrInvalidTransition, cur.State, due.UTC().Format(time.RFC3339))
 		}
@@ -583,6 +599,11 @@ func validateReport(r TaskReport) error {
 		return fmt.Errorf("%w: reason is over %d characters", ErrInvalidReport, maxTaskReasonChars)
 	}
 
+	// Postgres's text type rejects NUL and invalid UTF-8.
+	if strings.ContainsRune(r.Reason, 0) || !utf8.ValidString(r.Reason) {
+		return fmt.Errorf("%w: reason isn't valid text", ErrInvalidReport)
+	}
+
 	if len(r.Result) == 0 {
 		return nil
 	}
@@ -595,12 +616,36 @@ func validateReport(r TaskReport) error {
 		return fmt.Errorf("%w: result is over %d bytes", ErrInvalidReport, maxTaskResultBytes)
 	}
 
-	var object map[string]json.RawMessage
+	var object map[string]any
 	if err := json.Unmarshal(r.Result, &object); err != nil || object == nil {
 		return fmt.Errorf("%w: result isn't a JSON object", ErrInvalidReport)
 	}
 
+	// jsonb can't hold a NUL (JSON's \u0000 escape), which would otherwise
+	// come back from the database as a retryable internal error.
+	if hasNUL(object) {
+		return fmt.Errorf("%w: result contains a NUL character", ErrInvalidReport)
+	}
+
 	return nil
+}
+
+// hasNUL reports whether a decoded JSON value has a NUL in a string or key.
+func hasNUL(v any) bool {
+	switch v := v.(type) {
+	case string:
+		return strings.ContainsRune(v, 0)
+	case []any:
+		return slices.ContainsFunc(v, hasNUL)
+	case map[string]any:
+		for k, e := range v {
+			if strings.ContainsRune(k, 0) || hasNUL(e) {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 // invalidTransition returns an ErrInvalidTransition naming both states.
@@ -639,6 +684,7 @@ func taskFromRow(row dbq.Task) (*Task, error) {
 
 		Result:            row.Result,
 		CancelRequestedAt: row.CancelRequestedAt,
+		LastReportedAt:    row.LastReportedAt,
 	}
 
 	if err := json.Unmarshal(row.Permissions, &task.Permissions); err != nil {
