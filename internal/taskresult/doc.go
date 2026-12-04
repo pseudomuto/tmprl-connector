@@ -1,0 +1,10 @@
+// Package taskresult holds the rules for the result a task reports, once, so
+// the operator (which checks a result before reporting it) and the control
+// plane (which checks it again before storing it) can't drift apart. A
+// result the control plane would refuse is answered InvalidArgument, which
+// the operator would retry until the task timed out, so the two must agree.
+//
+// A result is a JSON object of at most 256 KiB, raw and re-encoded, with no
+// NUL in any string or key, every number inside float64's range, and
+// objects and arrays nested at most 64 levels (the top-level object is 1).
+package taskresult

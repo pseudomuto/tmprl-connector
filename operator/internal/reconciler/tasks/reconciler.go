@@ -1,12 +1,9 @@
 package tasks
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"time"
 
@@ -23,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	"github.com/pseudomuto/tmprl-connector/internal/taskresult"
 	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/dataplane"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/sitecreds"
@@ -38,14 +36,8 @@ const (
 	// credentials can't be used.
 	waitInterval = 30 * time.Second
 
-	// maxReasonChars and maxResultBytes are the data plane's limits on a
-	// report's reason and result.
+	// maxReasonChars is the data plane's limit on a report's reason.
 	maxReasonChars = 1024
-	maxResultBytes = 256 * 1024
-
-	// maxResultDepth bounds how deeply a result's objects and arrays nest,
-	// the top-level object counting as one.
-	maxResultDepth = 64
 
 	// resultKey is the key in the result Secret a task writes its result to.
 	resultKey = "result.json"
@@ -634,7 +626,7 @@ func (r *Reconciler) deleteJob(ctx context.Context, task *v1alpha1.Task) error {
 }
 
 // result reads the result task wrote to its result Secret. valid is false
-// when the control plane would refuse the result (see validResult), or the
+// when the control plane would refuse the result (see taskresult.Normalize), or the
 // Secret isn't the Task's. No Secret, or no result in it, is a valid empty
 // result.
 func (r *Reconciler) result(ctx context.Context, task *v1alpha1.Task) (result []byte, valid bool, err error) {
@@ -656,7 +648,7 @@ func (r *Reconciler) result(ctx context.Context, task *v1alpha1.Task) (result []
 	if len(data) == 0 {
 		return nil, true, nil
 	}
-	if !validResult(data) {
+	if _, err := taskresult.Normalize(data); err != nil {
 		return nil, false, nil
 	}
 
@@ -711,75 +703,6 @@ func finished(phase string) bool {
 		return true
 	}
 	return false
-}
-
-// validResult reports whether data is a result the control plane accepts.
-// These checks mirror validateReport and checkResult in
-// controlplane/internal/store/tasks.go and must stay in sync with them:
-// a result the control plane refuses is answered InvalidArgument, which the
-// operator would retry until the task timed out.
-func validResult(data []byte) bool {
-	if len(data) > maxResultBytes {
-		return false
-	}
-
-	// UseNumber keeps numbers as their text, so checkResultValue can tell
-	// whether each fits a float64.
-	var object map[string]any
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	if err := dec.Decode(&object); err != nil || object == nil {
-		return false
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return false
-	}
-	if !checkResultValue(object, 1) {
-		return false
-	}
-
-	// The control plane stores the result re-encoded, which can be longer
-	// than what the task wrote (some characters are escaped).
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(object); err != nil {
-		return false
-	}
-	return len(bytes.TrimSuffix(buf.Bytes(), []byte("\n"))) <= maxResultBytes
-}
-
-// checkResultValue reports whether v, a decoded result value at depth (the
-// top-level object is 1), has no NUL in any string or key, no number
-// outside float64's range, and no object or array deeper than
-// maxResultDepth.
-func checkResultValue(v any, depth int) bool {
-	switch v := v.(type) {
-	case string:
-		return !strings.ContainsRune(v, 0)
-	case json.Number:
-		_, err := v.Float64()
-		return err == nil
-	case []any:
-		if depth > maxResultDepth {
-			return false
-		}
-		for _, e := range v {
-			if !checkResultValue(e, depth+1) {
-				return false
-			}
-		}
-	case map[string]any:
-		if depth > maxResultDepth {
-			return false
-		}
-		for k, e := range v {
-			if strings.ContainsRune(k, 0) || !checkResultValue(e, depth+1) {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // jobFinished reports whether job has finished, whether it failed, and the

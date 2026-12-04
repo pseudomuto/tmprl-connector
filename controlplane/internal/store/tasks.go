@@ -1,12 +1,10 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"regexp"
 	"strings"
@@ -18,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/internal/dbq"
+	"github.com/pseudomuto/tmprl-connector/internal/taskresult"
 )
 
 const (
@@ -48,15 +47,8 @@ const (
 	// taskTimedOutReason is the reason TimeOutTask records.
 	taskTimedOutReason = "site stopped reporting"
 
-	// maxTaskResultBytes and maxTaskReasonChars bound what a site's report
-	// can store.
-	maxTaskResultBytes = 256 * 1024
+	// maxTaskReasonChars bounds the reason of a site's report.
 	maxTaskReasonChars = 1024
-
-	// maxTaskResultDepth bounds how deeply a result's objects and arrays
-	// nest, the top-level object counting as one, far below what protobuf
-	// clients decoding the result as a Struct allow.
-	maxTaskResultDepth = 64
 
 	// foreignKeyViolation is Postgres's SQLSTATE for a foreign key violation.
 	foreignKeyViolation = "23503"
@@ -621,90 +613,12 @@ func validateReport(r TaskReport) (json.RawMessage, error) {
 		return nil, fmt.Errorf("%w: a %s report can't have a result", ErrInvalidReport, r.State)
 	}
 
-	tooBig := fmt.Errorf("%w: result is over %d bytes", ErrInvalidReport, maxTaskResultBytes)
-	if len(r.Result) > maxTaskResultBytes {
-		return nil, tooBig
-	}
-
-	// UseNumber keeps numbers as their text, so re-encoding never rounds
-	// one. checkResult still rejects any past float64's range.
-	var object map[string]any
-
-	dec := json.NewDecoder(bytes.NewReader(r.Result))
-	dec.UseNumber()
-
-	if err := dec.Decode(&object); err != nil || object == nil {
-		return nil, fmt.Errorf("%w: result isn't a JSON object", ErrInvalidReport)
-	}
-
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("%w: result has data after the object", ErrInvalidReport)
-	}
-
-	if err := checkResult(object, 1); err != nil {
+	result, err := taskresult.Normalize(r.Result)
+	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidReport, err)
 	}
 
-	var buf bytes.Buffer
-
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-
-	if err := enc.Encode(object); err != nil {
-		return nil, fmt.Errorf("%w: encoding result: %w", ErrInvalidReport, err)
-	}
-
-	encoded := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
-	if len(encoded) > maxTaskResultBytes {
-		return nil, tooBig
-	}
-
-	return encoded, nil
-}
-
-// checkResult checks a decoded result value at depth (the top-level object
-// is 1) for what the store or the API can't hold. jsonb can't hold a NUL
-// (JSON's \u0000 escape) in a string or key, which would otherwise come back
-// from the database as a retryable internal error. The API returns results
-// as Structs, whose numbers are float64s, so a number past float64's range
-// would make the task unreadable; protobuf clients limit nesting too.
-func checkResult(v any, depth int) error {
-	switch v := v.(type) {
-	case string:
-		if strings.ContainsRune(v, 0) {
-			return errors.New("result contains a NUL character")
-		}
-	case json.Number:
-		if _, err := v.Float64(); err != nil {
-			return errors.New("result has a number out of range")
-		}
-	case []any:
-		if depth > maxTaskResultDepth {
-			return fmt.Errorf("result nests over %d levels", maxTaskResultDepth)
-		}
-
-		for _, e := range v {
-			if err := checkResult(e, depth+1); err != nil {
-				return err
-			}
-		}
-	case map[string]any:
-		if depth > maxTaskResultDepth {
-			return fmt.Errorf("result nests over %d levels", maxTaskResultDepth)
-		}
-
-		for k, e := range v {
-			if strings.ContainsRune(k, 0) {
-				return errors.New("result contains a NUL character")
-			}
-
-			if err := checkResult(e, depth+1); err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
+	return result, nil
 }
 
 // invalidTransition returns an ErrInvalidTransition naming both states.

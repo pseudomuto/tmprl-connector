@@ -1,0 +1,124 @@
+package taskresult_test
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/pseudomuto/tmprl-connector/internal/taskresult"
+)
+
+const maxBytes = 256 * 1024
+
+func TestNormalize(t *testing.T) {
+	t.Parallel()
+
+	// bigObject returns a valid object of exactly size bytes.
+	bigObject := func(size int) json.RawMessage {
+		const overhead = len(`{"a":""}`)
+		return json.RawMessage(`{"a":"` + strings.Repeat("x", size-overhead) + `"}`)
+	}
+
+	// nested returns an object nesting depth levels deep, the top-level
+	// object included, alternating objects and arrays.
+	nested := func(depth int) json.RawMessage {
+		v := "1"
+		for level := depth; level >= 1; level-- {
+			if level%2 == 1 {
+				v = `{"a":` + v + `}`
+			} else {
+				v = "[" + v + "]"
+			}
+		}
+
+		return json.RawMessage(v)
+	}
+
+	accepted := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "an empty object", raw: `{}`, want: `{}`},
+		{name: "an object of exactly 256 KiB", raw: string(bigObject(maxBytes)), want: string(bigObject(maxBytes))},
+		{name: "nesting of exactly 64 levels", raw: string(nested(64)), want: string(nested(64))},
+		{name: "the largest float64", raw: `{"a":1.7976931348623157e308}`, want: `{"a":1.7976931348623157e308}`},
+		{name: "an escaped character other than NUL", raw: `{"a\u0001":"\u0001"}`, want: `{"a\u0001":"\u0001"}`},
+		{name: "an escaped backslash before u0000", raw: `{"a":"\\u0000"}`, want: `{"a":"\\u0000"}`},
+		{name: "a number past float64 precision keeps every digit", raw: `{"n":9007199254740993}`, want: `{"n":9007199254740993}`},
+		{name: "a trailing zero in a number is kept", raw: `{"n":1.50}`, want: `{"n":1.50}`},
+		{name: "a number below float64's smallest underflows without error", raw: `{"n":1e-400}`, want: `{"n":1e-400}`},
+		{name: "a lone surrogate in a value becomes U+FFFD", raw: `{"a":"x\ud800y"}`, want: "{\"a\":\"x�y\"}"},
+		{
+			name: "lone surrogates in a key and an array become U+FFFD",
+			raw:  `{"k\udc00":[1,"\ud83d"]}`,
+			want: "{\"k�\":[1,\"�\"]}",
+		},
+		{name: "a valid surrogate pair is decoded and HTML isn't escaped", raw: `{"a":"😀 <&>"}`, want: "{\"a\":\"\U0001F600 <&>\"}"},
+		{name: "surrounding whitespace is dropped", raw: " {\"a\": 1}\n", want: `{"a":1}`},
+	}
+
+	for _, tt := range accepted {
+		t.Run(tt.name+" is accepted", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := taskresult.Normalize(json.RawMessage(tt.raw))
+			require.NoError(t, err)
+			require.Equal(t, tt.want, string(got))
+		})
+	}
+
+	rejected := []struct {
+		name string
+		raw  string
+	}{
+		{name: "an empty input", raw: ``},
+		{name: "an array", raw: `[1,2]`},
+		{name: "a string", raw: `"x"`},
+		{name: "null", raw: `null`},
+		{name: "not JSON", raw: `{`},
+		{name: "an object over 256 KiB", raw: string(bigObject(maxBytes + 1))},
+		{name: "a NUL escape in a string", raw: `{"a":"x\u0000y"}`},
+		{name: "a NUL escape in a key", raw: `{"a\u0000":1}`},
+		{name: "a NUL escape in a nested key", raw: `{"a":[{"b\u0000":1}]}`},
+		{name: "a number past float64's range", raw: `{"n":1e400}`},
+		{name: "a negative number past float64's range", raw: `{"n":-1e400}`},
+		{name: "a nested number with a huge exponent", raw: `{"a":[{"n":1e200000}]}`},
+		{name: "a nested number past float64's range", raw: `{"a":{"b":[-1e309]}}`},
+		{name: "nesting of 65 levels", raw: string(nested(65))},
+		{name: "nesting of 66 levels", raw: string(nested(66))},
+		{name: "a second object after a space", raw: `{"a":1} {"b":2}`},
+		{name: "a stray character after the object", raw: `{"a":1}x`},
+		{name: "a second object with no space", raw: `{"a":1}{}`},
+	}
+
+	for _, tt := range rejected {
+		t.Run(tt.name+" is invalid", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := taskresult.Normalize(json.RawMessage(tt.raw))
+			require.ErrorIs(t, err, taskresult.ErrInvalid)
+			require.Nil(t, got)
+		})
+	}
+
+	t.Run("a result that grows past 256 KiB when re-encoded is invalid", func(t *testing.T) {
+		t.Parallel()
+
+		// U+2028 is 3 bytes raw but re-encodes as a 6 byte escape.
+		raw := `{"a":"` + strings.Repeat("\u2028", (maxBytes-8)/3) + `"}`
+		require.LessOrEqual(t, len(raw), maxBytes)
+
+		_, err := taskresult.Normalize(json.RawMessage(raw))
+		require.ErrorIs(t, err, taskresult.ErrInvalid)
+	})
+
+	t.Run("an invalid result explains why", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := taskresult.Normalize(json.RawMessage(`[1]`))
+		require.ErrorContains(t, err, "isn't a JSON object")
+	})
+}

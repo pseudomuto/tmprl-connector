@@ -162,15 +162,7 @@ func TestReconcilerRefusesInvalidResults(t *testing.T) {
 	}{
 		{name: "an array", result: []byte(`[1,2]`)},
 		{name: "not JSON", result: []byte(`not json`)},
-		{name: "null", result: []byte(`null`)},
-		{name: "two objects", result: []byte(`{}{}`)},
-		{name: "an object over 256 KiB", result: []byte(`{"a":"` + strings.Repeat("x", 256*1024) + `"}`)},
 		{name: "a NUL in a string", result: []byte(`{"a":"x\u0000y"}`)},
-		{name: "a NUL in a key", result: []byte(`{"a\u0000":1}`)},
-		{name: "a NUL in a nested key", result: []byte(`{"a":[{"b\u0000":1}]}`)},
-		{name: "a number past float64's range", result: []byte(`{"a":1e400}`)},
-		{name: "a nested number past float64's range", result: []byte(`{"a":{"b":[-1e309]}}`)},
-		{name: "nesting over 64 levels", result: nested(65)},
 	}
 
 	for _, tt := range tests {
@@ -228,9 +220,6 @@ func TestReconcilerAcceptsResultsAtTheLimits(t *testing.T) {
 		result []byte
 	}{
 		{name: "an object of exactly 256 KiB", result: exactly},
-		{name: "nesting of exactly 64 levels", result: nested(64)},
-		{name: "the largest float64", result: []byte(`{"a":1.7976931348623157e308}`)},
-		{name: "an escaped character other than NUL", result: []byte(`{"a\u0001":"\u0001"}`)},
 	}
 
 	for _, tt := range tests {
@@ -880,11 +869,6 @@ func TestSetupWithManagerRequiresItsDependencies(t *testing.T) {
 			require.Error(t, r.SetupWithManager(nil))
 		})
 	}
-}
-
-// nested returns an object nesting levels deep: the object, then arrays.
-func nested(levels int) []byte {
-	return []byte(`{"a":` + strings.Repeat("[", levels-1) + strings.Repeat("]", levels-1) + `}`)
 }
 
 // createSite creates a Site named name that runs tasks as serviceAccount
