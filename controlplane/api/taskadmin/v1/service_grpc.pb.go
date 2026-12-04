@@ -47,8 +47,10 @@ type TaskAdminServiceClient interface {
 	// optionally limited to one site or state.
 	ListTasks(ctx context.Context, in *ListTasksRequest, opts ...grpc.CallOption) (*ListTasksResponse, error)
 	// CancelTask cancels a task that hasn't been delivered to its site yet and
-	// returns it. Any other task, delivered or finished, is
-	// FAILED_PRECONDITION.
+	// returns it. For a delivered task (ACCEPTED or RUNNING) it requests
+	// cancellation instead: the task keeps its state and gets a
+	// cancel_requested_time, and the site carries the cancellation out on its
+	// next heartbeat. A finished task is FAILED_PRECONDITION.
 	CancelTask(ctx context.Context, in *CancelTaskRequest, opts ...grpc.CallOption) (*CancelTaskResponse, error)
 	// ListTaskKinds returns the kinds of task that can be created.
 	ListTaskKinds(ctx context.Context, in *ListTaskKindsRequest, opts ...grpc.CallOption) (*ListTaskKindsResponse, error)
@@ -133,8 +135,10 @@ type TaskAdminServiceServer interface {
 	// optionally limited to one site or state.
 	ListTasks(context.Context, *ListTasksRequest) (*ListTasksResponse, error)
 	// CancelTask cancels a task that hasn't been delivered to its site yet and
-	// returns it. Any other task, delivered or finished, is
-	// FAILED_PRECONDITION.
+	// returns it. For a delivered task (ACCEPTED or RUNNING) it requests
+	// cancellation instead: the task keeps its state and gets a
+	// cancel_requested_time, and the site carries the cancellation out on its
+	// next heartbeat. A finished task is FAILED_PRECONDITION.
 	CancelTask(context.Context, *CancelTaskRequest) (*CancelTaskResponse, error)
 	// ListTaskKinds returns the kinds of task that can be created.
 	ListTaskKinds(context.Context, *ListTaskKindsRequest) (*ListTaskKindsResponse, error)

@@ -147,10 +147,12 @@ func (s *TasksService) ListTasks(ctx context.Context, req *tasksv1.ListTasksRequ
 
 // CancelTask cancels a task of the requested account that hasn't been
 // delivered to its site yet (BLOCKED or PENDING), then nudges its workflow
-// so it notices. Any other task is FailedPrecondition: once the site has it,
-// it can no longer be cancelled. A failed nudge is logged, not returned: the
-// task is already cancelled, and the workflow finds it cancelled the next
-// time it reads it.
+// so it notices. For a delivered task (ACCEPTED or RUNNING) it requests
+// cancellation instead: the task keeps its state and gets a
+// cancel_requested_time, and the site carries the cancellation out on its
+// next heartbeat. A finished task is FailedPrecondition. A failed nudge is
+// logged, not returned: the request is already recorded, and the workflow
+// finds it the next time it reads the task.
 func (s *TaskAdminService) CancelTask(
 	ctx context.Context,
 	req *taskadmin.CancelTaskRequest,
@@ -489,8 +491,8 @@ func structProto(raw []byte) (*structpb.Struct, error) {
 	return s, nil
 }
 
-// taskProto converts a stored task to its API form. finished_at and
-// retention are only set when the task has them.
+// taskProto converts a stored task to its API form. finished_at, retention,
+// result, and cancel_requested_time are only set when the task has them.
 func taskProto(t *store.Task) (*tasksv1.Task, error) {
 	state, ok := taskStates[t.State]
 	if !ok {
@@ -507,6 +509,11 @@ func taskProto(t *store.Task) (*tasksv1.Task, error) {
 		return nil, fmt.Errorf("decoding manifest: %w", err)
 	}
 
+	result, err := structProto(t.Result)
+	if err != nil {
+		return nil, fmt.Errorf("decoding result: %w", err)
+	}
+
 	b := tasksv1.Task_builder{
 		AccountId:      new(t.AccountID),
 		SiteId:         new(t.SiteID),
@@ -516,6 +523,7 @@ func taskProto(t *store.Task) (*tasksv1.Task, error) {
 		StateReason:    new(t.StateReason),
 		Params:         params,
 		Manifest:       manifest,
+		Result:         result,
 		Images:         t.Images,
 		Permissions:    permissionProtos(t.Permissions),
 		CreatedBy:      new(t.CreatedBy),
@@ -528,6 +536,9 @@ func taskProto(t *store.Task) (*tasksv1.Task, error) {
 	}
 	if t.FinishedAt != nil {
 		b.FinishedAt = timestamppb.New(*t.FinishedAt)
+	}
+	if t.CancelRequestedAt != nil {
+		b.CancelRequestedTime = timestamppb.New(*t.CancelRequestedAt)
 	}
 
 	return b.Build(), nil

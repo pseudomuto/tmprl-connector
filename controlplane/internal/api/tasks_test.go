@@ -13,12 +13,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/taskadmin/v1"
 	tasksv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/tasks/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/api"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/tasks"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
@@ -360,6 +362,88 @@ func TestServerCancelsTasks(t *testing.T) {
 	})
 }
 
+func TestServerShowsReportsAndCancelsDeliveredTasks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("cancelling a running task requests cancellation and keeps the time", func(t *testing.T) {
+		t.Parallel()
+
+		ts := newTasksServer(t, &fakeTaskWorkflows{})
+		ts.createSite(t, acmeAccountID, "edge-1")
+		task := ts.createTask(t, acmeAccountID, "edge-1")
+		ts.report(t, task, "edge-1", store.TaskAccepted, store.TaskRunning)
+		cancel := func() *tasksv1.Task {
+			resp, err := ts.admin.CancelTask(ts.globalAdmin, taskadmin.CancelTaskRequest_builder{
+				AccountId: new(acmeAccountID), Id: new(task.GetId()),
+			}.Build())
+			require.NoError(t, err)
+			return resp.GetTask()
+		}
+
+		first := cancel()
+		require.Equal(t, tasksv1.State_STATE_RUNNING, first.GetState())
+		require.True(t, first.HasCancelRequestedTime())
+		require.False(t, first.HasFinishedAt())
+
+		second := cancel()
+		require.Equal(t, tasksv1.State_STATE_RUNNING, second.GetState())
+		require.True(t, proto.Equal(first.GetCancelRequestedTime(), second.GetCancelRequestedTime()))
+	})
+
+	t.Run("a task without a report has no result or cancel time", func(t *testing.T) {
+		t.Parallel()
+
+		ts := newTasksServer(t, &fakeTaskWorkflows{})
+		ts.createSite(t, acmeAccountID, "edge-1")
+		task := ts.createTask(t, acmeAccountID, "edge-1")
+
+		require.False(t, task.HasResult())
+		require.False(t, task.HasCancelRequestedTime())
+	})
+
+	t.Run("both services return a succeeded task's result", func(t *testing.T) {
+		t.Parallel()
+
+		ts := newTasksServer(t, &fakeTaskWorkflows{})
+		ts.createSite(t, acmeAccountID, "edge-1")
+		task := ts.createTask(t, acmeAccountID, "edge-1")
+		ts.report(t, task, "edge-1", store.TaskAccepted, store.TaskRunning)
+		_, err := ts.cfg.Store.ReportTask(t.Context(), acmeAccountID, task.GetId(), "edge-1", store.TaskReport{
+			State: store.TaskSucceeded, Result: []byte(`{"rows": 3}`),
+		})
+		require.NoError(t, err)
+
+		want, err := structpb.NewStruct(map[string]any{"rows": 3})
+		require.NoError(t, err)
+
+		adminResp, err := ts.admin.GetTask(ts.globalAdmin, taskadmin.GetTaskRequest_builder{
+			AccountId: new(acmeAccountID), Id: new(task.GetId()),
+		}.Build())
+		require.NoError(t, err)
+		require.True(t, proto.Equal(want, adminResp.GetTask().GetResult()))
+
+		member := servertest.TokenContext(t, ts.broker.AccountUser(t))
+		userResp, err := ts.tasks.GetTask(member, tasksv1.GetTaskRequest_builder{Id: new(task.GetId())}.Build())
+		require.NoError(t, err)
+		require.True(t, proto.Equal(want, userResp.GetTask().GetResult()))
+		require.Equal(t, tasksv1.State_STATE_SUCCEEDED, userResp.GetTask().GetState())
+	})
+
+	t.Run("cancelling a succeeded task is a failed precondition", func(t *testing.T) {
+		t.Parallel()
+
+		ts := newTasksServer(t, &fakeTaskWorkflows{})
+		ts.createSite(t, acmeAccountID, "edge-1")
+		task := ts.createTask(t, acmeAccountID, "edge-1")
+		ts.report(t, task, "edge-1", store.TaskAccepted, store.TaskRunning, store.TaskSucceeded)
+
+		_, err := ts.admin.CancelTask(ts.globalAdmin, taskadmin.CancelTaskRequest_builder{
+			AccountId: new(acmeAccountID), Id: new(task.GetId()),
+		}.Build())
+		require.Equal(t, codes.FailedPrecondition, status.Code(err), "error: %v", err)
+	})
+}
+
 func TestServerListsTaskKinds(t *testing.T) {
 	t.Parallel()
 
@@ -633,6 +717,17 @@ func (ts *tasksServer) createTask(t *testing.T, accountID, siteID string) *tasks
 	}.Build())
 	require.NoError(t, err)
 	return resp.GetTask()
+}
+
+// report moves the task through the given states as its site would.
+func (ts *tasksServer) report(t *testing.T, task *tasksv1.Task, siteID string, states ...store.TaskState) {
+	t.Helper()
+
+	for _, state := range states {
+		_, err := ts.cfg.Store.ReportTask(t.Context(), task.GetAccountId(), task.GetId(), siteID,
+			store.TaskReport{State: state})
+		require.NoError(t, err)
+	}
 }
 
 // platformMember returns a context authenticated as a platform account user

@@ -31,8 +31,10 @@ service TaskAdminService {
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse) {}
 
   // CancelTask cancels a task that hasn't been delivered to its site yet and
-  // returns it. Any other task, delivered or finished, is
-  // FAILED_PRECONDITION.
+  // returns it. For a delivered task (ACCEPTED or RUNNING) it requests
+  // cancellation instead: the task keeps its state and gets a
+  // cancel_requested_time, and the site carries the cancellation out on its
+  // next heartbeat. A finished task is FAILED_PRECONDITION.
   rpc CancelTask(CancelTaskRequest) returns (CancelTaskResponse) {}
 
   // ListTaskKinds returns the kinds of task that can be created.
