@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 
@@ -96,6 +97,27 @@ func TestSweepTasks(t *testing.T) {
 		require.ErrorContains(t, err, "boom one")
 		require.ErrorContains(t, err, "boom two")
 		require.Len(t, f.started, 4)
+	})
+
+	t.Run("only the first start failures are listed, then a count of the rest", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+		acme, err := s.CreateAccount(t.Context(), "Acme")
+		require.NoError(t, err)
+		tasks := createTasks(t, s, acme.ID, "gcp-1", 15)
+
+		f := &fakeStarter{fail: make(map[string]error)}
+		for _, tk := range tasks {
+			f.fail[tk.ID] = errors.New("boom")
+		}
+
+		env, a := newActivityEnv(s, f)
+
+		_, err = env.ExecuteActivity(a.SweepTasks)
+		require.ErrorContains(t, err, "and 5 more task starts failed")
+		require.Equal(t, 10, strings.Count(err.Error(), "boom"))
+		require.Len(t, f.started, 15, "every task is still tried")
 	})
 }
 

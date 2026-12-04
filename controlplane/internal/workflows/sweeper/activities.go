@@ -10,8 +10,16 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 )
 
-// pageSize is how many unfinished tasks SweepTasks reads at a time.
-const pageSize = 100
+const (
+	// pageSize is how many unfinished tasks SweepTasks reads at a time.
+	pageSize = 100
+
+	// maxStartErrors is how many failed starts SweepTasks's error lists
+	// before it only counts the rest, so a sweep while Temporal is down
+	// doesn't build an error (and an activity failure) holding a line per
+	// unfinished task.
+	maxStartErrors = 10
+)
 
 type (
 	// Starter starts a task's workflow, doing nothing if it's running.
@@ -30,35 +38,51 @@ type (
 
 // SweepTasks starts the workflow of every unfinished task in the store,
 // whatever its account, reading pageSize tasks at a time and heartbeating
-// after each start. It tries every task, joining the errors, so one task
-// whose start fails doesn't keep the rest from theirs. It stops early only
+// after each start. It tries every task, so one task whose start fails
+// doesn't keep the rest from theirs, and joins the errors of the first
+// maxStartErrors failed starts with a count of the rest. It stops early only
 // when it can't read a page or its context is done.
 func (a *Activities) SweepTasks(ctx context.Context) error {
 	var (
-		errs  []error
-		after *store.TaskKey
+		errs    []error
+		dropped int
+		after   *store.TaskKey
 	)
+
+	// done joins the listed start errors, a count of the dropped ones, and
+	// err, the reason the sweep stopped early, if any.
+	done := func(err error) error {
+		if dropped > 0 {
+			errs = append(errs, fmt.Errorf("and %d more task starts failed", dropped))
+		}
+
+		return errors.Join(append(errs, err)...)
+	}
 
 	for {
 		page, err := a.Store.ListUnfinishedTasks(ctx, after, pageSize)
 		if err != nil {
-			return errors.Join(append(errs, fmt.Errorf("listing unfinished tasks: %w", err))...)
+			return done(fmt.Errorf("listing unfinished tasks: %w", err))
 		}
 
 		for _, k := range page {
 			if err := ctx.Err(); err != nil {
-				return errors.Join(append(errs, fmt.Errorf("sweeping tasks: %w", err))...)
+				return done(fmt.Errorf("sweeping tasks: %w", err))
 			}
 
 			if err := a.Tasks.Start(ctx, k.AccountID, k.ID); err != nil {
-				errs = append(errs, fmt.Errorf("starting account %q's task %q: %w", k.AccountID, k.ID, err))
+				if len(errs) < maxStartErrors {
+					errs = append(errs, fmt.Errorf("starting account %q's task %q: %w", k.AccountID, k.ID, err))
+				} else {
+					dropped++
+				}
 			}
 
 			activity.RecordHeartbeat(ctx)
 		}
 
 		if len(page) < pageSize {
-			return errors.Join(errs...)
+			return done(nil)
 		}
 
 		after = &page[len(page)-1]
