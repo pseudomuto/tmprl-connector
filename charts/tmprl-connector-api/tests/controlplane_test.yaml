@@ -665,3 +665,21 @@ tests:
         documentSelector:
           path: kind
           value: Deployment
+
+  - it: leaves the dataplane.temporal API key out of the server's pod
+    set:
+      dataplane.temporal:
+        hostPort: dp-temporal.example.com:7233
+        namespace: dp-ns
+        tls:
+          enabled: true
+        apiKey:
+          secretName: dp-api-key
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "temporal-api-key")]
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "temporal-api-key")]

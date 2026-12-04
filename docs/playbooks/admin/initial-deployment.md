@@ -532,8 +532,8 @@ dataplane:
 
 ### Why bother
 
-The data plane only needs to start workflows, send updates to them, and wait for the results. It never needs to run a
-workflow or an activity. But a Temporal Cloud namespace role can't express that: a role that lets an identity start
+The data plane only needs to send updates to workflows (starting one when it isn't running, through update-with-start)
+and wait for the results. It never needs to run a workflow or an activity. But a Temporal Cloud namespace role can't express that: a role that lets an identity start
 workflows and send updates also lets it poll the task queue, so a stolen data plane credential could poll
 `tmprl-controlplane`, take workflow tasks, and respond to them. Enforcing the split needs a custom `authorization.Authorizer`,
 which only a self-hosted Temporal server supports. With Temporal Cloud, separate credentials still limit the blast
@@ -549,7 +549,7 @@ authorizer allow it only these WorkflowService calls in the tmprl namespace:
 - `PollWorkflowExecutionUpdate`: the update handle's `Get` sends it when the update's result isn't in the
   `ExecuteMultiOperation` reply.
 
-The data plane calls nothing else. In particular, it never starts, signals, or terminates a workflow on its own: those
+The data plane calls nothing else. In particular, it never starts a workflow except through update-with-start, and never signals or terminates one: those
 (`StartWorkflowExecution`, `SignalWorkflowExecution`, `TerminateWorkflowExecution`) are the control plane's. Deny
 everything else to the data plane's identity, and name these explicitly in your tests:
 
@@ -564,7 +564,9 @@ workflows. The list comes from the SDK v1.52.0 calls behind `sitewf.Client.Heart
 you upgrade the SDK or change what the data plane calls, rederive it before you tighten the authorizer, because a call
 you miss fails the data plane's heartbeats with `PermissionDenied`.
 
-Here is a sketch of the authorizer, to adapt to your server's claim mapper and version. It hasn't been tested.
+Here is a sketch of the authorizer, to adapt to your server's claim mapper and version. It hasn't been tested. It
+matches the full method names the server puts in `CallTarget.APIName`, and requires the tmprl namespace on the calls
+that name one.
 
 ```go
 package authz
@@ -579,11 +581,16 @@ import (
 // client certificate.
 const dataPlaneSubject = "tmprl-dataplane"
 
+// The server sets CallTarget.APIName to the full gRPC method, so match the
+// whole name: it also pins the service. The value is whether the call must
+// name the tmprl namespace (GetSystemInfo carries none).
 var dataPlaneAllowed = map[string]bool{
-	"GetSystemInfo":               true,
-	"ExecuteMultiOperation":       true,
-	"PollWorkflowExecutionUpdate": true,
+	"/temporal.api.workflowservice.v1.WorkflowService/GetSystemInfo":               false,
+	"/temporal.api.workflowservice.v1.WorkflowService/ExecuteMultiOperation":       true,
+	"/temporal.api.workflowservice.v1.WorkflowService/PollWorkflowExecutionUpdate": true,
 }
+
+const tmprlNamespace = "tmprl"
 
 type authorizer struct {
 	next authorization.Authorizer // your existing rules, for everyone else
@@ -594,22 +601,28 @@ func (a authorizer) Authorize(
 	claims *authorization.Claims,
 	target *authorization.CallTarget,
 ) (authorization.Result, error) {
-	if claims != nil && claims.Subject == dataPlaneSubject {
-		// Check target.APIName's exact form (full method or short name) on
-		// your server version before relying on this.
-		if dataPlaneAllowed[target.APIName] {
-			return authorization.Result{Decision: authorization.DecisionAllow}, nil
-		}
-
-		return authorization.Result{
-			Decision: authorization.DecisionDeny,
-			Reason:   "the data plane may only start and update workflows",
-		}, nil
+	if claims == nil || claims.Subject != dataPlaneSubject {
+		return a.next.Authorize(ctx, claims, target)
 	}
 
-	return a.next.Authorize(ctx, claims, target)
+	// Fail closed: allow only a listed method, and for those that name a
+	// namespace, only the tmprl one.
+	needsNamespace, listed := dataPlaneAllowed[target.APIName]
+	if listed && (!needsNamespace || target.Namespace == tmprlNamespace) {
+		return authorization.Result{Decision: authorization.DecisionAllow}, nil
+	}
+
+	return authorization.Result{
+		Decision: authorization.DecisionDeny,
+		Reason:   "the data plane may only start and update workflows through update-with-start",
+	}, nil
 }
 ```
+
+The recipe stops polling and responding, not impersonation. With `ExecuteMultiOperation`, a stolen data plane
+credential can still send update-with-start to any site or task workflow ID, which would let it read another site's
+deliveries or forge reports. An authorizer can narrow that further by inspecting `target.Request` (the workflow ID
+prefix, the workflow type, the task queue).
 
 Once it's in place, check it from the data plane's identity: a heartbeat succeeds, and `PollWorkflowTaskQueue` against
 the task queue returns `PermissionDenied`.

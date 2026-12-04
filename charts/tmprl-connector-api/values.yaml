@@ -38,8 +38,8 @@ shutdownTimeout: 30s
 # when the site is deleted, and the control plane worker runs the workflows.
 temporal:
   # host:port of the Temporal frontend, e.g.
-  # temporal-frontend.temporal.svc:7233. Required when either plane is
-  # enabled.
+  # temporal-frontend.temporal.svc:7233. Required when an enabled plane has no
+  # temporal block of its own.
   hostPort: ""
   namespace: default
   tls:
@@ -138,8 +138,8 @@ dataplane:
 controlplane:
   enabled: false
 
-  # Temporal settings for the control plane server and worker, with the same shape as the
-  # top-level temporal block. When set, it replaces the top-level block
+  # Temporal settings for the control plane server and worker, with the same
+  # shape as the top-level temporal block. When set, it replaces the top-level block
   # wholesale (nothing is merged field by field, so one plane's certificate
   # can't be paired with another's key), so it needs hostPort and namespace
   # of its own. Leave it empty to use the top-level block. See "Separate

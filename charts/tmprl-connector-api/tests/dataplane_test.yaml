@@ -351,6 +351,8 @@ tests:
                 - {key: tls.key, path: tls.key}
       - notExists:
           path: spec.template.spec.volumes[?(@.name == "temporal-api-key")]
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "temporal-api-key")]
 
   - it: renders the top-level Temporal block for the data plane when only controlplane.temporal is set
     set:
@@ -380,3 +382,5 @@ tests:
                 - {key: api-key, path: api-key}
       - notExists:
           path: spec.template.spec.volumes[?(@.name == "temporal-tls")]
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "temporal-tls")]

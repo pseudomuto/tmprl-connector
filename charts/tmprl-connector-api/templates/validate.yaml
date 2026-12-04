@@ -28,10 +28,10 @@ rather than crash-looping the pods. */ -}}
 {{- $path := include "tmprl-connector-api.temporalPath" (dict "ctx" $ "plane" $plane) }}
 {{- $t := include "tmprl-connector-api.temporalSettings" (dict "ctx" $ "plane" $plane) | fromYaml }}
 {{- if not $t.hostPort }}
-{{- fail (printf "%s.hostPort is required: the data plane sends heartbeats to Temporal, and the control plane server and worker use it too" $path) }}
+{{- fail (printf "%s.hostPort is required: the %s needs a Temporal frontend to reach" $path (ternary "data plane" "control plane server and worker" (eq $plane "dataplane"))) }}
 {{- end }}
 {{- if not $t.namespace }}
-{{- fail (printf "%s.namespace is required: the data plane and the control plane use it for the site workflows" $path) }}
+{{- fail (printf "%s.namespace is required: the %s uses it for the site and task workflows" $path (ternary "data plane" "control plane server and worker" (eq $plane "dataplane"))) }}
 {{- end }}
 {{- if not $t.tls.enabled }}
 {{- range $k := list "secretName" "caCert" "clientCert" "serverName" }}
