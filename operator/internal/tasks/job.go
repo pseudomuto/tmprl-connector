@@ -41,6 +41,9 @@ const (
 	reasonTolerations            = "tolerations aren't allowed"
 	reasonPriorityClassName      = "priorityClassName isn't allowed"
 	reasonRuntimeClassName       = "runtimeClassName isn't allowed"
+	reasonResourceClaims         = "resourceClaims aren't allowed"
+	reasonSchedulingGates        = "schedulingGates aren't allowed"
+	reasonOS                     = "os must be linux"
 	reasonPodSeccompUnconfined   = "the pod has an unconfined seccomp profile, which isn't allowed"
 	reasonPodAppArmorUnconfined  = "the pod has an unconfined AppArmor profile, which isn't allowed"
 	reasonPodSELinux             = "the pod sets SELinux options that aren't allowed"
@@ -70,15 +73,14 @@ var (
 	// rejected.
 	//
 	// It's narrower than Pod Security's restricted list on purpose. The
-	// kubelet fetches secret, configMap, and persistentVolumeClaim volumes
-	// under the node's authority, not the pod's ServiceAccount's, so they
-	// could read anything of their kind in the task namespace, such as
-	// other tasks' result Secrets. A task reads Secrets and ConfigMaps
-	// through the API, as its own ServiceAccount. Never add "image": newer
-	// Pod Security allows it, but it mounts an image the allowlist hasn't
-	// approved.
+	// kubelet fetches secret, configMap, and persistentVolumeClaim volumes,
+	// and a csi volume's nodePublishSecretRef, under the node's authority,
+	// not the pod's ServiceAccount's, so they could read anything of their
+	// kind in the task namespace, such as other tasks' result Secrets. A
+	// task reads Secrets and ConfigMaps through the API, as its own
+	// ServiceAccount. Never add "image": newer Pod Security allows it, but
+	// it mounts an image the allowlist hasn't approved.
 	allowedVolumeTypes = map[string]bool{
-		"csi":         true,
 		"downwardAPI": true,
 		"emptyDir":    true,
 		"ephemeral":   true,
@@ -278,6 +280,17 @@ func checkPodSpec(spec *corev1.PodSpec) error {
 	case spec.RuntimeClassName != nil:
 		// The runtime handler is the cluster's choice, not the manifest's.
 		return reject(reasonRuntimeClassName)
+	case len(spec.ResourceClaims) > 0:
+		// Device access (DRA) is the cluster's to grant, not the
+		// manifest's.
+		return reject(reasonResourceClaims)
+	case len(spec.SchedulingGates) > 0:
+		// Nothing would ever remove them, so the pod would never schedule.
+		return reject(reasonSchedulingGates)
+	case spec.OS != nil && spec.OS.Name != corev1.Linux:
+		// BuildJob forces allowPrivilegeEscalation off, which the API server
+		// refuses on Windows pods, so say so up front.
+		return reject(reasonOS)
 	case len(spec.ImagePullSecrets) > 0:
 		// The kubelet reads these under the node's authority. Allowed
 		// images must be pullable without them.
@@ -415,6 +428,13 @@ func applyOverrides(job *batchv1.Job, p JobParams) {
 
 	pod := &job.Spec.Template
 	pod.ObjectMeta = metav1.ObjectMeta{Labels: taskLabels(p)}
+	for _, v := range pod.Spec.Volumes {
+		// Some provisioners act on a claim's labels and annotations, the
+		// only metadata a claim template may carry.
+		if v.Ephemeral != nil && v.Ephemeral.VolumeClaimTemplate != nil {
+			v.Ephemeral.VolumeClaimTemplate.ObjectMeta = metav1.ObjectMeta{}
+		}
+	}
 	pod.Spec.ServiceAccountName = p.ServiceAccount
 	pod.Spec.DeprecatedServiceAccount = ""
 	// The task needs its token to write its result Secret.

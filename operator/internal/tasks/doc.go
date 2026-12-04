@@ -9,8 +9,8 @@
 // ports, node-level volumes, privileged or escalating containers, unconfined
 // seccomp, AppArmor, or SELinux, and the like), and rejects references the
 // kubelet resolves under the node's authority rather than the task's
-// ServiceAccount (Secret, ConfigMap, and claim volumes, Secret and ConfigMap
-// env vars, and image pull Secrets). It then builds the Job's and pod
+// ServiceAccount (Secret, ConfigMap, claim, and CSI volumes, Secret and
+// ConfigMap env vars, and image pull Secrets). It then builds the Job's and pod
 // template's metadata itself (namespace, name, labels, and owner; nothing
 // else survives), sets the ServiceAccount, and turns off privilege
 // escalation. Pod Security admission on the task namespace is the second

@@ -85,6 +85,47 @@ func TestBuildJobAppliesOverrides(t *testing.T) {
 	require.Equal(t, noEscalation, pod.Spec.Containers[1].SecurityContext)
 }
 
+func TestBuildJobDropsClaimTemplateMetadata(t *testing.T) {
+	t.Parallel()
+
+	// Some provisioners act on a claim's labels and annotations, so the
+	// manifest doesn't get to set them.
+	manifest := encode(t, func(j *batchv1.Job) {
+		podSpec(j).Volumes = []corev1.Volume{{
+			Name: "scratch",
+			Ephemeral: &corev1.EphemeralVolumeSource{
+				VolumeClaimTemplate: &corev1.PersistentVolumeClaimTemplate{
+					Labels:      map[string]string{"backup": "true"},
+					Annotations: map[string]string{"provisioner.example.com/clone-from": "other"},
+				},
+			},
+		}}
+	})
+
+	job, err := tasks.BuildJob(manifest, jobParams())
+	require.NoError(t, err)
+
+	tmpl := job.Spec.Template.Spec.Volumes[0].Ephemeral.VolumeClaimTemplate
+	require.Equal(t, metav1.ObjectMeta{}, tmpl.ObjectMeta)
+}
+
+// TestBuildJobAcceptsNoopManifest pins the manifest the control plane's noop
+// kind sends (controlplane/internal/tasks, Registry.Prepare), copied from
+// its output, so a new rule can't silently refuse it.
+func TestBuildJobAcceptsNoopManifest(t *testing.T) {
+	t.Parallel()
+
+	manifest := []byte(`{"kind":"Job","apiVersion":"batch/v1","metadata":{},` +
+		`"spec":{"activeDeadlineSeconds":300,"backoffLimit":0,` +
+		`"template":{"metadata":{},"spec":{"containers":[{"name":"task",` +
+		`"image":"` + allowedImage + `","resources":{}}],` +
+		`"restartPolicy":"Never"}}},"status":{}}`)
+
+	job, err := tasks.BuildJob(manifest, jobParams())
+	require.NoError(t, err)
+	require.Equal(t, allowedImage, job.Spec.Template.Spec.Containers[0].Image)
+}
+
 func TestBuildJobAccepts(t *testing.T) {
 	t.Parallel()
 
@@ -104,8 +145,6 @@ func TestBuildJobAccepts(t *testing.T) {
 						EmptyDir: &corev1.EmptyDirVolumeSource{}},
 					{Name: "info",
 						DownwardAPI: &corev1.DownwardAPIVolumeSource{}},
-					{Name: "driver",
-						CSI: &corev1.CSIVolumeSource{Driver: "example.com/csi"}},
 					{Name: "claim",
 						Ephemeral: &corev1.EphemeralVolumeSource{
 							VolumeClaimTemplate: &corev1.PersistentVolumeClaimTemplate{},
@@ -123,6 +162,12 @@ func TestBuildJobAccepts(t *testing.T) {
 							},
 						}},
 				}
+			},
+		},
+		{
+			name: "os linux",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).OS = &corev1.PodOS{Name: corev1.Linux}
 			},
 		},
 		{
@@ -774,6 +819,46 @@ func TestBuildJobRejects(t *testing.T) {
 				}}
 			}),
 			reason: `volume "v" claims existing storage, which isn't allowed`,
+		},
+		{
+			name: "a CSI volume",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).Volumes = []corev1.Volume{{
+					Name: "v",
+					CSI: &corev1.CSIVolumeSource{
+						Driver: "example.com/csi",
+						NodePublishSecretRef: &corev1.LocalObjectReference{
+							Name: "task-other-result",
+						},
+					},
+				}}
+			}),
+			reason: `volume "v" has type csi, which isn't allowed`,
+		},
+		{
+			name: "resourceClaims",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).ResourceClaims = []corev1.PodResourceClaim{{
+					Name: "gpu", ResourceClaimName: new("gpu"),
+				}}
+			}),
+			reason: "resourceClaims aren't allowed",
+		},
+		{
+			name: "schedulingGates",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).SchedulingGates = []corev1.PodSchedulingGate{{
+					Name: "example.com/never",
+				}}
+			}),
+			reason: "schedulingGates aren't allowed",
+		},
+		{
+			name: "os windows",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).OS = &corev1.PodOS{Name: corev1.Windows}
+			}),
+			reason: "os must be linux",
 		},
 	}
 
