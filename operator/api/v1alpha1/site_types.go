@@ -20,6 +20,21 @@ const (
 	// absent until the first renewal is attempted.
 	ConditionCertificateRenewed = "CertificateRenewed"
 
+	// ConditionTasksEnabled reports whether the Site runs tasks. It's False
+	// until the operator has a task namespace and spec.tasks is set.
+	ConditionTasksEnabled = "TasksEnabled"
+
+	// ReasonNoTaskNamespace means the operator has no --task-namespace, so no
+	// Site runs tasks.
+	ReasonNoTaskNamespace = "NoTaskNamespace"
+
+	// ReasonNotConfigured means the operator has a task namespace but the
+	// Site's spec.tasks is unset.
+	ReasonNotConfigured = "NotConfigured"
+
+	// ReasonTasksEnabled means the Site runs tasks.
+	ReasonTasksEnabled = "Enabled"
+
 	// ReasonHeartbeating means the last heartbeat succeeded.
 	ReasonHeartbeating = "Heartbeating"
 
@@ -45,6 +60,10 @@ const (
 	// DefaultHeartbeatInterval is spec.heartbeatInterval's default. Keep it
 	// in sync with the field's +kubebuilder:default marker.
 	DefaultHeartbeatInterval = 30 * time.Second
+
+	// DefaultTaskRetention is spec.tasks.retention's default. Keep it in sync
+	// with the field's +kubebuilder:default marker.
+	DefaultTaskRetention = 24 * time.Hour
 )
 
 type (
@@ -67,6 +86,39 @@ type (
 		// renews the certificate in place.
 		// +kubebuilder:validation:MinLength=1
 		CredentialsSecretName string `json:"credentialsSecretName"`
+
+		// Tasks turns on tasks for this Site: the operator runs the tasks the
+		// data plane delivers as Jobs in its task namespace. Tasks stay off
+		// while this is unset.
+		// +optional
+		Tasks *SiteTasks `json:"tasks,omitempty"`
+	}
+
+	// SiteTasks configures how a Site runs tasks.
+	SiteTasks struct {
+		// ServiceAccountName names the ServiceAccount, in the operator's task
+		// namespace, every task Job runs as. A task's manifest can't pick
+		// another.
+		// +kubebuilder:validation:MinLength=1
+		// +kubebuilder:validation:MaxLength=253
+		// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+		ServiceAccountName string `json:"serviceAccountName"`
+
+		// AllowedImages lists the images tasks may run, each pinned by digest
+		// (name@sha256:<64 hex digits>). A task using any other image is
+		// refused.
+		// +kubebuilder:validation:MaxItems=100
+		// +kubebuilder:validation:items:Pattern=`^.+@sha256:[0-9a-f]{64}$`
+		// +listType=set
+		// +optional
+		AllowedImages []string `json:"allowedImages,omitempty"`
+
+		// Retention is how long a finished task's Task, Job, and result are
+		// kept, unless the task sets its own. At least 1m.
+		// +kubebuilder:default="24h"
+		// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m')",message="must be at least 1m"
+		// +optional
+		Retention *metav1.Duration `json:"retention,omitempty"`
 	}
 
 	// SiteStatus defines the observed state of a Site.

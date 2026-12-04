@@ -23,6 +23,8 @@ func addKnownTypes(s *runtime.Scheme) error {
 	s.AddKnownTypes(GroupVersion,
 		&Site{},
 		&SiteList{},
+		&Task{},
+		&TaskList{},
 	)
 	metav1.AddToGroupVersion(s, GroupVersion)
 	return nil

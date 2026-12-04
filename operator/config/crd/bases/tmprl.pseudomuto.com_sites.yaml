@@ -74,6 +74,44 @@ spec:
                 x-kubernetes-validations:
                 - message: must be at least 5s
                   rule: duration(self) >= duration('5s')
+              tasks:
+                description: |-
+                  Tasks turns on tasks for this Site: the operator runs the tasks the
+                  data plane delivers as Jobs in its task namespace. Tasks stay off
+                  while this is unset.
+                properties:
+                  allowedImages:
+                    description: |-
+                      AllowedImages lists the images tasks may run, each pinned by digest
+                      (name@sha256:<64 hex digits>). A task using any other image is
+                      refused.
+                    items:
+                      pattern: ^.+@sha256:[0-9a-f]{64}$
+                      type: string
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-type: set
+                  retention:
+                    default: 24h
+                    description: |-
+                      Retention is how long a finished task's Task, Job, and result are
+                      kept, unless the task sets its own. At least 1m.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: must be at least 1m
+                      rule: duration(self) >= duration('1m')
+                  serviceAccountName:
+                    description: |-
+                      ServiceAccountName names the ServiceAccount, in the operator's task
+                      namespace, every task Job runs as. A task's manifest can't pick
+                      another.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                required:
+                - serviceAccountName
+                type: object
             required:
             - credentialsSecretName
             type: object

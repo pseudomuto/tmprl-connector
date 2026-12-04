@@ -2,6 +2,7 @@ package sites_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,10 @@ func TestSiteValidation(t *testing.T) {
 	t.Parallel()
 
 	interval := func(d time.Duration) *metav1.Duration { return &metav1.Duration{Duration: d} }
+
+	tasks := func(images ...string) *v1alpha1.SiteTasks {
+		return &v1alpha1.SiteTasks{ServiceAccountName: "tasks", AllowedImages: images}
+	}
 
 	tests := []struct {
 		name      string
@@ -59,6 +64,54 @@ func TestSiteValidation(t *testing.T) {
 				Spec: v1alpha1.SiteSpec{CredentialsSecretName: "s"},
 			},
 			wantField: "metadata.name",
+		},
+		{
+			name: "an allowlist entry without a digest",
+			site: &v1alpha1.Site{
+				Name: "no-digest",
+				Spec: v1alpha1.SiteSpec{CredentialsSecretName: "s", Tasks: tasks("busybox:latest")},
+			},
+			wantField: "spec.tasks.allowedImages[0]",
+		},
+		{
+			name: "an allowlist entry with a digest",
+			site: &v1alpha1.Site{
+				Name: "with-digest",
+				Spec: v1alpha1.SiteSpec{CredentialsSecretName: "s", Tasks: tasks("busybox@sha256:" + strings.Repeat("a", 64))},
+			},
+		},
+		{
+			name: "retention under 1m",
+			site: &v1alpha1.Site{
+				Name: "short-retention",
+				Spec: v1alpha1.SiteSpec{
+					CredentialsSecretName: "s",
+					Tasks: &v1alpha1.SiteTasks{
+						ServiceAccountName: "tasks",
+						Retention:          interval(30 * time.Second),
+					},
+				},
+			},
+			wantField: "spec.tasks.retention",
+		},
+		{
+			name: "no task service account",
+			site: &v1alpha1.Site{
+				Name: "no-task-sa",
+				Spec: v1alpha1.SiteSpec{CredentialsSecretName: "s", Tasks: &v1alpha1.SiteTasks{}},
+			},
+			wantField: "spec.tasks.serviceAccountName",
+		},
+		{
+			name: "more than 100 allowlist entries",
+			site: &v1alpha1.Site{
+				Name: "too-many-images",
+				Spec: v1alpha1.SiteSpec{
+					CredentialsSecretName: "s",
+					Tasks:                 tasks(slices.Repeat([]string{"busybox@sha256:" + strings.Repeat("a", 64)}, 101)...),
+				},
+			},
+			wantField: "spec.tasks.allowedImages",
 		},
 	}
 
