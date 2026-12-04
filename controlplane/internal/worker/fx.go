@@ -41,10 +41,11 @@ const (
 // migration (so a worker never runs against an old schema), that Temporal
 // answers, and then starts a worker on temporal.TaskQueue running the site,
 // task, and sweeper workflows and their activities. Once the worker runs it
-// starts the sweeper, which is a no-op while one already runs in the
-// namespace; a failure to start it is logged, not fatal. It serves /healthz
-// (always 200) and /readyz (200 once the worker has started, 503 while
-// stopping) on Config.Health.Addr.
+// starts the sweeper, and again every sweeper.Interval until the app stops,
+// so a sweeper terminated or lost after startup comes back (a start is a
+// no-op while one runs in the namespace); a failure is logged, not fatal.
+// It serves /healthz (always 200) and /readyz (200 once the worker has
+// started, 503 while stopping) on Config.Health.Addr.
 // If the worker fails while running, it logs why and shuts the app down with
 // exit code 1.
 var Module = fx.Module("worker",
@@ -93,6 +94,11 @@ func run(p runParams) {
 		w      sdkworker.Worker
 		health *http.Server
 		ready  atomic.Bool
+
+		// stopSweeper cancels the loop that keeps the sweeper running, and
+		// sweeperDone is closed once it has returned.
+		stopSweeper context.CancelFunc
+		sweeperDone chan struct{}
 	)
 
 	p.Lifecycle.Append(fx.Hook{
@@ -131,16 +137,16 @@ func run(p runParams) {
 			}
 			ready.Store(true)
 
-			// Temporal answered moments ago, so this rarely fails, and when it
-			// does the sweeper most likely already runs, started by another
-			// worker or an earlier start. Failing the worker over it would
-			// stop task workflows running too; every worker start tries again.
-			sweepCtx, cancel := context.WithTimeout(ctx, checkTimeout)
-			err = sweeper.NewClient(p.Client).Start(sweepCtx)
-			cancel()
-			if err != nil {
-				p.Logger.Error(err, "starting the task sweeper; it starts again with the next worker")
-			}
+			// The loop outlives OnStart's context, so it gets its own. A
+			// failed start is only logged: failing the worker over it would
+			// stop task workflows running too.
+			var sweeperCtx context.Context
+			sweeperCtx, stopSweeper = context.WithCancel(context.Background())
+			sweeperDone = make(chan struct{})
+			go func() {
+				defer close(sweeperDone)
+				sweeper.NewClient(p.Client).Run(sweeperCtx, sweeper.Interval, p.Logger)
+			}()
 
 			health = &http.Server{Handler: healthHandler(&ready), ReadHeaderTimeout: healthReadHeaderTimeout}
 			go func() {
@@ -154,9 +160,17 @@ func run(p runParams) {
 			p.Logger.Info("serving health checks", "address", lis.Addr().String())
 			return nil
 		},
-		OnStop: func(context.Context) error {
+		OnStop: func(ctx context.Context) error {
 			// Not ready first, so probes see 503 while the worker drains.
 			ready.Store(false)
+			if stopSweeper != nil {
+				stopSweeper()
+				// A start in flight returns once its context is canceled.
+				select {
+				case <-sweeperDone:
+				case <-ctx.Done():
+				}
+			}
 			if w != nil {
 				w.Stop()
 			}

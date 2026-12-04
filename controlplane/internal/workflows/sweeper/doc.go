@@ -14,6 +14,8 @@
 // retried: the next one, an Interval later, covers the same tasks. Postgres
 // is the only authority on what to start: the workflow takes no input and no
 // signals, and its activity takes no arguments and only lists task keys and
-// starts their workflows. Every worker starts the sweeper when it starts
-// (Client.Start), which is a no-op while one runs.
+// starts their workflows. Every worker keeps the sweeper running
+// (Client.Run): it starts it at once and again every Interval, a no-op while
+// one runs, so a sweeper terminated after a deploy comes back within an
+// Interval.
 package sweeper

@@ -80,8 +80,9 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   a change to a workflow's code can't replay old histories, terminate its running workflows on upgrade: site workflows
   restart on the next heartbeat through update-with-start, and task workflows restart from their rows via
   `taskwf.Client.Start`. Terminating task workflows on deploy is safe because the sweeper (`sweeper`, one `task-sweeper`
-  workflow per namespace that every worker starts) restarts every unfinished task's workflow within 5 minutes; it also
-  recovers a task whose start failed in `CreateTask`.
+  workflow per namespace) restarts every unfinished task's workflow, so a task is recovered within about 5 minutes plus
+  one sweep's length; it also recovers a task whose start failed in `CreateTask`. Terminating the sweeper itself is safe
+  too: every worker starts it at startup and again every 5 minutes (`sweeper.Client.Run`), a no-op while it runs.
 - `controlplane/internal/tasks` owns the task kinds (`Kind`, and the `Registry` of those with an image configured under
   `tasks.images`) and the evaluation rule (`Evaluate`) that decides whether a waiting task is `BLOCKED` or `PENDING`.
   It generates the manifests the operator runs (`Registry.Prepare`) and never talks to Temporal. A kind's Job must
