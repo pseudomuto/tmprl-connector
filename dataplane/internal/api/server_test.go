@@ -357,5 +357,3 @@ func writeFile(t *testing.T, name, contents string) string {
 	require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
 	return path
 }
-
-//go:fix inline

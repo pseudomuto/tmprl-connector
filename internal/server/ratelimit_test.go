@@ -146,5 +146,3 @@ func TestSiteLimiterDropsIdleSites(t *testing.T) {
 
 	require.True(t, l.Allow("acmeco", "idle"), "a dropped site starts with a full bucket")
 }
-
-//go:fix inline
