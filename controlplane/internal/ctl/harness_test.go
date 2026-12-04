@@ -28,6 +28,7 @@ import (
 	identityv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
 	identityadminv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
 	sitesv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
+	taskadminv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/taskadmin/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/authhttp"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/auth"
@@ -83,6 +84,8 @@ type (
 		Caller   *fakeCaller
 
 		AdminIdentity *fakeAdminIdentity
+		// TaskAdmin is the fake TaskAdminService.
+		TaskAdmin *fakeTaskAdmin
 
 		t *testing.T
 
@@ -131,6 +134,23 @@ type (
 		List   *call[*identityadminv1.ListProvidersRequest, *identityadminv1.ListProvidersResponse]
 		Update *call[*identityadminv1.UpdateProviderRequest, *identityadminv1.UpdateProviderResponse]
 		Delete *call[*identityadminv1.DeleteProviderRequest, *identityadminv1.DeleteProviderResponse]
+	}
+
+	// fakeTaskAdmin is a TaskAdminService, like fakeAdminIdentity.
+	fakeTaskAdmin struct {
+		Create *call[*taskadminv1.CreateTaskRequest, *taskadminv1.CreateTaskResponse]
+		Get    *call[*taskadminv1.GetTaskRequest, *taskadminv1.GetTaskResponse]
+		List   *call[*taskadminv1.ListTasksRequest, *taskadminv1.ListTasksResponse]
+		Cancel *call[*taskadminv1.CancelTaskRequest, *taskadminv1.CancelTaskResponse]
+		Kinds  *call[*taskadminv1.ListTaskKindsRequest, *taskadminv1.ListTaskKindsResponse]
+	}
+
+	// taskAdminServer serves a fakeTaskAdmin, so the RPCs (CreateTask, ...)
+	// don't need to share the fields' names.
+	taskAdminServer struct {
+		taskadminv1.UnimplementedTaskAdminServiceServer
+
+		f *fakeTaskAdmin
 	}
 
 	// adminIdentityServer serves a fakeAdminIdentity, so the RPCs
@@ -215,6 +235,13 @@ func newHarness(t *testing.T) *harness {
 			Update: &call[*identityadminv1.UpdateProviderRequest, *identityadminv1.UpdateProviderResponse]{},
 			Delete: &call[*identityadminv1.DeleteProviderRequest, *identityadminv1.DeleteProviderResponse]{},
 		},
+		TaskAdmin: &fakeTaskAdmin{
+			Create: &call[*taskadminv1.CreateTaskRequest, *taskadminv1.CreateTaskResponse]{},
+			Get:    &call[*taskadminv1.GetTaskRequest, *taskadminv1.GetTaskResponse]{},
+			List:   &call[*taskadminv1.ListTasksRequest, *taskadminv1.ListTasksResponse]{},
+			Cancel: &call[*taskadminv1.CancelTaskRequest, *taskadminv1.CancelTaskResponse]{},
+			Kinds:  &call[*taskadminv1.ListTaskKindsRequest, *taskadminv1.ListTaskKindsResponse]{},
+		},
 		Accounts: &fakeAccounts{
 			Create:   &call[*accountsv1.CreateRequest, *accountsv1.CreateResponse]{},
 			Get:      &call[*accountsv1.GetRequest, *accountsv1.GetResponse]{},
@@ -245,6 +272,7 @@ func newHarness(t *testing.T) *harness {
 	sitesv1.RegisterSitesServiceServer(srv, h.Sites)
 	identityv1.RegisterIdentityServiceServer(srv, h.Identity)
 	identityadminv1.RegisterIdentityAdminServiceServer(srv, adminIdentityServer{f: h.AdminIdentity})
+	taskadminv1.RegisterTaskAdminServiceServer(srv, taskAdminServer{f: h.TaskAdmin})
 	accountsv1.RegisterAccountsServiceServer(srv, accountsServer{f: h.Accounts})
 	callerv1.RegisterCallerServiceServer(srv, h.Caller)
 	h.Caller.Who.Respond(callerv1.WhoAmIResponse_builder{
@@ -466,6 +494,36 @@ func (a adminIdentityServer) DeleteProvider(
 	_ context.Context, r *identityadminv1.DeleteProviderRequest,
 ) (*identityadminv1.DeleteProviderResponse, error) {
 	return a.f.Delete.serve(r)
+}
+
+func (a taskAdminServer) CreateTask(
+	_ context.Context, r *taskadminv1.CreateTaskRequest,
+) (*taskadminv1.CreateTaskResponse, error) {
+	return a.f.Create.serve(r)
+}
+
+func (a taskAdminServer) GetTask(
+	_ context.Context, r *taskadminv1.GetTaskRequest,
+) (*taskadminv1.GetTaskResponse, error) {
+	return a.f.Get.serve(r)
+}
+
+func (a taskAdminServer) ListTasks(
+	_ context.Context, r *taskadminv1.ListTasksRequest,
+) (*taskadminv1.ListTasksResponse, error) {
+	return a.f.List.serve(r)
+}
+
+func (a taskAdminServer) CancelTask(
+	_ context.Context, r *taskadminv1.CancelTaskRequest,
+) (*taskadminv1.CancelTaskResponse, error) {
+	return a.f.Cancel.serve(r)
+}
+
+func (a taskAdminServer) ListTaskKinds(
+	_ context.Context, r *taskadminv1.ListTaskKindsRequest,
+) (*taskadminv1.ListTaskKindsResponse, error) {
+	return a.f.Kinds.serve(r)
 }
 
 func (a accountsServer) Create(_ context.Context, r *accountsv1.CreateRequest) (*accountsv1.CreateResponse, error) {
