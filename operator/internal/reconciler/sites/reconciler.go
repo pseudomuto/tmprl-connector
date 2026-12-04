@@ -23,6 +23,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/dataplane"
+	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/sitecreds"
 )
 
 // credentialsSecretIndex indexes Sites by spec.credentialsSecretName, so a
@@ -69,10 +70,6 @@ type (
 		// Now returns the current time. Nil means time.Now.
 		Now func() time.Time
 	}
-
-	// invalidCredentialsError marks a missing or unusable credentials
-	// Secret, which is the user's to fix rather than an error to retry.
-	invalidCredentialsError struct{ error }
 )
 
 // +kubebuilder:rbac:groups=tmprl.pseudomuto.com,resources=sites,verbs=get;list;watch;create;update;patch;delete
@@ -110,9 +107,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 	tasksEnabled := r.setTasksEnabled(&site)
 
-	secret, creds, err := r.credentials(ctx, &site)
+	secret, creds, err := sitecreds.Load(ctx, r.Client, r.Namespace, &site)
 	switch {
-	case err != nil && !isInvalidCredentials(err):
+	case err != nil && !sitecreds.IsInvalid(err):
 		return ctrl.Result{}, err
 	case err != nil:
 		setReady(&site, metav1.ConditionFalse, v1alpha1.ReasonCredentialsInvalid, err.Error())
@@ -212,29 +209,6 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.sitesForSecret)).
 		Named("site").
 		Complete(r)
-}
-
-// credentials reads and parses site's credentials Secret. An error wrapped in
-// invalidCredentialsError means the Secret is missing or unusable; any other
-// error is the API server's.
-func (r *Reconciler) credentials(ctx context.Context, site *v1alpha1.Site) (*corev1.Secret, *dataplane.Credentials, error) {
-	key := types.NamespacedName{Namespace: r.Namespace, Name: site.Spec.CredentialsSecretName}
-
-	var secret corev1.Secret
-	if err := r.Get(ctx, key, &secret); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, nil, invalidCredentialsError{fmt.Errorf("secret %s not found", key)}
-		}
-		return nil, nil, fmt.Errorf("reading Secret %s: %w", key, err)
-	}
-
-	creds, err := dataplane.ParseCredentials(
-		secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey], secret.ResourceVersion)
-	if err != nil {
-		return nil, nil, invalidCredentialsError{fmt.Errorf("secret %s: %w", key, err)}
-	}
-
-	return &secret, creds, nil
 }
 
 // setTasksEnabled sets site's TasksEnabled condition and reports whether
@@ -379,20 +353,10 @@ func (r *Reconciler) store(ctx context.Context, secret *corev1.Secret, renewed *
 	return nil
 }
 
-// Unwrap returns the underlying error.
-func (e invalidCredentialsError) Unwrap() error { return e.error }
-
 // grpcMessage describes a data plane error with its gRPC code.
 func grpcMessage(what string, err error) string {
 	st := status.Convert(err)
 	return fmt.Sprintf("%s: %s: %s", what, st.Code(), st.Message())
-}
-
-// isInvalidCredentials reports whether err means the credentials Secret is
-// missing or unusable.
-func isInvalidCredentials(err error) bool {
-	var invalid invalidCredentialsError
-	return errors.As(err, &invalid)
 }
 
 // setCondition sets a condition on site, for its current generation.

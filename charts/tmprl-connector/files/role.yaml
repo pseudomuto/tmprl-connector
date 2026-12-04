@@ -5,6 +5,12 @@ metadata:
   name: tmprl-connector-manager-role
 rules:
 - apiGroups:
+  - authorization.k8s.io
+  resources:
+  - subjectaccessreviews
+  verbs:
+  - create
+- apiGroups:
   - tmprl.pseudomuto.com
   resources:
   - sites

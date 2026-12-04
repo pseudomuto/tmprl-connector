@@ -28,6 +28,30 @@ const (
 	TaskPhaseEnded = "Ended"
 )
 
+// Condition types and reasons on a Task's status. The Site reasons
+// ReasonCredentialsInvalid and ReasonSiteMismatch apply to Tasks too.
+const (
+	// ConditionReported reports whether the operator could tell the data
+	// plane the task's state. It's False while a report can't be sent or
+	// wasn't acknowledged, and the operator keeps trying.
+	ConditionReported = "Reported"
+
+	// ReasonReported means the data plane acknowledged the last report.
+	ReasonReported = "Reported"
+
+	// ReasonReportFailed means the last report failed; the message has the
+	// data plane's error.
+	ReasonReportFailed = "ReportFailed"
+
+	// ReasonSiteNotFound means the Task's Site doesn't exist, so there are
+	// no credentials to report with.
+	ReasonSiteNotFound = "SiteNotFound"
+
+	// ReasonTaskEnded means the control plane already finished the task, so
+	// the operator stopped reporting it.
+	ReasonTaskEnded = "TaskEnded"
+)
+
 type (
 	// TaskSpec defines a task delivered to a Site. The operator writes it once
 	// from a delivery. Everything but cancel is immutable, and cancel can only

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -22,6 +23,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/dataplane"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/sites"
+	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/tasks"
 )
 
 const leaderElectionID = "tmprl-connector.tmprl.pseudomuto.com"
@@ -88,13 +90,19 @@ func main() {
 	utilruntime.Must(v1alpha1.AddToScheme(scheme))
 
 	// Credentials Secrets only live in the operator's namespace, and it's
-	// only allowed to read Secrets there. Likewise it only reads Tasks in the
-	// task namespace, when there is one.
+	// only allowed to read Secrets there. With a task namespace, it also
+	// reads Tasks, their Jobs, their result Secrets, and pods there, and
+	// nowhere else: its access to them is a Role in that namespace.
+	secretNamespaces := map[string]cache.Config{namespace: {}}
 	cacheByObject := map[client.Object]cache.ByObject{
-		&corev1.Secret{}: {Namespaces: map[string]cache.Config{namespace: {}}},
+		&corev1.Secret{}: {Namespaces: secretNamespaces},
 	}
 	if taskNamespace != "" {
-		cacheByObject[&v1alpha1.Task{}] = cache.ByObject{Namespaces: map[string]cache.Config{taskNamespace: {}}}
+		secretNamespaces[taskNamespace] = cache.Config{}
+		inTaskNamespace := cache.ByObject{Namespaces: map[string]cache.Config{taskNamespace: {}}}
+		cacheByObject[&v1alpha1.Task{}] = inTaskNamespace
+		cacheByObject[&batchv1.Job{}] = inTaskNamespace
+		cacheByObject[&corev1.Pod{}] = inTaskNamespace
 	}
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
@@ -121,6 +129,21 @@ func main() {
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "site")
 		os.Exit(1)
+	}
+
+	if taskNamespace != "" {
+		if err := (&tasks.Reconciler{
+			Client:        mgr.GetClient(),
+			APIReader:     mgr.GetAPIReader(),
+			Scheme:        mgr.GetScheme(),
+			DataPlane:     dp,
+			Access:        &tasks.SubjectAccessReviewer{Client: mgr.GetClient()},
+			Namespace:     namespace,
+			TaskNamespace: taskNamespace,
+		}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create controller", "controller", "task")
+			os.Exit(1)
+		}
 	}
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
