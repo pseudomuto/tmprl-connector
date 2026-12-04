@@ -33,7 +33,7 @@ type (
 	// from a delivery. Everything but cancel is immutable, and cancel can only
 	// go from false to true.
 	// +kubebuilder:validation:XValidation:rule="self.cancel || !oldSelf.cancel",message="cancel can't go from true to false"
-	// +kubebuilder:validation:XValidation:rule="self.permissions == oldSelf.permissions",message="permissions are immutable"
+	// +kubebuilder:validation:XValidation:rule="has(self.permissions) == has(oldSelf.permissions) && (!has(self.permissions) || self.permissions == oldSelf.permissions)",message="permissions are immutable"
 	// +kubebuilder:validation:XValidation:rule="has(self.retention) == has(oldSelf.retention) && (!has(self.retention) || self.retention == oldSelf.retention)",message="retention is immutable"
 	TaskSpec struct {
 		// SiteName names the Site the task was delivered to.
@@ -59,7 +59,8 @@ type (
 		// +optional
 		Permissions []TaskPermission `json:"permissions,omitempty"`
 
-		// Retention overrides the Site's retention for this task.
+		// Retention overrides the Site's retention for this task. At least 1m.
+		// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m')",message="must be at least 1m"
 		// +optional
 		Retention *metav1.Duration `json:"retention,omitempty"`
 
@@ -127,6 +128,7 @@ type (
 
 	// +kubebuilder:object:root=true
 	// +kubebuilder:subresource:status
+	// +kubebuilder:validation:XValidation:rule="self.metadata.name.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')",message="metadata.name must be a lowercase UUID (the task ID)"
 	// +kubebuilder:printcolumn:name="Site",type="string",JSONPath=".spec.siteName"
 	// +kubebuilder:printcolumn:name="Kind",type="string",JSONPath=".spec.kind"
 	// +kubebuilder:printcolumn:name="Phase",type="string",JSONPath=".status.phase"
@@ -134,7 +136,7 @@ type (
 
 	// Task is the Schema for the tasks API.
 	//
-	// A Task's name is its task ID. It lives in the operator's task namespace
+	// A Task's name is its task ID, a lowercase UUID. It lives in the operator's task namespace
 	// and owns the task's Job and result Secret.
 	Task struct {
 		metav1.TypeMeta   `json:",inline"`

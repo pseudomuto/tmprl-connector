@@ -2,7 +2,7 @@ package sites_test
 
 import (
 	"context"
-	"slices"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -108,10 +108,10 @@ func TestSiteValidation(t *testing.T) {
 				Name: "too-many-images",
 				Spec: v1alpha1.SiteSpec{
 					CredentialsSecretName: "s",
-					Tasks:                 tasks(slices.Repeat([]string{"busybox@sha256:" + strings.Repeat("a", 64)}, 101)...),
+					Tasks:                 tasks(manyImages(101)...),
 				},
 			},
-			wantField: "spec.tasks.allowedImages",
+			wantField: "Too many",
 		},
 	}
 
@@ -146,4 +146,13 @@ func TestSiteDefaultsTheHeartbeatInterval(t *testing.T) {
 	require.NoError(t, k8sClient.Get(t.Context(), client.ObjectKeyFromObject(site), &got))
 	require.NotNil(t, got.Spec.HeartbeatInterval)
 	require.Equal(t, v1alpha1.DefaultHeartbeatInterval, got.Spec.HeartbeatInterval.Duration)
+}
+
+// manyImages returns n distinct digest-pinned images.
+func manyImages(n int) []string {
+	images := make([]string, n)
+	for i := range images {
+		images[i] = fmt.Sprintf("busybox@sha256:%064x", i)
+	}
+	return images
 }
