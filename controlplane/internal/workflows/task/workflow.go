@@ -28,9 +28,16 @@ const (
 	// timeoutGrace is the same margin for timing out a task whose site has
 	// stopped reporting on it.
 	timeoutGrace = time.Minute
+
+	// reportTimeout bounds a report's RecordReport activity, retries
+	// included, so while the store is down the update fails rather than
+	// running until it comes back, which would keep the workflow from ever
+	// completing or continuing as new. The site retries the report.
+	reportTimeout = 10 * time.Second
 )
 
-// activityOptions are the options every activity of the workflow runs with.
+// activityOptions are the options every activity of the workflow starts
+// from.
 var activityOptions = workflow.ActivityOptions{StartToCloseTimeout: activityTimeout}
 
 // Workflow is a task's entity workflow, registered as taskwf.WorkflowType.
@@ -144,18 +151,21 @@ func Register(w worker.Registry, a *Activities) {
 }
 
 // recordReport handles a taskwf.ReportUpdate: it records r with the
-// RecordReport activity and, once recorded, wakes the workflow's loop
-// through reported so it re-reads the task. A report the store refuses fails
-// the update with a non-retryable temporal.ApplicationError of the same
-// taskwf error type, raised here so it's the update's outermost error and
-// carries taskwf's message rather than the store's.
+// RecordReport activity, retrying for at most reportTimeout, and, once
+// recorded, wakes the workflow's loop through reported so it re-reads the
+// task. A report the store refuses fails the update with a non-retryable
+// temporal.ApplicationError of the same taskwf error type, raised here so
+// it's the update's outermost error and carries taskwf's message rather than
+// the store's.
 func recordReport(ctx workflow.Context, accountID, taskID string, r taskwf.Report,
 	reported workflow.Channel) error {
 	var a *Activities
 
 	// Update handlers run on the workflow's root context, which has no
 	// activity options.
-	ctx = workflow.WithActivityOptions(ctx, activityOptions)
+	opts := activityOptions
+	opts.ScheduleToCloseTimeout = reportTimeout
+	ctx = workflow.WithActivityOptions(ctx, opts)
 	err := workflow.ExecuteActivity(ctx, a.RecordReport, accountID, taskID, r).Get(ctx, nil)
 	if appErr, ok := errors.AsType[*temporal.ApplicationError](err); ok {
 		if rejected := reportRejection(appErr.Type()); rejected != nil {

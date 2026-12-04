@@ -40,8 +40,10 @@ type (
 		timeouts  []call
 		reports   []reportCall
 
-		// reportErr is what RecordReport returns.
-		reportErr error
+		// reportErr is what RecordReport returns, and reportDelay how long
+		// each attempt takes.
+		reportErr   error
+		reportDelay time.Duration
 	}
 
 	// reportCall is one RecordReport invocation.
@@ -54,6 +56,8 @@ type (
 	sent struct {
 		done bool
 		err  error
+		// at is when the update finished, by the test clock.
+		at time.Time
 	}
 
 	// call is one activity invocation and when it happened.
@@ -307,6 +311,44 @@ func TestWorkflow(t *testing.T) {
 		require.Equal(t, start.Add(2*time.Hour), h.loads[1].at)
 	})
 
+	t.Run("a report that keeps failing fails the update within its bound", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		// Each attempt hangs most of its StartToClose before failing, like a
+		// database that's down.
+		h.reportErr = errors.New("database is down")
+		h.reportDelay = 8 * time.Second
+		var start time.Time
+		h.load = func(n int, now time.Time, _ int) task.Snapshot {
+			if n == 1 {
+				start = now
+			}
+
+			return task.Snapshot{
+				Found: true, Finished: n > 1, Delivered: n == 1, CreatedAt: start, LastReportedAt: start,
+			}
+		}
+		sent := h.report(time.Hour, taskwf.Report{SiteID: "gcp-1", State: string(store.TaskRunning)})
+		h.nudge(2 * time.Hour)
+		h.run()
+
+		require.True(t, sent.done)
+		require.ErrorContains(t, sent.err, "recording report")
+		// The test environment lets a running attempt finish past the 10
+		// second ScheduleToClose (the server would cut it short), so the
+		// bound here is that plus one 10 second StartToClose. Unbounded, the
+		// environment's 10 attempts take about 90 seconds.
+		require.LessOrEqual(t, sent.at.Sub(start), time.Hour+20*time.Second)
+		require.Greater(t, len(h.reports), 1, "a retryable failure is retried")
+
+		// With the update finished, the workflow ends when its task does.
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
+		require.Len(t, h.loads, 2)
+		require.Equal(t, start.Add(2*time.Hour), h.loads[1].at)
+	})
+
 	t.Run("a report for a finished task still completes", func(t *testing.T) {
 		t.Parallel()
 
@@ -505,7 +547,12 @@ func newHarness(t *testing.T, workflowID string) *harness {
 
 			return h.reportErr
 		},
-	)
+	).AfterFn(func() time.Duration {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+
+		return h.reportDelay
+	})
 
 	return h
 }
@@ -523,8 +570,8 @@ func (h *harness) report(delay time.Duration, r taskwf.Report) *sent {
 	s := &sent{}
 	h.env.RegisterDelayedCallback(func() {
 		h.env.UpdateWorkflow(taskwf.ReportUpdate, "", &testsuite.TestUpdateCallback{
-			OnReject:   func(err error) { s.done, s.err = true, err },
-			OnComplete: func(_ any, err error) { s.done, s.err = true, err },
+			OnReject:   func(err error) { s.done, s.err, s.at = true, err, h.env.Now() },
+			OnComplete: func(_ any, err error) { s.done, s.err, s.at = true, err, h.env.Now() },
 		}, r)
 	}, delay)
 
