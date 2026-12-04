@@ -54,6 +54,32 @@ func TestTaskValidation(t *testing.T) {
 			wantField: "spec.manifest",
 		},
 		{
+			name: "a manifest over the 256 KiB cap",
+			mutate: func(task *v1alpha1.Task) {
+				task.Spec.Manifest = strings.Repeat("a", 262144+1)
+			},
+			wantField: "spec.manifest",
+		},
+		{
+			name: "a manifest at the cap",
+			mutate: func(task *v1alpha1.Task) {
+				task.Spec.Manifest = strings.Repeat("a", 262144)
+			},
+		},
+		{
+			name: "101 permissions",
+			mutate: func(task *v1alpha1.Task) {
+				task.Spec.Permissions = manyPermissions(101)
+			},
+			wantField: "spec.permissions",
+		},
+		{
+			name: "100 permissions",
+			mutate: func(task *v1alpha1.Task) {
+				task.Spec.Permissions = manyPermissions(100)
+			},
+		},
+		{
 			name: "a permission without a verb",
 			mutate: func(task *v1alpha1.Task) {
 				task.Spec.Permissions[0].Verb = ""
@@ -206,4 +232,13 @@ func TestTaskWithoutPermissions(t *testing.T) {
 		require.True(t, apierrors.IsInvalid(err), "expected an Invalid error, got: %v", err)
 		require.ErrorContains(t, err, "permissions are immutable")
 	})
+}
+
+// manyPermissions returns n permissions.
+func manyPermissions(n int) []v1alpha1.TaskPermission {
+	perms := make([]v1alpha1.TaskPermission, n)
+	for i := range perms {
+		perms[i] = v1alpha1.TaskPermission{Verb: "get", Resource: "configmaps"}
+	}
+	return perms
 }

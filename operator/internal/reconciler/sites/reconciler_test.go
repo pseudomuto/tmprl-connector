@@ -494,6 +494,61 @@ func TestReconcilerCreatesTasksFromDeliveries(t *testing.T) {
 		require.Nil(t, meta.FindStatusCondition(site.Status.Conditions, v1alpha1.ConditionTasksDelivered))
 	})
 
+	t.Run("TasksDelivered recovers to True when a failed delivery is sent again and applied", func(t *testing.T) {
+		t.Parallel()
+
+		var failCreates atomic.Bool
+		failCreates.Store(true)
+		dp := newFakeDataPlane()
+		dp.scriptResult("edge-1", &dataplane.HeartbeatResult{Tasks: []dataplane.Delivery{delivery}})
+		r, c := taskReconciler(t, issuing, dp, interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if _, ok := obj.(*v1alpha1.Task); ok && failCreates.Load() {
+					return errors.New("the API server is unavailable")
+				}
+				return c.Create(ctx, obj, opts...)
+			},
+		})
+
+		_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+		require.NoError(t, err)
+
+		var site v1alpha1.Site
+		require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: "edge-1"}, &site))
+		requireCondition(t, &site, v1alpha1.ConditionTasksDelivered, metav1.ConditionFalse, v1alpha1.ReasonDeliveryFailed)
+
+		failCreates.Store(false)
+		_, err = r.Reconcile(t.Context(), siteRequest("edge-1"))
+		require.NoError(t, err)
+
+		getTask(t, c, id)
+		require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: "edge-1"}, &site))
+		requireCondition(t, &site, v1alpha1.ConditionTasksDelivered, metav1.ConditionTrue, v1alpha1.ReasonDelivered)
+	})
+
+	t.Run("turning tasks off removes a TasksDelivered condition that was set", func(t *testing.T) {
+		t.Parallel()
+
+		dp := newFakeDataPlane()
+		dp.scriptResult("edge-1", &dataplane.HeartbeatResult{Tasks: []dataplane.Delivery{delivery}})
+		r, c := taskReconciler(t, issuing, dp, interceptor.Funcs{})
+
+		_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+		require.NoError(t, err)
+
+		var site v1alpha1.Site
+		require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: "edge-1"}, &site))
+		requireCondition(t, &site, v1alpha1.ConditionTasksDelivered, metav1.ConditionTrue, v1alpha1.ReasonDelivered)
+
+		setTasks(t, c, "edge-1", nil)
+		_, err = r.Reconcile(t.Context(), siteRequest("edge-1"))
+		require.NoError(t, err)
+
+		require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: "edge-1"}, &site))
+		require.Nil(t, meta.FindStatusCondition(site.Status.Conditions, v1alpha1.ConditionTasksDelivered))
+		requireCondition(t, &site, v1alpha1.ConditionTasksEnabled, metav1.ConditionFalse, v1alpha1.ReasonNotConfigured)
+	})
+
 	t.Run("a Task that can't be created is reported without failing the reconcile", func(t *testing.T) {
 		t.Parallel()
 

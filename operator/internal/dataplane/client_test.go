@@ -59,7 +59,11 @@ type (
 
 		mu      sync.Mutex
 		reports []*taskreportsv1.ReportRequest
+		serials []string
 		err     error
+
+		// hang makes Report block until the call is canceled.
+		hang bool
 	}
 
 	// fakeCertificates renews through the real signer, as the data plane does.
@@ -355,6 +359,46 @@ func TestClientReports(t *testing.T) {
 	}
 }
 
+func TestClientReportUsesTheGivenSitesCredentials(t *testing.T) {
+	t.Parallel()
+
+	srv := startServer(t, "")
+	client := newClient(t, srv)
+	acme := siteCredentials(t, srv.env, "acme", "1")
+	other := siteCredentials(t, srv.env, "other", "1")
+	require.NotEqual(t, acme.Certificate.Leaf.SerialNumber, other.Certificate.Leaf.SerialNumber)
+
+	taskID := "0b0a4e3e-5d37-4c0a-9a6e-0d5f3c1f7a11"
+	require.NoError(t, client.Report(t.Context(), "acme", acme, dataplane.Report{TaskID: taskID, State: "RUNNING"}))
+	require.NoError(t, client.Report(t.Context(), "other", other, dataplane.Report{TaskID: taskID, State: "RUNNING"}))
+	require.NoError(t, client.Report(t.Context(), "acme", acme, dataplane.Report{TaskID: taskID, State: "SUCCEEDED"}))
+
+	srv.reports.mu.Lock()
+	defer srv.reports.mu.Unlock()
+	require.Equal(t, []string{
+		acme.Certificate.Leaf.SerialNumber.Text(16),
+		other.Certificate.Leaf.SerialNumber.Text(16),
+		acme.Certificate.Leaf.SerialNumber.Text(16),
+	}, srv.reports.serials)
+}
+
+func TestClientTimesOutHungReports(t *testing.T) {
+	t.Parallel()
+
+	srv := startServer(t, "")
+	srv.reports.hang = true
+	client := newClient(t, srv)
+	client.CallTimeout = 200 * time.Millisecond
+
+	start := time.Now()
+	err := client.Report(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"),
+		dataplane.Report{TaskID: "0b0a4e3e-5d37-4c0a-9a6e-0d5f3c1f7a11", State: "RUNNING"})
+
+	require.Equal(t, codes.DeadlineExceeded, status.Code(err), "error: %v", err)
+	require.NotErrorIs(t, err, dataplane.ErrTaskGone)
+	require.Less(t, time.Since(start), 5*time.Second)
+}
+
 func (f *fakeStatus) Heartbeat(ctx context.Context, r *statusv1.HeartbeatRequest) (*statusv1.HeartbeatResponse, error) {
 	if f.hang {
 		<-ctx.Done()
@@ -395,11 +439,24 @@ func (f *fakeStatus) heartbeats() []heartbeatCall {
 	return append([]heartbeatCall(nil), f.calls...)
 }
 
-func (f *fakeTaskReports) Report(_ context.Context, r *taskreportsv1.ReportRequest) (*taskreportsv1.ReportResponse, error) {
+func (f *fakeTaskReports) Report(ctx context.Context, r *taskreportsv1.ReportRequest) (*taskreportsv1.ReportResponse, error) {
+	if f.hang {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+
+	var serial string
+	if p, ok := peer.FromContext(ctx); ok {
+		if info, ok := p.AuthInfo.(credentials.TLSInfo); ok && len(info.State.PeerCertificates) > 0 {
+			serial = info.State.PeerCertificates[0].SerialNumber.Text(16)
+		}
+	}
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	f.reports = append(f.reports, r)
+	f.serials = append(f.serials, serial)
 	if f.err != nil {
 		return nil, f.err
 	}

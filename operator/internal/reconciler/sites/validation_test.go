@@ -103,6 +103,33 @@ func TestSiteValidation(t *testing.T) {
 			wantField: "spec.tasks.serviceAccountName",
 		},
 		{
+			name: "an uppercase task service account name",
+			site: &v1alpha1.Site{
+				Name: "upper-task-sa",
+				Spec: v1alpha1.SiteSpec{
+					CredentialsSecretName: "s",
+					Tasks:                 &v1alpha1.SiteTasks{ServiceAccountName: "Tasks"},
+				},
+			},
+			wantField: "spec.tasks.serviceAccountName",
+		},
+		{
+			name: "an allowlist digest that is too short",
+			site: &v1alpha1.Site{
+				Name: "short-digest",
+				Spec: v1alpha1.SiteSpec{CredentialsSecretName: "s", Tasks: tasks("busybox@sha256:" + strings.Repeat("a", 63))},
+			},
+			wantField: "spec.tasks.allowedImages[0]",
+		},
+		{
+			name: "an allowlist digest in uppercase",
+			site: &v1alpha1.Site{
+				Name: "upper-digest",
+				Spec: v1alpha1.SiteSpec{CredentialsSecretName: "s", Tasks: tasks("busybox@sha256:" + strings.Repeat("A", 64))},
+			},
+			wantField: "spec.tasks.allowedImages[0]",
+		},
+		{
 			name: "more than 100 allowlist entries",
 			site: &v1alpha1.Site{
 				Name: "too-many-images",

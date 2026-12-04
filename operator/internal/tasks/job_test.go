@@ -864,6 +864,13 @@ func TestBuildJobRejects(t *testing.T) {
 			}),
 			reason: "os must be linux",
 		},
+		{
+			name: "os with an empty name",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).OS = &corev1.PodOS{}
+			}),
+			reason: "os must be linux",
+		},
 	}
 
 	for _, tt := range tests {
