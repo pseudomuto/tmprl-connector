@@ -3,16 +3,19 @@ package task_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/temporal"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/storetest"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/workflows/task"
+	"github.com/pseudomuto/tmprl-connector/internal/temporal/taskwf"
 )
 
 const testImage = "example.com/restart:1"
@@ -82,7 +85,27 @@ func TestLoadTaskDelivered(t *testing.T) {
 
 	got, err := (&task.Activities{Store: s}).LoadTask(t.Context(), acct.ID, tk.ID)
 	require.NoError(t, err)
-	require.Equal(t, task.Snapshot{Found: true, CreatedAt: tk.CreatedAt}, got)
+	require.Equal(t, task.Snapshot{Found: true, Delivered: true, CreatedAt: tk.CreatedAt}, got)
+}
+
+func TestLoadTaskReported(t *testing.T) {
+	t.Parallel()
+
+	s := storetest.NewStore(t)
+	acct, err := s.CreateAccount(t.Context(), "Acme")
+	require.NoError(t, err)
+	tk := createTask(t, s, acct.ID, "gcp-1")
+	reported, err := s.ReportTask(t.Context(), acct.ID, tk.ID, "gcp-1", store.TaskReport{State: store.TaskAccepted})
+	require.NoError(t, err)
+
+	got, err := (&task.Activities{Store: s}).LoadTask(t.Context(), acct.ID, tk.ID)
+	require.NoError(t, err)
+	require.Equal(t, task.Snapshot{
+		Found:          true,
+		Delivered:      true,
+		CreatedAt:      tk.CreatedAt,
+		LastReportedAt: *reported.LastReportedAt,
+	}, got)
 }
 
 func TestEvaluateTask(t *testing.T) {
@@ -196,6 +219,131 @@ func TestExpireTask(t *testing.T) {
 		require.NoError(t, err)
 
 		require.NoError(t, (&task.Activities{Store: s}).ExpireTask(t.Context(), acct.ID, testTaskID))
+	})
+}
+
+func TestRecordReport(t *testing.T) {
+	t.Parallel()
+
+	t.Run("an accepted report moves the task", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+		acct, err := s.CreateAccount(t.Context(), "Acme")
+		require.NoError(t, err)
+		tk := createTask(t, s, acct.ID, "gcp-1")
+		a := &task.Activities{Store: s}
+
+		require.NoError(t, a.RecordReport(t.Context(), acct.ID, tk.ID, taskwf.Report{
+			SiteID: "gcp-1", State: string(store.TaskAccepted), Reason: "on it",
+		}))
+		requireState(t, s, acct.ID, tk.ID, store.TaskAccepted, "on it")
+	})
+
+	tests := []struct {
+		name    string
+		taskID  string
+		report  taskwf.Report
+		errType string
+	}{
+		{
+			name:    "a missing task is UnknownTask",
+			taskID:  testTaskID,
+			report:  taskwf.Report{SiteID: "gcp-1", State: string(store.TaskAccepted)},
+			errType: taskwf.ErrTypeUnknownTask,
+		},
+		{
+			name:    "another site's task is UnknownTask",
+			report:  taskwf.Report{SiteID: "gcp-2", State: string(store.TaskAccepted)},
+			errType: taskwf.ErrTypeUnknownTask,
+		},
+		{
+			name:    "an illegal move is InvalidTransition",
+			report:  taskwf.Report{SiteID: "gcp-1", State: string(store.TaskSucceeded)},
+			errType: taskwf.ErrTypeInvalidTransition,
+		},
+		{
+			name: "a result that isn't an object is InvalidReport",
+			report: taskwf.Report{
+				SiteID: "gcp-1", State: string(store.TaskSucceeded), Result: json.RawMessage(`[1]`),
+			},
+			errType: taskwf.ErrTypeInvalidReport,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := storetest.NewStore(t)
+			acct, err := s.CreateAccount(t.Context(), "Acme")
+			require.NoError(t, err)
+			tk := createTask(t, s, acct.ID, "gcp-1")
+			_, err = s.CreateSite(t.Context(), acct.ID, "gcp-2", "")
+			require.NoError(t, err)
+
+			id := tt.taskID
+			if id == "" {
+				id = tk.ID
+			}
+
+			err = (&task.Activities{Store: s}).RecordReport(t.Context(), acct.ID, id, tt.report)
+			appErr, ok := errors.AsType[*temporal.ApplicationError](err)
+			require.True(t, ok, "want an application error, got %v", err)
+			require.Equal(t, tt.errType, appErr.Type())
+			require.True(t, appErr.NonRetryable())
+			requireState(t, s, acct.ID, tk.ID, tk.State, tk.StateReason)
+		})
+	}
+}
+
+func TestTimeOutTask(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		after  time.Duration
+		want   store.TaskState
+		reason string
+	}{
+		{
+			name:   "a task silent for 24 hours fails",
+			after:  store.TaskReportTimeout,
+			want:   store.TaskFailed,
+			reason: "site stopped reporting",
+		},
+		{name: "a task silent for 23 hours doesn't fail", after: 23 * time.Hour, want: store.TaskAccepted},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := storetest.NewStore(t)
+			acct, err := s.CreateAccount(t.Context(), "Acme")
+			require.NoError(t, err)
+			tk := createTask(t, s, acct.ID, "gcp-1")
+			reported, err := s.ReportTask(t.Context(), acct.ID, tk.ID, "gcp-1",
+				store.TaskReport{State: store.TaskAccepted})
+			require.NoError(t, err)
+
+			a := &task.Activities{
+				Store: s,
+				Now:   func() time.Time { return reported.LastReportedAt.Add(tt.after) },
+			}
+			require.NoError(t, a.TimeOutTask(t.Context(), acct.ID, tk.ID))
+			requireState(t, s, acct.ID, tk.ID, tt.want, tt.reason)
+		})
+	}
+
+	t.Run("a missing task isn't an error", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+		acct, err := s.CreateAccount(t.Context(), "Acme")
+		require.NoError(t, err)
+
+		require.NoError(t, (&task.Activities{Store: s}).TimeOutTask(t.Context(), acct.ID, testTaskID))
 	})
 }
 

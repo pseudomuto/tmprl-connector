@@ -2,6 +2,7 @@ package task_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -30,11 +31,29 @@ type (
 
 		mu sync.Mutex
 		// load answers the nth LoadTask call (from 1), given the time of the
-		// call and how many ExpireTask calls came before it.
+		// call and how many ExpireTask calls came before it. It's called
+		// holding mu, so it can read the other calls.
 		load      func(n int, now time.Time, expires int) task.Snapshot
 		loads     []call
 		evaluates []call
 		expires   []call
+		timeouts  []call
+		reports   []reportCall
+
+		// reportErr is what RecordReport returns.
+		reportErr error
+	}
+
+	// reportCall is one RecordReport invocation.
+	reportCall struct {
+		call
+		report taskwf.Report
+	}
+
+	// sent is the outcome of a report update, filled in once it's done.
+	sent struct {
+		done bool
+		err  error
 	}
 
 	// call is one activity invocation and when it happened.
@@ -184,7 +203,7 @@ func TestWorkflow(t *testing.T) {
 		require.Len(t, h.evaluates, 2)
 	})
 
-	t.Run("a delivered task waits only for nudges", func(t *testing.T) {
+	t.Run("a delivered task is neither evaluated nor expired", func(t *testing.T) {
 		t.Parallel()
 
 		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
@@ -194,22 +213,182 @@ func TestWorkflow(t *testing.T) {
 				start = now
 			}
 
-			// Accepted by the site and past its delivery deadline, until it
-			// finishes on the third load.
-			return task.Snapshot{Found: true, Finished: n > 2, CreatedAt: start.Add(-8 * 24 * time.Hour)}
+			// Accepted by the site, past its delivery deadline, and reported
+			// on just now, until it finishes on the third load.
+			return task.Snapshot{
+				Found:          true,
+				Finished:       n > 2,
+				Delivered:      n <= 2,
+				CreatedAt:      start.Add(-8 * 24 * time.Hour),
+				LastReportedAt: now,
+			}
 		}
 		h.nudge(time.Hour)
-		h.nudge(10 * 24 * time.Hour)
+		h.nudge(20 * time.Hour)
 		h.run()
 
 		require.True(t, h.env.IsWorkflowCompleted())
 		require.NoError(t, h.env.GetWorkflowError())
 		require.Empty(t, h.evaluates)
 		require.Empty(t, h.expires)
+		require.Empty(t, h.timeouts)
 		// Only the nudges woke it: no timer re-loaded it in between.
 		require.Len(t, h.loads, 3)
 		require.Equal(t, start.Add(time.Hour), h.loads[1].at)
-		require.Equal(t, start.Add(10*24*time.Hour), h.loads[2].at)
+		require.Equal(t, start.Add(20*time.Hour), h.loads[2].at)
+	})
+
+	t.Run("a report is recorded and wakes the loop", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		var start time.Time
+		h.load = func(n int, now time.Time, _ int) task.Snapshot {
+			if n == 1 {
+				start = now
+			}
+
+			return task.Snapshot{
+				Found: true, Finished: n > 1, Delivered: n == 1, CreatedAt: start, LastReportedAt: start,
+			}
+		}
+		r := taskwf.Report{
+			SiteID: "gcp-1", State: string(store.TaskSucceeded), Result: json.RawMessage(`{"restarted":3}`),
+		}
+		sent := h.report(time.Hour, r)
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
+		require.True(t, sent.done)
+		require.NoError(t, sent.err)
+		require.Len(t, h.reports, 1)
+		require.Equal(t, "acmeco", h.reports[0].accountID)
+		require.Equal(t, testTaskID, h.reports[0].taskID)
+		require.Equal(t, r, h.reports[0].report)
+		// The report, not a timer, woke the loop to re-load the task.
+		require.Len(t, h.loads, 2)
+		require.Equal(t, start.Add(time.Hour), h.loads[1].at)
+		require.Empty(t, h.timeouts)
+	})
+
+	t.Run("a rejected report fails the update and keeps the workflow running", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		h.reportErr = temporal.NewNonRetryableApplicationError(
+			"store said no", taskwf.ErrTypeInvalidTransition, nil,
+		)
+		var start time.Time
+		h.load = func(n int, now time.Time, _ int) task.Snapshot {
+			if n == 1 {
+				start = now
+			}
+
+			return task.Snapshot{
+				Found: true, Finished: n > 1, Delivered: n == 1, CreatedAt: start, LastReportedAt: start,
+			}
+		}
+		sent := h.report(time.Hour, taskwf.Report{SiteID: "gcp-1", State: string(store.TaskSucceeded)})
+		h.nudge(2 * time.Hour)
+		h.run()
+
+		require.True(t, sent.done)
+		appErr, ok := errors.AsType[*temporal.ApplicationError](sent.err)
+		require.True(t, ok, "want an application error, got %v", sent.err)
+		require.Equal(t, taskwf.ErrTypeInvalidTransition, appErr.Type())
+		require.Len(t, h.reports, 1)
+
+		// The nudge, not the rejected report, woke the loop, and the
+		// workflow was still running to receive it.
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
+		require.Len(t, h.loads, 2)
+		require.Equal(t, start.Add(2*time.Hour), h.loads[1].at)
+	})
+
+	t.Run("a report for a finished task still completes", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		h.load = func(_ int, now time.Time, _ int) task.Snapshot {
+			return task.Snapshot{Found: true, Finished: true, CreatedAt: now}
+		}
+		// As update-with-start delivers it: with the workflow's start.
+		r := taskwf.Report{SiteID: "gcp-1", State: string(store.TaskSucceeded)}
+		sent := h.report(0, r)
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
+		require.True(t, sent.done)
+		require.NoError(t, sent.err)
+		require.Len(t, h.reports, 1)
+		require.Equal(t, r, h.reports[0].report)
+		require.Len(t, h.loads, 1)
+	})
+
+	t.Run("a delivered task times out after 24 hours of silence", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		var start time.Time
+		h.load = func(n int, now time.Time, _ int) task.Snapshot {
+			if n == 1 {
+				start = now
+			}
+
+			timedOut := len(h.timeouts) > 0
+
+			return task.Snapshot{
+				Found: true, Finished: timedOut, Delivered: !timedOut, CreatedAt: start, LastReportedAt: start,
+			}
+		}
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
+		require.Len(t, h.timeouts, 1)
+		require.Equal(t, start.Add(store.TaskReportTimeout+time.Minute), h.timeouts[0].at)
+		require.Equal(t, "acmeco", h.timeouts[0].accountID)
+		require.Equal(t, testTaskID, h.timeouts[0].taskID)
+		require.Len(t, h.loads, 2)
+		require.Empty(t, h.evaluates)
+		require.Empty(t, h.expires)
+	})
+
+	t.Run("a report resets the silence timer", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		var start time.Time
+		h.load = func(n int, now time.Time, _ int) task.Snapshot {
+			if n == 1 {
+				start = now
+			}
+
+			// The store moves LastReportedAt with every accepted report.
+			reported := start
+			if len(h.reports) > 0 {
+				reported = h.reports[len(h.reports)-1].at
+			}
+
+			timedOut := len(h.timeouts) > 0
+
+			return task.Snapshot{
+				Found: true, Finished: timedOut, Delivered: !timedOut, CreatedAt: start, LastReportedAt: reported,
+			}
+		}
+		sent := h.report(12*time.Hour, taskwf.Report{SiteID: "gcp-1", State: string(store.TaskRunning)})
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
+		require.True(t, sent.done)
+		require.NoError(t, sent.err)
+		require.Len(t, h.timeouts, 1)
+		require.Equal(t, start.Add(12*time.Hour+store.TaskReportTimeout+time.Minute), h.timeouts[0].at)
+		require.Len(t, h.loads, 3)
 	})
 
 	t.Run("canceling a delivered task's workflow ends it", func(t *testing.T) {
@@ -306,6 +485,27 @@ func newHarness(t *testing.T, workflowID string) *harness {
 			return nil
 		},
 	)
+	env.OnActivity(a.TimeOutTask, mock.Anything, mock.Anything, mock.Anything).Return(
+		func(_ context.Context, accountID, taskID string) error {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+
+			h.record(&h.timeouts, accountID, taskID)
+
+			return nil
+		},
+	)
+	env.OnActivity(a.RecordReport, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(
+		func(_ context.Context, accountID, taskID string, r taskwf.Report) error {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+
+			c := call{accountID: accountID, taskID: taskID, at: h.env.Now().UTC()}
+			h.reports = append(h.reports, reportCall{call: c, report: r})
+
+			return h.reportErr
+		},
+	)
 
 	return h
 }
@@ -315,6 +515,20 @@ func (h *harness) nudge(delay time.Duration) {
 	h.env.RegisterDelayedCallback(func() {
 		h.env.SignalWorkflow(taskwf.NudgeSignal, nil)
 	}, delay)
+}
+
+// report sends r as a report update after delay and returns its outcome,
+// which is filled in by the time run returns.
+func (h *harness) report(delay time.Duration, r taskwf.Report) *sent {
+	s := &sent{}
+	h.env.RegisterDelayedCallback(func() {
+		h.env.UpdateWorkflow(taskwf.ReportUpdate, "", &testsuite.TestUpdateCallback{
+			OnReject:   func(err error) { s.done, s.err = true, err },
+			OnComplete: func(_ any, err error) { s.done, s.err = true, err },
+		}, r)
+	}, delay)
+
+	return s
 }
 
 // record appends a call made now to calls and returns it. The caller holds

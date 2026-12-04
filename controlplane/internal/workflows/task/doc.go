@@ -8,12 +8,23 @@
 // PENDING according to the site's last reported status, re-reading both on
 // every taskwf.NudgeSignal, and expires it once store.TaskDeliveryDeadline
 // has passed. Once the site takes the task past waiting, the workflow
-// neither evaluates nor expires it, and only re-reads it on a nudge. It ends
-// when the task has finished or its row is gone.
+// neither evaluates nor expires it; it re-reads it on a nudge or a recorded
+// report, and fails it once the site has sent no report on it for
+// store.TaskReportTimeout. It ends when the task has finished or its row is
+// gone.
+//
+// The data plane sends each of a site's reports on a task to the task's
+// workflow as a taskwf.ReportUpdate, with update-with-start, and the
+// workflow records it with store.ReportTask. The handler is registered
+// before the workflow's first activity, so a report reaching a workflow that
+// is about to end, or one started only to receive it, is still recorded (or
+// refused) before the workflow completes.
 //
 // Its activities take only IDs and change a task only through the store's
 // guarded transitions, since anything holding the namespace's credentials
-// can schedule them.
+// can schedule them. The one exception is RecordReport, which also takes the
+// report: its authority is the reporting site, and the store checks that
+// site owns the task and may make the move.
 //
 // The workflow continues as new, with no input, when Temporal suggests it.
 package task

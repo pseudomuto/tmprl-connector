@@ -1,6 +1,8 @@
 package taskwf
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -17,9 +19,52 @@ const (
 	// payload, and the workflow never decodes one.
 	NudgeSignal = "nudge"
 
+	// ReportUpdate is the update a site's report on a task is delivered as.
+	// Its one argument is a Report and it has no result.
+	ReportUpdate = "report"
+
+	// ErrTypeUnknownTask, ErrTypeInvalidTransition, and ErrTypeInvalidReport
+	// are the temporal.ApplicationError types a report is rejected with when
+	// the reporting site has no such task, the task can't move to the
+	// reported state, or the report is malformed. Client maps them to
+	// ErrUnknownTask, ErrInvalidTransition, and ErrInvalidReport.
+	ErrTypeUnknownTask       = "UnknownTask"
+	ErrTypeInvalidTransition = "InvalidTransition"
+	ErrTypeInvalidReport     = "InvalidReport"
+
 	// workflowIDPrefix starts every task workflow ID.
 	workflowIDPrefix = "task"
 )
+
+var (
+	// ErrUnknownTask is returned by Client.Report when the task doesn't
+	// exist or belongs to another site.
+	ErrUnknownTask = errors.New("task not found")
+
+	// ErrInvalidTransition is returned by Client.Report when the task can't
+	// move from its current state to the reported one.
+	ErrInvalidTransition = errors.New("task can't move to that state")
+
+	// ErrInvalidReport is returned by Client.Report when the report is
+	// malformed whatever the task's state.
+	ErrInvalidReport = errors.New("invalid task report")
+)
+
+// Report is what a site reports about a task it was delivered. It carries
+// the reporting site, which the caller takes from the site's authenticated
+// identity, never from the request; the task workflow's ID names the task.
+type Report struct {
+	SiteID string
+	// State is a store.TaskState value: ACCEPTED, RUNNING, SUCCEEDED,
+	// FAILED, or CANCELLED.
+	State  string
+	Reason string
+	// Result is a JSON object, allowed only with SUCCEEDED or FAILED. It's
+	// left out of the payload when empty: a nil json.RawMessage would
+	// otherwise encode as null and arrive as the bytes "null", which the
+	// store reads as a result that isn't an object.
+	Result json.RawMessage `json:",omitempty"`
+}
 
 // WorkflowID returns the ID of the task workflow for accountID's task taskID:
 // "task/<account>/<task>". Callers pass IDs that have already been validated.

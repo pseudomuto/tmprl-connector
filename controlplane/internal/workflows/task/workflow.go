@@ -1,9 +1,12 @@
 package task
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
@@ -21,17 +24,27 @@ const (
 	// says it's too early, so clock skew between the worker and Postgres
 	// costs a retry rather than a missed expiry.
 	expiryGrace = time.Minute
+
+	// timeoutGrace is the same margin for timing out a task whose site has
+	// stopped reporting on it.
+	timeoutGrace = time.Minute
 )
+
+// activityOptions are the options every activity of the workflow runs with.
+var activityOptions = workflow.ActivityOptions{StartToCloseTimeout: activityTimeout}
 
 // Workflow is a task's entity workflow, registered as taskwf.WorkflowType.
 // It has no input: it takes the task's account and ID only from its workflow
-// ID and reads the task from the store. It loops: re-read the task, end if
-// there's no row or the task has finished, otherwise, while the task waits
-// for delivery (BLOCKED or PENDING), evaluate it against its site, then wait
-// for a nudge or the delivery deadline, which expires it. A task its site has
-// taken past waiting is neither evaluated nor expired: the workflow waits for
-// nudges alone until it finishes. It fails if its workflow ID isn't a valid
-// task workflow ID.
+// ID and reads the task from the store. It handles taskwf.ReportUpdate by
+// recording the site's report (see recordReport). It loops: re-read the
+// task, end if there's no row or the task has finished, otherwise, while the
+// task waits for delivery (BLOCKED or PENDING), evaluate it against its site,
+// then wait for a nudge, a recorded report, or the delivery deadline, which
+// expires it. A task its site has taken (ACCEPTED or RUNNING) is neither
+// evaluated nor expired; instead it times out once its site has sent no
+// report on it for store.TaskReportTimeout. Every way the workflow ends, or
+// continues as new, first waits for the report handlers in flight to finish.
+// It fails if its workflow ID isn't a valid task workflow ID.
 func Workflow(ctx workflow.Context) error {
 	// The workflow ID is the only source of the task's identity.
 	accountID, taskID, err := taskwf.ParseWorkflowID(workflow.GetInfo(ctx).WorkflowExecution.ID)
@@ -39,52 +52,86 @@ func Workflow(ctx workflow.Context) error {
 		return fmt.Errorf("starting task workflow: %w", err)
 	}
 
-	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: activityTimeout})
+	// reported wakes the loop when a report has been recorded, as a nudge
+	// does. One pending wake covers any number of reports, since the loop
+	// re-reads the task.
+	reported := workflow.NewBufferedChannel(ctx, 1)
+
+	// The handler is registered before the first activity, so a report sent
+	// with update-with-start is handled even when the task has finished and
+	// the workflow is about to end.
+	if err := workflow.SetUpdateHandler(ctx, taskwf.ReportUpdate,
+		func(ctx workflow.Context, r taskwf.Report) error {
+			return recordReport(ctx, accountID, taskID, r, reported)
+		}); err != nil {
+		return fmt.Errorf("registering report handler: %w", err)
+	}
+
+	ctx = workflow.WithActivityOptions(ctx, activityOptions)
 	nudges := workflow.GetSignalChannel(ctx, taskwf.NudgeSignal)
 
 	var a *Activities
 	for {
-		// Every nudge received so far has been drained, and the next run
-		// re-reads the task anyway, so none is lost.
+		// Every nudge and report received so far has been drained, and the
+		// next run re-reads the task anyway, so none is lost.
 		if workflow.GetInfo(ctx).GetContinueAsNewSuggested() {
+			if err := awaitHandlers(ctx); err != nil {
+				return err
+			}
+
 			return workflow.NewContinueAsNewError(ctx, taskwf.WorkflowType)
 		}
 
 		var snap Snapshot
 		if err := workflow.ExecuteActivity(ctx, a.LoadTask, accountID, taskID).Get(ctx, &snap); err != nil {
-			return fmt.Errorf("loading task: %w", err)
+			return finish(ctx, fmt.Errorf("loading task: %w", err))
 		}
 
 		if !snap.Found || snap.Finished {
-			return nil
+			return awaitHandlers(ctx)
 		}
 
-		// Only a waiting task is the control plane's to evaluate and expire;
-		// the store would refuse either for any other.
-		var expireAfter time.Duration
-		if snap.Waiting {
+		// Only a waiting task is the control plane's to evaluate and expire,
+		// and only a delivered one can time out; the store would refuse
+		// either for any other.
+		var (
+			after time.Duration
+			act   func(context.Context, string, string) error
+			what  string
+		)
+
+		switch {
+		case snap.Waiting:
 			if err := workflow.ExecuteActivity(ctx, a.EvaluateTask, accountID, taskID).Get(ctx, nil); err != nil {
-				return fmt.Errorf("evaluating task: %w", err)
+				return finish(ctx, fmt.Errorf("evaluating task: %w", err))
 			}
 
 			due := snap.CreatedAt.Add(store.TaskDeliveryDeadline + expiryGrace)
-			expireAfter = max(due.Sub(workflow.Now(ctx)), expiryGrace)
+			after = max(due.Sub(workflow.Now(ctx)), expiryGrace)
+			act, what = a.ExpireTask, "expiring task"
+		case snap.Delivered:
+			due := snap.LastReportedAt.Add(store.TaskReportTimeout + timeoutGrace)
+			after = max(due.Sub(workflow.Now(ctx)), timeoutGrace)
+			act, what = a.TimeOutTask, "timing out task"
 		}
 
-		expire, err := waitForNudge(ctx, nudges, expireAfter)
+		fired, err := wait(ctx, nudges, reported, after)
 		if err != nil {
-			return err
+			return finish(ctx, err)
 		}
 
-		if expire {
-			if err := workflow.ExecuteActivity(ctx, a.ExpireTask, accountID, taskID).Get(ctx, nil); err != nil {
-				return fmt.Errorf("expiring task: %w", err)
+		if fired {
+			if err := workflow.ExecuteActivity(ctx, act, accountID, taskID).Get(ctx, nil); err != nil {
+				return finish(ctx, fmt.Errorf("%s: %w", what, err))
 			}
 		}
 
-		// Nudges that arrived while waiting or expiring are covered by the
-		// re-read at the top of the loop.
+		// Nudges and reports that arrived while waiting, expiring, or timing
+		// out are covered by the re-read at the top of the loop.
 		for nudges.ReceiveAsync(nil) {
+		}
+
+		for reported.ReceiveAsync(nil) {
 		}
 	}
 }
@@ -96,16 +143,46 @@ func Register(w worker.Registry, a *Activities) {
 	w.RegisterActivity(a)
 }
 
-// waitForNudge waits for a nudge, receiving it without decoding its payload,
-// or for expireAfter to pass when it's positive. It reports whether
-// expireAfter passed first, cancels the timer if a nudge came first, and
-// fails if the workflow is canceled while it waits.
-func waitForNudge(ctx workflow.Context, nudges workflow.ReceiveChannel, expireAfter time.Duration) (bool, error) {
+// recordReport handles a taskwf.ReportUpdate: it records r with the
+// RecordReport activity and, once recorded, wakes the workflow's loop
+// through reported so it re-reads the task. A report the store refuses fails
+// the update with a non-retryable temporal.ApplicationError of the same
+// taskwf error type, raised here so it's the update's outermost error and
+// carries taskwf's message rather than the store's.
+func recordReport(ctx workflow.Context, accountID, taskID string, r taskwf.Report,
+	reported workflow.Channel) error {
+	var a *Activities
+
+	// Update handlers run on the workflow's root context, which has no
+	// activity options.
+	ctx = workflow.WithActivityOptions(ctx, activityOptions)
+	err := workflow.ExecuteActivity(ctx, a.RecordReport, accountID, taskID, r).Get(ctx, nil)
+	if appErr, ok := errors.AsType[*temporal.ApplicationError](err); ok {
+		if rejected := reportRejection(appErr.Type()); rejected != nil {
+			return temporal.NewNonRetryableApplicationError(rejected.Error(), appErr.Type(), nil)
+		}
+	}
+
+	if err != nil {
+		return fmt.Errorf("recording report: %w", err)
+	}
+
+	// A wake already pending covers this report too.
+	reported.SendAsync(nil)
+
+	return nil
+}
+
+// wait waits for a nudge, receiving it without decoding its payload, for a
+// recorded report, or for after to pass when it's positive. It reports
+// whether after passed first, cancels the timer if anything else came first,
+// and fails if the workflow is canceled while it waits.
+func wait(ctx workflow.Context, nudges, reported workflow.ReceiveChannel, after time.Duration) (bool, error) {
 	timerCtx, cancel := workflow.WithCancel(ctx)
 	defer cancel()
 
 	var (
-		expired  bool
+		fired    bool
 		canceled bool
 		timerErr error
 	)
@@ -114,13 +191,16 @@ func waitForNudge(ctx workflow.Context, nudges workflow.ReceiveChannel, expireAf
 		AddReceive(nudges, func(c workflow.ReceiveChannel, _ bool) {
 			c.Receive(ctx, nil)
 		}).
+		AddReceive(reported, func(c workflow.ReceiveChannel, _ bool) {
+			c.Receive(ctx, nil)
+		}).
 		AddReceive(ctx.Done(), func(workflow.ReceiveChannel, bool) {
 			canceled = true
 		})
 
-	if expireAfter > 0 {
-		sel.AddFuture(workflow.NewTimer(timerCtx, expireAfter), func(f workflow.Future) {
-			expired = true
+	if after > 0 {
+		sel.AddFuture(workflow.NewTimer(timerCtx, after), func(f workflow.Future) {
+			fired = true
 			timerErr = f.Get(ctx, nil)
 		})
 	}
@@ -135,5 +215,36 @@ func waitForNudge(ctx workflow.Context, nudges workflow.ReceiveChannel, expireAf
 		return false, fmt.Errorf("waiting for a nudge: %w", timerErr)
 	}
 
-	return expired, nil
+	return fired, nil
+}
+
+// awaitHandlers waits for every update handler to finish, which the workflow
+// must do before it completes or continues as new.
+func awaitHandlers(ctx workflow.Context) error {
+	return workflow.Await(ctx, func() bool { return workflow.AllHandlersFinished(ctx) })
+}
+
+// finish waits for every update handler to finish before the workflow fails
+// with err, so reports in flight still get their outcome. A canceled
+// workflow doesn't wait: its handlers are canceled with it.
+func finish(ctx workflow.Context, err error) error {
+	_ = awaitHandlers(ctx)
+
+	return err
+}
+
+// reportRejection returns the taskwf sentinel for errType when it's one of
+// the application error types a refused report fails with, and nil
+// otherwise.
+func reportRejection(errType string) error {
+	switch errType {
+	case taskwf.ErrTypeUnknownTask:
+		return taskwf.ErrUnknownTask
+	case taskwf.ErrTypeInvalidTransition:
+		return taskwf.ErrInvalidTransition
+	case taskwf.ErrTypeInvalidReport:
+		return taskwf.ErrInvalidReport
+	default:
+		return nil
+	}
 }

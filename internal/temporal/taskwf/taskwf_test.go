@@ -1,9 +1,11 @@
 package taskwf_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/converter"
 
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/taskwf"
 )
@@ -55,6 +57,40 @@ func TestParseWorkflowID(t *testing.T) {
 
 			_, _, err := taskwf.ParseWorkflowID(tt.id)
 			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestReportPayload(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		report taskwf.Report
+	}{
+		{
+			name:   "a report without a result arrives without one",
+			report: taskwf.Report{SiteID: "gcp-1", State: "RUNNING"},
+		},
+		{
+			name: "a report with a result arrives with it",
+			report: taskwf.Report{
+				SiteID: "gcp-1", State: "SUCCEEDED", Reason: "done", Result: json.RawMessage(`{"restarted":3}`),
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dc := converter.GetDefaultDataConverter()
+			payloads, err := dc.ToPayloads(tt.report)
+			require.NoError(t, err)
+
+			var got taskwf.Report
+			require.NoError(t, dc.FromPayloads(payloads, &got))
+			require.Equal(t, tt.report, got)
 		})
 	}
 }

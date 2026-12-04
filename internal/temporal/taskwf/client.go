@@ -8,11 +8,12 @@ import (
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
+	sdktemporal "go.temporal.io/sdk/temporal"
 
 	"github.com/pseudomuto/tmprl-connector/internal/temporal"
 )
 
-// Client starts and nudges task workflows.
+// Client starts, nudges, and sends reports to task workflows.
 type Client struct {
 	c client.Client
 }
@@ -55,4 +56,54 @@ func (c *Client) Nudge(ctx context.Context, accountID, taskID string) error {
 	}
 
 	return nil
+}
+
+// Report delivers r to accountID's task taskID's workflow as a ReportUpdate,
+// starting the workflow on temporal.TaskQueue if none is running, and waits
+// for the update to complete. It returns ErrUnknownTask,
+// ErrInvalidTransition, or ErrInvalidReport when the workflow rejects the
+// report for that reason.
+func (c *Client) Report(ctx context.Context, accountID, taskID string, r Report) error {
+	id := WorkflowID(accountID, taskID)
+	start := c.c.NewWithStartWorkflowOperation(client.StartWorkflowOptions{
+		ID:                       id,
+		TaskQueue:                temporal.TaskQueue,
+		WorkflowIDConflictPolicy: enumspb.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING,
+		WorkflowIDReusePolicy:    enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
+	}, WorkflowType)
+
+	handle, err := c.c.UpdateWithStartWorkflow(ctx, client.UpdateWithStartWorkflowOptions{
+		StartWorkflowOperation: start,
+		UpdateOptions: client.UpdateWorkflowOptions{
+			UpdateName:   ReportUpdate,
+			Args:         []any{r},
+			WaitForStage: client.WorkflowUpdateStageCompleted,
+		},
+	})
+	if err != nil {
+		return reportError(id, err)
+	}
+
+	if err := handle.Get(ctx, nil); err != nil {
+		return reportError(id, err)
+	}
+
+	return nil
+}
+
+// reportError maps a failed report to the sentinel for the application
+// error type the workflow rejected it with, and wraps anything else.
+func reportError(id string, err error) error {
+	if appErr, ok := errors.AsType[*sdktemporal.ApplicationError](err); ok {
+		switch appErr.Type() {
+		case ErrTypeUnknownTask:
+			return ErrUnknownTask
+		case ErrTypeInvalidTransition:
+			return ErrInvalidTransition
+		case ErrTypeInvalidReport:
+			return ErrInvalidReport
+		}
+	}
+
+	return fmt.Errorf("sending report to workflow %s: %w", id, err)
 }
