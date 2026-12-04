@@ -252,8 +252,9 @@ maintainer, not a drive-by fix.
   result is allowed only with `SUCCEEDED` or `FAILED` (rejected with any other state), and must be a JSON object whose
   numbers fit a float64 (none past its range, none that underflow to zero unless written as zero, none with a scale past
   16383 digits or an exponent past 1073741823, which Postgres rejects) and that nests at most 64 levels (objects and
-  arrays both count). An `ACCEPTED` or `RUNNING` task whose site sends no report on it for `store.TaskReportTimeout`
-  fails.
+  arrays both count). The result crosses Temporal as `[]byte` (`taskwf.Report.Result`), never `json.RawMessage`, which
+  Temporal's JSON converter re-encodes with HTML escaping, so a result the operator accepted could arrive too big. An
+  `ACCEPTED` or `RUNNING` task whose site sends no report on it for `store.TaskReportTimeout` fails.
 - Task results never carry secrets. A result is reported to the control plane, stored in Postgres, and returned to
   every user of the account, so a kind whose output is secret (a private key, say) keeps it in the site's cluster and
   returns only what's safe to share.

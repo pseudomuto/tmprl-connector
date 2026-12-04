@@ -2,7 +2,6 @@ package task_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -258,7 +257,7 @@ func TestWorkflow(t *testing.T) {
 			}
 		}
 		r := taskwf.Report{
-			SiteID: "gcp-1", State: string(store.TaskSucceeded), Result: json.RawMessage(`{"restarted":3}`),
+			SiteID: "gcp-1", State: string(store.TaskSucceeded), Result: []byte(`{"restarted":3}`),
 		}
 		sent := h.report(time.Hour, r)
 		h.run()

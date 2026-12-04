@@ -1,7 +1,6 @@
 package taskwf_test
 
 import (
-	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -75,7 +74,7 @@ func TestReportPayload(t *testing.T) {
 		{
 			name: "a report with a result arrives with it",
 			report: taskwf.Report{
-				SiteID: "gcp-1", State: "SUCCEEDED", Reason: "done", Result: json.RawMessage(`{"restarted":3}`),
+				SiteID: "gcp-1", State: "SUCCEEDED", Reason: "done", Result: []byte(`{"restarted":3}`),
 			},
 		},
 	}

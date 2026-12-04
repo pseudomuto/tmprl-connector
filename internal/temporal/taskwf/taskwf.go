@@ -1,7 +1,6 @@
 package taskwf
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -60,10 +59,12 @@ type Report struct {
 	State  string
 	Reason string
 	// Result is a JSON object, allowed only with SUCCEEDED or FAILED. It's
-	// left out of the payload when empty: a nil json.RawMessage would
-	// otherwise encode as null and arrive as the bytes "null", which the
-	// store reads as a result that isn't an object.
-	Result json.RawMessage `json:",omitempty"`
+	// []byte rather than json.RawMessage so a payload carries its exact
+	// bytes (as base64): Temporal's JSON converter would re-encode a
+	// RawMessage with HTML escaping, turning each '&', '<', and '>' into
+	// six bytes, so a result the operator accepted could arrive over the
+	// store's size limit. It's left out of the payload when empty.
+	Result []byte `json:",omitempty"`
 }
 
 // WorkflowID returns the ID of the task workflow for accountID's task taskID:

@@ -1,7 +1,6 @@
 package taskwf_test
 
 import (
-	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -94,7 +93,7 @@ func TestClientReport(t *testing.T) {
 		SiteID: "gcp-1",
 		State:  "SUCCEEDED",
 		Reason: "done",
-		Result: json.RawMessage(`{"restarted":3}`),
+		Result: []byte(`{"restarted":3}`),
 	}
 
 	// newClient returns a Client whose report update fails with getErr.

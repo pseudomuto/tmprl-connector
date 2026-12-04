@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 
@@ -71,9 +70,9 @@ func (s *TaskReportsService) Report(ctx context.Context, r *taskreports.ReportRe
 		return nil, status.Error(codes.InvalidArgument, "unknown report state")
 	}
 
-	// A nil Result is left out of the workflow's payload; empty bytes or
-	// "null" would reach the store as a result that isn't an object.
-	var result json.RawMessage
+	// An empty result is no result: it's left out of the workflow's payload
+	// and stored as nil.
+	var result []byte
 	if len(r.GetResult()) > 0 {
 		result = r.GetResult()
 	}

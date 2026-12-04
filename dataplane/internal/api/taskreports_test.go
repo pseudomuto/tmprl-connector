@@ -2,7 +2,6 @@ package api_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -85,7 +84,7 @@ func TestReportGoesToTheTaskWorkflow(t *testing.T) {
 			want: taskwf.Report{
 				SiteID: "gcp-1",
 				State:  "SUCCEEDED",
-				Result: json.RawMessage(`{"count": 1.50, "ok": true}`),
+				Result: []byte(`{"count": 1.50, "ok": true}`),
 			},
 		},
 		{

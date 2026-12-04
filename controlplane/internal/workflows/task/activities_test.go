@@ -5,16 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/temporal"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/storetest"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/workflows/task"
+	"github.com/pseudomuto/tmprl-connector/internal/taskresult"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/taskwf"
 )
 
@@ -266,7 +269,7 @@ func TestRecordReport(t *testing.T) {
 		{
 			name: "a result that isn't an object is InvalidReport",
 			report: taskwf.Report{
-				SiteID: "gcp-1", State: string(store.TaskSucceeded), Result: json.RawMessage(`[1]`),
+				SiteID: "gcp-1", State: string(store.TaskSucceeded), Result: []byte(`[1]`),
 			},
 			errType: taskwf.ErrTypeInvalidReport,
 		},
@@ -296,6 +299,60 @@ func TestRecordReport(t *testing.T) {
 			requireState(t, s, acct.ID, tk.ID, tk.State, tk.StateReason)
 		})
 	}
+}
+
+// TestRecordReportThroughTemporal sends a result the operator accepts
+// through Temporal's default data converter the way the report update and
+// the RecordReport activity carry it, and checks the store takes it: the
+// payload must keep the result's bytes, not re-encode them with HTML
+// escaping, which would push an '&'-heavy result past the size limit.
+func TestRecordReportThroughTemporal(t *testing.T) {
+	t.Parallel()
+
+	const limit = 256 * 1024
+	prefix, suffix := `{"a":"`, `"}`
+	raw := []byte(prefix + strings.Repeat("&<>", (limit-len(prefix)-len(suffix))/3) + suffix)
+	_, err := taskresult.Normalize(raw)
+	require.NoError(t, err, "the operator must accept the result")
+	require.Greater(t, len(raw), limit-3)
+
+	s := storetest.NewStore(t)
+	acct, err := s.CreateAccount(t.Context(), "Acme")
+	require.NoError(t, err)
+	tk := createTask(t, s, acct.ID, "gcp-1")
+	a := &task.Activities{Store: s}
+
+	require.NoError(t, a.RecordReport(t.Context(), acct.ID, tk.ID, taskwf.Report{
+		SiteID: "gcp-1", State: string(store.TaskAccepted),
+	}))
+
+	dc := converter.GetDefaultDataConverter()
+
+	// The update's one argument is the report.
+	payloads, err := dc.ToPayloads(taskwf.Report{SiteID: "gcp-1", State: string(store.TaskSucceeded), Result: raw})
+	require.NoError(t, err)
+
+	var update taskwf.Report
+	require.NoError(t, dc.FromPayloads(payloads, &update))
+
+	// The activity's input is the account, the task, and the report.
+	payloads, err = dc.ToPayloads(acct.ID, tk.ID, update)
+	require.NoError(t, err)
+
+	var (
+		accountID, taskID string
+		report            taskwf.Report
+	)
+	require.NoError(t, dc.FromPayloads(payloads, &accountID, &taskID, &report))
+	require.Len(t, report.Result, len(raw), "the result must not grow in the payloads")
+	require.Equal(t, raw, report.Result, "the result's bytes must survive the payloads")
+
+	require.NoError(t, a.RecordReport(t.Context(), accountID, taskID, report))
+
+	got, err := s.GetTask(t.Context(), acct.ID, tk.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.TaskSucceeded, got.State)
+	require.JSONEq(t, string(raw), string(got.Result))
 }
 
 func TestTimeOutTask(t *testing.T) {
