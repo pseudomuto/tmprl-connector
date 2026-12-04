@@ -16,10 +16,10 @@ const createTask = `-- name: CreateTask :one
 
 INSERT INTO tasks (
   account_id, site_id, kind, params, manifest, images, permissions, state,
-  state_reason, created_by, created_by_email, retention
+  state_reason, created_by, created_by_email, retention, temporal_access
 ) VALUES (
-  $1, $2, $3, $4, $5, $6, $7, 'BLOCKED', 'not yet scheduled', $8, $9, $10
-) RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at
+  $1, $2, $3, $4, $5, $6, $7, 'BLOCKED', 'not yet scheduled', $8, $9, $10, $11
+) RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, temporal_access, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at
 `
 
 type CreateTaskParams struct {
@@ -33,6 +33,7 @@ type CreateTaskParams struct {
 	CreatedBy      string
 	CreatedByEmail string
 	Retention      pgtype.Interval
+	TemporalAccess bool
 }
 
 // Queries for the tasks table. sqlc generates
@@ -55,6 +56,7 @@ func (q *Queries) CreateTask(ctx context.Context, arg CreateTaskParams) (Task, e
 		arg.CreatedBy,
 		arg.CreatedByEmail,
 		arg.Retention,
+		arg.TemporalAccess,
 	)
 	var i Task
 	err := row.Scan(
@@ -66,6 +68,7 @@ func (q *Queries) CreateTask(ctx context.Context, arg CreateTaskParams) (Task, e
 		&i.Manifest,
 		&i.Images,
 		&i.Permissions,
+		&i.TemporalAccess,
 		&i.State,
 		&i.StateReason,
 		&i.CreatedBy,
@@ -82,7 +85,7 @@ func (q *Queries) CreateTask(ctx context.Context, arg CreateTaskParams) (Task, e
 }
 
 const getTask = `-- name: GetTask :one
-SELECT account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at FROM tasks WHERE account_id = $1 AND id = $2
+SELECT account_id, site_id, id, kind, params, manifest, images, permissions, temporal_access, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at FROM tasks WHERE account_id = $1 AND id = $2
 `
 
 type GetTaskParams struct {
@@ -102,6 +105,7 @@ func (q *Queries) GetTask(ctx context.Context, arg GetTaskParams) (Task, error) 
 		&i.Manifest,
 		&i.Images,
 		&i.Permissions,
+		&i.TemporalAccess,
 		&i.State,
 		&i.StateReason,
 		&i.CreatedBy,
@@ -118,7 +122,7 @@ func (q *Queries) GetTask(ctx context.Context, arg GetTaskParams) (Task, error) 
 }
 
 const getTaskForUpdate = `-- name: GetTaskForUpdate :one
-SELECT account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at FROM tasks WHERE account_id = $1 AND id = $2 FOR UPDATE
+SELECT account_id, site_id, id, kind, params, manifest, images, permissions, temporal_access, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at FROM tasks WHERE account_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetTaskForUpdateParams struct {
@@ -140,6 +144,7 @@ func (q *Queries) GetTaskForUpdate(ctx context.Context, arg GetTaskForUpdatePara
 		&i.Manifest,
 		&i.Images,
 		&i.Permissions,
+		&i.TemporalAccess,
 		&i.State,
 		&i.StateReason,
 		&i.CreatedBy,
@@ -193,7 +198,7 @@ func (q *Queries) ListCancellations(ctx context.Context, arg ListCancellationsPa
 }
 
 const listDeliveries = `-- name: ListDeliveries :many
-SELECT account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at FROM tasks
+SELECT account_id, site_id, id, kind, params, manifest, images, permissions, temporal_access, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at FROM tasks
 WHERE account_id = $1 AND site_id = $2 AND state = 'PENDING'
 ORDER BY created_at, id
 LIMIT $3
@@ -224,6 +229,7 @@ func (q *Queries) ListDeliveries(ctx context.Context, arg ListDeliveriesParams) 
 			&i.Manifest,
 			&i.Images,
 			&i.Permissions,
+			&i.TemporalAccess,
 			&i.State,
 			&i.StateReason,
 			&i.CreatedBy,
@@ -247,7 +253,7 @@ func (q *Queries) ListDeliveries(ctx context.Context, arg ListDeliveriesParams) 
 }
 
 const listTasks = `-- name: ListTasks :many
-SELECT account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at FROM tasks
+SELECT account_id, site_id, id, kind, params, manifest, images, permissions, temporal_access, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at FROM tasks
 WHERE account_id = $1
   AND ($2::text = '' OR site_id = $2)
   AND ($3::text = '' OR state = $3)
@@ -295,6 +301,7 @@ func (q *Queries) ListTasks(ctx context.Context, arg ListTasksParams) ([]Task, e
 			&i.Manifest,
 			&i.Images,
 			&i.Permissions,
+			&i.TemporalAccess,
 			&i.State,
 			&i.StateReason,
 			&i.CreatedBy,
@@ -403,7 +410,7 @@ func (q *Queries) ListUnfinishedTasks(ctx context.Context, arg ListUnfinishedTas
 const setTaskCancelRequested = `-- name: SetTaskCancelRequested :one
 UPDATE tasks SET cancel_requested_at = now()
 WHERE account_id = $1 AND id = $2
-RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at
+RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, temporal_access, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at
 `
 
 type SetTaskCancelRequestedParams struct {
@@ -427,6 +434,7 @@ func (q *Queries) SetTaskCancelRequested(ctx context.Context, arg SetTaskCancelR
 		&i.Manifest,
 		&i.Images,
 		&i.Permissions,
+		&i.TemporalAccess,
 		&i.State,
 		&i.StateReason,
 		&i.CreatedBy,
@@ -446,7 +454,7 @@ const setTaskFinished = `-- name: SetTaskFinished :one
 UPDATE tasks
 SET state = $3, state_reason = $4, updated_at = now(), finished_at = now()
 WHERE account_id = $1 AND id = $2
-RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at
+RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, temporal_access, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at
 `
 
 type SetTaskFinishedParams struct {
@@ -474,6 +482,7 @@ func (q *Queries) SetTaskFinished(ctx context.Context, arg SetTaskFinishedParams
 		&i.Manifest,
 		&i.Images,
 		&i.Permissions,
+		&i.TemporalAccess,
 		&i.State,
 		&i.StateReason,
 		&i.CreatedBy,
@@ -494,7 +503,7 @@ UPDATE tasks
 SET state = $3, state_reason = $4, result = $5, updated_at = now(),
     finished_at = now(), last_reported_at = now()
 WHERE account_id = $1 AND id = $2
-RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at
+RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, temporal_access, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at
 `
 
 type SetTaskReportedParams struct {
@@ -525,6 +534,7 @@ func (q *Queries) SetTaskReported(ctx context.Context, arg SetTaskReportedParams
 		&i.Manifest,
 		&i.Images,
 		&i.Permissions,
+		&i.TemporalAccess,
 		&i.State,
 		&i.StateReason,
 		&i.CreatedBy,
@@ -543,7 +553,7 @@ func (q *Queries) SetTaskReported(ctx context.Context, arg SetTaskReportedParams
 const setTaskReportedAgain = `-- name: SetTaskReportedAgain :one
 UPDATE tasks SET last_reported_at = now()
 WHERE account_id = $1 AND id = $2
-RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at
+RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, temporal_access, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at
 `
 
 type SetTaskReportedAgainParams struct {
@@ -565,6 +575,7 @@ func (q *Queries) SetTaskReportedAgain(ctx context.Context, arg SetTaskReportedA
 		&i.Manifest,
 		&i.Images,
 		&i.Permissions,
+		&i.TemporalAccess,
 		&i.State,
 		&i.StateReason,
 		&i.CreatedBy,
@@ -584,7 +595,7 @@ const setTaskState = `-- name: SetTaskState :one
 UPDATE tasks
 SET state = $3, state_reason = $4, updated_at = now(), last_reported_at = now()
 WHERE account_id = $1 AND id = $2
-RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at
+RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, temporal_access, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at
 `
 
 type SetTaskStateParams struct {
@@ -612,6 +623,7 @@ func (q *Queries) SetTaskState(ctx context.Context, arg SetTaskStateParams) (Tas
 		&i.Manifest,
 		&i.Images,
 		&i.Permissions,
+		&i.TemporalAccess,
 		&i.State,
 		&i.StateReason,
 		&i.CreatedBy,
@@ -630,7 +642,7 @@ func (q *Queries) SetTaskState(ctx context.Context, arg SetTaskStateParams) (Tas
 const setTaskWaitState = `-- name: SetTaskWaitState :one
 UPDATE tasks SET state = $3, state_reason = $4, updated_at = now()
 WHERE account_id = $1 AND id = $2
-RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at
+RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, temporal_access, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at, last_reported_at
 `
 
 type SetTaskWaitStateParams struct {
@@ -657,6 +669,7 @@ func (q *Queries) SetTaskWaitState(ctx context.Context, arg SetTaskWaitStatePara
 		&i.Manifest,
 		&i.Images,
 		&i.Permissions,
+		&i.TemporalAccess,
 		&i.State,
 		&i.StateReason,
 		&i.CreatedBy,

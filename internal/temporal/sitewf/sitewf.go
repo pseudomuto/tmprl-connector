@@ -55,6 +55,9 @@ type (
 		ID, Kind    string
 		Manifest    []byte
 		Permissions []Permission
+		// TemporalAccess is whether the task's Job needs the site's Temporal
+		// connection details.
+		TemporalAccess bool
 		// Retention is how long the site keeps the finished Job, or nil for
 		// the site's default.
 		Retention *time.Duration

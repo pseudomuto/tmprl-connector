@@ -204,7 +204,8 @@ func TestDeliveries(t *testing.T) {
 
 	retention := 2 * time.Hour
 	var want []sitewf.Delivery
-	for range 12 {
+	for i := range 12 {
+		temporalAccess := i%2 == 0
 		tk, err := s.CreateTask(t.Context(), store.NewTask{
 			AccountID: acct.ID,
 			SiteID:    "gcp-1",
@@ -216,8 +217,9 @@ func TestDeliveries(t *testing.T) {
 				{Verb: "get", Group: "apps", Resource: "deployments", Name: "web"},
 				{Verb: "list", Resource: "pods"},
 			},
-			Retention: &retention,
-			CreatedBy: "user-1",
+			Retention:      &retention,
+			TemporalAccess: temporalAccess,
+			CreatedBy:      "user-1",
 		})
 		require.NoError(t, err)
 		stored, err := s.SetTaskWaitState(t.Context(), acct.ID, tk.ID, store.TaskPending, "")
@@ -233,7 +235,8 @@ func TestDeliveries(t *testing.T) {
 				{Verb: "get", Group: "apps", Resource: "deployments", Name: "web"},
 				{Verb: "list", Resource: "pods"},
 			},
-			Retention: &retention,
+			Retention:      &retention,
+			TemporalAccess: temporalAccess,
 		})
 	}
 

@@ -26,4 +26,8 @@ export message DeliveredTask {
   // How long the finished task is kept before it's removed. Unset when the
   // task is kept for the default time.
   google.protobuf.Duration retention = 5;
+
+  // The task's kind asks for the site's Temporal connection details; the
+  // site's own spec.temporal.allowedImages decides which containers get them.
+  bool temporal_access = 6;
 }

@@ -24,16 +24,17 @@ const (
 // DeliveredTask is a pending task handed to a site in a heartbeat response.
 // The site reports its progress with taskreports.v1.TaskReportsService.
 type DeliveredTask struct {
-	state                  protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Id          *string                `protobuf:"bytes,1,opt,name=id"`
-	xxx_hidden_Kind        *string                `protobuf:"bytes,2,opt,name=kind"`
-	xxx_hidden_Manifest    []byte                 `protobuf:"bytes,3,opt,name=manifest"`
-	xxx_hidden_Permissions *[]*Permission         `protobuf:"bytes,4,rep,name=permissions"`
-	xxx_hidden_Retention   *durationpb.Duration   `protobuf:"bytes,5,opt,name=retention"`
-	XXX_raceDetectHookData protoimpl.RaceDetectHookData
-	XXX_presence           [1]uint32
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	state                     protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Id             *string                `protobuf:"bytes,1,opt,name=id"`
+	xxx_hidden_Kind           *string                `protobuf:"bytes,2,opt,name=kind"`
+	xxx_hidden_Manifest       []byte                 `protobuf:"bytes,3,opt,name=manifest"`
+	xxx_hidden_Permissions    *[]*Permission         `protobuf:"bytes,4,rep,name=permissions"`
+	xxx_hidden_Retention      *durationpb.Duration   `protobuf:"bytes,5,opt,name=retention"`
+	xxx_hidden_TemporalAccess bool                   `protobuf:"varint,6,opt,name=temporal_access,json=temporalAccess"`
+	XXX_raceDetectHookData    protoimpl.RaceDetectHookData
+	XXX_presence              [1]uint32
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *DeliveredTask) Reset() {
@@ -104,14 +105,21 @@ func (x *DeliveredTask) GetRetention() *durationpb.Duration {
 	return nil
 }
 
+func (x *DeliveredTask) GetTemporalAccess() bool {
+	if x != nil {
+		return x.xxx_hidden_TemporalAccess
+	}
+	return false
+}
+
 func (x *DeliveredTask) SetId(v string) {
 	x.xxx_hidden_Id = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 6)
 }
 
 func (x *DeliveredTask) SetKind(v string) {
 	x.xxx_hidden_Kind = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 6)
 }
 
 func (x *DeliveredTask) SetManifest(v []byte) {
@@ -119,7 +127,7 @@ func (x *DeliveredTask) SetManifest(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_Manifest = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 6)
 }
 
 func (x *DeliveredTask) SetPermissions(v []*Permission) {
@@ -128,6 +136,11 @@ func (x *DeliveredTask) SetPermissions(v []*Permission) {
 
 func (x *DeliveredTask) SetRetention(v *durationpb.Duration) {
 	x.xxx_hidden_Retention = v
+}
+
+func (x *DeliveredTask) SetTemporalAccess(v bool) {
+	x.xxx_hidden_TemporalAccess = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 6)
 }
 
 func (x *DeliveredTask) HasId() bool {
@@ -158,6 +171,13 @@ func (x *DeliveredTask) HasRetention() bool {
 	return x.xxx_hidden_Retention != nil
 }
 
+func (x *DeliveredTask) HasTemporalAccess() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 5)
+}
+
 func (x *DeliveredTask) ClearId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_Id = nil
@@ -177,6 +197,11 @@ func (x *DeliveredTask) ClearRetention() {
 	x.xxx_hidden_Retention = nil
 }
 
+func (x *DeliveredTask) ClearTemporalAccess() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 5)
+	x.xxx_hidden_TemporalAccess = false
+}
+
 type DeliveredTask_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -191,6 +216,9 @@ type DeliveredTask_builder struct {
 	// How long the finished task is kept before it's removed. Unset when the
 	// task is kept for the default time.
 	Retention *durationpb.Duration
+	// The task's kind asks for the site's Temporal connection details; the
+	// site's own spec.temporal.allowedImages decides which containers get them.
+	TemporalAccess *bool
 }
 
 func (b0 DeliveredTask_builder) Build() *DeliveredTask {
@@ -198,19 +226,23 @@ func (b0 DeliveredTask_builder) Build() *DeliveredTask {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Id != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 6)
 		x.xxx_hidden_Id = b.Id
 	}
 	if b.Kind != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 6)
 		x.xxx_hidden_Kind = b.Kind
 	}
 	if b.Manifest != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 6)
 		x.xxx_hidden_Manifest = b.Manifest
 	}
 	x.xxx_hidden_Permissions = &b.Permissions
 	x.xxx_hidden_Retention = b.Retention
+	if b.TemporalAccess != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 6)
+		x.xxx_hidden_TemporalAccess = *b.TemporalAccess
+	}
 	return m0
 }
 
@@ -218,13 +250,14 @@ var File_status_v1_delivered_task_proto protoreflect.FileDescriptor
 
 const file_status_v1_delivered_task_proto_rawDesc = "" +
 	"\n" +
-	"\x1estatus/v1/delivered_task.proto\x12\tstatus.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1astatus/v1/permission.proto\"\xc3\x01\n" +
+	"\x1estatus/v1/delivered_task.proto\x12\tstatus.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1astatus/v1/permission.proto\"\xec\x01\n" +
 	"\rDeliveredTask\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1a\n" +
 	"\bmanifest\x18\x03 \x01(\fR\bmanifest\x127\n" +
 	"\vpermissions\x18\x04 \x03(\v2\x15.status.v1.PermissionR\vpermissions\x127\n" +
-	"\tretention\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\tretentionX\x02B\xb1\x01\n" +
+	"\tretention\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\tretention\x12'\n" +
+	"\x0ftemporal_access\x18\x06 \x01(\bR\x0etemporalAccessX\x02B\xb1\x01\n" +
 	"\rcom.status.v1B\x12DeliveredTaskProtoP\x01ZDgithub.com/pseudomuto/tmprl-connector/dataplane/api/status/v1;status\xa2\x02\x03SXX\xaa\x02\tStatus.V1\xca\x02\tStatus\\V1\xe2\x02\x15Status\\V1\\GPBMetadata\xea\x02\n" +
 	"Status::V1\x92\x03\x00b\beditionsp\xe9\a"
 

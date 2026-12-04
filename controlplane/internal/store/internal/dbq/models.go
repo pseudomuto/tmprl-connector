@@ -39,6 +39,7 @@ type Task struct {
 	Manifest          []byte
 	Images            []string
 	Permissions       []byte
+	TemporalAccess    bool
 	State             string
 	StateReason       string
 	CreatedBy         string

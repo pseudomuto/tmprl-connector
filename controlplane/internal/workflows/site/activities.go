@@ -137,6 +137,8 @@ func delivery(t *store.Task) sitewf.Delivery {
 		Kind:      t.Kind,
 		Manifest:  []byte(t.Manifest),
 		Retention: t.Retention,
+
+		TemporalAccess: t.TemporalAccess,
 	}
 
 	if len(t.Permissions) > 0 {

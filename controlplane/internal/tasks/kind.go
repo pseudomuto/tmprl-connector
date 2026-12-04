@@ -38,6 +38,11 @@ type (
 		// They are fixed per kind, never taken from params.
 		Permissions() []store.TaskPermission
 
+		// TemporalAccess reports whether the kind's Job needs the site's
+		// Temporal connection details. The site still decides which images
+		// get them.
+		TemporalAccess() bool
+
 		// Job builds the Job that runs the task with params, in image. It sets
 		// no namespace, name, or service account; the operator does.
 		Job(params proto.Message, image string) (*batchv1.Job, error)
@@ -52,6 +57,7 @@ type (
 		Params, Manifest json.RawMessage
 		Images           []string
 		Permissions      []store.TaskPermission
+		TemporalAccess   bool
 	}
 
 	// InvalidParamsError says why params were rejected; its message is safe to

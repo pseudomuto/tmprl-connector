@@ -210,6 +210,7 @@ func (s *TaskAdminService) CreateTask(
 		Permissions:    prepared.Permissions,
 		CreatedBy:      tenant.Principal.Name,
 		CreatedByEmail: tenant.Principal.Email,
+		TemporalAccess: prepared.TemporalAccess,
 	}
 	if req.HasRetention() {
 		nt.Retention = new(req.GetRetention().AsDuration())

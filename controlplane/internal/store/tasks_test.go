@@ -60,6 +60,30 @@ func TestCreateTask(t *testing.T) {
 		require.Equal(t, task, got)
 	})
 
+	t.Run("a created task keeps its Temporal access", func(t *testing.T) {
+		nt := newTask(acme.ID, "edge-1")
+		nt.TemporalAccess = true
+
+		task, err := s.CreateTask(t.Context(), nt)
+		require.NoError(t, err)
+		require.True(t, task.TemporalAccess)
+
+		got, err := s.GetTask(t.Context(), acme.ID, task.ID)
+		require.NoError(t, err)
+		require.True(t, got.TemporalAccess)
+
+		plain, err := s.CreateTask(t.Context(), newTask(acme.ID, "edge-1"))
+		require.NoError(t, err)
+		require.False(t, plain.TemporalAccess)
+
+		_, err = s.SetTaskWaitState(t.Context(), acme.ID, task.ID, store.TaskPending, "")
+		require.NoError(t, err)
+		deliveries, err := s.ListDeliveries(t.Context(), acme.ID, "edge-1", 10)
+		require.NoError(t, err)
+		require.NotEmpty(t, deliveries)
+		require.True(t, deliveries[0].TemporalAccess)
+	})
+
 	t.Run("no retention stays nil", func(t *testing.T) {
 		task, err := s.CreateTask(t.Context(), newTask(acme.ID, "edge-1"))
 		require.NoError(t, err)

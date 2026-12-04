@@ -43,9 +43,11 @@ CREATE TABLE sites (
 -- task somewhere it couldn't go. IDs are unique per account, and a task
 -- belongs to a site, whose deletion takes its tasks with it. The state CHECK
 -- lists every state; finished_at is set on entering a finished one.
--- permissions is a JSON array of {verb, group, resource, name} objects, and
--- retention is how long the site keeps the finished Job (NULL for its
--- default). result is the JSON object a site reported with a SUCCEEDED or
+-- permissions is a JSON array of {verb, group, resource, name} objects,
+-- temporal_access is whether the task's Job needs the site's Temporal
+-- connection details (the kind decides; the site decides which images get
+-- them), and retention is how long the site keeps the finished Job (NULL for
+-- its default). result is the JSON object a site reported with a SUCCEEDED or
 -- FAILED state; cancel_requested_at is when an admin asked for a delivered
 -- task to stop (the site then reports CANCELLED); last_reported_at is when
 -- the site last sent an accepted report for it, repeats included, which is
@@ -59,6 +61,7 @@ CREATE TABLE tasks (
   manifest         jsonb NOT NULL,
   images           text[] NOT NULL,
   permissions      jsonb NOT NULL,
+  temporal_access  boolean NOT NULL DEFAULT false,
   state            text NOT NULL CHECK (state IN ('BLOCKED', 'PENDING', 'ACCEPTED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'EXPIRED')),
   state_reason     text NOT NULL DEFAULT '',
   created_by       text NOT NULL,

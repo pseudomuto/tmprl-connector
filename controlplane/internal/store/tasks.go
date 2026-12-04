@@ -96,6 +96,10 @@ type (
 		CreatedBy               string
 		CreatedByEmail          string
 
+		// TemporalAccess is whether the Job needs the site's Temporal
+		// connection details.
+		TemporalAccess bool
+
 		// Retention is how long the site keeps the finished Job, or nil for
 		// the site's default.
 		Retention *time.Duration
@@ -111,6 +115,10 @@ type (
 		StateReason                 string
 		CreatedBy                   string
 		CreatedByEmail              string
+
+		// TemporalAccess is whether the Job needs the site's Temporal
+		// connection details.
+		TemporalAccess bool
 
 		// Retention is nil when the site's default applies.
 		Retention *time.Duration
@@ -243,6 +251,7 @@ func (s *Store) CreateTask(ctx context.Context, t NewTask) (*Task, error) {
 		Permissions:    permissions,
 		CreatedBy:      t.CreatedBy,
 		CreatedByEmail: t.CreatedByEmail,
+		TemporalAccess: t.TemporalAccess,
 	}
 	if t.Retention != nil {
 		params.Retention = pgtype.Interval{Microseconds: t.Retention.Microseconds(), Valid: true}
@@ -699,6 +708,7 @@ func taskFromRow(row dbq.Task) (*Task, error) {
 		StateReason:    row.StateReason,
 		CreatedBy:      row.CreatedBy,
 		CreatedByEmail: row.CreatedByEmail,
+		TemporalAccess: row.TemporalAccess,
 		CreatedAt:      row.CreatedAt,
 		UpdatedAt:      row.UpdatedAt,
 		FinishedAt:     row.FinishedAt,

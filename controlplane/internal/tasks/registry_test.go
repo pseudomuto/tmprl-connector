@@ -67,6 +67,36 @@ func TestNewRegistry(t *testing.T) {
 	})
 }
 
+// temporalKind is noop with Temporal access.
+type temporalKind struct{ tasks.Kind }
+
+func (temporalKind) Name() string         { return "temporal" }
+func (temporalKind) TemporalAccess() bool { return true }
+
+func TestPrepareCopiesTemporalAccess(t *testing.T) {
+	t.Parallel()
+
+	kinds := append(tasks.Builtin(), temporalKind{tasks.Builtin()[0]})
+	reg, err := tasks.NewRegistry(map[string]string{"noop": goodImage, "temporal": goodImage}, kinds)
+	require.NoError(t, err)
+
+	t.Run("Prepare copies the kind's Temporal access", func(t *testing.T) {
+		t.Parallel()
+
+		p, err := reg.Prepare("temporal", nil)
+		require.NoError(t, err)
+		require.True(t, p.TemporalAccess)
+	})
+
+	t.Run("noop has no Temporal access", func(t *testing.T) {
+		t.Parallel()
+
+		p, err := reg.Prepare("noop", nil)
+		require.NoError(t, err)
+		require.False(t, p.TemporalAccess)
+	})
+}
+
 func TestPrepare(t *testing.T) {
 	t.Parallel()
 
@@ -142,6 +172,7 @@ func (multiImage) Name() string                        { return "multi" }
 func (multiImage) Description() string                 { return "test kind" }
 func (multiImage) NewParams() proto.Message            { return new(taskkinds.NoopParams) }
 func (multiImage) Permissions() []store.TaskPermission { return nil }
+func (multiImage) TemporalAccess() bool                { return false }
 func (multiImage) RunDeadline() time.Duration          { return time.Minute }
 func (multiImage) Job(_ proto.Message, image string) (*batchv1.Job, error) {
 	return &batchv1.Job{Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
@@ -182,6 +213,7 @@ func (jobKind) Name() string                        { return "job" }
 func (jobKind) Description() string                 { return "test kind" }
 func (jobKind) NewParams() proto.Message            { return new(taskkinds.NoopParams) }
 func (jobKind) Permissions() []store.TaskPermission { return nil }
+func (jobKind) TemporalAccess() bool                { return false }
 func (jobKind) RunDeadline() time.Duration          { return time.Minute }
 func (k jobKind) Job(_ proto.Message, image string) (*batchv1.Job, error) {
 	return k.build(image), nil

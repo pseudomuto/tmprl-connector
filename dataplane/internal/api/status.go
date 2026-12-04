@@ -110,6 +110,8 @@ func heartbeatResponse(res *sitewf.HeartbeatResult) *status.HeartbeatResponse {
 			Manifest:    d.Manifest,
 			Permissions: perms,
 			Retention:   retention,
+
+			TemporalAccess: &d.TemporalAccess,
 		}.Build())
 	}
 

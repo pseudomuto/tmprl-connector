@@ -10,9 +10,9 @@
 -- name: CreateTask :one
 INSERT INTO tasks (
   account_id, site_id, kind, params, manifest, images, permissions, state,
-  state_reason, created_by, created_by_email, retention
+  state_reason, created_by, created_by_email, retention, temporal_access
 ) VALUES (
-  $1, $2, $3, $4, $5, $6, $7, 'BLOCKED', 'not yet scheduled', $8, $9, $10
+  $1, $2, $3, $4, $5, $6, $7, 'BLOCKED', 'not yet scheduled', $8, $9, $10, $11
 ) RETURNING *;
 
 -- name: GetTask :one

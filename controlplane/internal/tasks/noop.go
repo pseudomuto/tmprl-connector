@@ -32,6 +32,8 @@ func (noop) Permissions() []store.TaskPermission {
 	return []store.TaskPermission{{Verb: "update", Resource: "secrets"}}
 }
 
+func (noop) TemporalAccess() bool { return false }
+
 func (noop) RunDeadline() time.Duration { return 5 * time.Minute }
 
 func (k noop) Job(_ proto.Message, image string) (*batchv1.Job, error) {

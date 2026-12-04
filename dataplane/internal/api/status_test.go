@@ -107,7 +107,7 @@ func TestHeartbeatDeliversTasks(t *testing.T) {
 			want:   statusv1.HeartbeatResponse_builder{}.Build(),
 		},
 		{
-			name: "tasks carry their manifest, permissions, and retention",
+			name: "tasks carry their manifest, permissions, retention, and Temporal access",
 			result: &sitewf.HeartbeatResult{
 				Tasks: []sitewf.Delivery{
 					{
@@ -118,7 +118,8 @@ func TestHeartbeatDeliversTasks(t *testing.T) {
 							{Verb: "get", Resource: "pods"},
 							{Verb: "list", Group: "apps", Resource: "deployments", Name: "web"},
 						},
-						Retention: &week,
+						Retention:      &week,
+						TemporalAccess: true,
 					},
 					{
 						ID:       "5d1f4a2b-8c3e-4f6a-9b7d-2e1c0a9f8b7c",
@@ -140,12 +141,14 @@ func TestHeartbeatDeliversTasks(t *testing.T) {
 								Verb: new("list"), Group: new("apps"), Resource: new("deployments"), Name: new("web"),
 							}.Build(),
 						},
-						Retention: durationpb.New(week),
+						Retention:      durationpb.New(week),
+						TemporalAccess: new(true),
 					}.Build(),
 					statusv1.DeliveredTask_builder{
-						Id:       new("5d1f4a2b-8c3e-4f6a-9b7d-2e1c0a9f8b7c"),
-						Kind:     new("noop"),
-						Manifest: []byte(`{}`),
+						Id:             new("5d1f4a2b-8c3e-4f6a-9b7d-2e1c0a9f8b7c"),
+						Kind:           new("noop"),
+						Manifest:       []byte(`{}`),
+						TemporalAccess: new(false),
 					}.Build(),
 				},
 				CancelTaskIds: []string{"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"},

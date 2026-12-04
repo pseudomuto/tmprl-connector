@@ -144,6 +144,8 @@ func (r *Registry) Prepare(kind string, params *structpb.Struct) (*Prepared, err
 		Manifest:    manifest,
 		Images:      images,
 		Permissions: k.Permissions(),
+
+		TemporalAccess: k.TemporalAccess(),
 	}, nil
 }
 
