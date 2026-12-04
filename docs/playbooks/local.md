@@ -231,9 +231,9 @@ As the global admin, list the kinds and create a `noop` task for the site:
 ./dist/ctl --context platform admin tasks create --account "$ACCT" --site acme-local --kind noop
 ```
 
-Watch it with `ctl --context platform admin tasks get <task-id> --account "$ACCT"` (use the `ID` from `create`) until its state is
-`SUCCEEDED`. It starts `BLOCKED` or `PENDING` and moves on at the next heartbeat. Then, as the account admin, see it the
-way a customer does:
+Watch it with `ctl --context platform admin tasks get <task-id> --account "$ACCT"` (use the `ID` from `create`) until
+its state is `SUCCEEDED`. It starts `BLOCKED` or `PENDING` and moves on at the next heartbeat. Then, as the account
+admin, see it the way a customer does:
 
 ```sh
 ./dist/ctl tasks list

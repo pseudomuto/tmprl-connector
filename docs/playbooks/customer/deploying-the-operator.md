@@ -277,7 +277,7 @@ What each kind does:
 
 | Kind | What it does | Needs |
 | --- | --- | --- |
-| `noop` | Runs a busybox container as a non-root user and exits, to prove the site can run tasks. No result. | `update` on `secrets` in the task namespace (the permission every task needs to write its result) |
+| `noop` | Runs the image the control plane's `tasks.images.noop` names (busybox in the local setup) as a non-root user and exits, to prove the site can run tasks. No result. | `update` on `secrets` in the task namespace (the permission every task needs to write its result) |
 
 ## Troubleshooting
 

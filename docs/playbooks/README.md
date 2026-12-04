@@ -32,8 +32,9 @@ Customers are account admins: users whose token carries an admin role claim on t
 - Customer steps use `ctl`, the command line client for the control plane. Build it from a checkout of this repo with
   `dev build` (it lands in `dist/ctl`) or `go build -o ctl ./controlplane/cmd/ctl`, and put it on your `PATH`. Prefer
   `dev build`: a plain `go build` skips the version ldflags.
-  `ctl --help` lists the commands: `login`, `logout`, `use`, `contexts`, `whoami`, `sites`, `providers`, and `tasks`, plus `admin`
-  when the current context is a global admin's. `ctl whoami` shows the roles the control plane sees for you.
+  `ctl --help` lists the commands: `login`, `logout`, `use`, `contexts`, `whoami`, `sites`, `providers`, and `tasks`,
+  plus `admin` when the current context is a global admin's. `ctl whoami` shows the roles the control plane sees for
+  you.
 - `ctl login --account <account-id> --url <auth publicUrl>` signs you in through your browser and saves a context. The
   URL defaults to `https://localhost:18444` (the kind cluster), and `--ca-file` adds root certificates to trust when
   the control plane's certificate isn't publicly trusted. Contexts live in `$TMPRL_CTL_CONFIG`, else
@@ -41,8 +42,8 @@ Customers are account admins: users whose token carries an admin role claim on t
   like a credential. `ctl contexts` lists them, `ctl use <name>` switches the current one, `--context <name>` picks one
   for a single command, and `ctl logout [name]` clears its tokens (`--forget` removes the context). `-o table|json|yaml`
   picks the output format.
-- Admin steps use `ctl admin` (`accounts`, `providers`, and `tasks`), which works only in a global admin's context: sign in with
-  `ctl login --account platform --url <auth publicUrl>` as a user with an admin claim on the platform account's
+- Admin steps use `ctl admin` (`accounts`, `providers`, and `tasks`), which works only in a global admin's context: sign
+  in with `ctl login --account platform --url <auth publicUrl>` as a user with an admin claim on the platform account's
   identity provider, and check that `ctl whoami` lists `GLOBAL_ADMIN`. `ctl admin --help` works in any context. Where
   `ctl` has no command, steps use [`buf curl`](https://buf.build/docs/reference/cli/buf/curl/), which the repo already
   pins. The servers serve reflection, so no proto files are needed. Pass `--reflect-header '*'` so reflection requests

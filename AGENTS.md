@@ -235,11 +235,11 @@ maintainer, not a drive-by fix.
   `FailedPrecondition` on a report is terminal for the operator: the control plane already finished the task, so
   retrying the report can't succeed.
 - A task's workflow (`taskwf.WorkflowID`, `task/<account-id>/<task-id>`) has no input and takes its account and task
-  only from its own ID. Its activities take only those IDs, read their authority (the task and its site's last
-  reported status) from Postgres, and change a task's state only through the store's guarded transitions
-  (`SetTaskWaitState`, `ExpireTask`, ...), which lock the row and refuse any move its current state doesn't allow,
-  since anything holding the namespace's credentials can schedule them. Signals carry no data: `taskwf.NudgeSignal`
-  only tells the workflow to re-read its task.
+  only from its own ID, so a workflow started for an ID with no row has nothing to act on. Its activities take only
+  those IDs, read their authority (the task and its site's last reported status) from Postgres, and change a task's
+  state only through the store's guarded transitions (`SetTaskWaitState`, `ExpireTask`, ...), which lock the row and
+  refuse any move its current state doesn't allow, since anything holding the namespace's credentials can schedule them.
+  Signals carry no data: `taskwf.NudgeSignal` only tells the workflow to re-read its task.
 - A site's report (`taskwf.ReportUpdate`) is the one exception: its authority is the reporting site, so
   `RecordReport` also takes the report (site, state, reason, result). `store.ReportTask` still decides: a task another
   site owns is `ErrNotFound`, and a move other than `BLOCKED`/`PENDING` to `ACCEPTED`, `ACCEPTED` to `RUNNING`,
@@ -250,9 +250,7 @@ maintainer, not a drive-by fix.
   `ACCEPTED` or `RUNNING` task whose site sends no report on it for `store.TaskReportTimeout` fails.
 - Task results never carry secrets. A result is reported to the control plane, stored in Postgres, and returned to
   every user of the account, so a kind whose output is secret (a private key, say) keeps it in the site's cluster and
-  returns only what's safe to share, like a site's private key never leaving its cluster. Tasks exist only
-  as rows `CreateTask` wrote: a task workflow takes its account and task from its own ID and reads the rest from
-  Postgres, so one started for an ID with no row has nothing to act on.
+  returns only what's safe to share.
 - Only `controlplane worker` executes workflows and activities. The servers and the data plane are only Temporal
   clients. The worker's config file (`config.Worker`) holds only `databaseUrl`, `health`, and `temporal`, and refuses
   any other key, and the chart's worker Deployment mounts only its config and the Temporal Secrets, so the worker is

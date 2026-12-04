@@ -27,8 +27,10 @@ ctl admin tasks kinds
 ```
 
 Each row is a kind you can create: its `NAME`, a `DESCRIPTION`, the `IMAGE` its Job runs, and the `PERMISSIONS` the task
-needs in the customer's task namespace (as `verb group/resource[/name]`). The only kind today is `noop`, which runs a
-busybox container as a non-root user and finishes with no result. It's for checking that a site can run tasks at all.
+needs in the customer's task namespace (as `verb group/resource[/name]`; core group resources omit the group, as in
+`update secrets`). The only kind today is `noop`, which runs the image the control plane's `tasks.images.noop` names
+(busybox in the local setup) as a non-root user and exits with no result. It's for checking that a site can run tasks at
+all.
 Kinds are offered by the control plane's `tasks.images` setting; one with no image there isn't listed.
 
 ## 2. Create the task
@@ -42,7 +44,7 @@ The output is the new task's row; note its `ID`. Two options are available:
 - `--params '<json object>'` gives the kind its parameters. It must be a JSON object, and `ctl` refuses anything else
   before it contacts the server. `noop` takes none.
 - `--retention <duration>` (such as `72h`) sets how long the control plane and the site keep the task once it's done.
-  Leave it off for the default.
+  The default is 24h, and it must be from 1h to 720h.
 
 ## 3. Follow it
 
@@ -54,12 +56,12 @@ ctl admin tasks get <task-id> --account k3x9q
 
 | State | Meaning |
 | --- | --- |
-| `BLOCKED` | It can't be delivered yet; the `REASON` column says why (below). It moves on by itself once that's fixed. |
+| `BLOCKED` | It can't be delivered yet; the `REASON` column says why (see [Troubleshooting](#troubleshooting)). It moves on by itself once that's fixed. |
 | `PENDING` | Waiting for the site to pick it up with its next heartbeat. |
 | `ACCEPTED` | The operator has it and is checking it. |
 | `RUNNING` | The Job is running. |
 | `SUCCEEDED` | The Job finished well. The result, if the kind has one, is on the task. |
-| `FAILED` | The `REASON` column says why (below). |
+| `FAILED` | The `REASON` column says why (see [Troubleshooting](#troubleshooting)). |
 | `CANCELLED` | Someone cancelled it. |
 | `EXPIRED` | The site didn't accept it within 7 days. |
 
@@ -67,7 +69,7 @@ A `BLOCKED` task's reason says what to fix:
 
 | Reason | Fix |
 | --- | --- |
-| `site hasn't reported yet` | The site has never heartbeated with tasks on. Check that its operator is running and the `Site` is `Ready`. |
+| `site hasn't reported yet` | The site's operator has never sent a heartbeat (any heartbeat sets it, tasks on or not). Check that the operator is running and the `Site` is `Ready`. |
 | `site has tasks disabled` | The customer hasn't set `spec.tasks` on the `Site`, or the operator has no `tasks.namespace`. They enable tasks in step 6 of [Deploying the operator](../customer/deploying-the-operator.md#6-enable-tasks-optional). |
 | `site doesn't allow <images>` | The kind's image isn't in the `Site`'s `spec.tasks.allowedImages`. The customer adds it. |
 
@@ -95,7 +97,8 @@ ctl admin tasks cancel <task-id> --account k3x9q
 It asks for confirmation; `--yes` skips that, and without `--yes` it refuses to run when its input isn't a terminal.
 Cancelling a task that hasn't been delivered cancels it right away. A task the site already has is asked to stop: its
 state reads `ACCEPTED (cancelling)` or `RUNNING (cancelling)` until the operator deletes the Job and reports
-`CANCELLED`. If the site never reports back, it fails as `site stopped reporting` (below).
+`CANCELLED`. If the site never reports back, it fails as `site stopped reporting` (see
+[Troubleshooting](#troubleshooting)).
 
 ## 6. Check it worked
 
@@ -113,8 +116,9 @@ their cluster as a `Task` (`kubectl -n <task namespace> get tasks`).
   fixes their RBAC or allowlist and you create a new task. Two reasons are different:
   - `site stopped reporting`: the site went 24 hours without reporting on an `ACCEPTED` or `RUNNING` task. Its operator
     or cluster is down; the Job may still have run.
-  - `invalid result`: the Job's result wasn't one the control plane accepts (a JSON object of at most 256 KiB, with
-    numbers that fit a float64, nested at most 64 levels). The operator reports the task `FAILED` with no result.
+  - `invalid result`: the reason ends with this (a failed Job gives `<message>; invalid result`) when the Job's result
+    wasn't one the control plane accepts (a JSON object of at most 256 KiB, with numbers that fit a float64, nested at
+    most 64 levels). The operator reports the task `FAILED` with no result.
 - **`EXPIRED`:** no site accepted the task within 7 days. Fix why it was `BLOCKED` or `PENDING` and create a new one.
 - **`Ended` on the cluster:** a `Task` whose phase is `Ended` there means the control plane already finished the task
   (it was cancelled, expired, or failed on its side), so the operator stopped reporting it. It isn't an error on the
