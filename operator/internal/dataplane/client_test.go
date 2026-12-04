@@ -3,8 +3,10 @@ package dataplane_test
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,9 +18,11 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1"
 	statusv1 "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
+	taskreportsv1 "github.com/pseudomuto/tmprl-connector/dataplane/api/taskreports/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 	"github.com/pseudomuto/tmprl-connector/internal/server"
@@ -27,10 +31,12 @@ import (
 )
 
 type (
-	// heartbeat is one call the fake status service saw.
-	heartbeat struct {
+	// heartbeatCall is one call the fake status service saw.
+	heartbeatCall struct {
 		accountID, siteID, version string
 		serial                     string
+		tasksEnabled               bool
+		allowedImages              []string
 	}
 
 	// fakeStatus records heartbeats with the caller's verified identity.
@@ -38,10 +44,22 @@ type (
 		statusv1.UnimplementedStatusServiceServer
 
 		mu    sync.Mutex
-		calls []heartbeat
+		calls []heartbeatCall
 
 		// hang makes Heartbeat block until the call is canceled.
 		hang bool
+
+		// response is what Heartbeat answers with; nil answers empty.
+		response *statusv1.HeartbeatResponse
+	}
+
+	// fakeTaskReports records reports and answers each with err.
+	fakeTaskReports struct {
+		taskreportsv1.UnimplementedTaskReportsServiceServer
+
+		mu      sync.Mutex
+		reports []*taskreportsv1.ReportRequest
+		err     error
 	}
 
 	// fakeCertificates renews through the real signer, as the data plane does.
@@ -53,9 +71,10 @@ type (
 
 	// testServer is a data plane stand-in with the real trust stack.
 	testServer struct {
-		addr   string
-		env    *servertest.Env
-		status *fakeStatus
+		addr    string
+		env     *servertest.Env
+		status  *fakeStatus
+		reports *fakeTaskReports
 	}
 )
 
@@ -66,7 +85,7 @@ func TestClientHeartbeats(t *testing.T) {
 	client := newClient(t, srv)
 	creds := siteCredentials(t, srv.env, "acme", "1")
 
-	require.NoError(t, client.Heartbeat(t.Context(), "acme", creds, "v1.2.3"))
+	heartbeat(t, client, "acme", creds, "v1.2.3", dataplane.HeartbeatTasks{})
 
 	calls := srv.status.heartbeats()
 	require.Len(t, calls, 1)
@@ -90,7 +109,7 @@ func TestClientRenews(t *testing.T) {
 	require.NotEqual(t, creds.Certificate.Leaf.SerialNumber, renewed.Certificate.Leaf.SerialNumber)
 	require.Empty(t, renewed.Version)
 
-	require.NoError(t, client.Heartbeat(t.Context(), "acme", renewed, "v1"), "the renewed credentials work")
+	heartbeat(t, client, "acme", renewed, "v1", dataplane.HeartbeatTasks{})
 	calls := srv.status.heartbeats()
 	require.Equal(t, renewed.Certificate.Leaf.SerialNumber.Text(16), calls[len(calls)-1].serial)
 }
@@ -103,8 +122,8 @@ func TestClientReconnectsWhenCredentialsChange(t *testing.T) {
 	first := siteCredentials(t, srv.env, "acme", "1")
 	second := siteCredentials(t, srv.env, "acme", "2")
 
-	require.NoError(t, client.Heartbeat(t.Context(), "acme", first, "v1"))
-	require.NoError(t, client.Heartbeat(t.Context(), "acme", second, "v1"))
+	heartbeat(t, client, "acme", first, "v1", dataplane.HeartbeatTasks{})
+	heartbeat(t, client, "acme", second, "v1", dataplane.HeartbeatTasks{})
 
 	calls := srv.status.heartbeats()
 	require.Len(t, calls, 2)
@@ -121,7 +140,7 @@ func TestClientTimesOutHungCalls(t *testing.T) {
 	client.CallTimeout = 200 * time.Millisecond
 
 	start := time.Now()
-	err := client.Heartbeat(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"), "v1")
+	_, err := client.Heartbeat(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"), "v1", dataplane.HeartbeatTasks{})
 
 	require.Equal(t, codes.DeadlineExceeded, status.Code(err), "error: %v", err)
 	require.Less(t, time.Since(start), 5*time.Second)
@@ -133,11 +152,204 @@ func TestClientReturnsRejections(t *testing.T) {
 	srv := startServer(t, "site acmeco/acme\n")
 	client := newClient(t, srv)
 
-	err := client.Heartbeat(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"), "v1")
+	_, err := client.Heartbeat(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"), "v1", dataplane.HeartbeatTasks{})
 
 	// The data plane checks the denylist at the TLS handshake, so a denied
 	// site never gets as far as an RPC: the call fails as Unavailable.
 	require.Equal(t, codes.Unavailable, status.Code(err), "error: %v", err)
+}
+
+func TestClientHeartbeatsTasks(t *testing.T) {
+	t.Parallel()
+
+	taskID := "0b0a4e3e-5d37-4c0a-9a6e-0d5f3c1f7a11"
+	otherID := "7c2f5d1e-1c64-4b1b-8d1e-5a3a9f0b2c22"
+
+	t.Run("the request carries the flag and the allowed images", func(t *testing.T) {
+		t.Parallel()
+
+		srv := startServer(t, "")
+		client := newClient(t, srv)
+		creds := siteCredentials(t, srv.env, "acme", "1")
+
+		images := []string{
+			"busybox@sha256:" + strings.Repeat("a", 64),
+			"ghcr.io/acme/job@sha256:" + strings.Repeat("b", 64),
+		}
+		heartbeat(t, client, "acme", creds, "v1", dataplane.HeartbeatTasks{Enabled: true, AllowedImages: images})
+
+		calls := srv.status.heartbeats()
+		require.Len(t, calls, 1)
+		require.True(t, calls[0].tasksEnabled)
+		require.Equal(t, images, calls[0].allowedImages)
+	})
+
+	t.Run("a disabled request sends no flag and no images", func(t *testing.T) {
+		t.Parallel()
+
+		srv := startServer(t, "")
+		client := newClient(t, srv)
+
+		heartbeat(t, client, "acme", siteCredentials(t, srv.env, "acme", "1"), "v1", dataplane.HeartbeatTasks{})
+
+		calls := srv.status.heartbeats()
+		require.Len(t, calls, 1)
+		require.False(t, calls[0].tasksEnabled)
+		require.Empty(t, calls[0].allowedImages)
+	})
+
+	t.Run("deliveries and cancellations map across", func(t *testing.T) {
+		t.Parallel()
+
+		srv := startServer(t, "")
+		srv.status.response = statusv1.HeartbeatResponse_builder{
+			Tasks: []*statusv1.DeliveredTask{
+				statusv1.DeliveredTask_builder{
+					Id:       new(taskID),
+					Kind:     new("noop"),
+					Manifest: []byte("{\"a\": 1}\n"),
+					Permissions: []*statusv1.Permission{
+						statusv1.Permission_builder{
+							Verb: new("get"), Group: new(""), Resource: new("configmaps"),
+							Name: new("cfg"),
+						}.Build(),
+						statusv1.Permission_builder{
+							Verb: new("list"), Group: new("apps"), Resource: new("deployments"),
+						}.Build(),
+					},
+					Retention: durationpb.New(2 * time.Hour),
+				}.Build(),
+				statusv1.DeliveredTask_builder{Id: new(otherID), Kind: new("other")}.Build(),
+			},
+			CancelTaskIds: []string{"c1", "c2"},
+		}.Build()
+		client := newClient(t, srv)
+
+		res := heartbeat(t, client, "acme", siteCredentials(t, srv.env, "acme", "1"), "v1",
+			dataplane.HeartbeatTasks{Enabled: true})
+
+		two := 2 * time.Hour
+		require.Equal(t, []dataplane.Delivery{
+			{
+				ID:       taskID,
+				Kind:     "noop",
+				Manifest: []byte("{\"a\": 1}\n"),
+				Permissions: []dataplane.Permission{
+					{Verb: "get", Resource: "configmaps", Name: "cfg"},
+					{Verb: "list", Group: "apps", Resource: "deployments"},
+				},
+				Retention: &two,
+			},
+			{ID: otherID, Kind: "other"},
+		}, res.Tasks)
+		require.Nil(t, res.Tasks[1].Retention, "an unset retention is nil")
+		require.Equal(t, []string{"c1", "c2"}, res.Cancel)
+	})
+
+	t.Run("an empty response has no deliveries", func(t *testing.T) {
+		t.Parallel()
+
+		srv := startServer(t, "")
+		client := newClient(t, srv)
+
+		res := heartbeat(t, client, "acme", siteCredentials(t, srv.env, "acme", "1"), "v1", dataplane.HeartbeatTasks{})
+
+		require.Empty(t, res.Tasks)
+		require.Empty(t, res.Cancel)
+	})
+}
+
+func TestClientReports(t *testing.T) {
+	t.Parallel()
+
+	taskID := "0b0a4e3e-5d37-4c0a-9a6e-0d5f3c1f7a11"
+
+	t.Run("each state maps to its enum", func(t *testing.T) {
+		t.Parallel()
+
+		want := map[string]taskreportsv1.ReportState{
+			"ACCEPTED":  taskreportsv1.ReportState_REPORT_STATE_ACCEPTED,
+			"RUNNING":   taskreportsv1.ReportState_REPORT_STATE_RUNNING,
+			"SUCCEEDED": taskreportsv1.ReportState_REPORT_STATE_SUCCEEDED,
+			"FAILED":    taskreportsv1.ReportState_REPORT_STATE_FAILED,
+			"CANCELLED": taskreportsv1.ReportState_REPORT_STATE_CANCELLED,
+		}
+
+		for state, enum := range want {
+			t.Run(state, func(t *testing.T) {
+				t.Parallel()
+
+				srv := startServer(t, "")
+				client := newClient(t, srv)
+
+				err := client.Report(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"),
+					dataplane.Report{TaskID: taskID, State: state, Reason: "because"})
+				require.NoError(t, err)
+
+				got := srv.reports.only(t)
+				require.Equal(t, taskID, got.GetTaskId())
+				require.Equal(t, enum, got.GetState())
+				require.Equal(t, "because", got.GetReason())
+				require.Empty(t, got.GetResult())
+			})
+		}
+	})
+
+	t.Run("a result is sent as is", func(t *testing.T) {
+		t.Parallel()
+
+		srv := startServer(t, "")
+		client := newClient(t, srv)
+
+		err := client.Report(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"),
+			dataplane.Report{TaskID: taskID, State: "SUCCEEDED", Result: []byte(`{"ok":true}`)})
+		require.NoError(t, err)
+
+		require.Equal(t, []byte(`{"ok":true}`), srv.reports.only(t).GetResult())
+	})
+
+	t.Run("an unknown state is an error and nothing is sent", func(t *testing.T) {
+		t.Parallel()
+
+		srv := startServer(t, "")
+		client := newClient(t, srv)
+
+		err := client.Report(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"),
+			dataplane.Report{TaskID: taskID, State: "PAUSED"})
+
+		require.ErrorContains(t, err, "PAUSED")
+		require.NotErrorIs(t, err, dataplane.ErrTaskGone)
+		require.Empty(t, srv.reports.seen())
+	})
+
+	for name, tc := range map[string]struct {
+		err  error
+		gone bool
+	}{
+		"a FailedPrecondition answer is ErrTaskGone": {status.Error(codes.FailedPrecondition, "finished"), true},
+		"a NotFound answer is ErrTaskGone":           {status.Error(codes.NotFound, "no such task"), true},
+		"an Unavailable answer is not ErrTaskGone":   {status.Error(codes.Unavailable, "down"), false},
+		"an InvalidArgument answer is not ErrTaskGone": {
+			status.Error(codes.InvalidArgument, "bad"), false,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := startServer(t, "")
+			srv.reports.err = tc.err
+			client := newClient(t, srv)
+
+			err := client.Report(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"),
+				dataplane.Report{TaskID: taskID, State: "RUNNING"})
+
+			require.Error(t, err)
+			require.Equal(t, tc.gone, errors.Is(err, dataplane.ErrTaskGone), "error: %v", err)
+			if !tc.gone {
+				require.Equal(t, status.Code(tc.err), status.Code(err), "error: %v", err)
+			}
+		})
+	}
 }
 
 func (f *fakeStatus) Heartbeat(ctx context.Context, r *statusv1.HeartbeatRequest) (*statusv1.HeartbeatResponse, error) {
@@ -157,21 +369,54 @@ func (f *fakeStatus) Heartbeat(ctx context.Context, r *statusv1.HeartbeatRequest
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, heartbeat{
+	f.calls = append(f.calls, heartbeatCall{
 		accountID: t.AccountID,
 		siteID:    t.Principal.Name,
 		version:   r.GetOperatorVersion(),
 		serial:    serial,
+
+		tasksEnabled:  r.GetTasksEnabled(),
+		allowedImages: r.GetAllowedImages(),
 	})
 
+	if f.response != nil {
+		return f.response, nil
+	}
 	return statusv1.HeartbeatResponse_builder{}.Build(), nil
 }
 
-func (f *fakeStatus) heartbeats() []heartbeat {
+func (f *fakeStatus) heartbeats() []heartbeatCall {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	return append([]heartbeat(nil), f.calls...)
+	return append([]heartbeatCall(nil), f.calls...)
+}
+
+func (f *fakeTaskReports) Report(_ context.Context, r *taskreportsv1.ReportRequest) (*taskreportsv1.ReportResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.reports = append(f.reports, r)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return taskreportsv1.ReportResponse_builder{}.Build(), nil
+}
+
+func (f *fakeTaskReports) seen() []*taskreportsv1.ReportRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return append([]*taskreportsv1.ReportRequest(nil), f.reports...)
+}
+
+// only returns the one report the service saw.
+func (f *fakeTaskReports) only(t *testing.T) *taskreportsv1.ReportRequest {
+	t.Helper()
+
+	seen := f.seen()
+	require.Len(t, seen, 1)
+	return seen[0]
 }
 
 func (f *fakeCertificates) Renew(ctx context.Context, r *certificates.RenewRequest) (*certificates.RenewResponse, error) {
@@ -184,6 +429,16 @@ func (f *fakeCertificates) Renew(ctx context.Context, r *certificates.RenewReque
 	return certificates.RenewResponse_builder{
 		Certificate: certificates.Certificate_builder{Chain: issued.ChainPEM}.Build(),
 	}.Build(), nil
+}
+
+// heartbeat sends a heartbeat that must succeed.
+func heartbeat(t *testing.T, c *dataplane.Client, site string, creds *dataplane.Credentials, version string,
+	tasks dataplane.HeartbeatTasks) *dataplane.HeartbeatResult {
+	t.Helper()
+
+	res, err := c.Heartbeat(t.Context(), site, creds, version, tasks)
+	require.NoError(t, err)
+	return res
 }
 
 // startServer runs a data plane stand-in: mTLS against env's root, the
@@ -203,6 +458,7 @@ func startServer(t *testing.T, denied string) *testServer {
 	require.NoError(t, err)
 
 	fs := &fakeStatus{}
+	fr := &fakeTaskReports{}
 	srv, err := server.New(env.Config(t), server.Plane{
 		ClientAuth:    tls.RequireAndVerifyClientCert,
 		Trust:         trust,
@@ -210,6 +466,7 @@ func startServer(t *testing.T, denied string) *testServer {
 		Policy:        server.Policy{Tenant: identity.RequireSite},
 		Register: func(r grpc.ServiceRegistrar) {
 			statusv1.RegisterStatusServiceServer(r, fs)
+			taskreportsv1.RegisterTaskReportsServiceServer(r, fr)
 			certificates.RegisterCertificatesServiceServer(r, &fakeCertificates{
 				signer: server.NewCertificateSigner(issuer, trust, logr.Discard()),
 			})
@@ -218,7 +475,7 @@ func startServer(t *testing.T, denied string) *testServer {
 	})
 	require.NoError(t, err)
 
-	return &testServer{addr: servertest.Start(t, srv), env: env, status: fs}
+	return &testServer{addr: servertest.Start(t, srv), env: env, status: fs, reports: fr}
 }
 
 // newClient returns a client for srv that trusts its root.

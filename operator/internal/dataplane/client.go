@@ -15,14 +15,33 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
 
 	"github.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1"
-	"github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
+	statusv1 "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
+	"github.com/pseudomuto/tmprl-connector/dataplane/api/taskreports/v1"
 )
 
 // DefaultCallTimeout is how long a call to the data plane may take.
 const DefaultCallTimeout = 10 * time.Second
+
+var (
+	// ErrTaskGone is returned (wrapped) by Report when the data plane doesn't
+	// accept the report for good: the task is unknown, or the control plane
+	// already finished it. Retrying can't help, so callers stop reporting.
+	ErrTaskGone = errors.New("the control plane already finished the task")
+
+	// reportStates maps Report.State to the data plane's enum.
+	reportStates = map[string]taskreports.ReportState{
+		"ACCEPTED":  taskreports.ReportState_REPORT_STATE_ACCEPTED,
+		"RUNNING":   taskreports.ReportState_REPORT_STATE_RUNNING,
+		"SUCCEEDED": taskreports.ReportState_REPORT_STATE_SUCCEEDED,
+		"FAILED":    taskreports.ReportState_REPORT_STATE_FAILED,
+		"CANCELLED": taskreports.ReportState_REPORT_STATE_CANCELLED,
+	}
+)
 
 type (
 	// Client calls the data plane on behalf of sites. It keeps one
@@ -39,6 +58,59 @@ type (
 
 		mu    sync.Mutex
 		conns map[string]siteConn
+	}
+
+	// HeartbeatTasks is what a Site tells the data plane about its tasks.
+	HeartbeatTasks struct {
+		// Enabled is whether the Site runs tasks.
+		Enabled bool
+
+		// AllowedImages are the images the Site's tasks may run.
+		AllowedImages []string
+	}
+
+	// Delivery is a task the data plane wants a site to run.
+	Delivery struct {
+		ID, Kind string
+
+		// Manifest is the task's manifest, exactly as the control plane
+		// stored it.
+		Manifest []byte
+
+		// Permissions are what the task needs to be able to do.
+		Permissions []Permission
+
+		// Retention overrides how long to keep the task after it finishes;
+		// nil means the site's default applies.
+		Retention *time.Duration
+	}
+
+	// Permission is one thing a task needs to be allowed to do.
+	Permission struct{ Verb, Group, Resource, Name string }
+
+	// HeartbeatResult is what the data plane answers a heartbeat with.
+	HeartbeatResult struct {
+		// Tasks are tasks to run. Deliveries repeat until the task is
+		// reported, so the same task can arrive more than once.
+		Tasks []Delivery
+
+		// Cancel holds the IDs of tasks to cancel.
+		Cancel []string
+	}
+
+	// Report is a task's state, for Client.Report.
+	Report struct {
+		TaskID string
+
+		// State is ACCEPTED, RUNNING, SUCCEEDED, FAILED, or CANCELLED.
+		State string
+
+		// Reason says why the task is in State, such as why it failed.
+		Reason string
+
+		// Result is a JSON object, allowed only with SUCCEEDED or FAILED.
+		// Nil means none.
+		Result []byte
 	}
 
 	// siteConn is a site's connection and the credentials it presents.
@@ -70,9 +142,56 @@ func (c *Client) Close() error {
 	return errors.Join(errs...)
 }
 
-// Heartbeat reports that site's operator is alive, presenting creds. The
-// error is the data plane's gRPC status error.
-func (c *Client) Heartbeat(ctx context.Context, site string, creds *Credentials, operatorVersion string) error {
+// Heartbeat reports that site's operator is alive, presenting creds, and
+// tells the data plane about the site's tasks. It returns the tasks to run and
+// cancel. The error is the data plane's gRPC status error.
+func (c *Client) Heartbeat(ctx context.Context, site string, creds *Credentials, operatorVersion string,
+	tasks HeartbeatTasks) (*HeartbeatResult, error) {
+	conn, err := c.conn(site, creds)
+	if err != nil {
+		return nil, err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, c.CallTimeout)
+	defer cancel()
+
+	resp, err := statusv1.NewStatusServiceClient(conn).Heartbeat(ctx, statusv1.HeartbeatRequest_builder{
+		OperatorVersion: &operatorVersion,
+		TasksEnabled:    &tasks.Enabled,
+		AllowedImages:   tasks.AllowedImages,
+	}.Build())
+	if err != nil {
+		return nil, err
+	}
+
+	result := &HeartbeatResult{Cancel: resp.GetCancelTaskIds()}
+	for _, t := range resp.GetTasks() {
+		d := Delivery{ID: t.GetId(), Kind: t.GetKind(), Manifest: t.GetManifest()}
+		for _, p := range t.GetPermissions() {
+			d.Permissions = append(d.Permissions, Permission{
+				Verb: p.GetVerb(), Group: p.GetGroup(), Resource: p.GetResource(), Name: p.GetName(),
+			})
+		}
+		if t.HasRetention() {
+			retention := t.GetRetention().AsDuration()
+			d.Retention = &retention
+		}
+		result.Tasks = append(result.Tasks, d)
+	}
+
+	return result, nil
+}
+
+// Report tells the data plane a task's state, presenting creds. It returns
+// ErrTaskGone (wrapped) when the data plane answers NotFound or
+// FailedPrecondition, and the data plane's gRPC status error otherwise. An
+// unknown r.State is an error and nothing is sent.
+func (c *Client) Report(ctx context.Context, site string, creds *Credentials, r Report) error {
+	state, ok := reportStates[r.State]
+	if !ok {
+		return fmt.Errorf("reporting task %s: unknown state %q", r.TaskID, r.State)
+	}
+
 	conn, err := c.conn(site, creds)
 	if err != nil {
 		return err
@@ -81,9 +200,20 @@ func (c *Client) Heartbeat(ctx context.Context, site string, creds *Credentials,
 	ctx, cancel := context.WithTimeout(ctx, c.CallTimeout)
 	defer cancel()
 
-	_, err = status.NewStatusServiceClient(conn).Heartbeat(ctx,
-		status.HeartbeatRequest_builder{OperatorVersion: &operatorVersion}.Build())
-	return err
+	_, err = taskreports.NewTaskReportsServiceClient(conn).Report(ctx, taskreports.ReportRequest_builder{
+		TaskId: &r.TaskID,
+		State:  &state,
+		Reason: &r.Reason,
+		Result: r.Result,
+	}.Build())
+	switch status.Code(err) {
+	case codes.OK:
+		return nil
+	case codes.NotFound, codes.FailedPrecondition:
+		return fmt.Errorf("reporting task %s as %s: %w (%s)", r.TaskID, r.State, ErrTaskGone, err)
+	default:
+		return err
+	}
 }
 
 // Renew gets a new certificate for site with a new P-256 key, presenting

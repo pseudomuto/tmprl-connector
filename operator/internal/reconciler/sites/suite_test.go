@@ -73,12 +73,13 @@ func newFakeDataPlane() *fakeDataPlane {
 	}
 }
 
-func (f *fakeDataPlane) Heartbeat(_ context.Context, site string, creds *dataplane.Credentials, version string) error {
+func (f *fakeDataPlane) Heartbeat(_ context.Context, site string, creds *dataplane.Credentials, version string,
+	_ dataplane.HeartbeatTasks) (*dataplane.HeartbeatResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	f.heartbeats[site] = append(f.heartbeats[site], heartbeatCall{siteID: creds.SiteID, version: version})
-	return f.heartbeatErr[site]
+	return &dataplane.HeartbeatResult{}, f.heartbeatErr[site]
 }
 
 func (f *fakeDataPlane) Renew(_ context.Context, site string, _ *dataplane.Credentials) (*dataplane.Credentials, error) {

@@ -34,7 +34,8 @@ type (
 	// *dataplane.Client implements it.
 	DataPlane interface {
 		// Heartbeat reports that site's operator is alive, presenting creds.
-		Heartbeat(ctx context.Context, site string, creds *dataplane.Credentials, operatorVersion string) error
+		Heartbeat(ctx context.Context, site string, creds *dataplane.Credentials, operatorVersion string,
+			tasks dataplane.HeartbeatTasks) (*dataplane.HeartbeatResult, error)
 
 		// Renew returns new credentials for site, presenting creds.
 		Renew(ctx context.Context, site string, creds *dataplane.Credentials) (*dataplane.Credentials, error)
@@ -151,7 +152,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			result.RequeueAfter = wait
 		}
 
-		if err := r.DataPlane.Heartbeat(ctx, site.Name, creds, r.OperatorVersion); err != nil {
+		if _, err := r.DataPlane.Heartbeat(ctx, site.Name, creds, r.OperatorVersion,
+			dataplane.HeartbeatTasks{}); err != nil {
 			logger.Info("heartbeat failed", "error", err.Error())
 			setCondition(&site, v1alpha1.ConditionHeartbeating, metav1.ConditionFalse,
 				v1alpha1.ReasonHeartbeatFailed, grpcMessage("heartbeat failed", err))
