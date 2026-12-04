@@ -36,14 +36,21 @@ type StatusService struct {
 }
 
 // Heartbeat sends the calling site's heartbeat to its workflow. It returns
-// FailedPrecondition for a site the control plane doesn't know and Unavailable
-// when the workflow can't be reached, including when the caller's deadline
-// leaves less than deadlineMargin to try. The response carries the site's
-// deliveries: its pending tasks and the delivered ones to cancel. Messages
-// are fixed: the cause is only logged, so Temporal's address and errors never
-// reach the caller.
+// Internal for a request without a site tenant, which the policy never lets
+// through, FailedPrecondition for a site the control plane doesn't know, and
+// Unavailable when the workflow can't be reached, including when the
+// caller's deadline leaves less than deadlineMargin to try. The response
+// carries the site's deliveries: its pending tasks and the delivered ones to
+// cancel. Messages are fixed: the cause is only logged, so Temporal's address
+// and errors never reach the caller.
 func (s *StatusService) Heartbeat(ctx context.Context, r *status.HeartbeatRequest) (*status.HeartbeatResponse, error) {
-	t, _ := identity.TenantFromContext(ctx)
+	// The policy guarantees a site tenant; fail closed if that ever breaks
+	// rather than send a heartbeat as an empty account or site.
+	t, ok := identity.TenantFromContext(ctx)
+	if !ok || t.AccountID == "" || t.Principal.Name == "" {
+		s.logger.Error(nil, "heartbeat without a site tenant")
+		return nil, grpcstatus.Error(codes.Internal, "internal error")
+	}
 	site := t.Principal.Name
 	s.logger.Info("heartbeat",
 		"account", t.AccountID,

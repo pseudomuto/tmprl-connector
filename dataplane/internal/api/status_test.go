@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	statusv1 "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
+	"github.com/pseudomuto/tmprl-connector/dataplane/internal/api"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/sitewf"
 )
@@ -273,6 +274,19 @@ func TestHeartbeatMapsWorkflowErrors(t *testing.T) {
 			require.NotContains(t, st.Message(), "10.0.0.5")
 		})
 	}
+}
+
+func TestHeartbeatWithoutASiteTenantFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	// The server's policy always sets a site tenant, so this calls the
+	// handler directly, as a broken policy would let a request reach it.
+	_, err := (&api.StatusService{}).Heartbeat(t.Context(), statusv1.HeartbeatRequest_builder{}.Build())
+
+	st, ok := status.FromError(err)
+	require.True(t, ok, "expected a gRPC status error, got: %v", err)
+	require.Equal(t, codes.Internal, st.Code())
+	require.Equal(t, "internal error", st.Message())
 }
 
 // The Server's interceptors (validation, recovery, mTLS) are tested in
