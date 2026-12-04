@@ -20,6 +20,11 @@ import (
 // heartbeat.proto: every image is pinned by digest.
 var digestPattern = regexp.MustCompile(`^.+@sha256:[0-9a-f]{64}$`)
 
+// maxManifestBytes caps a Job manifest. A manifest rides in a Temporal
+// payload and a heartbeat response, so an oversized one is a kind bug to
+// catch here rather than a failure to find downstream.
+const maxManifestBytes = 262144
+
 type (
 	// Registry holds the kinds and the image each runs in. A kind without an
 	// image is known but not available.
@@ -113,6 +118,21 @@ func (r *Registry) Prepare(kind string, params *structpb.Struct) (*Prepared, err
 	if err != nil {
 		return nil, fmt.Errorf("encoding the job for a %q task: %w", kind, err)
 	}
+	if len(manifest) > maxManifestBytes {
+		return nil, fmt.Errorf(
+			"building the job for a %q task: manifest is %d bytes, over the %d byte limit",
+			kind, len(manifest), maxManifestBytes,
+		)
+	}
+	images := jobImages(job)
+	for _, image := range images {
+		if !digestPattern.MatchString(image) {
+			return nil, fmt.Errorf(
+				"building the job for a %q task: image %q must be pinned by digest (repo@sha256:<64 lowercase hex>)",
+				kind, image,
+			)
+		}
+	}
 	canonical, err := protojson.Marshal(msg)
 	if err != nil {
 		return nil, fmt.Errorf("encoding %q task params: %w", kind, err)
@@ -122,7 +142,7 @@ func (r *Registry) Prepare(kind string, params *structpb.Struct) (*Prepared, err
 		Kind:        kind,
 		Params:      canonical,
 		Manifest:    manifest,
-		Images:      jobImages(job),
+		Images:      images,
 		Permissions: k.Permissions(),
 	}, nil
 }

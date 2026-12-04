@@ -1,7 +1,6 @@
 package sitewf
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -54,7 +53,7 @@ type (
 	// its Job.
 	Delivery struct {
 		ID, Kind    string
-		Manifest    json.RawMessage
+		Manifest    []byte
 		Permissions []Permission
 		// Retention is how long the site keeps the finished Job, or nil for
 		// the site's default.

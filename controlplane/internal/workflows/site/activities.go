@@ -135,7 +135,7 @@ func delivery(t *store.Task) sitewf.Delivery {
 	d := sitewf.Delivery{
 		ID:        t.ID,
 		Kind:      t.Kind,
-		Manifest:  t.Manifest,
+		Manifest:  []byte(t.Manifest),
 		Retention: t.Retention,
 	}
 

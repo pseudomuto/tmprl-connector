@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/converter"
 
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/sitewf"
 )
@@ -45,4 +46,20 @@ func TestParseWorkflowID(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
+}
+
+func TestDeliveryManifestSurvivesTheConverter(t *testing.T) {
+	t.Parallel()
+
+	manifest := []byte(`{"kind":"Job","args":["<a>","b&c",">"]}`)
+	in := sitewf.HeartbeatResult{Tasks: []sitewf.Delivery{{ID: "t1", Kind: "noop", Manifest: manifest}}}
+
+	dc := converter.GetDefaultDataConverter()
+	payload, err := dc.ToPayload(in)
+	require.NoError(t, err)
+
+	var out sitewf.HeartbeatResult
+	require.NoError(t, dc.FromPayload(payload, &out))
+	require.Len(t, out.Tasks, 1)
+	require.Equal(t, manifest, []byte(out.Tasks[0].Manifest))
 }

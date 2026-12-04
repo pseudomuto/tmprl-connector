@@ -3,6 +3,7 @@ package tasks_test
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,11 @@ import (
 	taskkinds "github.com/pseudomuto/tmprl-connector/controlplane/api/taskkinds/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/tasks"
+)
+
+const (
+	initImage  = "registry.example.com/init@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	otherImage = "registry.example.com/other@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 )
 
 const goodImage = "registry.example.com/noop@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -139,11 +145,11 @@ func (multiImage) Permissions() []store.TaskPermission { return nil }
 func (multiImage) RunDeadline() time.Duration          { return time.Minute }
 func (multiImage) Job(_ proto.Message, image string) (*batchv1.Job, error) {
 	return &batchv1.Job{Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
-		InitContainers: []corev1.Container{{Name: "init", Image: "registry.example.com/init@sha256:aa"}},
+		InitContainers: []corev1.Container{{Name: "init", Image: initImage}},
 		Containers: []corev1.Container{
 			{Name: "main", Image: image},
-			{Name: "sidecar", Image: "registry.example.com/init@sha256:aa"},
-			{Name: "other", Image: "registry.example.com/other@sha256:bb"},
+			{Name: "sidecar", Image: initImage},
+			{Name: "other", Image: otherImage},
 		},
 	}}}}, nil
 }
@@ -160,9 +166,90 @@ func TestPrepareImages(t *testing.T) {
 		p, err := reg.Prepare("multi", nil)
 		require.NoError(t, err)
 		require.Equal(t, []string{
-			"registry.example.com/init@sha256:aa",
+			initImage,
 			goodImage,
-			"registry.example.com/other@sha256:bb",
+			otherImage,
 		}, p.Images)
 	})
+}
+
+// jobKind is a test-only kind whose Job is whatever build returns.
+type jobKind struct {
+	build func(image string) *batchv1.Job
+}
+
+func (jobKind) Name() string                        { return "job" }
+func (jobKind) Description() string                 { return "test kind" }
+func (jobKind) NewParams() proto.Message            { return new(taskkinds.NoopParams) }
+func (jobKind) Permissions() []store.TaskPermission { return nil }
+func (jobKind) RunDeadline() time.Duration          { return time.Minute }
+func (k jobKind) Job(_ proto.Message, image string) (*batchv1.Job, error) {
+	return k.build(image), nil
+}
+
+func podJob(spec corev1.PodSpec) *batchv1.Job {
+	return &batchv1.Job{Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: spec}}}
+}
+
+func TestPrepareChecksTheJob(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		build   func(image string) *batchv1.Job
+		wantErr string
+	}{
+		{
+			name: "a job image not pinned by digest is an error",
+			build: func(string) *batchv1.Job {
+				return podJob(corev1.PodSpec{Containers: []corev1.Container{{Name: "main", Image: "busybox:latest"}}})
+			},
+			wantErr: "busybox:latest",
+		},
+		{
+			name: "an init container's image counts",
+			build: func(image string) *batchv1.Job {
+				return podJob(corev1.PodSpec{
+					InitContainers: []corev1.Container{{Name: "init", Image: "busybox:latest"}},
+					Containers:     []corev1.Container{{Name: "main", Image: image}},
+				})
+			},
+			wantErr: "busybox:latest",
+		},
+		{
+			name: "an ephemeral container's image counts",
+			build: func(image string) *batchv1.Job {
+				return podJob(corev1.PodSpec{
+					Containers: []corev1.Container{{Name: "main", Image: image}},
+					EphemeralContainers: []corev1.EphemeralContainer{
+						{Name: "debug", Image: "busybox:latest"},
+					},
+				})
+			},
+			wantErr: "busybox:latest",
+		},
+		{
+			name: "a manifest over 262144 bytes is an error",
+			build: func(image string) *batchv1.Job {
+				job := podJob(corev1.PodSpec{Containers: []corev1.Container{{Name: "main", Image: image}}})
+				job.Annotations = map[string]string{"big": strings.Repeat("x", 300000)}
+				return job
+			},
+			wantErr: "262144",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			reg, err := tasks.NewRegistry(map[string]string{"job": goodImage}, []tasks.Kind{jobKind{build: tt.build}})
+			require.NoError(t, err)
+
+			_, err = reg.Prepare("job", nil)
+			require.ErrorContains(t, err, tt.wantErr)
+
+			var invalid *tasks.InvalidParamsError
+			require.NotErrorAs(t, err, &invalid)
+		})
+	}
 }
