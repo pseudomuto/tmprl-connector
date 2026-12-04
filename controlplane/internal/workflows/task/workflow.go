@@ -43,15 +43,17 @@ var activityOptions = workflow.ActivityOptions{StartToCloseTimeout: activityTime
 // Workflow is a task's entity workflow, registered as taskwf.WorkflowType.
 // It has no input: it takes the task's account and ID only from its workflow
 // ID and reads the task from the store. It handles taskwf.ReportUpdate by
-// recording the site's report (see recordReport). It loops: re-read the
-// task, end if there's no row or the task has finished, otherwise, while the
-// task waits for delivery (BLOCKED or PENDING), evaluate it against its site,
-// then wait for a nudge, a recorded report, or the delivery deadline, which
-// expires it. A task its site has taken (ACCEPTED or RUNNING) is neither
-// evaluated nor expired; instead it times out once its site has sent no
-// report on it for store.TaskReportTimeout. Every way the workflow ends, or
-// continues as new, first waits for the report handlers in flight to finish.
-// It fails if its workflow ID isn't a valid task workflow ID.
+// recording the site's report (see recordReport), and once it has read the
+// task, rejects reports from other sites up front (see validateReport). It
+// loops: re-read the task, end if there's no row or the task has finished,
+// otherwise, while the task waits for delivery (BLOCKED or PENDING),
+// evaluate it against its site, then wait for a nudge, a recorded report, a
+// suggestion to continue as new, or the delivery deadline, which expires it.
+// A task its site has taken (ACCEPTED or RUNNING) is neither evaluated nor
+// expired; instead it times out once its site has sent no report on it for
+// store.TaskReportTimeout. Every way the workflow ends, or continues as new,
+// first waits for the report handlers in flight to finish. It fails if its
+// workflow ID isn't a valid task workflow ID.
 func Workflow(ctx workflow.Context) error {
 	// The workflow ID is the only source of the task's identity.
 	accountID, taskID, err := taskwf.ParseWorkflowID(workflow.GetInfo(ctx).WorkflowExecution.ID)
@@ -64,12 +66,21 @@ func Workflow(ctx workflow.Context) error {
 	// re-reads the task.
 	reported := workflow.NewBufferedChannel(ctx, 1)
 
+	// loaded is the last snapshot read, nil before the first. Only the
+	// validator reads it.
+	var loaded *Snapshot
+
 	// The handler is registered before the first activity, so a report sent
 	// with update-with-start is handled even when the task has finished and
 	// the workflow is about to end.
-	if err := workflow.SetUpdateHandler(ctx, taskwf.ReportUpdate,
+	if err := workflow.SetUpdateHandlerWithOptions(ctx, taskwf.ReportUpdate,
 		func(ctx workflow.Context, r taskwf.Report) error {
 			return recordReport(ctx, accountID, taskID, r, reported)
+		},
+		workflow.UpdateHandlerOptions{
+			Validator: func(_ workflow.Context, r taskwf.Report) error {
+				return validateReport(loaded, r)
+			},
 		}); err != nil {
 		return fmt.Errorf("registering report handler: %w", err)
 	}
@@ -93,6 +104,8 @@ func Workflow(ctx workflow.Context) error {
 		if err := workflow.ExecuteActivity(ctx, a.LoadTask, accountID, taskID).Get(ctx, &snap); err != nil {
 			return finish(ctx, fmt.Errorf("loading task: %w", err))
 		}
+
+		loaded = &snap
 
 		if !snap.Found || snap.Finished {
 			return awaitHandlers(ctx)
@@ -183,13 +196,43 @@ func recordReport(ctx workflow.Context, accountID, taskID string, r taskwf.Repor
 	return nil
 }
 
+// validateReport is the report update's validator. Once the workflow has
+// loaded its task, it rejects a report from any site but the task's own, or
+// on a task that doesn't exist, with the error a store refusal would give,
+// so the report never reaches the store and, since a rejected update isn't
+// written to history, never grows it. Before the first load it accepts
+// every report: the store checks the site owns the task anyway.
+func validateReport(loaded *Snapshot, r taskwf.Report) error {
+	if loaded != nil && r.SiteID != loaded.SiteID {
+		return temporal.NewNonRetryableApplicationError(
+			taskwf.ErrUnknownTask.Error(), taskwf.ErrTypeUnknownTask, nil,
+		)
+	}
+
+	return nil
+}
+
 // wait waits for a nudge, receiving it without decoding its payload, for a
-// recorded report, or for after to pass when it's positive. It reports
-// whether after passed first, cancels the timer if anything else came first,
-// and fails if the workflow is canceled while it waits.
+// recorded report, for Temporal to suggest continuing as new, or for after
+// to pass when it's positive. Waking for the suggestion means updates that
+// never wake the loop, such as rejected reports, can't keep the workflow
+// from continuing as new while it waits. It reports whether after passed
+// first, stops the timer and the suggestion watch once anything comes, and
+// fails if the workflow is canceled while it waits.
 func wait(ctx workflow.Context, nudges, reported workflow.ReceiveChannel, after time.Duration) (bool, error) {
 	timerCtx, cancel := workflow.WithCancel(ctx)
 	defer cancel()
+
+	// The condition is re-checked after every workflow task, rejected
+	// updates' included. Canceling timerCtx ends the watch.
+	suggested, setSuggested := workflow.NewFuture(ctx)
+	workflow.Go(timerCtx, func(ctx workflow.Context) {
+		if workflow.Await(ctx, func() bool {
+			return workflow.GetInfo(ctx).GetContinueAsNewSuggested()
+		}) == nil {
+			setSuggested.Set(nil, nil)
+		}
+	})
 
 	var (
 		fired    bool
@@ -206,7 +249,8 @@ func wait(ctx workflow.Context, nudges, reported workflow.ReceiveChannel, after 
 		}).
 		AddReceive(ctx.Done(), func(workflow.ReceiveChannel, bool) {
 			canceled = true
-		})
+		}).
+		AddFuture(suggested, func(workflow.Future) {})
 
 	if after > 0 {
 		sel.AddFuture(workflow.NewTimer(timerCtx, after), func(f workflow.Future) {
@@ -218,11 +262,11 @@ func wait(ctx workflow.Context, nudges, reported workflow.ReceiveChannel, after 
 	sel.Select(ctx)
 
 	if canceled {
-		return false, fmt.Errorf("waiting for a nudge: %w", ctx.Err())
+		return false, fmt.Errorf("waiting on the task: %w", ctx.Err())
 	}
 
 	if timerErr != nil {
-		return false, fmt.Errorf("waiting for a nudge: %w", timerErr)
+		return false, fmt.Errorf("waiting on the task: %w", timerErr)
 	}
 
 	return fired, nil

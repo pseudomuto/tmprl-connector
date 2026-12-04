@@ -254,6 +254,7 @@ func TestWorkflow(t *testing.T) {
 
 			return task.Snapshot{
 				Found: true, Finished: n > 1, Delivered: n == 1, CreatedAt: start, LastReportedAt: start,
+				SiteID: "gcp-1",
 			}
 		}
 		r := taskwf.Report{
@@ -291,6 +292,7 @@ func TestWorkflow(t *testing.T) {
 
 			return task.Snapshot{
 				Found: true, Finished: n > 1, Delivered: n == 1, CreatedAt: start, LastReportedAt: start,
+				SiteID: "gcp-1",
 			}
 		}
 		sent := h.report(time.Hour, taskwf.Report{SiteID: "gcp-1", State: string(store.TaskSucceeded)})
@@ -327,6 +329,7 @@ func TestWorkflow(t *testing.T) {
 
 			return task.Snapshot{
 				Found: true, Finished: n > 1, Delivered: n == 1, CreatedAt: start, LastReportedAt: start,
+				SiteID: "gcp-1",
 			}
 		}
 		sent := h.report(time.Hour, taskwf.Report{SiteID: "gcp-1", State: string(store.TaskRunning)})
@@ -354,7 +357,7 @@ func TestWorkflow(t *testing.T) {
 
 		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
 		h.load = func(_ int, now time.Time, _ int) task.Snapshot {
-			return task.Snapshot{Found: true, Finished: true, CreatedAt: now}
+			return task.Snapshot{Found: true, Finished: true, CreatedAt: now, SiteID: "gcp-1"}
 		}
 		// As update-with-start delivers it: with the workflow's start.
 		r := taskwf.Report{SiteID: "gcp-1", State: string(store.TaskSucceeded)}
@@ -368,6 +371,65 @@ func TestWorkflow(t *testing.T) {
 		require.Len(t, h.reports, 1)
 		require.Equal(t, r, h.reports[0].report)
 		require.Len(t, h.loads, 1)
+	})
+
+	t.Run("another site's report is rejected without reaching the store", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		var start time.Time
+		h.load = func(n int, now time.Time, _ int) task.Snapshot {
+			if n == 1 {
+				start = now
+			}
+
+			return task.Snapshot{
+				Found: true, Finished: n > 1, Delivered: n == 1, CreatedAt: start, LastReportedAt: start,
+				SiteID: "gcp-1",
+			}
+		}
+		sent := h.report(time.Hour, taskwf.Report{SiteID: "gcp-2", State: string(store.TaskSucceeded)})
+		h.nudge(2 * time.Hour)
+		h.run()
+
+		require.True(t, sent.done)
+		appErr, ok := errors.AsType[*temporal.ApplicationError](sent.err)
+		require.True(t, ok, "want an application error, got %v", sent.err)
+		require.Equal(t, taskwf.ErrTypeUnknownTask, appErr.Type())
+		require.True(t, appErr.NonRetryable())
+		require.Empty(t, h.reports)
+
+		// The rejection didn't wake the loop; the nudge did.
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
+		require.Len(t, h.loads, 2)
+		require.Equal(t, start.Add(2*time.Hour), h.loads[1].at)
+	})
+
+	t.Run("another site's report before the first load is left to the store", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		h.reportErr = temporal.NewNonRetryableApplicationError(
+			"store said no", taskwf.ErrTypeUnknownTask, nil,
+		)
+		h.load = func(_ int, now time.Time, _ int) task.Snapshot {
+			return task.Snapshot{Found: true, Finished: true, CreatedAt: now, SiteID: "gcp-1"}
+		}
+		// As update-with-start delivers it: before the workflow knows its
+		// task's site.
+		r := taskwf.Report{SiteID: "gcp-2", State: string(store.TaskSucceeded)}
+		sent := h.report(0, r)
+		h.run()
+
+		require.True(t, sent.done)
+		appErr, ok := errors.AsType[*temporal.ApplicationError](sent.err)
+		require.True(t, ok, "want an application error, got %v", sent.err)
+		require.Equal(t, taskwf.ErrTypeUnknownTask, appErr.Type())
+		require.Len(t, h.reports, 1)
+		require.Equal(t, r, h.reports[0].report)
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.NoError(t, h.env.GetWorkflowError())
 	})
 
 	t.Run("a delivered task times out after 24 hours of silence", func(t *testing.T) {
@@ -419,6 +481,7 @@ func TestWorkflow(t *testing.T) {
 
 			return task.Snapshot{
 				Found: true, Finished: timedOut, Delivered: !timedOut, CreatedAt: start, LastReportedAt: reported,
+				SiteID: "gcp-1",
 			}
 		}
 		sent := h.report(12*time.Hour, taskwf.Report{SiteID: "gcp-1", State: string(store.TaskRunning)})
@@ -468,6 +531,31 @@ func TestWorkflow(t *testing.T) {
 		require.Nil(t, canErr.Input)
 		require.Len(t, h.loads, 1)
 		require.Len(t, h.evaluates, 1)
+	})
+
+	t.Run("continue-as-new while waiting once suggested", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		h.load = func(_ int, now time.Time, _ int) task.Snapshot {
+			return task.Snapshot{Found: true, Waiting: true, CreatedAt: now, SiteID: "gcp-1"}
+		}
+		// Rejected reports, which nothing else wakes the loop for, are
+		// what could otherwise grow the history while it waits.
+		h.report(30*time.Second, taskwf.Report{SiteID: "gcp-2", State: string(store.TaskRunning)})
+		h.env.RegisterDelayedCallback(func() {
+			h.env.SetContinueAsNewSuggested(true)
+		}, time.Minute)
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		canErr, ok := errors.AsType[*workflow.ContinueAsNewError](h.env.GetWorkflowError())
+		require.True(t, ok, "want continue-as-new, got %v", h.env.GetWorkflowError())
+		require.Equal(t, taskwf.WorkflowType, canErr.WorkflowType.Name)
+		// It didn't wait for the delivery deadline to come round.
+		require.Len(t, h.loads, 1)
+		require.Empty(t, h.expires)
+		require.Empty(t, h.reports)
 	})
 
 	t.Run("a malformed workflow ID fails", func(t *testing.T) {

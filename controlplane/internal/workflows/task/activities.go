@@ -35,6 +35,9 @@ type (
 		// LastReportedAt is when the site last reported on the task, or zero
 		// if it never has.
 		LastReportedAt time.Time
+		// SiteID is the task's site, the only one whose reports the
+		// workflow accepts. It's empty when the task wasn't found.
+		SiteID string
 	}
 
 	// Activities are the task workflow's activities. Each takes only the
@@ -71,6 +74,7 @@ func (a *Activities) LoadTask(ctx context.Context, accountID, taskID string) (Sn
 		Waiting:   t.State == store.TaskBlocked || t.State == store.TaskPending,
 		Delivered: t.State == store.TaskAccepted || t.State == store.TaskRunning,
 		CreatedAt: t.CreatedAt,
+		SiteID:    t.SiteID,
 	}
 	if t.LastReportedAt != nil {
 		snap.LastReportedAt = *t.LastReportedAt

@@ -18,7 +18,9 @@
 // workflow records it with store.ReportTask. The handler is registered
 // before the workflow's first activity, so a report reaching a workflow that
 // is about to end, or one started only to receive it, is still recorded (or
-// refused) before the workflow completes.
+// refused) before the workflow completes. Once the workflow has read its
+// task, its update validator rejects a report from any other site before it
+// reaches the store; before that, the store's own check refuses it.
 //
 // Its activities take only IDs and change a task only through the store's
 // guarded transitions, since anything holding the namespace's credentials
@@ -26,5 +28,6 @@
 // report: its authority is the reporting site, and the store checks that
 // site owns the task and may make the move.
 //
-// The workflow continues as new, with no input, when Temporal suggests it.
+// The workflow continues as new, with no input, when Temporal suggests it,
+// waking from a wait to do so.
 package task
