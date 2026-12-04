@@ -3,7 +3,6 @@ package tasks
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -28,55 +27,72 @@ const (
 	// a bogus one from pushing a report's reason past its 1024 limit.
 	maxNameInReason = 63
 
-	annotationAppArmorPrefix      = "container.apparmor.security.beta.kubernetes.io/"
-	annotationSeccompPod          = "seccomp.security.alpha.kubernetes.io/pod"
-	annotationSeccompPrefix       = "container.seccomp.security.alpha.kubernetes.io/"
-	annotationUnconfined          = "unconfined"
-	volumeTypeHostPath            = "hostPath"
-	reasonNotJSON                 = "manifest is not valid JSON"
-	reasonNotJob                  = "manifest is not a batch/v1 Job"
-	reasonStrict                  = "manifest has unknown or duplicate fields"
-	reasonHostNetwork             = "hostNetwork isn't allowed"
-	reasonHostPID                 = "hostPID isn't allowed"
-	reasonHostIPC                 = "hostIPC isn't allowed"
-	reasonNodeName                = "nodeName isn't allowed"
-	reasonManualSelector          = "manualSelector isn't allowed"
-	reasonPodSeccompUnconfined    = "the pod has an unconfined seccomp profile, which isn't allowed"
-	reasonPodAppArmorUnconfined   = "the pod has an unconfined AppArmor profile, which isn't allowed"
-	reasonPodSELinux              = "the pod sets SELinux options that aren't allowed"
-	reasonPodWindowsHostProcess   = "the pod is a Windows HostProcess pod, which isn't allowed"
-	reasonFmtAnnotationUnconfined = "pod annotation %s sets an unconfined profile, which isn't allowed"
-	reasonFmtHostPath             = "volume %s is a hostPath volume, which isn't allowed"
-	reasonFmtVolumeType           = "volume %s has type %s, which isn't allowed"
-	reasonFmtProjectedCredential  = "volume %s projects a credential other than the task's token, which isn't allowed"
-	reasonFmtImage                = "%s %s uses an image that isn't allowed"
-	reasonFmtPrivileged           = "%s %s is privileged, which isn't allowed"
-	reasonFmtEscalation           = "%s %s allows privilege escalation, which isn't allowed"
-	reasonFmtCapabilities         = "%s %s adds capabilities, which isn't allowed"
-	reasonFmtHostPort             = "%s %s uses a hostPort, which isn't allowed"
-	reasonFmtProcMount            = "%s %s sets procMount, which isn't allowed"
-	reasonFmtSeccompUnconfined    = "%s %s has an unconfined seccomp profile, which isn't allowed"
-	reasonFmtAppArmorUnconfined   = "%s %s has an unconfined AppArmor profile, which isn't allowed"
-	reasonFmtSELinux              = "%s %s sets SELinux options that aren't allowed"
-	reasonFmtWindowsHostProcess   = "%s %s is a Windows HostProcess container, which isn't allowed"
-	reasonFmtHandlerHost          = "%s %s has a probe or lifecycle hook with a host, which isn't allowed"
+	reasonNotJSON                = "manifest is not valid JSON"
+	reasonNotJob                 = "manifest is not a batch/v1 Job"
+	reasonStrict                 = "manifest has unknown or duplicate fields"
+	reasonHostNetwork            = "hostNetwork isn't allowed"
+	reasonHostPID                = "hostPID isn't allowed"
+	reasonHostIPC                = "hostIPC isn't allowed"
+	reasonNodeName               = "nodeName isn't allowed"
+	reasonManualSelector         = "manualSelector isn't allowed"
+	reasonManagedBy              = "managedBy isn't allowed"
+	reasonSuspend                = "suspend isn't allowed"
+	reasonImagePullSecrets       = "imagePullSecrets isn't allowed"
+	reasonTolerations            = "tolerations aren't allowed"
+	reasonPriorityClassName      = "priorityClassName isn't allowed"
+	reasonRuntimeClassName       = "runtimeClassName isn't allowed"
+	reasonPodSeccompUnconfined   = "the pod has an unconfined seccomp profile, which isn't allowed"
+	reasonPodAppArmorUnconfined  = "the pod has an unconfined AppArmor profile, which isn't allowed"
+	reasonPodSELinux             = "the pod sets SELinux options that aren't allowed"
+	reasonPodWindowsHostProcess  = "the pod is a Windows HostProcess pod, which isn't allowed"
+	reasonFmtHostPath            = "volume %s is a hostPath volume, which isn't allowed"
+	reasonFmtVolumeType          = "volume %s has type %s, which isn't allowed"
+	reasonFmtProjectedCredential = "volume %s projects a credential other than the task's token, which isn't allowed"
+	reasonFmtProjectedSource     = "volume %s projects a %s source, which isn't allowed"
+	reasonFmtExistingStorage     = "volume %s claims existing storage, which isn't allowed"
+	reasonFmtEnvReference        = "%s %s reads a Secret or ConfigMap into its environment, which isn't allowed"
+	reasonFmtImage               = "%s %s uses an image that isn't allowed"
+	reasonFmtPrivileged          = "%s %s is privileged, which isn't allowed"
+	reasonFmtEscalation          = "%s %s allows privilege escalation, which isn't allowed"
+	reasonFmtCapabilities        = "%s %s adds capabilities, which isn't allowed"
+	reasonFmtHostPort            = "%s %s uses a hostPort, which isn't allowed"
+	reasonFmtProcMount           = "%s %s sets procMount, which isn't allowed"
+	reasonFmtSeccompUnconfined   = "%s %s has an unconfined seccomp profile, which isn't allowed"
+	reasonFmtAppArmorUnconfined  = "%s %s has an unconfined AppArmor profile, which isn't allowed"
+	reasonFmtSELinux             = "%s %s sets SELinux options that aren't allowed"
+	reasonFmtWindowsHostProcess  = "%s %s is a Windows HostProcess container, which isn't allowed"
+	reasonFmtHandlerHost         = "%s %s has a probe or lifecycle hook with a host, which isn't allowed"
 )
 
 var (
 	// allowedVolumeTypes are the VolumeSource fields (by JSON name) a task
-	// may use: the ones Pod Security's restricted profile allows. Each is
-	// either scoped to the pod or to objects in the task namespace. Every
-	// other type, including ones added to the API later, mounts something
-	// from the node or from outside the namespace, so it's rejected.
+	// may use. Every other type, including ones added to the API later, is
+	// rejected.
+	//
+	// It's narrower than Pod Security's restricted list on purpose. The
+	// kubelet fetches secret, configMap, and persistentVolumeClaim volumes
+	// under the node's authority, not the pod's ServiceAccount's, so they
+	// could read anything of their kind in the task namespace, such as
+	// other tasks' result Secrets. A task reads Secrets and ConfigMaps
+	// through the API, as its own ServiceAccount. Never add "image": newer
+	// Pod Security allows it, but it mounts an image the allowlist hasn't
+	// approved.
 	allowedVolumeTypes = map[string]bool{
-		"configMap":             true,
-		"csi":                   true,
-		"downwardAPI":           true,
-		"emptyDir":              true,
-		"ephemeral":             true,
-		"persistentVolumeClaim": true,
-		"projected":             true,
-		"secret":                true,
+		"csi":         true,
+		"downwardAPI": true,
+		"emptyDir":    true,
+		"ephemeral":   true,
+		"projected":   true,
+	}
+
+	// allowedProjections are the VolumeProjection fields (by JSON name) a
+	// projected volume may use. Projected secret and configMap sources are
+	// fetched under the node's authority, like the volumes, and a pod
+	// certificate is a credential beyond the task's token.
+	allowedProjections = map[string]bool{
+		"clusterTrustBundle":  true,
+		"downwardAPI":         true,
+		"serviceAccountToken": true,
 	}
 
 	// allowedSELinuxTypes are the SELinux types Pod Security's baseline
@@ -215,12 +231,17 @@ func checkJob(job *batchv1.Job, allowedImages []string) error {
 		// controller would then count and delete as its own.
 		return reject(reasonManualSelector)
 	}
+	if job.Spec.ManagedBy != nil {
+		// Any value hands the Job to another controller, or to none.
+		return reject(reasonManagedBy)
+	}
+	if job.Spec.Suspend != nil && *job.Spec.Suspend {
+		// Nothing would ever resume it.
+		return reject(reasonSuspend)
+	}
 
 	pod := &job.Spec.Template
 	if err := checkPodSpec(&pod.Spec); err != nil {
-		return err
-	}
-	if err := checkPodAnnotations(pod.Annotations); err != nil {
 		return err
 	}
 	for _, v := range pod.Spec.Volumes {
@@ -245,9 +266,22 @@ func checkPodSpec(spec *corev1.PodSpec) error {
 	case spec.HostIPC:
 		return reject(reasonHostIPC)
 	case spec.NodeName != "":
-		// nodeName bypasses the scheduler, and with it the taints that keep
-		// workloads off nodes like the control plane's.
+		// nodeName bypasses the scheduler, and with it every taint. With
+		// tolerations rejected too, a task only lands on untainted nodes;
+		// nodeSelector and affinity only narrow which of those.
 		return reject(reasonNodeName)
+	case len(spec.Tolerations) > 0:
+		return reject(reasonTolerations)
+	case spec.PriorityClassName != "":
+		// A high priority class lets a task preempt other workloads.
+		return reject(reasonPriorityClassName)
+	case spec.RuntimeClassName != nil:
+		// The runtime handler is the cluster's choice, not the manifest's.
+		return reject(reasonRuntimeClassName)
+	case len(spec.ImagePullSecrets) > 0:
+		// The kubelet reads these under the node's authority. Allowed
+		// images must be pullable without them.
+		return reject(reasonImagePullSecrets)
 	}
 
 	sc := spec.SecurityContext
@@ -269,38 +303,23 @@ func checkPodSpec(spec *corev1.PodSpec) error {
 	return nil
 }
 
-// checkPodAnnotations rejects the annotation forms of an unconfined
-// seccomp or AppArmor profile. Kubernetes has honored these annotations
-// before the fields existed, so they're rejected as if they were the
-// fields rather than relying on a given version ignoring them.
-func checkPodAnnotations(annotations map[string]string) error {
-	for _, key := range slices.Sorted(maps.Keys(annotations)) {
-		isProfile := key == annotationSeccompPod ||
-			strings.HasPrefix(key, annotationSeccompPrefix) ||
-			strings.HasPrefix(key, annotationAppArmorPrefix)
-		if isProfile && annotations[key] == annotationUnconfined {
-			return reject(fmt.Sprintf(reasonFmtAnnotationUnconfined, quote(key)))
-		}
-	}
-	return nil
-}
-
 func checkVolume(v corev1.Volume) error {
 	if v.HostPath != nil {
 		return reject(fmt.Sprintf(reasonFmtHostPath, quote(v.Name)))
 	}
 
-	// Walk every VolumeSource field rather than listing the forbidden ones,
-	// so a volume type added to the API later is rejected until someone
-	// decides it's safe.
-	src := reflect.ValueOf(v.VolumeSource)
-	for i := range src.NumField() {
-		if src.Field(i).IsZero() {
-			continue
-		}
-		name, _, _ := strings.Cut(src.Type().Field(i).Tag.Get("json"), ",")
-		if !allowedVolumeTypes[name] {
-			return reject(fmt.Sprintf(reasonFmtVolumeType, quote(v.Name), name))
+	if name := setField(v.VolumeSource, allowedVolumeTypes); name != "" {
+		return reject(fmt.Sprintf(reasonFmtVolumeType, quote(v.Name), name))
+	}
+
+	if e := v.Ephemeral; e != nil && e.VolumeClaimTemplate != nil {
+		// A new, empty claim is the pod's own. One cloned from a data
+		// source, or bound to a named or selected volume (PersistentVolumes
+		// aren't namespaced), would reach data the task doesn't own.
+		spec := e.VolumeClaimTemplate.Spec
+		if spec.DataSource != nil || spec.DataSourceRef != nil ||
+			spec.VolumeName != "" || spec.Selector != nil {
+			return reject(fmt.Sprintf(reasonFmtExistingStorage, quote(v.Name)))
 		}
 	}
 
@@ -308,13 +327,14 @@ func checkVolume(v corev1.Volume) error {
 		return nil
 	}
 	for _, s := range v.Projected.Sources {
+		if name := setField(s, allowedProjections); name != "" {
+			return reject(fmt.Sprintf(reasonFmtProjectedSource, quote(v.Name), name))
+		}
 		// A token for the API server's own audience is the one the pod is
-		// mounted anyway. One for another audience, or a pod certificate,
-		// would let the task present its identity to systems outside the
-		// cluster that trust it.
-		otherToken := s.ServiceAccountToken != nil &&
-			s.ServiceAccountToken.Audience != ""
-		if otherToken || s.PodCertificate != nil {
+		// mounted anyway. One for another audience would let the task
+		// present its identity to systems outside the cluster that trust
+		// it.
+		if s.ServiceAccountToken != nil && s.ServiceAccountToken.Audience != "" {
 			return reject(fmt.Sprintf(reasonFmtProjectedCredential, quote(v.Name)))
 		}
 	}
@@ -331,6 +351,12 @@ func checkContainer(c container, allowedImages []string) error {
 		if port.HostPort != 0 {
 			return reject(fmt.Sprintf(reasonFmtHostPort, c.kind, name))
 		}
+	}
+
+	if readsSecretOrConfigMap(c.Container) {
+		// The kubelet resolves these under the node's authority, so they
+		// could read any Secret or ConfigMap in the task namespace.
+		return reject(fmt.Sprintf(reasonFmtEnvReference, c.kind, name))
 	}
 
 	if handlersHaveHost(c.Container) {
@@ -370,19 +396,25 @@ func checkContainer(c container, allowedImages []string) error {
 }
 
 func applyOverrides(job *batchv1.Job, p JobParams) {
-	labels := map[string]string{
-		labelManagedBy: managedBy,
-		labelTask:      p.TaskID,
-		labelSite:      p.Site,
+	// The Job and its pod template get fresh metadata: nothing from the
+	// manifest's survives. Labels opt pods into injecting webhooks (which
+	// add containers with images off the allowlist) and into
+	// NetworkPolicies and Services, annotations configure those webhooks,
+	// and the rest (finalizers, owners, server-set fields) is the
+	// operator's to decide.
+	job.ObjectMeta = metav1.ObjectMeta{
+		Name:            JobName(p.TaskID),
+		Namespace:       p.Namespace,
+		Labels:          taskLabels(p),
+		OwnerReferences: []metav1.OwnerReference{p.Owner},
 	}
-
-	job.Namespace = p.Namespace
-	job.Name = JobName(p.TaskID)
-	job.Labels = withLabels(job.Labels, labels)
-	job.OwnerReferences = []metav1.OwnerReference{p.Owner}
+	job.Status = batchv1.JobStatus{}
+	// The operator's retention cleans up finished Jobs. A TTL could delete
+	// one before the operator reads how it ended.
+	job.Spec.TTLSecondsAfterFinished = nil
 
 	pod := &job.Spec.Template
-	pod.Labels = withLabels(pod.Labels, labels)
+	pod.ObjectMeta = metav1.ObjectMeta{Labels: taskLabels(p)}
 	pod.Spec.ServiceAccountName = p.ServiceAccount
 	pod.Spec.DeprecatedServiceAccount = ""
 	// The task needs its token to write its result Secret.
@@ -394,7 +426,12 @@ func applyOverrides(job *batchv1.Job, p JobParams) {
 	}
 	for _, list := range [][]corev1.Container{pod.Spec.InitContainers, pod.Spec.Containers} {
 		for i := range list {
-			list[i].Env = withEnv(list[i].Env, env)
+			c := &list[i]
+			c.Env = withEnv(c.Env, env)
+			if c.SecurityContext == nil {
+				c.SecurityContext = &corev1.SecurityContext{}
+			}
+			c.SecurityContext.AllowPrivilegeEscalation = new(false)
 		}
 	}
 }
@@ -442,6 +479,18 @@ func handlersHaveHost(c corev1.Container) bool {
 	})
 }
 
+func readsSecretOrConfigMap(c corev1.Container) bool {
+	for _, e := range c.Env {
+		if e.ValueFrom != nil &&
+			(e.ValueFrom.SecretKeyRef != nil || e.ValueFrom.ConfigMapKeyRef != nil) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(c.EnvFrom, func(e corev1.EnvFromSource) bool {
+		return e.SecretRef != nil || e.ConfigMapRef != nil
+	})
+}
+
 func seLinuxAllowed(opts *corev1.SELinuxOptions) bool {
 	return opts == nil ||
 		(opts.User == "" && opts.Role == "" && allowedSELinuxTypes[opts.Type])
@@ -451,14 +500,14 @@ func windowsHostProcess(opts *corev1.WindowsSecurityContextOptions) bool {
 	return opts != nil && opts.HostProcess != nil && *opts.HostProcess
 }
 
-// withLabels returns labels with want set, replacing any values already
-// there.
-func withLabels(labels, want map[string]string) map[string]string {
-	if labels == nil {
-		labels = make(map[string]string, len(want))
+// taskLabels returns the labels a task's Job and pods carry, and no
+// others.
+func taskLabels(p JobParams) map[string]string {
+	return map[string]string{
+		labelManagedBy: managedBy,
+		labelTask:      p.TaskID,
+		labelSite:      p.Site,
 	}
-	maps.Copy(labels, want)
-	return labels
 }
 
 // withEnv returns env without any variables named in want, then want.
@@ -469,6 +518,25 @@ func withEnv(env, want []corev1.EnvVar) []corev1.EnvVar {
 		})
 	})
 	return append(env, want...)
+}
+
+// setField returns the JSON name of the first field set in v (a struct
+// with one field per kind, like VolumeSource) that allowed doesn't list,
+// or "" if there's none. It walks every field rather than listing the
+// forbidden ones, so a kind added to the API later is rejected until
+// someone decides it's safe.
+func setField(v any, allowed map[string]bool) string {
+	rv := reflect.ValueOf(v)
+	for i := range rv.NumField() {
+		if rv.Field(i).IsZero() {
+			continue
+		}
+		name, _, _ := strings.Cut(rv.Type().Field(i).Tag.Get("json"), ",")
+		if !allowed[name] {
+			return name
+		}
+	}
+	return ""
 }
 
 // quote quotes a manifest-supplied name for a reason, truncated to
