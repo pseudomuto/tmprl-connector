@@ -226,6 +226,8 @@ maintainer, not a drive-by fix.
   no `MethodRules` entry). `Report` takes the account and the reporting site from the verified site identity, never the
   request, and sends the report to `taskwf.WorkflowID` built from the tenant's account and the requested task. A task
   that's unknown or belongs to another site is `NotFound`, so a site learns nothing about tasks that aren't its own.
+  `FailedPrecondition` on a report is terminal for the operator: the control plane already finished the task, so
+  retrying the report can't succeed.
 - A task's workflow (`taskwf.WorkflowID`, `task/<account-id>/<task-id>`) has no input and takes its account and task
   only from its own ID. Its activities take only those IDs, read their authority (the task and its site's last
   reported status) from Postgres, and change a task's state only through the store's guarded transitions
@@ -237,8 +239,9 @@ maintainer, not a drive-by fix.
   site owns is `ErrNotFound`, and a move other than `BLOCKED`/`PENDING` to `ACCEPTED`, `ACCEPTED` to `RUNNING`,
   `SUCCEEDED`, or `FAILED`, `RUNNING` to `SUCCEEDED` or `FAILED`, or `ACCEPTED`/`RUNNING` to `CANCELLED` once a
   cancellation was requested is `ErrInvalidTransition`. Repeating the current state changes nothing but the task's
-  `last_reported_at`. A result must be a JSON object, kept only with `SUCCEEDED` or `FAILED`. An `ACCEPTED` or
-  `RUNNING` task whose site sends no report on it for `store.TaskReportTimeout` fails.
+  `last_reported_at`. A result is allowed only with `SUCCEEDED` or `FAILED` (rejected with any other state), and must
+  be a JSON object whose numbers fit a float64 and that nests at most 64 levels (objects and arrays both count). An
+  `ACCEPTED` or `RUNNING` task whose site sends no report on it for `store.TaskReportTimeout` fails.
 - Only `controlplane worker` executes workflows and activities. The servers and the data plane are only Temporal
   clients. The worker's config file (`config.Worker`) holds only `databaseUrl`, `health`, and `temporal`, and refuses
   any other key, and the chart's worker Deployment mounts only its config and the Temporal Secrets, so the worker is
