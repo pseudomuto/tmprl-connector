@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"regexp"
 	"slices"
@@ -26,7 +27,7 @@ const (
 	TaskDeliveryDeadline = 7 * 24 * time.Hour
 
 	// TaskReportTimeout is how long an ACCEPTED or RUNNING task may go
-	// without a state change before TimeOutTask fails it.
+	// without a report from its site before TimeOutTask fails it.
 	TaskReportTimeout = 24 * time.Hour
 
 	// The states a task moves through. BLOCKED and PENDING are the waiting
@@ -507,8 +508,9 @@ func (s *Store) SetTaskWaitState(ctx context.Context, accountID, id string, stat
 // TimeOutTask fails accountID's ACCEPTED or RUNNING task once
 // TaskReportTimeout has passed since its site last reported on it
 // (LastReportedAt, which any accepted report moves, repeats included), judged
-// by now, with the reason "site stopped reporting". It returns ErrInvalidTransition otherwise,
-// and ErrNotFound if the account has no such task.
+// by now, with the reason "site stopped reporting". It returns
+// ErrInvalidTransition otherwise, and ErrNotFound if the account has no such
+// task.
 func (s *Store) TimeOutTask(ctx context.Context, accountID, id string, now time.Time) (*Task, error) {
 	return s.transitionTask(ctx, "timing out", accountID, id, func(q *dbq.Queries, cur dbq.Task) (dbq.Task, error) {
 		if !isDelivered(TaskState(cur.State)) {
@@ -620,9 +622,19 @@ func validateReport(r TaskReport) (json.RawMessage, error) {
 		return nil, tooBig
 	}
 
+	// UseNumber keeps numbers as their text, so re-encoding never rounds
+	// or rejects one Postgres would accept.
 	var object map[string]any
-	if err := json.Unmarshal(r.Result, &object); err != nil || object == nil {
+
+	dec := json.NewDecoder(bytes.NewReader(r.Result))
+	dec.UseNumber()
+
+	if err := dec.Decode(&object); err != nil || object == nil {
 		return nil, fmt.Errorf("%w: result isn't a JSON object", ErrInvalidReport)
+	}
+
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%w: result has data after the object", ErrInvalidReport)
 	}
 
 	// jsonb can't hold a NUL (JSON's \u0000 escape), which would otherwise

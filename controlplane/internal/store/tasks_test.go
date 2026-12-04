@@ -719,6 +719,55 @@ func TestReportTask(t *testing.T) {
 		require.NotNil(t, got.Result)
 	})
 
+	// pgJSON is what Postgres itself makes of raw as jsonb, so a test can tell
+	// the store changed nothing Postgres wouldn't.
+	pgJSON := func(t *testing.T, raw string) string {
+		t.Helper()
+
+		conn, err := pgx.Connect(t.Context(), databaseURL)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close(context.Background()) })
+
+		var out string
+		require.NoError(t, conn.QueryRow(t.Context(), `SELECT $1::jsonb::text`, raw).Scan(&out))
+
+		return out
+	}
+
+	for _, raw := range []string{
+		`{"n":9007199254740993}`,
+		`{"n":1e400}`,
+		`{"n":1.50,"m":-0.0,"big":123456789012345678901234567890.123456789}`,
+	} {
+		t.Run("numbers in "+raw+" are stored as Postgres would store them", func(t *testing.T) {
+			id := start(t, store.TaskRunning)
+
+			got, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+				store.TaskReport{State: store.TaskSucceeded, Result: json.RawMessage(raw)})
+			require.NoError(t, err)
+			require.Equal(t, pgJSON(t, raw), string(got.Result))
+		})
+	}
+
+	t.Run("a number past float64 precision keeps every digit", func(t *testing.T) {
+		id := start(t, store.TaskRunning)
+
+		got, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskSucceeded, Result: json.RawMessage(`{"n":9007199254740993}`)})
+		require.NoError(t, err)
+		require.Contains(t, string(got.Result), "9007199254740993")
+	})
+
+	t.Run("data after the object is invalid", func(t *testing.T) {
+		for _, raw := range []string{`{"a":1} {"b":2}`, `{"a":1}x`, `{"a":1}{}`} {
+			id := start(t, store.TaskRunning)
+
+			_, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+				store.TaskReport{State: store.TaskSucceeded, Result: json.RawMessage(raw)})
+			require.ErrorIs(t, err, store.ErrInvalidReport, raw)
+		}
+	})
+
 	t.Run("a lone surrogate in a result value is stored as U+FFFD", func(t *testing.T) {
 		id := start(t, store.TaskRunning)
 
