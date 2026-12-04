@@ -49,12 +49,13 @@ func TestNormalize(t *testing.T) {
 		{name: "an escaped backslash before u0000", raw: `{"a":"\\u0000"}`, want: `{"a":"\\u0000"}`},
 		{name: "a number past float64 precision keeps every digit", raw: `{"n":9007199254740993}`, want: `{"n":9007199254740993}`},
 		{name: "a trailing zero in a number is kept", raw: `{"n":1.50}`, want: `{"n":1.50}`},
-		{name: "a number below float64's smallest underflows without error", raw: `{"n":1e-400}`, want: `{"n":1e-400}`},
-		{name: "a lone surrogate in a value becomes U+FFFD", raw: `{"a":"x\ud800y"}`, want: "{\"a\":\"x�y\"}"},
+		{name: "zero literals", raw: `{"a":0,"b":0.0,"c":-0.0,"d":0e5,"e":0.000}`, want: `{"a":0,"b":0.0,"c":-0.0,"d":0e5,"e":0.000}`},
+		{name: "the smallest subnormal", raw: `{"n":4.9e-324}`, want: `{"n":4.9e-324}`},
+		{name: "a lone surrogate in a value becomes U+FFFD", raw: `{"a":"x\ud800y"}`, want: "{\"a\":\"x\ufffdy\"}"},
 		{
 			name: "lone surrogates in a key and an array become U+FFFD",
 			raw:  `{"k\udc00":[1,"\ud83d"]}`,
-			want: "{\"k�\":[1,\"�\"]}",
+			want: "{\"k\ufffd\":[1,\"\ufffd\"]}",
 		},
 		{name: "a valid surrogate pair is decoded and HTML isn't escaped", raw: `{"a":"😀 <&>"}`, want: "{\"a\":\"\U0001F600 <&>\"}"},
 		{name: "surrounding whitespace is dropped", raw: " {\"a\": 1}\n", want: `{"a":1}`},
@@ -83,6 +84,10 @@ func TestNormalize(t *testing.T) {
 		{name: "a NUL escape in a string", raw: `{"a":"x\u0000y"}`},
 		{name: "a NUL escape in a key", raw: `{"a\u0000":1}`},
 		{name: "a NUL escape in a nested key", raw: `{"a":[{"b\u0000":1}]}`},
+		{name: "a number that underflows float64", raw: `{"n":1e-400}`},
+		{name: "a negative number that underflows float64", raw: `{"n":-1e-400}`},
+		{name: "a nested number that underflows float64", raw: `{"a":[{"n":0.5e-99999}]}`},
+		{name: "a number Postgres can't store", raw: `{"n":1e-16384}`},
 		{name: "a number past float64's range", raw: `{"n":1e400}`},
 		{name: "a negative number past float64's range", raw: `{"n":-1e400}`},
 		{name: "a nested number with a huge exponent", raw: `{"a":[{"n":1e200000}]}`},
@@ -115,10 +120,17 @@ func TestNormalize(t *testing.T) {
 		require.ErrorIs(t, err, taskresult.ErrInvalid)
 	})
 
+	t.Run("an out of range number is named in the reason", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := taskresult.Normalize(json.RawMessage(`{"n":1e-400}`))
+		require.ErrorContains(t, err, "number out of range")
+	})
+
 	t.Run("an invalid result explains why", func(t *testing.T) {
 		t.Parallel()
 
 		_, err := taskresult.Normalize(json.RawMessage(`[1]`))
-		require.ErrorContains(t, err, "isn't a JSON object")
+		require.ErrorContains(t, err, "not a JSON object")
 	})
 }

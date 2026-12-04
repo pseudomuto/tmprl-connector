@@ -626,9 +626,9 @@ func (r *Reconciler) deleteJob(ctx context.Context, task *v1alpha1.Task) error {
 }
 
 // result reads the result task wrote to its result Secret. valid is false
-// when the control plane would refuse the result (see taskresult.Normalize), or the
-// Secret isn't the Task's. No Secret, or no result in it, is a valid empty
-// result.
+// when the control plane would refuse the result (see taskresult.Normalize),
+// or the Secret isn't the Task's. No Secret, or no result in it, is a valid
+// empty result.
 func (r *Reconciler) result(ctx context.Context, task *v1alpha1.Task) (result []byte, valid bool, err error) {
 	key := types.NamespacedName{Namespace: task.Namespace, Name: taskjobs.ResultSecretName(task.Name)}
 
