@@ -288,6 +288,8 @@ func TestAdminTasks(t *testing.T) {
 							Verb: new("patch"), Group: new("apps"), Resource: new("deployments"), Name: new("worker"),
 						}.Build(),
 						tasksv1.Permission_builder{Verb: new("list"), Group: new("core"), Resource: new("pods")}.Build(),
+						tasksv1.Permission_builder{Verb: new("update"), Resource: new("secrets")}.Build(),
+						tasksv1.Permission_builder{Verb: new("get"), Resource: new("secrets"), Name: new("token")}.Build(),
 					},
 				}.Build(),
 			},
@@ -298,7 +300,7 @@ func TestAdminTasks(t *testing.T) {
 		require.Equal(t,
 			"NAME     DESCRIPTION            IMAGE                  PERMISSIONS\n"+
 				"restart  Restart a deployment.  example.com/restart:1  "+
-				"patch apps/deployments/worker, list core/pods\n",
+				"patch apps/deployments/worker, list core/pods, update secrets, get secrets/token\n",
 			out)
 		require.Len(t, h.TaskAdmin.Kinds.Requests(), 1)
 	})

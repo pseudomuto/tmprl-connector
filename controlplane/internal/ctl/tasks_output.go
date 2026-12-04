@@ -92,14 +92,18 @@ func taskTable(tasks []*tasksv1.Task, finished bool) func(*tabwriter.Writer) {
 }
 
 // kindTable returns the table of task kinds, with each one's permissions as
-// "verb group/resource[/name]".
+// "verb group/resource[/name]". A permission in the core API group, which is
+// the empty one, has no group or slash: "verb resource[/name]".
 func kindTable(kinds []*taskadminv1.TaskKind) func(*tabwriter.Writer) {
 	return func(tw *tabwriter.Writer) {
 		_, _ = fmt.Fprintln(tw, "NAME\tDESCRIPTION\tIMAGE\tPERMISSIONS")
 		for _, k := range kinds {
 			perms := make([]string, 0, len(k.GetPermissions()))
 			for _, p := range k.GetPermissions() {
-				ref := p.GetGroup() + "/" + p.GetResource()
+				ref := p.GetResource()
+				if p.GetGroup() != "" {
+					ref = p.GetGroup() + "/" + ref
+				}
 				if p.GetName() != "" {
 					ref += "/" + p.GetName()
 				}
