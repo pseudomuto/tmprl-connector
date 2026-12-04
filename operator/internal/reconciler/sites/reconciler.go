@@ -58,6 +58,11 @@ type (
 		// operator's own namespace.
 		Namespace string
 
+		// TaskNamespace is where Tasks, and the Jobs they run, live. It's
+		// never the operator's own namespace, which holds the site
+		// credentials. Empty disables tasks for every Site.
+		TaskNamespace string
+
 		// OperatorVersion is reported with each heartbeat.
 		OperatorVersion string
 
@@ -98,9 +103,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	orig := site.Status.DeepCopy()
 	result := ctrl.Result{RequeueAfter: interval}
 
-	// storeErr is a failure to store renewed credentials, returned after the
-	// status that reports it is written.
-	var storeErr error
+	// storeErr is a failure to store renewed credentials, and taskErr a
+	// failure to deliver or cancel tasks. Both are returned after the status
+	// is written, so the reconcile is retried.
+	var storeErr, taskErr error
+
+	tasksEnabled := r.setTasksEnabled(&site)
 
 	secret, creds, err := r.credentials(ctx, &site)
 	switch {
@@ -152,14 +160,23 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			result.RequeueAfter = wait
 		}
 
-		if _, err := r.DataPlane.Heartbeat(ctx, site.Name, creds, r.OperatorVersion,
-			dataplane.HeartbeatTasks{}); err != nil {
+		var hbTasks dataplane.HeartbeatTasks
+		if tasksEnabled {
+			hbTasks = dataplane.HeartbeatTasks{Enabled: true, AllowedImages: site.Spec.Tasks.AllowedImages}
+		}
+
+		hb, err := r.DataPlane.Heartbeat(ctx, site.Name, creds, r.OperatorVersion, hbTasks)
+		if err != nil {
 			logger.Info("heartbeat failed", "error", err.Error())
 			setCondition(&site, v1alpha1.ConditionHeartbeating, metav1.ConditionFalse,
 				v1alpha1.ReasonHeartbeatFailed, grpcMessage("heartbeat failed", err))
 		} else {
 			setCondition(&site, v1alpha1.ConditionHeartbeating, metav1.ConditionTrue,
 				v1alpha1.ReasonHeartbeating, "the data plane accepted the last heartbeat")
+
+			if tasksEnabled {
+				taskErr = r.applyTasks(ctx, &site, hb)
+			}
 		}
 
 		setReadyFromConditions(&site)
@@ -172,8 +189,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 	}
 
-	if storeErr != nil {
-		return ctrl.Result{}, storeErr
+	if err := errors.Join(storeErr, taskErr); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	return result, nil
@@ -218,6 +235,104 @@ func (r *Reconciler) credentials(ctx context.Context, site *v1alpha1.Site) (*cor
 	}
 
 	return &secret, creds, nil
+}
+
+// setTasksEnabled sets site's TasksEnabled condition and reports whether
+// tasks are enabled: the operator has a task namespace and the Site has
+// spec.tasks.
+func (r *Reconciler) setTasksEnabled(site *v1alpha1.Site) bool {
+	switch {
+	case r.TaskNamespace == "":
+		setCondition(site, v1alpha1.ConditionTasksEnabled, metav1.ConditionFalse, v1alpha1.ReasonNoTaskNamespace,
+			"the operator has no --task-namespace")
+	case site.Spec.Tasks == nil:
+		setCondition(site, v1alpha1.ConditionTasksEnabled, metav1.ConditionFalse, v1alpha1.ReasonNotConfigured,
+			"the Site has no spec.tasks")
+	default:
+		setCondition(site, v1alpha1.ConditionTasksEnabled, metav1.ConditionTrue, v1alpha1.ReasonTasksEnabled,
+			"tasks run in namespace "+r.TaskNamespace)
+		return true
+	}
+
+	return false
+}
+
+// applyTasks creates a Task for each delivery in hb and cancels the Tasks hb
+// names. It tries every one and returns the failures joined, which are
+// retried: the data plane sends a delivery or cancellation again until it
+// sees the effect.
+func (r *Reconciler) applyTasks(ctx context.Context, site *v1alpha1.Site, hb *dataplane.HeartbeatResult) error {
+	var errs []error
+
+	for _, d := range hb.Tasks {
+		if err := r.createTask(ctx, site, d); err != nil {
+			log.FromContext(ctx).Error(err, "delivering task", "task", d.ID)
+			errs = append(errs, err)
+		}
+	}
+
+	for _, id := range hb.Cancel {
+		if err := r.cancelTask(ctx, site, id); err != nil {
+			log.FromContext(ctx).Error(err, "cancelling task", "task", id)
+			errs = append(errs, err)
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+// createTask creates the Task for delivery d. Deliveries are at least once,
+// so a Task that exists is left alone, whatever its spec.
+func (r *Reconciler) createTask(ctx context.Context, site *v1alpha1.Site, d dataplane.Delivery) error {
+	spec := v1alpha1.TaskSpec{
+		SiteName: site.Name,
+		Kind:     d.Kind,
+		Manifest: string(d.Manifest),
+	}
+	for _, p := range d.Permissions {
+		spec.Permissions = append(spec.Permissions,
+			v1alpha1.TaskPermission{Verb: p.Verb, Group: p.Group, Resource: p.Resource, Name: p.Name})
+	}
+	if d.Retention != nil {
+		spec.Retention = &metav1.Duration{Duration: *d.Retention}
+	}
+
+	task := &v1alpha1.Task{
+		Namespace: r.TaskNamespace, Name: d.ID,
+		Spec: spec,
+	}
+	if err := r.Create(ctx, task); err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("creating Task %q in namespace %s: %w", d.ID, r.TaskNamespace, err)
+	}
+
+	return nil
+}
+
+// cancelTask sets spec.cancel on the Task named id, if site owns it. A
+// missing Task is ignored: the data plane may be cancelling a task this
+// operator never received.
+func (r *Reconciler) cancelTask(ctx context.Context, site *v1alpha1.Site, id string) error {
+	key := types.NamespacedName{Namespace: r.TaskNamespace, Name: id}
+
+	var task v1alpha1.Task
+	if err := r.Get(ctx, key, &task); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("reading Task %s to cancel it: %w", key, err)
+	}
+
+	if task.Spec.SiteName != site.Name || task.Spec.Cancel {
+		return nil
+	}
+
+	patch := client.MergeFrom(task.DeepCopy())
+	task.Spec.Cancel = true
+	if err := r.Patch(ctx, &task, patch); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("cancelling Task %s: %w", key, err)
+	}
+
+	return nil
 }
 
 // now returns the current time.

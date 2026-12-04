@@ -337,6 +337,352 @@ func TestReconcilerReturnsStatusUpdateErrors(t *testing.T) {
 	require.ErrorContains(t, err, "updating status for site edge-1")
 }
 
+func TestReconcilerReportsTaskAvailability(t *testing.T) {
+	t.Parallel()
+
+	issuing := newIssuing(t)
+	tasks := &v1alpha1.SiteTasks{ServiceAccountName: "runner", AllowedImages: []string{"busybox", "alpine"}}
+
+	tests := []struct {
+		name          string
+		taskNamespace string
+		tasks         *v1alpha1.SiteTasks
+		wantReason    string
+		wantStatus    metav1.ConditionStatus
+		wantHeartbeat dataplane.HeartbeatTasks
+	}{
+		{
+			name:       "no task namespace disables tasks",
+			tasks:      tasks,
+			wantReason: v1alpha1.ReasonNoTaskNamespace,
+			wantStatus: metav1.ConditionFalse,
+		},
+		{
+			name:          "a task namespace without spec.tasks disables tasks",
+			taskNamespace: "tasks",
+			wantReason:    v1alpha1.ReasonNotConfigured,
+			wantStatus:    metav1.ConditionFalse,
+		},
+		{
+			name:          "a task namespace and spec.tasks enable tasks with the allowlist",
+			taskNamespace: "tasks",
+			tasks:         tasks,
+			wantReason:    v1alpha1.ReasonTasksEnabled,
+			wantStatus:    metav1.ConditionTrue,
+			wantHeartbeat: dataplane.HeartbeatTasks{Enabled: true, AllowedImages: []string{"busybox", "alpine"}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dp := newFakeDataPlane()
+			c := fakeClient(t, "edge-1", 30*time.Second, issuing.IssueSite(t, "acmeco", "edge-1"), interceptor.Funcs{})
+			setTasks(t, c, "edge-1", tt.tasks)
+			r := &sites.Reconciler{Client: c, Scheme: c.Scheme(), DataPlane: dp, Namespace: namespace,
+				TaskNamespace: tt.taskNamespace}
+
+			_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+			require.NoError(t, err)
+
+			calls := dp.heartbeatsFor("edge-1")
+			require.Len(t, calls, 1)
+			require.Equal(t, tt.wantHeartbeat, calls[0].tasks)
+
+			var got v1alpha1.Site
+			require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: "edge-1"}, &got))
+			requireCondition(t, &got, v1alpha1.ConditionTasksEnabled, tt.wantStatus, tt.wantReason)
+		})
+	}
+}
+
+func TestReconcilerCreatesTasksFromDeliveries(t *testing.T) {
+	t.Parallel()
+
+	issuing := newIssuing(t)
+
+	const id = "6f1c1d0e-3b5a-4c52-9a55-0a2f1d3c4b5e"
+	retention := 2 * time.Hour
+	delivery := dataplane.Delivery{
+		ID:       id,
+		Kind:     "noop",
+		Manifest: []byte(`{"image":"busybox"}`),
+		Permissions: []dataplane.Permission{
+			{Verb: "get", Group: "apps", Resource: "deployments", Name: "web"},
+			{Verb: "list", Resource: "pods"},
+		},
+		Retention: &retention,
+	}
+
+	t.Run("a delivery becomes a Task with its spec copied", func(t *testing.T) {
+		t.Parallel()
+
+		dp := newFakeDataPlane()
+		dp.scriptResult("edge-1", &dataplane.HeartbeatResult{Tasks: []dataplane.Delivery{delivery}})
+		r, c := taskReconciler(t, issuing, dp, interceptor.Funcs{})
+
+		_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+		require.NoError(t, err)
+
+		got := getTask(t, c, id)
+		require.Equal(t, v1alpha1.TaskSpec{
+			SiteName: "edge-1",
+			Kind:     "noop",
+			Manifest: `{"image":"busybox"}`,
+			Permissions: []v1alpha1.TaskPermission{
+				{Verb: "get", Group: "apps", Resource: "deployments", Name: "web"},
+				{Verb: "list", Resource: "pods"},
+			},
+			Retention: &metav1.Duration{Duration: retention},
+		}, got.Spec)
+	})
+
+	t.Run("a delivery without retention leaves it unset", func(t *testing.T) {
+		t.Parallel()
+
+		d := delivery
+		d.Retention = nil
+		dp := newFakeDataPlane()
+		dp.scriptResult("edge-1", &dataplane.HeartbeatResult{Tasks: []dataplane.Delivery{d}})
+		r, c := taskReconciler(t, issuing, dp, interceptor.Funcs{})
+
+		_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+		require.NoError(t, err)
+
+		require.Nil(t, getTask(t, c, id).Spec.Retention)
+	})
+
+	t.Run("a delivery whose Task exists leaves it untouched", func(t *testing.T) {
+		t.Parallel()
+
+		dp := newFakeDataPlane()
+		dp.scriptResult("edge-1", &dataplane.HeartbeatResult{Tasks: []dataplane.Delivery{delivery}})
+		existing := &v1alpha1.Task{
+			Namespace: "tasks", Name: id,
+			Spec: v1alpha1.TaskSpec{SiteName: "edge-1", Kind: "original", Manifest: `{}`},
+		}
+		r, c := taskReconciler(t, issuing, dp, interceptor.Funcs{}, existing)
+
+		_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+		require.NoError(t, err)
+
+		require.Equal(t, existing.Spec, getTask(t, c, id).Spec)
+	})
+
+	t.Run("deliveries are ignored when tasks are disabled", func(t *testing.T) {
+		t.Parallel()
+
+		dp := newFakeDataPlane()
+		dp.scriptResult("edge-1", &dataplane.HeartbeatResult{Tasks: []dataplane.Delivery{delivery}})
+		r, c := taskReconciler(t, issuing, dp, interceptor.Funcs{})
+		setTasks(t, c, "edge-1", nil)
+
+		_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+		require.NoError(t, err)
+
+		var list v1alpha1.TaskList
+		require.NoError(t, c.List(t.Context(), &list))
+		require.Empty(t, list.Items)
+	})
+
+	t.Run("a Task that can't be created is retried without failing the heartbeat", func(t *testing.T) {
+		t.Parallel()
+
+		errCreate := errors.New("name is invalid")
+		dp := newFakeDataPlane()
+		dp.scriptResult("edge-1", &dataplane.HeartbeatResult{Tasks: []dataplane.Delivery{
+			{ID: "bad", Kind: "noop", Manifest: []byte(`{}`)},
+			delivery,
+		}})
+		r, c := taskReconciler(t, issuing, dp, interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if task, ok := obj.(*v1alpha1.Task); ok && task.Name == "bad" {
+					return errCreate
+				}
+				return c.Create(ctx, obj, opts...)
+			},
+		})
+
+		_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+
+		require.ErrorIs(t, err, errCreate)
+		require.ErrorContains(t, err, `creating Task "bad"`)
+		getTask(t, c, id)
+
+		var got v1alpha1.Site
+		require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: "edge-1"}, &got))
+		requireCondition(t, &got, v1alpha1.ConditionHeartbeating, metav1.ConditionTrue, v1alpha1.ReasonHeartbeating)
+		requireCondition(t, &got, v1alpha1.ConditionReady, metav1.ConditionTrue, v1alpha1.ReasonHeartbeating)
+	})
+}
+
+func TestReconcilerCancelsTasks(t *testing.T) {
+	t.Parallel()
+
+	issuing := newIssuing(t)
+
+	const id = "6f1c1d0e-3b5a-4c52-9a55-0a2f1d3c4b5e"
+	task := func(site string) *v1alpha1.Task {
+		return &v1alpha1.Task{
+			Namespace: "tasks", Name: id,
+			Spec: v1alpha1.TaskSpec{SiteName: site, Kind: "noop", Manifest: `{}`},
+		}
+	}
+
+	t.Run("a cancellation sets spec.cancel on the Site's Task", func(t *testing.T) {
+		t.Parallel()
+
+		dp := newFakeDataPlane()
+		dp.scriptResult("edge-1", &dataplane.HeartbeatResult{Cancel: []string{id}})
+		r, c := taskReconciler(t, issuing, dp, interceptor.Funcs{}, task("edge-1"))
+
+		_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+		require.NoError(t, err)
+
+		require.True(t, getTask(t, c, id).Spec.Cancel)
+	})
+
+	t.Run("a cancellation for an unknown Task is ignored", func(t *testing.T) {
+		t.Parallel()
+
+		dp := newFakeDataPlane()
+		dp.scriptResult("edge-1", &dataplane.HeartbeatResult{Cancel: []string{id}})
+		r, _ := taskReconciler(t, issuing, dp, interceptor.Funcs{})
+
+		_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+		require.NoError(t, err)
+	})
+
+	t.Run("a cancellation leaves another Site's Task alone", func(t *testing.T) {
+		t.Parallel()
+
+		dp := newFakeDataPlane()
+		dp.scriptResult("edge-1", &dataplane.HeartbeatResult{Cancel: []string{id}})
+		r, c := taskReconciler(t, issuing, dp, interceptor.Funcs{}, task("edge-2"))
+
+		_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+		require.NoError(t, err)
+
+		require.False(t, getTask(t, c, id).Spec.Cancel)
+	})
+
+	t.Run("a Task that can't be cancelled is retried without failing the heartbeat", func(t *testing.T) {
+		t.Parallel()
+
+		errPatch := errors.New("conflict")
+		dp := newFakeDataPlane()
+		dp.scriptResult("edge-1", &dataplane.HeartbeatResult{Cancel: []string{id}})
+		r, c := taskReconciler(t, issuing, dp, interceptor.Funcs{
+			Patch: func(context.Context, client.WithWatch, client.Object, client.Patch, ...client.PatchOption) error {
+				return errPatch
+			},
+		}, task("edge-1"))
+
+		_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+
+		require.ErrorIs(t, err, errPatch)
+		require.ErrorContains(t, err, "cancelling Task")
+
+		var got v1alpha1.Site
+		require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: "edge-1"}, &got))
+		requireCondition(t, &got, v1alpha1.ConditionHeartbeating, metav1.ConditionTrue, v1alpha1.ReasonHeartbeating)
+	})
+}
+
+func TestReconcilerDeliversTasksThroughTheAPIServer(t *testing.T) {
+	t.Parallel()
+
+	issuing := newIssuing(t)
+
+	const (
+		image       = "busybox@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+		newID       = "0b9d5a52-6b3f-4a51-8d0e-6a1d8d6a7a11"
+		cancelledID = "7c2e6b63-7c40-4b62-9e1f-7b2e9e7b8b22"
+	)
+
+	// The manager's reconciler runs against the real API server, so this
+	// also proves the Task CRD accepts what the reconciler writes.
+	require.NoError(t, k8sClient.Create(t.Context(), &v1alpha1.Task{
+		Namespace: taskNamespace, Name: cancelledID,
+		Spec: v1alpha1.TaskSpec{SiteName: "task-site", Kind: "noop", Manifest: `{}`},
+	}))
+
+	retention := time.Hour
+	fakeDP.scriptResult("task-site", &dataplane.HeartbeatResult{
+		Tasks: []dataplane.Delivery{{
+			ID: newID, Kind: "noop", Manifest: []byte(`{"image":"busybox"}`),
+			Permissions: []dataplane.Permission{{Verb: "get", Resource: "pods"}},
+			Retention:   &retention,
+		}},
+		Cancel: []string{cancelledID},
+	})
+	createSecret(t, "task-site-tls", issuing.IssueSite(t, "acmeco", "task-site"))
+	site := &v1alpha1.Site{
+		Name: "task-site",
+		Spec: v1alpha1.SiteSpec{
+			CredentialsSecretName: "task-site-tls",
+			Tasks:                 &v1alpha1.SiteTasks{ServiceAccountName: "runner", AllowedImages: []string{image}},
+		},
+	}
+	require.NoError(t, k8sClient.Create(t.Context(), site))
+	t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), site) })
+
+	got := waitForCondition(t, "task-site", v1alpha1.ConditionTasksEnabled, metav1.ConditionTrue, v1alpha1.ReasonTasksEnabled)
+	requireCondition(t, got, v1alpha1.ConditionReady, metav1.ConditionTrue, v1alpha1.ReasonHeartbeating)
+
+	var created, cancelled v1alpha1.Task
+	require.Eventually(t, func() bool {
+		return k8sClient.Get(t.Context(), types.NamespacedName{Namespace: taskNamespace, Name: newID}, &created) == nil &&
+			k8sClient.Get(t.Context(), types.NamespacedName{Namespace: taskNamespace, Name: cancelledID}, &cancelled) == nil &&
+			cancelled.Spec.Cancel
+	}, 10*time.Second, 50*time.Millisecond)
+	require.Equal(t, "task-site", created.Spec.SiteName)
+	require.Equal(t, `{"image":"busybox"}`, created.Spec.Manifest)
+	require.Equal(t, []v1alpha1.TaskPermission{{Verb: "get", Resource: "pods"}}, created.Spec.Permissions)
+	require.Equal(t, &metav1.Duration{Duration: time.Hour}, created.Spec.Retention)
+
+	calls := fakeDP.heartbeatsFor("task-site")
+	require.NotEmpty(t, calls)
+	require.Equal(t, dataplane.HeartbeatTasks{Enabled: true, AllowedImages: []string{image}}, calls[0].tasks)
+}
+
+// setTasks sets spec.tasks on the named Site.
+func setTasks(t *testing.T, c client.Client, name string, tasks *v1alpha1.SiteTasks) {
+	t.Helper()
+
+	var site v1alpha1.Site
+	require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: name}, &site))
+	site.Spec.Tasks = tasks
+	require.NoError(t, c.Update(t.Context(), &site))
+}
+
+// taskReconciler returns a reconciler for Site edge-1 with tasks enabled in
+// namespace "tasks", over a fake client holding objs.
+func taskReconciler(t *testing.T, issuing *identitytest.CA, dp sites.DataPlane, funcs interceptor.Funcs,
+	objs ...client.Object) (*sites.Reconciler, client.WithWatch) {
+	t.Helper()
+
+	base := fakeClient(t, "edge-1", 30*time.Second, issuing.IssueSite(t, "acmeco", "edge-1"), interceptor.Funcs{})
+	for _, obj := range objs {
+		require.NoError(t, base.Create(t.Context(), obj))
+	}
+	setTasks(t, base, "edge-1", &v1alpha1.SiteTasks{ServiceAccountName: "runner", AllowedImages: []string{"busybox"}})
+
+	c := interceptor.NewClient(base, funcs)
+	return &sites.Reconciler{Client: c, Scheme: c.Scheme(), DataPlane: dp, Namespace: namespace,
+		TaskNamespace: "tasks"}, c
+}
+
+// getTask returns the Task named id in the "tasks" namespace.
+func getTask(t *testing.T, c client.Client, id string) *v1alpha1.Task {
+	t.Helper()
+
+	var task v1alpha1.Task
+	require.NoError(t, c.Get(t.Context(), types.NamespacedName{Namespace: "tasks", Name: id}, &task))
+	return &task
+}
+
 // createSite creates a Site using the named Secret, deleted when the test
 // ends.
 func createSite(t *testing.T, name, secretName string) *v1alpha1.Site {

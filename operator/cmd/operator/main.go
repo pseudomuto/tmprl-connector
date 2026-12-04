@@ -35,6 +35,7 @@ func main() {
 		dataplaneAddr   string
 		dataplaneCAFile string
 		namespace       string
+		taskNamespace   string
 	)
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Address the metrics endpoint binds to. Use 0 to disable.")
@@ -47,6 +48,9 @@ func main() {
 		"Optional CA bundle (PEM) the data plane's serving certificate chains to. Empty uses the system roots.")
 	flag.StringVar(&namespace, "namespace", os.Getenv("POD_NAMESPACE"),
 		"Namespace holding the Sites' credentials Secrets: the operator's own. Defaults to $POD_NAMESPACE. Required.")
+	flag.StringVar(&taskNamespace, "task-namespace", "",
+		"Namespace where tasks run: their Tasks, Jobs, and result Secrets. Must not be the operator's own. "+
+			"Empty disables tasks.")
 
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(flag.CommandLine)
@@ -67,6 +71,10 @@ func main() {
 	case namespace == "":
 		setupLog.Error(nil, "--namespace is required: set it or $POD_NAMESPACE to the operator's namespace")
 		os.Exit(1)
+	case taskNamespace == namespace:
+		setupLog.Error(nil, "--task-namespace must differ from --namespace: the site credentials live in the latter",
+			"namespace", namespace)
+		os.Exit(1)
 	}
 
 	rootCAs, err := loadCAs(dataplaneCAFile)
@@ -79,17 +87,23 @@ func main() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 	utilruntime.Must(v1alpha1.AddToScheme(scheme))
 
+	// Credentials Secrets only live in the operator's namespace, and it's
+	// only allowed to read Secrets there. Likewise it only reads Tasks in the
+	// task namespace, when there is one.
+	cacheByObject := map[client.Object]cache.ByObject{
+		&corev1.Secret{}: {Namespaces: map[string]cache.Config{namespace: {}}},
+	}
+	if taskNamespace != "" {
+		cacheByObject[&v1alpha1.Task{}] = cache.ByObject{Namespaces: map[string]cache.Config{taskNamespace: {}}}
+	}
+
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:                 scheme,
 		Metrics:                metricsserver.Options{BindAddress: metricsAddr},
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         leaderElect,
 		LeaderElectionID:       leaderElectionID,
-		// Credentials Secrets only live in the operator's namespace, and
-		// it's only allowed to read Secrets there.
-		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
-			&corev1.Secret{}: {Namespaces: map[string]cache.Config{namespace: {}}},
-		}},
+		Cache:                  cache.Options{ByObject: cacheByObject},
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to create manager")
@@ -102,6 +116,7 @@ func main() {
 		Scheme:          mgr.GetScheme(),
 		DataPlane:       dp,
 		Namespace:       namespace,
+		TaskNamespace:   taskNamespace,
 		OperatorVersion: build.Version,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "site")

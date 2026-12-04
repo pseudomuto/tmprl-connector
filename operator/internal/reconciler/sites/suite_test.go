@@ -17,11 +17,15 @@ import (
 // namespace is where the tests' credentials Secrets live.
 const namespace = "tmprl-system"
 
+// taskNamespace is where the manager's reconciler creates Tasks.
+const taskNamespace = "tmprl-tasks"
+
 type (
 	// heartbeatCall is one heartbeat the fake data plane saw.
 	heartbeatCall struct {
 		siteID  string
 		version string
+		tasks   dataplane.HeartbeatTasks
 	}
 
 	// fakeDataPlane scripts the data plane per site and records calls. Each
@@ -29,6 +33,7 @@ type (
 	fakeDataPlane struct {
 		mu           sync.Mutex
 		heartbeatErr map[string]error
+		results      map[string]*dataplane.HeartbeatResult
 		renewErr     map[string]error
 		renewResult  map[string]*dataplane.Credentials
 		heartbeats   map[string][]heartbeatCall
@@ -48,9 +53,10 @@ func TestMain(m *testing.M) {
 	os.Exit(reconcilertest.Run(m, func(env *reconcilertest.Env) error {
 		k8sClient = env.Client
 
-		ns := &corev1.Namespace{Name: namespace}
-		if err := env.Client.Create(context.Background(), ns); err != nil {
-			return err
+		for _, name := range []string{namespace, taskNamespace} {
+			if err := env.Client.Create(context.Background(), &corev1.Namespace{Name: name}); err != nil {
+				return err
+			}
 		}
 
 		return (&sites.Reconciler{
@@ -58,6 +64,7 @@ func TestMain(m *testing.M) {
 			Scheme:          env.Manager.GetScheme(),
 			DataPlane:       fakeDP,
 			Namespace:       namespace,
+			TaskNamespace:   taskNamespace,
 			OperatorVersion: "test",
 		}).SetupWithManager(env.Manager)
 	}))
@@ -66,6 +73,7 @@ func TestMain(m *testing.M) {
 func newFakeDataPlane() *fakeDataPlane {
 	return &fakeDataPlane{
 		heartbeatErr: map[string]error{},
+		results:      map[string]*dataplane.HeartbeatResult{},
 		renewErr:     map[string]error{},
 		renewResult:  map[string]*dataplane.Credentials{},
 		heartbeats:   map[string][]heartbeatCall{},
@@ -74,11 +82,14 @@ func newFakeDataPlane() *fakeDataPlane {
 }
 
 func (f *fakeDataPlane) Heartbeat(_ context.Context, site string, creds *dataplane.Credentials, version string,
-	_ dataplane.HeartbeatTasks) (*dataplane.HeartbeatResult, error) {
+	tasks dataplane.HeartbeatTasks) (*dataplane.HeartbeatResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	f.heartbeats[site] = append(f.heartbeats[site], heartbeatCall{siteID: creds.SiteID, version: version})
+	f.heartbeats[site] = append(f.heartbeats[site], heartbeatCall{siteID: creds.SiteID, version: version, tasks: tasks})
+	if res := f.results[site]; res != nil {
+		return res, f.heartbeatErr[site]
+	}
 	return &dataplane.HeartbeatResult{}, f.heartbeatErr[site]
 }
 
@@ -115,4 +126,13 @@ func (f *fakeDataPlane) renewalsFor(site string) int {
 	defer f.mu.Unlock()
 
 	return f.renewals[site]
+}
+
+// scriptResult sets what site's heartbeats return: the deliveries and
+// cancellations the data plane sends back.
+func (f *fakeDataPlane) scriptResult(site string, res *dataplane.HeartbeatResult) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.results[site] = res
 }
