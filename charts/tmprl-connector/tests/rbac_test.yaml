@@ -48,17 +48,23 @@ tests:
     asserts:
       - hasDocuments:
           count: 6
-      # The leader election Role renders after the Secrets Role and binding.
+
+  - it: lets the manager manage leases in its own namespace for leader election
+    documentSelector:
+      path: rules[0].resources[0]
+      value: leases
+    asserts:
       - isKind:
           of: Role
-        documentIndex: 4
+      - equal:
+          path: metadata.namespace
+          value: tmprl-system
       - contains:
           path: rules
           content:
             apiGroups: ["coordination.k8s.io"]
             resources: ["leases"]
             verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-        documentIndex: 4
 
   - it: leaves out the leader election role when leader election is off
     set:
@@ -67,10 +73,12 @@ tests:
       - hasDocuments:
           count: 4
 
-  # The Secrets Role and its binding render right after the cluster-wide
-  # ones (documents 2 and 3).
   - it: lets the manager read and renew credentials Secrets in its own namespace only
-    documentIndex: 2
+    # Roles are told apart by their first rule's resource: the Role and its
+    # binding share a name.
+    documentSelector:
+      path: rules[0].resources[0]
+      value: secrets
     asserts:
       - isKind:
           of: Role
@@ -88,7 +96,9 @@ tests:
               verbs: ["get", "list", "watch", "update"]
 
   - it: binds the Secrets role to the operator's service account
-    documentIndex: 3
+    documentSelector:
+      path: roleRef.name
+      value: tmprl-connector-secrets
     asserts:
       - isKind:
           of: RoleBinding
@@ -116,13 +126,13 @@ tests:
           path: metadata.name
           value: tmprl-connector-tasks
 
-  # With a task namespace, its Role and binding render last (documents 6
-  # and 7).
   - it: lets the manager run tasks in the task namespace only
     set:
       tasks:
         namespace: tmprl-tasks
-    documentIndex: 6
+    documentSelector:
+      path: rules[0].resources[0]
+      value: tasks
     asserts:
       - isKind:
           of: Role
@@ -149,13 +159,15 @@ tests:
               verbs: ["get", "list", "watch", "create", "delete"]
             - apiGroups: [""]
               resources: ["secrets"]
-              verbs: ["get", "list", "watch", "create"]
+              verbs: ["get", "create"]
 
   - it: binds the task role to the operator's service account
     set:
       tasks:
         namespace: tmprl-tasks
-    documentIndex: 7
+    documentSelector:
+      path: roleRef.name
+      value: tmprl-connector-tasks
     asserts:
       - isKind:
           of: RoleBinding

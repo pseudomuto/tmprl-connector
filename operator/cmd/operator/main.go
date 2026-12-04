@@ -90,19 +90,17 @@ func main() {
 	utilruntime.Must(v1alpha1.AddToScheme(scheme))
 
 	// Credentials Secrets only live in the operator's namespace, and it's
-	// only allowed to read Secrets there. With a task namespace, it also
-	// reads Tasks, their Jobs, their result Secrets, and pods there, and
-	// nowhere else: its access to them is a Role in that namespace.
-	secretNamespaces := map[string]cache.Config{namespace: {}}
+	// only cached and watched there. With a task namespace, it also reads
+	// Tasks and their Jobs there, and nowhere else: its access to them is a
+	// Role in that namespace. Task Secrets are never cached: the Task
+	// reconciler reads them through the API reader and only creates them.
 	cacheByObject := map[client.Object]cache.ByObject{
-		&corev1.Secret{}: {Namespaces: secretNamespaces},
+		&corev1.Secret{}: {Namespaces: map[string]cache.Config{namespace: {}}},
 	}
 	if taskNamespace != "" {
-		secretNamespaces[taskNamespace] = cache.Config{}
 		inTaskNamespace := cache.ByObject{Namespaces: map[string]cache.Config{taskNamespace: {}}}
 		cacheByObject[&v1alpha1.Task{}] = inTaskNamespace
 		cacheByObject[&batchv1.Job{}] = inTaskNamespace
-		cacheByObject[&corev1.Pod{}] = inTaskNamespace
 	}
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
