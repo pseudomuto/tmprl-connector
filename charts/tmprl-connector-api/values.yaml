@@ -103,8 +103,8 @@ dataplane:
   assertionAudience: ""
 
   # How fast each site may call the data plane, counted per replica. A site
-  # can make `burst` requests at once, then `perSecond` a second; past that its
-  # calls fail with ResourceExhausted and the operator retries them. 0 for
+  # can make `burst` requests at once, then `perSecond` a second; past that
+  # its calls fail with ResourceExhausted and the operator retries them. 0 for
   # perSecond disables the limit.
   rateLimit:
     perSecond: 2
@@ -139,11 +139,11 @@ controlplane:
   enabled: false
 
   # Temporal settings for the control plane server and worker, with the same
-  # shape as the top-level temporal block. When set, it replaces the top-level block
-  # wholesale (nothing is merged field by field, so one plane's certificate
-  # can't be paired with another's key), so it needs hostPort and namespace
-  # of its own. Leave it empty to use the top-level block. See "Separate
-  # Temporal credentials per plane" in
+  # shape as the top-level temporal block. When set, it replaces the top-level
+  # block wholesale (nothing is merged field by field, so one plane's
+  # certificate can't be paired with another's key), so it needs hostPort and
+  # namespace of its own. Leave it empty to use the top-level block. See
+  # "Separate Temporal credentials per plane" in
   # docs/playbooks/admin/initial-deployment.md.
   temporal: {}
 
@@ -302,12 +302,12 @@ controlplane:
   tasks:
     images: {}
 
-  # The Temporal worker (`controlplane worker`), which runs the site
-  # and task workflows and their activities. It uses the server's image, database
-  # Secret, extraArgs, and scheduling (nodeSelector, tolerations, affinity),
-  # and reaches Temporal through the top-level temporal values. It never
-  # gets the issuing CA, Dex's API client certificate, or the serving
-  # certificate.
+  # The Temporal worker (`controlplane worker`), which runs the site, task,
+  # and sweeper workflows and their activities. It uses the server's image,
+  # database Secret, extraArgs, and scheduling (nodeSelector, tolerations,
+  # affinity), and reaches Temporal through controlplane.temporal, or the
+  # top-level temporal values when that's empty. It never gets the issuing CA,
+  # Dex's API client certificate, or the serving certificate.
   worker:
     replicaCount: 1
     # Unauthenticated plain HTTP health checks (/healthz, /readyz) for probes.
