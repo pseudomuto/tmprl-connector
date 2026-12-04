@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 
+	taskkinds "github.com/pseudomuto/tmprl-connector/controlplane/api/taskkinds/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/tasks"
 )
@@ -122,5 +125,44 @@ func TestPrepare(t *testing.T) {
 		require.NoError(t, err)
 		_, err = bare.Prepare("noop", nil)
 		require.ErrorIs(t, err, tasks.ErrKindUnavailable)
+	})
+}
+
+// multiImage is a test-only kind whose Job runs an init container and two
+// containers, one sharing the init container's image.
+type multiImage struct{}
+
+func (multiImage) Name() string                        { return "multi" }
+func (multiImage) Description() string                 { return "test kind" }
+func (multiImage) NewParams() proto.Message            { return new(taskkinds.NoopParams) }
+func (multiImage) Permissions() []store.TaskPermission { return nil }
+func (multiImage) RunDeadline() time.Duration          { return time.Minute }
+func (multiImage) Job(_ proto.Message, image string) (*batchv1.Job, error) {
+	return &batchv1.Job{Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+		InitContainers: []corev1.Container{{Name: "init", Image: "registry.example.com/init@sha256:aa"}},
+		Containers: []corev1.Container{
+			{Name: "main", Image: image},
+			{Name: "sidecar", Image: "registry.example.com/init@sha256:aa"},
+			{Name: "other", Image: "registry.example.com/other@sha256:bb"},
+		},
+	}}}}, nil
+}
+
+func TestPrepareImages(t *testing.T) {
+	t.Parallel()
+
+	t.Run("images come from the job, deduplicated with init containers first", func(t *testing.T) {
+		t.Parallel()
+
+		reg, err := tasks.NewRegistry(map[string]string{"multi": goodImage}, []tasks.Kind{multiImage{}})
+		require.NoError(t, err)
+
+		p, err := reg.Prepare("multi", nil)
+		require.NoError(t, err)
+		require.Equal(t, []string{
+			"registry.example.com/init@sha256:aa",
+			goodImage,
+			"registry.example.com/other@sha256:bb",
+		}, p.Images)
 	})
 }

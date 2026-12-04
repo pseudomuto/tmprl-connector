@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/structpb"
+	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -121,7 +122,7 @@ func (r *Registry) Prepare(kind string, params *structpb.Struct) (*Prepared, err
 		Kind:        kind,
 		Params:      canonical,
 		Manifest:    manifest,
-		Images:      []string{image},
+		Images:      jobImages(job),
 		Permissions: k.Permissions(),
 	}, nil
 }
@@ -140,4 +141,29 @@ func invalidFrom(err error) error {
 		reasons = append(reasons, strings.TrimSpace(field+": "+v.Proto.GetMessage()))
 	}
 	return &InvalidParamsError{Reason: strings.Join(reasons, "; ")}
+}
+
+// jobImages returns the images the Job's pod runs, each once, init
+// containers first, in first-seen order. The control plane gates a task on
+// the site's allowlist covering these, and the operator checks every
+// container the same way, so the two must agree.
+func jobImages(job *batchv1.Job) []string {
+	spec := job.Spec.Template.Spec
+
+	var images []string
+	add := func(image string) {
+		if !slices.Contains(images, image) {
+			images = append(images, image)
+		}
+	}
+	for _, c := range spec.InitContainers {
+		add(c.Image)
+	}
+	for _, c := range spec.Containers {
+		add(c.Image)
+	}
+	for _, c := range spec.EphemeralContainers {
+		add(c.Image)
+	}
+	return images
 }
