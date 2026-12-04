@@ -1,0 +1,44 @@
+# Where the operator runs the sample Site's tasks in the kind environment,
+# deployed by Tilt (see the Tiltfile, which also sets the operator chart's
+# tasks.namespace to it): the namespace, under Pod Security `restricted`,
+# and the ServiceAccount every task Job runs as
+# (operator/config/samples/site.yaml), with the permissions the task kinds
+# declare. noop declares `update` on Secrets, which a task uses to write its
+# result Secret. Grant it nothing in tmprl-system, which holds the site
+# credentials. Dev only.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tmprl-tasks
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tmprl-task
+  namespace: tmprl-tasks
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tmprl-task
+  namespace: tmprl-tasks
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tmprl-task
+  namespace: tmprl-tasks
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tmprl-task
+subjects:
+  - kind: ServiceAccount
+    name: tmprl-task
+    namespace: tmprl-tasks

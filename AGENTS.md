@@ -81,11 +81,17 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   the next heartbeat through update-with-start, and task workflows restart from their rows via `taskwf.Client.Start`.
 - `controlplane/internal/tasks` owns the task kinds (`Kind`, and the `Registry` of those with an image configured under
   `tasks.images`) and the evaluation rule (`Evaluate`) that decides whether a waiting task is `BLOCKED` or `PENDING`.
-  It generates the manifests the operator will run (`Registry.Prepare`) and never talks to Temporal.
+  It generates the manifests the operator runs (`Registry.Prepare`) and never talks to Temporal. A kind's Job must
+  pass Pod Security `restricted` on its own (non-root, `RuntimeDefault` seccomp, every capability dropped), since
+  sites run tasks in a namespace that enforces it.
 - `internal/identity/identitytest` builds throwaway X.509 hierarchies and OIDC issuers for tests. Use it instead of
   hand-rolling certs or tokens.
 - `operator/internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls
   `reconcilertest.Run` to get envtest and a manager, and registers its reconcilers in the setup callback.
+- `operator/internal/tasks` owns the check every task manifest passes before it reaches the API server (`BuildJob`) and
+  the names and labels of a task's Job and result Secret. `operator/internal/reconciler/sites` delivers tasks (creates
+  `Task`s, sets `spec.cancel`) from heartbeat responses, `operator/internal/reconciler/tasks` runs and reports them,
+  and `operator/internal/reconciler/sitecreds` loads a Site's credentials for both.
 
 ## Security invariants
 
@@ -246,6 +252,23 @@ maintainer, not a drive-by fix.
   clients. The worker's config file (`config.Worker`) holds only `databaseUrl`, `health`, and `temporal`, and refuses
   any other key, and the chart's worker Deployment mounts only its config and the Temporal Secrets, so the worker is
   never given the issuing CA, Dex's API client certificate, or serving TLS material.
+- The operator runs tasks only in its task namespace (`--task-namespace`, the chart's `tasks.namespace`), which is
+  never its own namespace, where the site credentials live: the operator refuses to start and the chart fails to
+  render when they're equal. Jobs, result Secrets, and `Task`s exist only there, and the operator's access to them is
+  a Role the chart creates there, never a ClusterRole. Its only cluster-wide permission for tasks is `create` on
+  `subjectaccessreviews`, so no kubebuilder RBAC marker may grant `jobs`, `secrets`, `pods`, or `tasks`. It never
+  `update`s a result Secret: the task writes it as the task ServiceAccount.
+- A task manifest comes from the control plane, which a site's cluster doesn't fully trust. The operator runs it only
+  through `tasks.BuildJob`, which refuses any image outside the Site's `spec.tasks.allowedImages`, host namespaces
+  and ports, node-level and credential-bearing volumes (`hostPath`, Secret, ConfigMap, ...), privileged containers,
+  privilege escalation, added capabilities, and unconfined seccomp, AppArmor, or SELinux. It overrides the Job's
+  namespace, name, labels, owner, and ServiceAccount (the Site's `spec.tasks.serviceAccountName`) whatever the
+  manifest says, and turns privilege escalation off. A task's permissions are checked against that ServiceAccount
+  with a `SubjectAccessReview` before its Job is created, and the operator never grants them itself. Pod Security
+  `restricted` on the task namespace is a second layer, not a substitute.
+- Deliveries are at least once, so a delivered task whose `Task` already exists is left alone. The operator reports a
+  task only with its own Site's credentials, and a `FailedPrecondition` or `NotFound` answer to a report is terminal:
+  it deletes the Job, stops reporting, and marks the `Task` `Ended`.
 
 ## Code conventions
 

@@ -32,6 +32,9 @@ spec:
             {{- if .Values.dataplane.ca.secretName }}
             - --dataplane-ca-file=/etc/tmprl/dataplane-ca/ca.crt
             {{- end }}
+            {{- with include "tmprl-connector.taskNamespace" . }}
+            - --task-namespace={{ . }}
+            {{- end }}
           env:
             - name: POD_NAMESPACE
               valueFrom:

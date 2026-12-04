@@ -71,8 +71,11 @@ k8s_yaml(helm(
         "dataplane.address=tmprl-connector-api-dataplane.tmprl-system.svc:9443",
         "dataplane.ca.secretName=dev-root-ca",
         "dataplane.ca.key=tls.crt",
+        # The sample Site's tasks run there (hack/cluster/tasks.yaml).
+        "tasks.namespace=tmprl-tasks",
     ],
 ))
+k8s_yaml("hack/cluster/tasks.yaml")
 k8s_yaml("operator/config/samples/site.yaml")
 
 k8s_resource("dex", labels = ["identity"])

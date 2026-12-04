@@ -8,3 +8,10 @@ spec:
   # certificate (see the deploying-the-operator playbook). In the dev cluster,
   # `dev issue-site gcp-us-east1-001 --secret` creates it.
   credentialsSecretName: gcp-us-east1-001-tls
+  # Runs the noop task kind (hack/cluster/api-values.yaml offers it with this
+  # image) as the ServiceAccount hack/cluster/tasks.yaml creates in the
+  # operator's task namespace.
+  tasks:
+    serviceAccountName: tmprl-task
+    allowedImages:
+      - docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec

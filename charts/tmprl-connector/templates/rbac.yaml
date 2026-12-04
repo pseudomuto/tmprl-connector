@@ -86,3 +86,49 @@ subjects:
     name: {{ $fullname }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
+{{- with include "tmprl-connector.taskNamespace" . }}
+---
+# The manager creates Tasks, their Jobs, and their result Secrets only in
+# the task namespace, never cluster-wide. It never updates a result Secret:
+# the task writes it as the task ServiceAccount. Updating tasks/finalizers is
+# what lets it set blockOwnerDeletion on the Jobs and Secrets a Task owns.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-tasks
+  namespace: {{ . }}
+  labels:
+    {{- include "tmprl-connector.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: ["tmprl.pseudomuto.com"]
+    resources: ["tasks"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: ["tmprl.pseudomuto.com"]
+    resources: ["tasks/status"]
+    verbs: ["update"]
+  - apiGroups: ["tmprl.pseudomuto.com"]
+    resources: ["tasks/finalizers"]
+    verbs: ["update"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-tasks
+  namespace: {{ . }}
+  labels:
+    {{- include "tmprl-connector.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-tasks
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fullname }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}

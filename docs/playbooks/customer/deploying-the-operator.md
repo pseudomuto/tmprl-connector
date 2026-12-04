@@ -122,9 +122,10 @@ helm install tmprl-connector charts/tmprl-connector -n tmprl-connector \
   --set dataplane.ca.key=ca.crt
 ```
 
-Leave out the `dataplane.ca` settings for a publicly trusted data plane. The chart installs the `Site` custom resource
-definition (`sites.tmprl.pseudomuto.com`), the operator Deployment, and a Role that lets it read and update Secrets in
-its own namespace only. `values.yaml` covers the image, replicas, and resources.
+Leave out the `dataplane.ca` settings for a publicly trusted data plane. The chart installs the `Site` and `Task`
+custom resource definitions (`sites.tmprl.pseudomuto.com`, `tasks.tmprl.pseudomuto.com`), the operator Deployment, and
+a Role that lets it read and update Secrets in its own namespace only. `values.yaml` covers the image, replicas, and
+resources. Tasks stay off until you set `tasks.namespace` (step 6).
 
 Check it's running:
 
@@ -158,10 +159,100 @@ Within a heartbeat interval, `ACCOUNT` shows your account ID and `READY` is `Tru
 operator's heartbeat. From then on the operator sends one every interval and renews the certificate once two thirds of
 its lifetime have passed, writing the new one back to the Secret.
 
+## 6. Enable tasks (optional)
+
+Tasks are jobs the platform runs in your cluster on your site's behalf: the operator picks them up from heartbeat
+responses and runs each as a Kubernetes Job. They're off until you give the operator a task namespace and turn them on
+for the `Site`. Ask your platform admin which task kinds they'll run for you, and for each one its image (pinned by
+digest) and the permissions it declares (for example, `update` on `secrets`).
+
+Create a namespace just for tasks, separate from the operator's: the operator's namespace holds the site credentials,
+and the chart refuses to use it for tasks. Enforce Pod Security `restricted` there:
+
+```sh
+kubectl create namespace tmprl-tasks
+kubectl label namespace tmprl-tasks pod-security.kubernetes.io/enforce=restricted
+```
+
+Create the ServiceAccount every task runs as, and grant it, in the task namespace only, the permissions the kinds you
+run declare. Every task writes its result to a Secret the operator creates for it, so it needs at least `update` on
+`secrets`:
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tmprl-task
+  namespace: tmprl-tasks
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tmprl-task
+  namespace: tmprl-tasks
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tmprl-task
+  namespace: tmprl-tasks
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tmprl-task
+subjects:
+  - kind: ServiceAccount
+    name: tmprl-task
+    namespace: tmprl-tasks
+```
+
+Never grant the task ServiceAccount anything in the operator's namespace (`tmprl-connector`), and don't bind it to a
+ClusterRole with a ClusterRoleBinding: either would let a task read the site credentials. The operator checks each
+task's declared permissions against this ServiceAccount before it runs the task, and fails the task if any is
+missing; it never grants them itself.
+
+Point the chart at the task namespace:
+
+```sh
+helm upgrade tmprl-connector charts/tmprl-connector -n tmprl-connector --reuse-values \
+  --set tasks.namespace=tmprl-tasks
+```
+
+This gives the operator a Role in `tmprl-tasks` to manage its `Task`s, Jobs, and result Secrets there, and nowhere
+else.
+
+Then turn tasks on for the `Site`, listing every image it may run and the ServiceAccount:
+
+```yaml
+spec:
+  # ...
+  tasks:
+    serviceAccountName: tmprl-task
+    allowedImages:
+      - docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    # How long to keep a finished task's Task, Job, and result. Defaults to 24h; at least 1m.
+    retention: 24h
+```
+
+`kubectl describe site my-site` shows `TasksEnabled` `True` once both are set. The next heartbeat tells the platform
+which images the site allows; a task whose image isn't listed stays `BLOCKED` and never reaches the cluster.
+
+The operator treats every task as untrusted. It runs a task only as a Job in the task namespace, under the `Site`'s
+ServiceAccount, whatever the task asks for, and fails a task whose Job would run an image outside `allowedImages`, use
+the host's network, PID, or IPC namespaces or ports, mount `hostPath`, Secret, or ConfigMap volumes, run privileged
+containers, allow privilege escalation, or add capabilities. Pod Security `restricted` on the namespace backs that up.
+
+Each task is a `Task` in the task namespace, named for its ID, with a Job named `task-<id>` and a result Secret named
+`task-<id>-result`. Watch them with `kubectl -n tmprl-tasks get tasks`.
+
 ## Troubleshooting
 
-`kubectl describe site my-site` shows three conditions: `Heartbeating`, `CertificateRenewed` (once a renewal has been
-attempted), and `Ready`, which is `False` with the reason below when anything is wrong. The operator's logs
+`kubectl describe site my-site` shows four conditions: `Heartbeating`, `CertificateRenewed` (once a renewal has been
+attempted), `TasksEnabled`, and `Ready`, which is `False` with the reason below when anything is wrong. The operator's logs
 (`kubectl -n tmprl-connector logs deployment/tmprl-connector`) have the details.
 
 | `Ready` reason | What it means | What to do |
@@ -170,6 +261,17 @@ attempted), and `Ready`, which is `False` with the reason below when anything is
 | `SiteMismatch` | The certificate is for a different site than the `Site`'s name. | Issue a certificate for this site's ID, or point `credentialsSecretName` at the right Secret. |
 | `HeartbeatFailed` | The data plane refused or didn't answer the heartbeat. The message has the gRPC code: `Unavailable` usually means it can't be reached or rejected the certificate at the handshake (for example, the site is denied). | Check `dataplane.address` and `dataplane.ca`, and that the manual check in step 2 still works. |
 | `RenewalFailed` | Renewing the certificate failed, or the operator couldn't write the renewed one to the Secret. Heartbeats continue with the current certificate until it expires. | Fix the cause in the message. If the certificate is close to expiring, issue a new one (step 1) and replace the Secret (step 3). |
+
+`TasksEnabled` doesn't affect `Ready`. When it's `False`, its reason says what's missing:
+
+| `TasksEnabled` reason | What it means | What to do |
+| --- | --- | --- |
+| `NoTaskNamespace` | The operator has no task namespace, so no `Site` runs tasks. | Set `tasks.namespace` (step 6). |
+| `NotConfigured` | The operator has a task namespace, but the `Site` has no `spec.tasks`. | Add `spec.tasks` to the `Site` (step 6). |
+
+A task the operator fails before its Job runs (a manifest it refuses, or a permission the task ServiceAccount lacks)
+has the reason in its `Task`'s `status.reason`, and the platform shows the same reason for the task. A `Task` whose
+`Reported` condition is `False` couldn't report to the data plane; its message says why.
 
 ## Revoking access
 

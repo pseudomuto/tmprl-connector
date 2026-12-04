@@ -140,3 +140,20 @@ tests:
             name: dataplane-ca
             mountPath: /etc/tmprl/dataplane-ca
             readOnly: true
+
+  - it: passes the task namespace to the manager
+    set:
+      tasks:
+        namespace: tmprl-tasks
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --task-namespace=tmprl-tasks
+
+  - it: refuses a task namespace equal to the release namespace
+    set:
+      tasks:
+        namespace: tmprl-system
+    asserts:
+      - failedTemplate:
+          errorPattern: tasks.namespace must differ from the release namespace

@@ -17,6 +17,14 @@ dataplane:
     secretName: ""
     key: ca.crt
 
+# Tasks the control plane sends a Site run as Jobs in this namespace. Empty
+# turns tasks off. It must not be the release namespace, which holds the
+# site credentials; create it (with Pod Security `restricted`) and the task
+# ServiceAccount yourself. The chart gives the operator a Role there for the
+# Tasks, Jobs, and result Secrets it manages.
+tasks:
+  namespace: ""
+
 leaderElect: true
 
 metrics:

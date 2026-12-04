@@ -47,11 +47,13 @@ install. Run them with `go tool <name>` if you need to call them directly.
 
 ```
 operator/              The Kubernetes operator, self-contained:
-  api/v1alpha1/          API types for the tmprl.pseudomuto.com group (Site, ...)
+  api/v1alpha1/          API types for the tmprl.pseudomuto.com group (Site, Task)
   cmd/operator/          Operator entrypoint (manager wiring)
   config/                Kustomize manifests (CRDs, RBAC, Deployment)
   internal/dataplane/    The client the operator uses to call the data plane API
-  internal/reconciler/   Reconcilers, one subpackage per kind (sites/, ...), with their envtest tests
+  internal/reconciler/   Reconcilers, one subpackage per kind (sites/, tasks/), with their envtest tests, and
+                         sitecreds/ (loading a Site's credentials for both)
+  internal/tasks/        The checks a task's Job manifest passes before the operator runs it (BuildJob)
 controlplane/          The control plane (users), self-contained:
   api/                   Protobuf definitions plus generated Go code (a buf module), one directory per API package
                          (accounts, caller, identity, identityadmin, sites, tasks, taskadmin, taskkinds, each v1)
@@ -81,7 +83,8 @@ internal/serde/        Strict YAML config decoding
 internal/build/        Build metadata (version, commit) set at link time
 charts/                Helm charts: tmprl-connector (the operator) and tmprl-connector-api (the API planes)
 hack/devassertion/     Mints site assertions for local dev (`dev curl-sa`)
-hack/cluster/          kind config plus dev-only manifests: infra/ (applied by `dev up`) and app/ (deployed by Tilt)
+hack/cluster/          kind config plus dev-only manifests: infra/ (applied by `dev up`), and app/ and tasks.yaml
+                       (the sample Site's task namespace and ServiceAccount), deployed by Tilt
 ```
 
 ## Generated files
@@ -342,7 +345,10 @@ each part changes:
   data plane (from the `tmprl-connector-api` chart with `hack/cluster/api-values.yaml`), the broker Dex (from Dex's
   own chart, `dex/dex`, with `hack/cluster/dex-values.yaml`) and its NetworkPolicy, the upstream Dex
   (`hack/cluster/app/`), and the operator (from the `tmprl-connector` chart, with the sample Site applied; it shows
-  `Ready=False CredentialsInvalid` until `dev issue-site gcp-us-east1-001 --secret` gives it a certificate). It runs
+  `Ready=False CredentialsInvalid` until `dev issue-site gcp-us-east1-001 --secret` gives it a certificate). The
+  operator runs tasks in `tmprl-tasks` (Pod Security `restricted`) as the `tmprl-task` ServiceAccount, both from
+  `hack/cluster/tasks.yaml`, and the sample Site allows the `noop` kind's image, so a `noop` task created with
+  `dev curl-admin` (`taskadmin.v1.TaskAdminService/CreateTask`) runs there. It runs
   `tilt up` with the `Tiltfile`, which rebuilds and redeploys whatever you change, and shows each service's status and
   logs at http://localhost:10350. Stopping it leaves everything deployed. `tilt ci` deploys once and exits when
   everything's ready.
@@ -357,6 +363,10 @@ dev curl-sa -d '{}' https://localhost:19443/status.v1.StatusService/Heartbeat
 dev curl-admin --list-services https://localhost:18443
 dev issue-site gcp-us-east1-001 --secret   # the sample Site's certificate; it goes Ready within its interval
 kubectl --context kind-tmprl-connector get sites
+# a noop task for the sample Site; <account> is the ID `dev seed` prints
+dev curl-admin -d '{"account_id":"<account>","site_id":"gcp-us-east1-001","kind":"noop"}' \
+  https://localhost:18443/taskadmin.v1.TaskAdminService/CreateTask
+kubectl --context kind-tmprl-connector -n tmprl-tasks get tasks,jobs
 dev down
 ```
 

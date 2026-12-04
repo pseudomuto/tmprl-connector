@@ -107,3 +107,78 @@ tests:
             kind: ServiceAccount
             name: tmprl-connector
             namespace: tmprl-system
+
+  - it: grants nothing in a task namespace when tasks are off
+    asserts:
+      - hasDocuments:
+          count: 6
+      - notEqual:
+          path: metadata.name
+          value: tmprl-connector-tasks
+
+  # With a task namespace, its Role and binding render last (documents 6
+  # and 7).
+  - it: lets the manager run tasks in the task namespace only
+    set:
+      tasks:
+        namespace: tmprl-tasks
+    documentIndex: 6
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: metadata.name
+          value: tmprl-connector-tasks
+      - equal:
+          path: metadata.namespace
+          value: tmprl-tasks
+      - equal:
+          path: rules
+          value:
+            - apiGroups: ["tmprl.pseudomuto.com"]
+              resources: ["tasks"]
+              verbs: ["get", "list", "watch", "create", "patch", "delete"]
+            - apiGroups: ["tmprl.pseudomuto.com"]
+              resources: ["tasks/status"]
+              verbs: ["update"]
+            - apiGroups: ["tmprl.pseudomuto.com"]
+              resources: ["tasks/finalizers"]
+              verbs: ["update"]
+            - apiGroups: ["batch"]
+              resources: ["jobs"]
+              verbs: ["get", "list", "watch", "create", "delete"]
+            - apiGroups: [""]
+              resources: ["secrets"]
+              verbs: ["get", "list", "watch", "create"]
+
+  - it: binds the task role to the operator's service account
+    set:
+      tasks:
+        namespace: tmprl-tasks
+    documentIndex: 7
+    asserts:
+      - isKind:
+          of: RoleBinding
+      - equal:
+          path: metadata.namespace
+          value: tmprl-tasks
+      - equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: tmprl-connector-tasks
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: tmprl-connector
+              namespace: tmprl-system
+
+  - it: refuses a task namespace equal to the release namespace
+    set:
+      tasks:
+        namespace: tmprl-system
+    asserts:
+      - failedTemplate:
+          errorPattern: tasks.namespace must differ from the release namespace
