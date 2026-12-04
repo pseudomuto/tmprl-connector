@@ -24,6 +24,12 @@ const (
 	// until the operator has a task namespace and spec.tasks is set.
 	ConditionTasksEnabled = "TasksEnabled"
 
+	// ConditionTasksDelivered reports whether the tasks and cancellations in
+	// the last heartbeat's response were applied. It's absent while tasks
+	// are off, and it doesn't affect Ready: the data plane sends a delivery
+	// or cancellation again until it sees the effect.
+	ConditionTasksDelivered = "TasksDelivered"
+
 	// ReasonNoTaskNamespace means the operator has no --task-namespace, so no
 	// Site runs tasks.
 	ReasonNoTaskNamespace = "NoTaskNamespace"
@@ -34,6 +40,15 @@ const (
 
 	// ReasonTasksEnabled means the Site runs tasks.
 	ReasonTasksEnabled = "Enabled"
+
+	// ReasonDelivered means every task and cancellation in the last
+	// heartbeat's response was applied.
+	ReasonDelivered = "Delivered"
+
+	// ReasonDeliveryFailed means some task or cancellation in the last
+	// heartbeat's response couldn't be applied. It's sent again on the next
+	// heartbeat; the operator's logs have the cause.
+	ReasonDeliveryFailed = "DeliveryFailed"
 
 	// ReasonHeartbeating means the last heartbeat succeeded.
 	ReasonHeartbeating = "Heartbeating"

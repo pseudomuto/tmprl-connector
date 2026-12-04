@@ -100,10 +100,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	orig := site.Status.DeepCopy()
 	result := ctrl.Result{RequeueAfter: interval}
 
-	// storeErr is a failure to store renewed credentials, and taskErr a
-	// failure to deliver or cancel tasks. Both are returned after the status
-	// is written, so the reconcile is retried.
-	var storeErr, taskErr error
+	// storeErr is a failure to store renewed credentials. It's returned
+	// after the status is written, so the reconcile is retried.
+	var storeErr error
 
 	tasksEnabled := r.setTasksEnabled(&site)
 
@@ -172,7 +171,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 				v1alpha1.ReasonHeartbeating, "the data plane accepted the last heartbeat")
 
 			if tasksEnabled {
-				taskErr = r.applyTasks(ctx, &site, hb)
+				// A task that can't be applied isn't a reconcile error: that
+				// would back off far past the heartbeat interval, and the
+				// data plane sends it again on the next heartbeat anyway.
+				r.applyTasks(ctx, &site, hb)
 			}
 		}
 
@@ -186,8 +188,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 	}
 
-	if err := errors.Join(storeErr, taskErr); err != nil {
-		return ctrl.Result{}, err
+	if storeErr != nil {
+		return ctrl.Result{}, storeErr
 	}
 
 	return result, nil
@@ -228,31 +230,45 @@ func (r *Reconciler) setTasksEnabled(site *v1alpha1.Site) bool {
 		return true
 	}
 
+	// Nothing is delivered while tasks are off, so a failure from before
+	// they were turned off no longer applies.
+	meta.RemoveStatusCondition(&site.Status.Conditions, v1alpha1.ConditionTasksDelivered)
+
 	return false
 }
 
 // applyTasks creates a Task for each delivery in hb and cancels the Tasks hb
-// names. It tries every one and returns the failures joined, which are
-// retried: the data plane sends a delivery or cancellation again until it
-// sees the effect.
-func (r *Reconciler) applyTasks(ctx context.Context, site *v1alpha1.Site, hb *dataplane.HeartbeatResult) error {
-	var errs []error
+// names, and records the outcome in site's TasksDelivered condition. It tries
+// every one and logs the failures, which aren't returned: the data plane
+// sends a delivery or cancellation again until it sees the effect, so
+// redelivery is the retry. The condition only counts the failures; the cause
+// stays in the log.
+func (r *Reconciler) applyTasks(ctx context.Context, site *v1alpha1.Site, hb *dataplane.HeartbeatResult) {
+	var failed int
 
 	for _, d := range hb.Tasks {
 		if err := r.createTask(ctx, site, d); err != nil {
 			log.FromContext(ctx).Error(err, "delivering task", "task", d.ID)
-			errs = append(errs, err)
+			failed++
 		}
 	}
 
 	for _, id := range hb.Cancel {
 		if err := r.cancelTask(ctx, site, id); err != nil {
 			log.FromContext(ctx).Error(err, "cancelling task", "task", id)
-			errs = append(errs, err)
+			failed++
 		}
 	}
 
-	return errors.Join(errs...)
+	if failed > 0 {
+		setCondition(site, v1alpha1.ConditionTasksDelivered, metav1.ConditionFalse, v1alpha1.ReasonDeliveryFailed,
+			fmt.Sprintf("%d of %d task deliveries and cancellations failed; they are sent again",
+				failed, len(hb.Tasks)+len(hb.Cancel)))
+		return
+	}
+
+	setCondition(site, v1alpha1.ConditionTasksDelivered, metav1.ConditionTrue, v1alpha1.ReasonDelivered,
+		"every task delivery and cancellation in the last heartbeat was applied")
 }
 
 // createTask creates the Task for delivery d. Deliveries are at least once,

@@ -436,6 +436,10 @@ func TestReconcilerCreatesTasksFromDeliveries(t *testing.T) {
 			},
 			Retention: &metav1.Duration{Duration: retention},
 		}, got.Spec)
+
+		var site v1alpha1.Site
+		require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: "edge-1"}, &site))
+		requireCondition(t, &site, v1alpha1.ConditionTasksDelivered, metav1.ConditionTrue, v1alpha1.ReasonDelivered)
 	})
 
 	t.Run("a delivery without retention leaves it unset", func(t *testing.T) {
@@ -484,9 +488,13 @@ func TestReconcilerCreatesTasksFromDeliveries(t *testing.T) {
 		var list v1alpha1.TaskList
 		require.NoError(t, c.List(t.Context(), &list))
 		require.Empty(t, list.Items)
+
+		var site v1alpha1.Site
+		require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: "edge-1"}, &site))
+		require.Nil(t, meta.FindStatusCondition(site.Status.Conditions, v1alpha1.ConditionTasksDelivered))
 	})
 
-	t.Run("a Task that can't be created is retried without failing the heartbeat", func(t *testing.T) {
+	t.Run("a Task that can't be created is reported without failing the reconcile", func(t *testing.T) {
 		t.Parallel()
 
 		errCreate := errors.New("name is invalid")
@@ -504,16 +512,23 @@ func TestReconcilerCreatesTasksFromDeliveries(t *testing.T) {
 			},
 		})
 
-		_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+		result, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
 
-		require.ErrorIs(t, err, errCreate)
-		require.ErrorContains(t, err, `creating Task "bad"`)
+		// An error would make controller-runtime back off for minutes, past
+		// the heartbeat interval; redelivery is the retry.
+		require.NoError(t, err)
+		require.Equal(t, v1alpha1.DefaultHeartbeatInterval, result.RequeueAfter)
 		getTask(t, c, id)
 
 		var got v1alpha1.Site
 		require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: "edge-1"}, &got))
 		requireCondition(t, &got, v1alpha1.ConditionHeartbeating, metav1.ConditionTrue, v1alpha1.ReasonHeartbeating)
 		requireCondition(t, &got, v1alpha1.ConditionReady, metav1.ConditionTrue, v1alpha1.ReasonHeartbeating)
+		requireCondition(t, &got, v1alpha1.ConditionTasksDelivered, metav1.ConditionFalse, v1alpha1.ReasonDeliveryFailed)
+
+		cond := meta.FindStatusCondition(got.Status.Conditions, v1alpha1.ConditionTasksDelivered)
+		require.Equal(t, "1 of 2 task deliveries and cancellations failed; they are sent again", cond.Message)
+		require.NotContains(t, cond.Message, errCreate.Error(), "the cause is only logged")
 	})
 }
 
@@ -567,10 +582,10 @@ func TestReconcilerCancelsTasks(t *testing.T) {
 		require.False(t, getTask(t, c, id).Spec.Cancel)
 	})
 
-	t.Run("a Task that can't be cancelled is retried without failing the heartbeat", func(t *testing.T) {
+	t.Run("a Task that can't be cancelled is reported without failing the reconcile", func(t *testing.T) {
 		t.Parallel()
 
-		errPatch := errors.New("conflict")
+		errPatch := errors.New("the API server refused the patch")
 		dp := newFakeDataPlane()
 		dp.scriptResult("edge-1", &dataplane.HeartbeatResult{Cancel: []string{id}})
 		r, c := taskReconciler(t, issuing, dp, interceptor.Funcs{
@@ -579,14 +594,15 @@ func TestReconcilerCancelsTasks(t *testing.T) {
 			},
 		}, task("edge-1"))
 
-		_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+		result, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
 
-		require.ErrorIs(t, err, errPatch)
-		require.ErrorContains(t, err, "cancelling Task")
+		require.NoError(t, err)
+		require.Equal(t, v1alpha1.DefaultHeartbeatInterval, result.RequeueAfter)
 
 		var got v1alpha1.Site
 		require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: "edge-1"}, &got))
 		requireCondition(t, &got, v1alpha1.ConditionHeartbeating, metav1.ConditionTrue, v1alpha1.ReasonHeartbeating)
+		requireCondition(t, &got, v1alpha1.ConditionTasksDelivered, metav1.ConditionFalse, v1alpha1.ReasonDeliveryFailed)
 	})
 }
 
