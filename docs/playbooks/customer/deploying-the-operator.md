@@ -259,6 +259,26 @@ Some limits are yours to set, because the operator doesn't:
 Each task is a `Task` in the task namespace, named for its ID, with a Job named `task-<id>` and a result Secret named
 `task-<id>-result`. Watch them with `kubectl -n tmprl-tasks get tasks`.
 
+Your platform admin creates tasks; you can see every task on your account's sites, with its state and reason, as an
+account user:
+
+```sh
+ctl tasks list
+ctl tasks list --site <site-id> --state failed
+ctl tasks get <task-id> -o json
+```
+
+`list` shows the newest first. A task's result, when its kind has one, is in the `-o json` output as `.task.result`.
+A `BLOCKED` task's reason says what to change on your side: `site has tasks disabled` means the `Site` has no
+`spec.tasks` (or the operator has no task namespace), and `site doesn't allow <images>` means the image isn't in
+`allowedImages`.
+
+What each kind does:
+
+| Kind | What it does | Needs |
+| --- | --- | --- |
+| `noop` | Runs a busybox container as a non-root user and exits, to prove the site can run tasks. No result. | `update` on `secrets` in the task namespace (the permission every task needs to write its result) |
+
 ## Troubleshooting
 
 `kubectl describe site my-site` shows these conditions: `Heartbeating`, `CertificateRenewed` (once a renewal has been

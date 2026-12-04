@@ -248,6 +248,11 @@ maintainer, not a drive-by fix.
   `last_reported_at`. A result is allowed only with `SUCCEEDED` or `FAILED` (rejected with any other state), and must
   be a JSON object whose numbers fit a float64 and that nests at most 64 levels (objects and arrays both count). An
   `ACCEPTED` or `RUNNING` task whose site sends no report on it for `store.TaskReportTimeout` fails.
+- Task results never carry secrets. A result is reported to the control plane, stored in Postgres, and returned to
+  every user of the account, so a kind whose output is secret (a private key, say) keeps it in the site's cluster and
+  returns only what's safe to share, like a site's private key never leaving its cluster. Tasks exist only
+  as rows `CreateTask` wrote: a task workflow takes its account and task from its own ID and reads the rest from
+  Postgres, so one started for an ID with no row has nothing to act on.
 - Only `controlplane worker` executes workflows and activities. The servers and the data plane are only Temporal
   clients. The worker's config file (`config.Worker`) holds only `databaseUrl`, `health`, and `temporal`, and refuses
   any other key, and the chart's worker Deployment mounts only its config and the Temporal Secrets, so the worker is

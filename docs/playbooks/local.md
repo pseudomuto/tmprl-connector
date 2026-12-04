@@ -211,6 +211,37 @@ no Secret until you run `dev issue-site gcp-us-east1-001 --secret`; ignore it. F
 `kubectl describe site <name>` and the table in [Troubleshooting](customer/deploying-the-operator.md#troubleshooting)
 say why.
 
+## 9. Run a task (optional)
+
+Tilt already gave the operator a task namespace, `tmprl-tasks`, with a task ServiceAccount (`hack/cluster/tasks.yaml`),
+and the control plane offers the `noop` kind. `acme-local` only needs tasks turned on. Add this to the `Site`'s `spec`
+(the image is the one `operator/config/samples/site.yaml` allows) and apply it again:
+
+```yaml
+  tasks:
+    serviceAccountName: tmprl-task
+    allowedImages:
+      - docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+```
+
+As the global admin, list the kinds and create a `noop` task for the site:
+
+```sh
+./dist/ctl --context platform admin tasks kinds
+./dist/ctl --context platform admin tasks create --account "$ACCT" --site acme-local --kind noop
+```
+
+Watch it with `ctl --context platform admin tasks get <task-id> --account "$ACCT"` (use the `ID` from `create`) until its state is
+`SUCCEEDED`. It starts `BLOCKED` or `PENDING` and moves on at the next heartbeat. Then, as the account admin, see it the
+way a customer does:
+
+```sh
+./dist/ctl tasks list
+```
+
+On the cluster, `kubectl --context kind-tmprl-connector -n tmprl-tasks get tasks` shows the same task. See
+[Running a task](admin/running-a-task.md) for the states and what to do about a task that doesn't finish.
+
 ## Cleaning up
 
 As the account admin, remove the site, then as the global admin, delete the account:
