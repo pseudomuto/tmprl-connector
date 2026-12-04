@@ -275,9 +275,10 @@ func (r *Reconciler) applyTasks(ctx context.Context, site *v1alpha1.Site, hb *da
 // so a Task that exists is left alone, whatever its spec.
 func (r *Reconciler) createTask(ctx context.Context, site *v1alpha1.Site, d dataplane.Delivery) error {
 	spec := v1alpha1.TaskSpec{
-		SiteName: site.Name,
-		Kind:     d.Kind,
-		Manifest: string(d.Manifest),
+		SiteName:       site.Name,
+		Kind:           d.Kind,
+		Manifest:       string(d.Manifest),
+		TemporalAccess: d.TemporalAccess,
 	}
 	for _, p := range d.Permissions {
 		spec.Permissions = append(spec.Permissions,

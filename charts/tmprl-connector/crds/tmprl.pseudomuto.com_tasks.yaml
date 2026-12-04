@@ -122,6 +122,13 @@ spec:
                 x-kubernetes-validations:
                 - message: siteName is immutable
                   rule: self == oldSelf
+              temporalAccess:
+                default: false
+                description: |-
+                  TemporalAccess says the task needs the Site's Temporal connection
+                  details. The control plane only asks: the Site's
+                  spec.temporal.allowedImages decides which containers get them.
+                type: boolean
             required:
             - kind
             - manifest
@@ -136,6 +143,8 @@ spec:
             - message: retention is immutable
               rule: has(self.retention) == has(oldSelf.retention) && (!has(self.retention)
                 || self.retention == oldSelf.retention)
+            - message: temporalAccess is immutable
+              rule: self.temporalAccess == oldSelf.temporalAccess
           status:
             description: Status is the observed state of the Task.
             properties:

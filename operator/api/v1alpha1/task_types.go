@@ -60,6 +60,7 @@ type (
 	// +kubebuilder:validation:XValidation:rule="self.cancel || !oldSelf.cancel",message="cancel can't go from true to false"
 	// +kubebuilder:validation:XValidation:rule="has(self.permissions) == has(oldSelf.permissions) && (!has(self.permissions) || self.permissions == oldSelf.permissions)",message="permissions are immutable"
 	// +kubebuilder:validation:XValidation:rule="has(self.retention) == has(oldSelf.retention) && (!has(self.retention) || self.retention == oldSelf.retention)",message="retention is immutable"
+	// +kubebuilder:validation:XValidation:rule="self.temporalAccess == oldSelf.temporalAccess",message="temporalAccess is immutable"
 	TaskSpec struct {
 		// SiteName names the Site the task was delivered to.
 		// +kubebuilder:validation:MinLength=1
@@ -88,6 +89,13 @@ type (
 		// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m')",message="must be at least 1m"
 		// +optional
 		Retention *metav1.Duration `json:"retention,omitempty"`
+
+		// TemporalAccess says the task needs the Site's Temporal connection
+		// details. The control plane only asks: the Site's
+		// spec.temporal.allowedImages decides which containers get them.
+		// +kubebuilder:default=false
+		// +optional
+		TemporalAccess bool `json:"temporalAccess,omitempty"`
 
 		// Cancel asks the operator to stop the task. It can only be set, never
 		// cleared.

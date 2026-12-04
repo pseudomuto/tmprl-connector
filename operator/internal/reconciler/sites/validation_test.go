@@ -24,6 +24,19 @@ func TestSiteValidation(t *testing.T) {
 		return &v1alpha1.SiteTasks{ServiceAccountName: "tasks", AllowedImages: images}
 	}
 
+	digest := func(c string) string { return "busybox@sha256:" + strings.Repeat(c, 64) }
+
+	temporal := func(mutate func(*v1alpha1.SiteTemporal)) *v1alpha1.SiteTemporal {
+		tmp := &v1alpha1.SiteTemporal{
+			HostPort:      "temporal-frontend.temporal.svc:7233",
+			AllowedImages: []string{digest("a")},
+		}
+		if mutate != nil {
+			mutate(tmp)
+		}
+		return tmp
+	}
+
 	tests := []struct {
 		name      string
 		site      *v1alpha1.Site
@@ -140,6 +153,63 @@ func TestSiteValidation(t *testing.T) {
 			},
 			wantField: "Too many",
 		},
+		{
+			name: "a valid spec.temporal is accepted",
+			site: &v1alpha1.Site{
+				Name: "temporal-valid",
+				Spec: v1alpha1.SiteSpec{
+					CredentialsSecretName: "s",
+					Tasks:                 tasks(digest("a")),
+					Temporal: temporal(func(tmp *v1alpha1.SiteTemporal) {
+						tmp.ServerName = "temporal-frontend"
+						tmp.TLS = true
+						tmp.CredentialsSecretName = "temporal-creds"
+						tmp.Prometheus = &v1alpha1.SitePrometheus{
+							URL:      "https://prometheus.monitoring.svc:9090",
+							Selector: `cluster="prod",job=~"temporal.*"`,
+						}
+					}),
+				},
+			},
+		},
+		{
+			name: "a temporal image outside the tasks allowlist is rejected",
+			site: &v1alpha1.Site{
+				Name: "temporal-outside",
+				Spec: v1alpha1.SiteSpec{
+					CredentialsSecretName: "s",
+					Tasks:                 tasks(digest("a")),
+					Temporal: temporal(func(tmp *v1alpha1.SiteTemporal) {
+						tmp.AllowedImages = []string{digest("b")}
+					}),
+				},
+			},
+			wantField: "spec.temporal.allowedImages must all be in spec.tasks.allowedImages",
+		},
+		{
+			name: "temporal without tasks is rejected",
+			site: &v1alpha1.Site{
+				Name: "temporal-no-tasks",
+				Spec: v1alpha1.SiteSpec{CredentialsSecretName: "s", Temporal: temporal(nil)},
+			},
+			wantField: "spec.temporal.allowedImages must all be in spec.tasks.allowedImages",
+		},
+		{
+			name: "a selector that isn't label matchers is rejected",
+			site: &v1alpha1.Site{
+				Name: "temporal-bad-selector",
+				Spec: v1alpha1.SiteSpec{
+					CredentialsSecretName: "s",
+					Tasks:                 tasks(digest("a")),
+					Temporal: temporal(func(tmp *v1alpha1.SiteTemporal) {
+						tmp.Prometheus = &v1alpha1.SitePrometheus{
+							URL: "https://prometheus.monitoring.svc:9090", Selector: `up} or vector(1)`,
+						}
+					}),
+				},
+			},
+			wantField: "spec.temporal.prometheus.selector",
+		},
 	}
 
 	for _, tt := range tests {
@@ -182,4 +252,29 @@ func manyImages(n int) []string {
 		images[i] = fmt.Sprintf("busybox@sha256:%064x", i)
 	}
 	return images
+}
+
+func TestTaskTemporalAccessIsImmutable(t *testing.T) {
+	t.Parallel()
+
+	task := &v1alpha1.Task{
+		Namespace: taskNamespace, Name: "0b7e5d4c-8f6a-4a43-9c1d-2e5f7a9b3c10",
+		Spec: v1alpha1.TaskSpec{
+			SiteName: "edge-1", Kind: "noop", Manifest: "{}", TemporalAccess: true,
+		},
+	}
+	require.NoError(t, k8sClient.Create(t.Context(), task))
+	t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), task) })
+
+	t.Run("temporalAccess can't change on a Task", func(t *testing.T) {
+		t.Parallel()
+
+		var got v1alpha1.Task
+		require.NoError(t, k8sClient.Get(t.Context(), client.ObjectKeyFromObject(task), &got))
+		got.Spec.TemporalAccess = false
+
+		err := k8sClient.Update(t.Context(), &got)
+		require.True(t, apierrors.IsInvalid(err), "expected an Invalid error, got: %v", err)
+		require.ErrorContains(t, err, "temporalAccess is immutable")
+	})
 }

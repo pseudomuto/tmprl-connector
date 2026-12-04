@@ -83,6 +83,7 @@ const (
 
 type (
 	// SiteSpec defines the desired state of a Site.
+	// +kubebuilder:validation:XValidation:rule="!has(self.temporal) || (has(self.tasks) && has(self.tasks.allowedImages) && self.temporal.allowedImages.all(i, i in self.tasks.allowedImages))",message="spec.temporal.allowedImages must all be in spec.tasks.allowedImages"
 	SiteSpec struct {
 		// Description is a brief description of this site.
 		// +optional
@@ -107,6 +108,78 @@ type (
 		// while this is unset.
 		// +optional
 		Tasks *SiteTasks `json:"tasks,omitempty"`
+
+		// Temporal describes the site's own Temporal cluster, for the tasks
+		// that need to talk to it. It's separate from Tasks because it
+		// describes the site's cluster, not how tasks run. While it's unset,
+		// the Site shares Temporal access with no task.
+		// +optional
+		Temporal *SiteTemporal `json:"temporal,omitempty"`
+	}
+
+	// SiteTemporal holds the connection details the operator passes to tasks
+	// that ask for Temporal access. The operator doesn't connect to Temporal
+	// itself.
+	SiteTemporal struct {
+		// HostPort is the address of the Temporal frontend, such as
+		// temporal-frontend.temporal.svc:7233.
+		// +kubebuilder:validation:MinLength=1
+		// +kubebuilder:validation:MaxLength=255
+		HostPort string `json:"hostPort"`
+
+		// ServerName is the name to use for TLS SNI and server certificate
+		// verification.
+		// +kubebuilder:validation:MaxLength=253
+		// +optional
+		ServerName string `json:"serverName,omitempty"`
+
+		// TLS turns on TLS for the connection.
+		// +optional
+		TLS bool `json:"tls,omitempty"`
+
+		// CredentialsSecretName names an Opaque Secret in the operator's
+		// namespace holding the credentials tasks use. Leave it unset for a
+		// cluster with no auth. Recognized keys, all optional: tls.crt and
+		// tls.key (client certificate), ca.crt (server CA), token (bearer
+		// token for a custom authorizer), prometheus-token, and
+		// prometheus-ca.crt. Other keys are not copied.
+		// +kubebuilder:validation:MaxLength=253
+		// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+		// +optional
+		CredentialsSecretName string `json:"credentialsSecretName,omitempty"`
+
+		// AllowedImages is the site's own gate on its Temporal access: only
+		// containers running one of these images (exact strings, each pinned
+		// by digest, name@sha256:<64 hex digits>) get the connection details
+		// and credentials. The control plane's request for access only asks;
+		// this list decides. Each must also be in spec.tasks.allowedImages.
+		// +kubebuilder:validation:MinItems=1
+		// +kubebuilder:validation:MaxItems=100
+		// +kubebuilder:validation:items:Pattern=`^.+@sha256:[0-9a-f]{64}$`
+		// +listType=set
+		AllowedImages []string `json:"allowedImages"`
+
+		// Prometheus is where tasks can read the Temporal server's metrics.
+		// Tasks that need them fall back to estimates while it's unset.
+		// +optional
+		Prometheus *SitePrometheus `json:"prometheus,omitempty"`
+	}
+
+	// SitePrometheus describes the Prometheus that scrapes the site's Temporal
+	// cluster.
+	SitePrometheus struct {
+		// URL is the base URL of the Prometheus (or Thanos or Mimir) API.
+		// +kubebuilder:validation:Pattern=`^https?://`
+		URL string `json:"url"`
+
+		// Selector is added to every PromQL selector, so a Prometheus that
+		// scrapes several Temporal clusters reports only this one's. Set it
+		// whenever Prometheus sees more than one cluster. It's one or more
+		// comma-separated label matchers, such as cluster="prod".
+		// +kubebuilder:validation:MaxLength=1024
+		// +kubebuilder:validation:Pattern=`^[a-zA-Z_][a-zA-Z0-9_]*(=|!=|=~|!~)"[^"\\]*"(,[a-zA-Z_][a-zA-Z0-9_]*(=|!=|=~|!~)"[^"\\]*")*$`
+		// +optional
+		Selector string `json:"selector,omitempty"`
 	}
 
 	// SiteTasks configures how a Site runs tasks.

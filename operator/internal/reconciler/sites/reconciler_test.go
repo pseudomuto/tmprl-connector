@@ -442,6 +442,34 @@ func TestReconcilerCreatesTasksFromDeliveries(t *testing.T) {
 		requireCondition(t, &site, v1alpha1.ConditionTasksDelivered, metav1.ConditionTrue, v1alpha1.ReasonDelivered)
 	})
 
+	t.Run("a delivery's Temporal access reaches the Task", func(t *testing.T) {
+		t.Parallel()
+
+		d := delivery
+		d.TemporalAccess = true
+		dp := newFakeDataPlane()
+		dp.scriptResult("edge-1", &dataplane.HeartbeatResult{Tasks: []dataplane.Delivery{d}})
+		r, c := taskReconciler(t, issuing, dp, interceptor.Funcs{})
+
+		_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+		require.NoError(t, err)
+
+		require.True(t, getTask(t, c, id).Spec.TemporalAccess)
+	})
+
+	t.Run("a delivery without Temporal access leaves it off", func(t *testing.T) {
+		t.Parallel()
+
+		dp := newFakeDataPlane()
+		dp.scriptResult("edge-1", &dataplane.HeartbeatResult{Tasks: []dataplane.Delivery{delivery}})
+		r, c := taskReconciler(t, issuing, dp, interceptor.Funcs{})
+
+		_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+		require.NoError(t, err)
+
+		require.False(t, getTask(t, c, id).Spec.TemporalAccess)
+	})
+
 	t.Run("a delivery without retention leaves it unset", func(t *testing.T) {
 		t.Parallel()
 

@@ -83,6 +83,11 @@ type (
 		// Retention overrides how long to keep the task after it finishes;
 		// nil means the site's default applies.
 		Retention *time.Duration
+
+		// TemporalAccess says the task asked for the site's Temporal
+		// connection details. It only asks: the Site decides which
+		// containers get them.
+		TemporalAccess bool
 	}
 
 	// Permission is one thing a task needs to be allowed to do.
@@ -166,7 +171,7 @@ func (c *Client) Heartbeat(ctx context.Context, site string, creds *Credentials,
 
 	result := &HeartbeatResult{Cancel: resp.GetCancelTaskIds()}
 	for _, t := range resp.GetTasks() {
-		d := Delivery{ID: t.GetId(), Kind: t.GetKind(), Manifest: t.GetManifest()}
+		d := Delivery{ID: t.GetId(), Kind: t.GetKind(), Manifest: t.GetManifest(), TemporalAccess: t.GetTemporalAccess()}
 		for _, p := range t.GetPermissions() {
 			d.Permissions = append(d.Permissions, Permission{
 				Verb: p.GetVerb(), Group: p.GetGroup(), Resource: p.GetResource(), Name: p.GetName(),
