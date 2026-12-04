@@ -9,7 +9,6 @@ import (
 	"io"
 	"math"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -53,6 +52,11 @@ const (
 	// can store.
 	maxTaskResultBytes = 256 * 1024
 	maxTaskReasonChars = 1024
+
+	// maxTaskResultDepth bounds how deeply a result's objects and arrays
+	// nest, the top-level object counting as one, far below what protobuf
+	// clients decoding the result as a Struct allow.
+	maxTaskResultDepth = 64
 
 	// foreignKeyViolation is Postgres's SQLSTATE for a foreign key violation.
 	foreignKeyViolation = "23503"
@@ -623,7 +627,7 @@ func validateReport(r TaskReport) (json.RawMessage, error) {
 	}
 
 	// UseNumber keeps numbers as their text, so re-encoding never rounds
-	// or rejects one Postgres would accept.
+	// one. checkResult still rejects any past float64's range.
 	var object map[string]any
 
 	dec := json.NewDecoder(bytes.NewReader(r.Result))
@@ -637,10 +641,8 @@ func validateReport(r TaskReport) (json.RawMessage, error) {
 		return nil, fmt.Errorf("%w: result has data after the object", ErrInvalidReport)
 	}
 
-	// jsonb can't hold a NUL (JSON's \u0000 escape), which would otherwise
-	// come back from the database as a retryable internal error.
-	if hasNUL(object) {
-		return nil, fmt.Errorf("%w: result contains a NUL character", ErrInvalidReport)
+	if err := checkResult(object, 1); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidReport, err)
 	}
 
 	var buf bytes.Buffer
@@ -660,22 +662,49 @@ func validateReport(r TaskReport) (json.RawMessage, error) {
 	return encoded, nil
 }
 
-// hasNUL reports whether a decoded JSON value has a NUL in a string or key.
-func hasNUL(v any) bool {
+// checkResult checks a decoded result value at depth (the top-level object
+// is 1) for what the store or the API can't hold. jsonb can't hold a NUL
+// (JSON's \u0000 escape) in a string or key, which would otherwise come back
+// from the database as a retryable internal error. The API returns results
+// as Structs, whose numbers are float64s, so a number past float64's range
+// would make the task unreadable; protobuf clients limit nesting too.
+func checkResult(v any, depth int) error {
 	switch v := v.(type) {
 	case string:
-		return strings.ContainsRune(v, 0)
+		if strings.ContainsRune(v, 0) {
+			return errors.New("result contains a NUL character")
+		}
+	case json.Number:
+		if _, err := v.Float64(); err != nil {
+			return errors.New("result has a number out of range")
+		}
 	case []any:
-		return slices.ContainsFunc(v, hasNUL)
+		if depth > maxTaskResultDepth {
+			return fmt.Errorf("result nests over %d levels", maxTaskResultDepth)
+		}
+
+		for _, e := range v {
+			if err := checkResult(e, depth+1); err != nil {
+				return err
+			}
+		}
 	case map[string]any:
+		if depth > maxTaskResultDepth {
+			return fmt.Errorf("result nests over %d levels", maxTaskResultDepth)
+		}
+
 		for k, e := range v {
-			if strings.ContainsRune(k, 0) || hasNUL(e) {
-				return true
+			if strings.ContainsRune(k, 0) {
+				return errors.New("result contains a NUL character")
+			}
+
+			if err := checkResult(e, depth+1); err != nil {
+				return err
 			}
 		}
 	}
 
-	return false
+	return nil
 }
 
 // invalidTransition returns an ErrInvalidTransition naming both states.

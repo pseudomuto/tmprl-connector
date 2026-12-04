@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -60,11 +61,12 @@ type (
 	// tasksServer is a running control plane with clients for both task
 	// services.
 	tasksServer struct {
-		cfg       api.Config
-		broker    *servertest.Broker
-		workflows *fakeTaskWorkflows
-		admin     taskadmin.TaskAdminServiceClient
-		tasks     tasksv1.TasksServiceClient
+		cfg         api.Config
+		databaseURL string
+		broker      *servertest.Broker
+		workflows   *fakeTaskWorkflows
+		admin       taskadmin.TaskAdminServiceClient
+		tasks       tasksv1.TasksServiceClient
 
 		// globalAdmin is authenticated as a global admin (subject op).
 		globalAdmin context.Context
@@ -444,6 +446,59 @@ func TestServerShowsReportsAndCancelsDeliveredTasks(t *testing.T) {
 	})
 }
 
+func TestServerFailsClosedOnAnUnreadableResult(t *testing.T) {
+	t.Parallel()
+
+	// The store refuses results the API can't convert, so this writes one
+	// the way only a bug or a hand edit could.
+	ts := newTasksServer(t, &fakeTaskWorkflows{})
+	ts.createSite(t, acmeAccountID, "edge-1")
+	bad := ts.createTask(t, acmeAccountID, "edge-1")
+	ts.report(t, bad, "edge-1", store.TaskAccepted, store.TaskRunning, store.TaskSucceeded)
+	ts.setResult(t, bad, `{"n":1e400}`)
+	newer := ts.createTask(t, acmeAccountID, "edge-1")
+
+	member := servertest.TokenContext(t, ts.broker.AccountUser(t))
+	requireReadFailed := func(t *testing.T, err error) {
+		t.Helper()
+
+		require.Equal(t, codes.Internal, status.Code(err), "error: %v", err)
+		require.Equal(t, "reading task failed", status.Convert(err).Message())
+	}
+
+	t.Run("GetTask is a fixed internal error on both services", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := ts.tasks.GetTask(member, tasksv1.GetTaskRequest_builder{Id: new(bad.GetId())}.Build())
+		requireReadFailed(t, err)
+
+		_, err = ts.admin.GetTask(ts.globalAdmin, taskadmin.GetTaskRequest_builder{
+			AccountId: new(acmeAccountID), Id: new(bad.GetId()),
+		}.Build())
+		requireReadFailed(t, err)
+	})
+
+	t.Run("ListTasks fails every page holding it on both services", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := ts.tasks.ListTasks(member, tasksv1.ListTasksRequest_builder{}.Build())
+		requireReadFailed(t, err)
+
+		_, err = ts.admin.ListTasks(ts.globalAdmin, taskadmin.ListTasksRequest_builder{
+			AccountId: new(acmeAccountID),
+		}.Build())
+		requireReadFailed(t, err)
+	})
+
+	t.Run("a page without it is still served", func(t *testing.T) {
+		t.Parallel()
+
+		resp, err := ts.tasks.ListTasks(member, tasksv1.ListTasksRequest_builder{PageSize: new(int32(1))}.Build())
+		require.NoError(t, err)
+		require.Equal(t, []string{newer.GetId()}, taskIDs(resp.GetTasks()))
+	})
+}
+
 func TestServerListsTaskKinds(t *testing.T) {
 	t.Parallel()
 
@@ -730,6 +785,21 @@ func (ts *tasksServer) report(t *testing.T, task *tasksv1.Task, siteID string, s
 	}
 }
 
+// setResult writes result as task's stored result with SQL, bypassing the
+// store's checks.
+func (ts *tasksServer) setResult(t *testing.T, task *tasksv1.Task, result string) {
+	t.Helper()
+
+	conn, err := pgx.Connect(t.Context(), ts.databaseURL)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close(context.Background()) }()
+
+	tag, err := conn.Exec(t.Context(), `UPDATE tasks SET result = $1::jsonb WHERE account_id = $2 AND id = $3`,
+		result, task.GetAccountId(), task.GetId())
+	require.NoError(t, err)
+	require.Equal(t, int64(1), tag.RowsAffected())
+}
+
 // platformMember returns a context authenticated as a platform account user
 // with no admin role (newTasksServerWith lets the platform connector sign in
 // users without a role claim).
@@ -765,18 +835,19 @@ func newTasksServerWith(t *testing.T, workflows *fakeTaskWorkflows, registry *ta
 	}
 	broker.Source().Set(regs)
 
-	cfg := config(t, env, broker)
+	cfg, databaseURL := configWithDatabase(t, env, broker)
 	cfg.TaskWorkflows = workflows
 	cfg.Tasks = registry
 	addr := startServer(t, cfg)
 	conn := servertest.Dial(t, addr, env.ClientTLS(nil))
 
 	return &tasksServer{
-		cfg:       cfg,
-		broker:    broker,
-		workflows: workflows,
-		admin:     taskadmin.NewTaskAdminServiceClient(conn),
-		tasks:     tasksv1.NewTasksServiceClient(conn),
+		cfg:         cfg,
+		databaseURL: databaseURL,
+		broker:      broker,
+		workflows:   workflows,
+		admin:       taskadmin.NewTaskAdminServiceClient(conn),
+		tasks:       tasksv1.NewTasksServiceClient(conn),
 		globalAdmin: servertest.TokenContext(t, broker.Mint(t, servertest.PlatformClientID, servertest.PlatformConnectorID,
 			map[string]any{
 				"sub": "op", "email": "op@platform.example.com",

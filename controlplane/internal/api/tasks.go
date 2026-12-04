@@ -333,6 +333,11 @@ func (s *taskService) get(ctx context.Context, accountID, id string) (*tasksv1.T
 // It only marks a position: the account always comes from accountID, so a
 // token from another account's listing can't reach that account's tasks. A
 // token that isn't one is InvalidArgument.
+//
+// A task whose stored JSON can't be converted fails its whole page with
+// Internal, as GetTask fails for it, rather than leaving it out. The store
+// refuses results that couldn't be converted, so only a row written around
+// it can do that.
 func (s *taskService) list(ctx context.Context, accountID string, l taskListing) ([]*tasksv1.Task, string, error) {
 	after, err := decodeTaskPageToken(l.pageToken)
 	if err != nil {

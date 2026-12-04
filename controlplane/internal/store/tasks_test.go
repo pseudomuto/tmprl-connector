@@ -736,7 +736,7 @@ func TestReportTask(t *testing.T) {
 
 	for _, raw := range []string{
 		`{"n":9007199254740993}`,
-		`{"n":1e400}`,
+		`{"n":1e-400}`,
 		`{"n":1.50,"m":-0.0,"big":123456789012345678901234567890.123456789}`,
 	} {
 		t.Run("numbers in "+raw+" are stored as Postgres would store them", func(t *testing.T) {
@@ -756,6 +756,60 @@ func TestReportTask(t *testing.T) {
 			store.TaskReport{State: store.TaskSucceeded, Result: json.RawMessage(`{"n":9007199254740993}`)})
 		require.NoError(t, err)
 		require.Contains(t, string(got.Result), "9007199254740993")
+	})
+
+	// A number past float64's range would be stored, but the API couldn't
+	// convert the result into a Struct, so reading the task would fail.
+	for _, raw := range []string{
+		`{"n":1e400}`,
+		`{"n":-1e400}`,
+		`{"a":[{"n":1e200000}]}`,
+	} {
+		t.Run("a number past float64's range in "+raw+" is invalid", func(t *testing.T) {
+			id := start(t, store.TaskRunning)
+
+			_, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+				store.TaskReport{State: store.TaskSucceeded, Result: json.RawMessage(raw)})
+			require.ErrorIs(t, err, store.ErrInvalidReport)
+		})
+	}
+
+	// nested returns an object nesting depth levels deep, the top-level
+	// object included, alternating objects and arrays.
+	nested := func(depth int) json.RawMessage {
+		v := "1"
+		for level := depth; level >= 1; level-- {
+			if level%2 == 1 {
+				v = `{"a":` + v + `}`
+			} else {
+				v = "[" + v + "]"
+			}
+		}
+
+		return json.RawMessage(v)
+	}
+
+	t.Run("a result nested 64 levels deep is accepted", func(t *testing.T) {
+		id := start(t, store.TaskRunning)
+		raw := nested(64)
+		require.True(t, json.Valid(raw), string(raw))
+
+		got, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskSucceeded, Result: raw})
+		require.NoError(t, err)
+		require.JSONEq(t, string(raw), string(got.Result))
+	})
+
+	t.Run("a result nested 65 levels deep is invalid", func(t *testing.T) {
+		for _, depth := range []int{65, 66} {
+			id := start(t, store.TaskRunning)
+			raw := nested(depth)
+			require.True(t, json.Valid(raw), string(raw))
+
+			_, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+				store.TaskReport{State: store.TaskSucceeded, Result: raw})
+			require.ErrorIs(t, err, store.ErrInvalidReport, "depth %d", depth)
+		}
 	})
 
 	t.Run("data after the object is invalid", func(t *testing.T) {

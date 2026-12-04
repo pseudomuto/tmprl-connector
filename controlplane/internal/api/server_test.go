@@ -409,6 +409,16 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 func config(t *testing.T, env *servertest.Env, broker *servertest.Broker) api.Config {
 	t.Helper()
 
+	cfg, _ := configWithDatabase(t, env, broker)
+
+	return cfg
+}
+
+// configWithDatabase is config, also returning its database's URL, for tests
+// that write rows the store wouldn't.
+func configWithDatabase(t *testing.T, env *servertest.Env, broker *servertest.Broker) (api.Config, string) {
+	t.Helper()
+
 	databaseURL := storetest.NewDatabase(t)
 	s := storetest.OpenStore(t, databaseURL)
 	_, err := s.Migrate(t.Context())
@@ -432,7 +442,7 @@ func config(t *testing.T, env *servertest.Env, broker *servertest.Broker) api.Co
 		SiteWorkflows:   &fakeSiteWorkflows{},
 		Tasks:           testRegistry(t),
 		TaskWorkflows:   &fakeTaskWorkflows{},
-	}
+	}, databaseURL
 }
 
 // putPlatformConnector puts the platform's bootstrap connector in d, the
