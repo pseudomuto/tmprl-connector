@@ -36,6 +36,15 @@ func TestNormalize(t *testing.T) {
 		return json.RawMessage(v)
 	}
 
+	// pair is a result holding the escaped surrogate pair for U+1F600, built
+	// with a real backslash so the decoder combines the pair.
+	bs := string(rune(92))
+	pair := `{"a":"` + bs + `ud83d` + bs + `ude00 <&>"}`
+	require.Contains(t, pair, bs+"ud83d"+bs+"ude00")
+
+	// zeros returns n zeros.
+	zeros := func(n int) string { return strings.Repeat("0", n) }
+
 	accepted := []struct {
 		name string
 		raw  string
@@ -50,6 +59,10 @@ func TestNormalize(t *testing.T) {
 		{name: "a number past float64 precision keeps every digit", raw: `{"n":9007199254740993}`, want: `{"n":9007199254740993}`},
 		{name: "a trailing zero in a number is kept", raw: `{"n":1.50}`, want: `{"n":1.50}`},
 		{name: "zero literals", raw: `{"a":0,"b":0.0,"c":-0.0,"d":0e5,"e":0.000}`, want: `{"a":0,"b":0.0,"c":-0.0,"d":0e5,"e":0.000}`},
+		{name: "a zero with a scale of 16383 from an exponent", raw: `{"n":0e-16383}`, want: `{"n":0e-16383}`},
+		{name: "a zero with a scale of 16383 from a fraction", raw: `{"n":0.` + zeros(16383) + `}`, want: `{"n":0.` + zeros(16383) + `}`},
+		{name: "a zero with a scale of 16383 from both", raw: `{"n":0.0e-16382}`, want: `{"n":0.0e-16382}`},
+		{name: "a 16383 digit fraction", raw: `{"n":1.` + zeros(16382) + `1}`, want: `{"n":1.` + zeros(16382) + `1}`},
 		{name: "the smallest subnormal", raw: `{"n":4.9e-324}`, want: `{"n":4.9e-324}`},
 		{name: "a lone surrogate in a value becomes U+FFFD", raw: `{"a":"x\ud800y"}`, want: "{\"a\":\"x\ufffdy\"}"},
 		{
@@ -57,7 +70,7 @@ func TestNormalize(t *testing.T) {
 			raw:  `{"k\udc00":[1,"\ud83d"]}`,
 			want: "{\"k\ufffd\":[1,\"\ufffd\"]}",
 		},
-		{name: "a valid surrogate pair is decoded and HTML isn't escaped", raw: `{"a":"😀 <&>"}`, want: "{\"a\":\"\U0001F600 <&>\"}"},
+		{name: "a valid surrogate pair is decoded and HTML isn't escaped", raw: pair, want: "{\"a\":\"\U0001F600 <&>\"}"},
 		{name: "surrounding whitespace is dropped", raw: " {\"a\": 1}\n", want: `{"a":1}`},
 	}
 
@@ -88,6 +101,13 @@ func TestNormalize(t *testing.T) {
 		{name: "a negative number that underflows float64", raw: `{"n":-1e-400}`},
 		{name: "a nested number that underflows float64", raw: `{"a":[{"n":0.5e-99999}]}`},
 		{name: "a number Postgres can't store", raw: `{"n":1e-16384}`},
+		{name: "a zero with a scale of 16384 from an exponent", raw: `{"n":0e-16384}`},
+		{name: "a zero with a scale of 16384 from a fraction", raw: `{"n":0.` + zeros(16384) + `}`},
+		{name: "a zero with a scale of 16384 from both", raw: `{"n":0.0e-16383}`},
+		{name: "a 16384 digit fraction", raw: `{"n":1.` + zeros(16383) + `1}`},
+		{name: "a long fraction in front of a small exponent", raw: `{"n":4.9` + zeros(16400) + `e-324}`},
+		{name: "a long zero fraction", raw: `{"n":0.` + zeros(16400) + `}`},
+		{name: "a long fraction", raw: `{"n":1.` + zeros(16400) + `1}`},
 		{name: "a number past float64's range", raw: `{"n":1e400}`},
 		{name: "a negative number past float64's range", raw: `{"n":-1e400}`},
 		{name: "a nested number with a huge exponent", raw: `{"a":[{"n":1e200000}]}`},

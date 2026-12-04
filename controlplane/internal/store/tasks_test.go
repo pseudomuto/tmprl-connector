@@ -709,6 +709,7 @@ func TestReportTask(t *testing.T) {
 		`{"n":9007199254740993}`,
 		`{"n":1.7976931348623157e308}`,
 		`{"n":4.9e-324}`,
+		`{"n":0e-16383}`,
 		`{"a":"\\u0000"}`,
 		`{"n":1.50,"m":-0.0,"big":123456789012345678901234567890.123456789}`,
 	} {
@@ -725,7 +726,7 @@ func TestReportTask(t *testing.T) {
 	t.Run("a result nested exactly 64 levels deep is stored", func(t *testing.T) {
 		id := start(t, store.TaskRunning)
 
-		// 64 levels: 63 objects around a 1 that sits in the 64th.
+		// 64 levels: 63 objects around an empty object at the 64th level.
 		raw := strings.Repeat(`{"a":`, 63) + `{}` + strings.Repeat(`}`, 63)
 		require.True(t, json.Valid([]byte(raw)))
 
@@ -737,8 +738,8 @@ func TestReportTask(t *testing.T) {
 
 	// Postgres refuses these numbers ("value overflows numeric format"), which
 	// would be a retryable internal error, so they are refused up front.
-	for _, raw := range []string{`{"n":1e-16384}`, `{"n":1e-400}`} {
-		t.Run("the underflowing number in "+raw+" is invalid and changes nothing", func(t *testing.T) {
+	for _, raw := range []string{`{"n":1e-16384}`, `{"n":1e-400}`, `{"n":0e-16384}`} {
+		t.Run("the unstorable number in "+raw+" is invalid and changes nothing", func(t *testing.T) {
 			id := start(t, store.TaskRunning)
 
 			_, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"strconv"
 	"strings"
 )
 
@@ -17,6 +19,10 @@ const (
 	// top-level object counting as one, far below what protobuf clients
 	// decoding the result as a Struct allow.
 	maxDepth = 64
+
+	// maxScale is the most digits Postgres's numeric keeps after the decimal
+	// point.
+	maxScale = 16383
 )
 
 // ErrInvalid means a result breaks the rules. The error wrapping it says
@@ -77,8 +83,8 @@ func Normalize(raw []byte) (json.RawMessage, error) {
 // database as a retryable internal error. The API returns results as
 // Structs, whose numbers are float64s, so a number past float64's range
 // would make the task unreadable, and so would one that underflows to 0,
-// which Postgres rejects as "value overflows numeric format" when its
-// exponent is extreme; protobuf clients limit nesting too.
+// which Postgres rejects as "value overflows numeric format", as it does a
+// number whose scale (see scale) is past maxScale; protobuf clients limit nesting too.
 func check(v any, depth int) error {
 	switch v := v.(type) {
 	case string:
@@ -87,7 +93,7 @@ func check(v any, depth int) error {
 		}
 	case json.Number:
 		f, err := v.Float64()
-		if err != nil || (f == 0 && !isZero(v)) {
+		if err != nil || (f == 0 && !isZero(v)) || scale(v) > maxScale {
 			return errors.New("number out of range")
 		}
 	case []any:
@@ -125,4 +131,27 @@ func isZero(n json.Number) bool {
 	mantissa, _, _ := strings.Cut(strings.ToLower(n.String()), "e")
 
 	return strings.Trim(mantissa, "-0.") == ""
+}
+
+// scale returns the digits n has after the decimal point once its exponent
+// is applied, floored at 0. Postgres's numeric keeps the written scale,
+// trailing zeros included. An exponent too large to read counts as the
+// largest scale.
+func scale(n json.Number) int {
+	mantissa, exp, _ := strings.Cut(strings.ToLower(n.String()), "e")
+
+	digits := 0
+	if _, frac, ok := strings.Cut(mantissa, "."); ok {
+		digits = len(frac)
+	}
+
+	e := 0
+	if exp != "" {
+		var err error
+		if e, err = strconv.Atoi(exp); err != nil {
+			return math.MaxInt
+		}
+	}
+
+	return max(digits-e, 0)
 }

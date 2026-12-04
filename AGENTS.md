@@ -240,15 +240,15 @@ maintainer, not a drive-by fix.
   state only through the store's guarded transitions (`SetTaskWaitState`, `ExpireTask`, ...), which lock the row and
   refuse any move its current state doesn't allow, since anything holding the namespace's credentials can schedule them.
   Signals carry no data: `taskwf.NudgeSignal` only tells the workflow to re-read its task.
-- A site's report (`taskwf.ReportUpdate`) is the one exception: its authority is the reporting site, so
-  `RecordReport` also takes the report (site, state, reason, result). `store.ReportTask` still decides: a task another
-  site owns is `ErrNotFound`, and a move other than `BLOCKED`/`PENDING` to `ACCEPTED`, `ACCEPTED` to `RUNNING`,
-  `SUCCEEDED`, or `FAILED`, `RUNNING` to `SUCCEEDED` or `FAILED`, or `ACCEPTED`/`RUNNING` to `CANCELLED` once a
-  cancellation was requested is `ErrInvalidTransition`. Repeating the current state changes nothing but the task's
-  `last_reported_at`. A result is allowed only with `SUCCEEDED` or `FAILED` (rejected with any other state), and must
-  be a JSON object whose numbers fit a float64 (none past its range, none that underflow to
-  zero unless written as zero) and that nests at most 64 levels (objects and arrays both count). An
-  `ACCEPTED` or `RUNNING` task whose site sends no report on it for `store.TaskReportTimeout` fails.
+- A site's report (`taskwf.ReportUpdate`) is the one exception: its authority is the reporting site, so `RecordReport`
+  also takes the report (site, state, reason, result). `store.ReportTask` still decides: a task another site owns is
+  `ErrNotFound`, and a move other than `BLOCKED`/`PENDING` to `ACCEPTED`, `ACCEPTED` to `RUNNING`, `SUCCEEDED`, or
+  `FAILED`, `RUNNING` to `SUCCEEDED` or `FAILED`, or `ACCEPTED`/`RUNNING` to `CANCELLED` once a cancellation was
+  requested is `ErrInvalidTransition`. Repeating the current state changes nothing but the task's `last_reported_at`. A
+  result is allowed only with `SUCCEEDED` or `FAILED` (rejected with any other state), and must be a JSON object whose
+  numbers fit a float64 (none past its range, none that underflow to zero unless written as zero, none with a scale past
+  16383 digits, which Postgres rejects) and that nests at most 64 levels (objects and arrays both count). An `ACCEPTED`
+  or `RUNNING` task whose site sends no report on it for `store.TaskReportTimeout` fails.
 - Task results never carry secrets. A result is reported to the control plane, stored in Postgres, and returned to
   every user of the account, so a kind whose output is secret (a private key, say) keeps it in the site's cluster and
   returns only what's safe to share.

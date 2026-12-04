@@ -5,7 +5,9 @@
 // the operator would retry until the task timed out, so the two must agree.
 //
 // A result is a JSON object of at most 256 KiB, raw and re-encoded, with no
-// NUL in any string or key, every number inside float64's range (one that
-// underflows to zero is out of range; a zero literal is fine), and
-// objects and arrays nested at most 64 levels (the top-level object is 1).
+// NUL in any string or key, and objects and arrays nested at most 64 levels
+// (the top-level object is 1). Every number is inside float64's range (one
+// that underflows to zero is out of range; a zero literal is fine) and has
+// at most 16383 digits after the decimal point once its exponent is applied,
+// which is what Postgres's numeric keeps.
 package taskresult
