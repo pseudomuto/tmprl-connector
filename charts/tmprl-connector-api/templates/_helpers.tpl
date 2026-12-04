@@ -89,7 +89,7 @@ tasks:
 {{- end }}
 trustReloadInterval: {{ .Values.trustReloadInterval }}
 shutdownTimeout: {{ .Values.shutdownTimeout }}
-{{ include "tmprl-connector-api.temporalConfig" . }}
+{{ include "tmprl-connector-api.temporalConfig" (dict "ctx" . "plane" "controlplane") }}
 {{- end }}
 
 {{/*
@@ -101,7 +101,28 @@ handed the server's secrets.
 {{- define "tmprl-connector-api.workerConfig" -}}
 health:
   addr: {{ printf ":%v" .Values.controlplane.worker.healthPort | quote }}
-{{ include "tmprl-connector-api.temporalConfig" . }}
+{{ include "tmprl-connector-api.temporalConfig" (dict "ctx" . "plane" "controlplane") }}
+{{- end }}
+
+{{/*
+The Temporal settings a plane uses, as YAML. Takes (dict "ctx" . "plane"
+"controlplane") or "dataplane". A plane's own temporal block replaces the
+top-level one wholesale when it's set, never field by field, so one plane's
+credentials can't be paired with another's. Omitted tls and apiKey maps are
+filled in so the templates can read them.
+*/}}
+{{- define "tmprl-connector-api.temporalSettings" -}}
+{{- $own := (index .ctx.Values .plane).temporal -}}
+{{- $t := deepCopy (ternary $own .ctx.Values.temporal (not (empty $own))) -}}
+{{- $_ := set $t "tls" (default dict $t.tls) -}}
+{{- $_ := set $t "apiKey" (default dict $t.apiKey) -}}
+{{- $_ := set $t.apiKey "key" (default "api-key" $t.apiKey.key) -}}
+{{- toYaml $t -}}
+{{- end }}
+
+{{/* Where a plane's Temporal settings come from, for error messages. */}}
+{{- define "tmprl-connector-api.temporalPath" -}}
+{{- if not (empty (index .ctx.Values .plane).temporal) -}}{{ .plane }}.temporal{{- else -}}temporal{{- end -}}
 {{- end }}
 
 {{/*
@@ -110,7 +131,7 @@ internal/temporal's Config), with paths matching the temporalVolumeMounts.
 validate.yaml checks the values first.
 */}}
 {{- define "tmprl-connector-api.temporalConfig" -}}
-{{- $t := .Values.temporal -}}
+{{- $t := include "tmprl-connector-api.temporalSettings" . | fromYaml -}}
 temporal:
   hostPort: {{ $t.hostPort | quote }}
   namespace: {{ $t.namespace | quote }}
@@ -133,9 +154,12 @@ temporal:
   {{- end }}
 {{- end }}
 
-{{/* The data plane's --temporal-* flags, matching temporalConfig. */}}
+{{/*
+The data plane's --temporal-* flags, matching temporalConfig. Takes
+(dict "ctx" . "plane" "dataplane").
+*/}}
 {{- define "tmprl-connector-api.temporalArgs" -}}
-{{- $t := .Values.temporal -}}
+{{- $t := include "tmprl-connector-api.temporalSettings" . | fromYaml -}}
 - --temporal-host-port={{ $t.hostPort }}
 - --temporal-namespace={{ $t.namespace }}
 {{- if $t.tls.enabled }}
@@ -156,9 +180,13 @@ temporal:
 {{- end }}
 {{- end }}
 
-{{/* The Temporal Secrets' volumeMounts, for any pod that talks to Temporal. */}}
+{{/*
+The Temporal Secrets' volumeMounts, for any pod that talks to Temporal. Takes
+(dict "ctx" . "plane" "controlplane") or "dataplane", so a pod mounts only its
+own plane's Secrets.
+*/}}
 {{- define "tmprl-connector-api.temporalVolumeMounts" -}}
-{{- $t := .Values.temporal -}}
+{{- $t := include "tmprl-connector-api.temporalSettings" . | fromYaml -}}
 {{- if $t.tls.secretName }}
 - name: temporal-tls
   mountPath: /etc/tmprl/temporal-tls
@@ -173,7 +201,7 @@ temporal:
 
 {{/* The Temporal Secrets' volumes, matching temporalVolumeMounts. */}}
 {{- define "tmprl-connector-api.temporalVolumes" -}}
-{{- $t := .Values.temporal -}}
+{{- $t := include "tmprl-connector-api.temporalSettings" . | fromYaml -}}
 {{- with $t.tls.secretName }}
 - name: temporal-tls
   secret:

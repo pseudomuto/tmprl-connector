@@ -39,7 +39,7 @@ spec:
             - --shutdown-timeout={{ .Values.shutdownTimeout }}
             - --rate-limit-per-second={{ $dp.rateLimit.perSecond }}
             - --rate-limit-burst={{ $dp.rateLimit.burst | int }}
-            {{- include "tmprl-connector-api.temporalArgs" . | nindent 12 }}
+            {{- include "tmprl-connector-api.temporalArgs" (dict "ctx" $ "plane" "dataplane") | nindent 12 }}
             {{- with $dp.assertionAudience }}
             - --site-assertion-audience={{ . }}
             {{- end }}
@@ -91,7 +91,7 @@ spec:
               mountPath: /etc/tmprl/issuing-ca
               readOnly: true
             {{- end }}
-            {{- with include "tmprl-connector-api.temporalVolumeMounts" . }}
+            {{- with include "tmprl-connector-api.temporalVolumeMounts" (dict "ctx" $ "plane" "dataplane") }}
             {{- . | nindent 12 }}
             {{- end }}
       volumes:
@@ -118,7 +118,7 @@ spec:
               - {key: tls.crt, path: tls.crt}
               - {key: tls.key, path: tls.key}
         {{- end }}
-        {{- with include "tmprl-connector-api.temporalVolumes" $ }}
+        {{- with include "tmprl-connector-api.temporalVolumes" (dict "ctx" $ "plane" "dataplane") }}
         {{- . | nindent 8 }}
         {{- end }}
       {{- with $dp.nodeSelector }}

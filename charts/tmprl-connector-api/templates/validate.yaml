@@ -19,33 +19,38 @@
 {{- if .Values.controlplane.bootstrap.platform.audience }}
 {{- fail (printf "controlplane.bootstrap.platform.audience was removed: Dex signs in at the platform issuer as an OAuth client. Set controlplane.bootstrap.platform.clientId and clientSecret.secretName instead; %s" $upgrading) }}
 {{- end }}
-{{- /* Temporal: both planes use it, so every release needs it. These mirror
+{{- /* Temporal: every enabled plane needs it. Each plane uses its own
+temporal block when set and the top-level one otherwise, and these mirror
 internal/temporal's Config.Validate, so a bad combination fails the release
 rather than crash-looping the pods. */ -}}
-{{- with .Values.temporal }}
-{{- if not .hostPort }}
-{{- fail "temporal.hostPort is required: the data plane sends heartbeats to Temporal, and the control plane server and worker use it too" }}
+{{- range $plane := list "controlplane" "dataplane" }}
+{{- if (index $.Values $plane).enabled }}
+{{- $path := include "tmprl-connector-api.temporalPath" (dict "ctx" $ "plane" $plane) }}
+{{- $t := include "tmprl-connector-api.temporalSettings" (dict "ctx" $ "plane" $plane) | fromYaml }}
+{{- if not $t.hostPort }}
+{{- fail (printf "%s.hostPort is required: the data plane sends heartbeats to Temporal, and the control plane server and worker use it too" $path) }}
 {{- end }}
-{{- if not .namespace }}
-{{- fail "temporal.namespace is required: the data plane and the control plane use it for the site workflows" }}
+{{- if not $t.namespace }}
+{{- fail (printf "%s.namespace is required: the data plane and the control plane use it for the site workflows" $path) }}
 {{- end }}
-{{- if not .tls.enabled }}
+{{- if not $t.tls.enabled }}
 {{- range $k := list "secretName" "caCert" "clientCert" "serverName" }}
-{{- if index $.Values.temporal.tls $k }}
-{{- fail (printf "temporal.tls.%s requires temporal.tls.enabled" $k) }}
+{{- if index $t.tls $k }}
+{{- fail (printf "%s.tls.%s requires %s.tls.enabled" $path $k $path) }}
 {{- end }}
 {{- end }}
-{{- if .apiKey.secretName }}
-{{- fail "temporal.apiKey.secretName requires temporal.tls.enabled: an API key is only sent over TLS" }}
+{{- if $t.apiKey.secretName }}
+{{- fail (printf "%s.apiKey.secretName requires %s.tls.enabled: an API key is only sent over TLS" $path $path) }}
 {{- end }}
 {{- end }}
-{{- if and (or .tls.caCert .tls.clientCert) (not .tls.secretName) }}
-{{- fail "temporal.tls.caCert and temporal.tls.clientCert need temporal.tls.secretName: the Secret holding ca.crt, or tls.crt and tls.key" }}
+{{- if and (or $t.tls.caCert $t.tls.clientCert) (not $t.tls.secretName) }}
+{{- fail (printf "%s.tls.caCert and %s.tls.clientCert need %s.tls.secretName: the Secret holding ca.crt, or tls.crt and tls.key" $path $path $path) }}
 {{- end }}
-{{- if and .tls.secretName (not (or .tls.caCert .tls.clientCert)) }}
-{{- fail "temporal.tls.secretName is set but neither temporal.tls.caCert nor temporal.tls.clientCert is: say which of the Secret's keys to use" }}
+{{- if and $t.tls.secretName (not (or $t.tls.caCert $t.tls.clientCert)) }}
+{{- fail (printf "%s.tls.secretName is set but neither %s.tls.caCert nor %s.tls.clientCert is: say which of the Secret's keys to use" $path $path $path) }}
 {{- end }}
-{{- if and .apiKey.secretName .tls.clientCert }}
-{{- fail "temporal.apiKey.secretName can't be combined with temporal.tls.clientCert: authenticate with one or the other" }}
+{{- if and $t.apiKey.secretName $t.tls.clientCert }}
+{{- fail (printf "%s.apiKey.secretName can't be combined with %s.tls.clientCert: authenticate with one or the other" $path $path) }}
+{{- end }}
 {{- end }}
 {{- end }}

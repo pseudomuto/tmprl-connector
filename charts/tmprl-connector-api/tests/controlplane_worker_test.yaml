@@ -196,3 +196,88 @@ tests:
             app.kubernetes.io/name: tmprl-connector-api
             app.kubernetes.io/instance: tmprl-connector-api
             app.kubernetes.io/component: controlplane-worker
+
+  - it: uses controlplane.temporal for the worker, replacing the top-level block
+    set:
+      temporal.tls.enabled: true
+      temporal.tls.secretName: shared-temporal-tls
+      temporal.tls.caCert: true
+      temporal.apiKey.secretName: shared-api-key
+      controlplane.temporal:
+        hostPort: cp-temporal.example.com:7233
+        namespace: cp-ns
+        tls:
+          enabled: true
+          secretName: cp-temporal-tls
+          caCert: true
+          clientCert: true
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: |
+            temporal:
+              hostPort: "cp-temporal.example.com:7233"
+              namespace: "cp-ns"
+              tls:
+                enabled: true
+                caFile: /etc/tmprl/temporal-tls/ca.crt
+                certFile: /etc/tmprl/temporal-tls/tls.crt
+                keyFile: /etc/tmprl/temporal-tls/tls.key
+        documentSelector:
+          path: metadata.name
+          value: tmprl-connector-api-controlplane-worker-config
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: apiKeyFile
+        documentSelector:
+          path: metadata.name
+          value: tmprl-connector-api-controlplane-worker-config
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: temporal-tls
+            secret:
+              secretName: cp-temporal-tls
+              items:
+                - {key: ca.crt, path: ca.crt}
+                - {key: tls.crt, path: tls.crt}
+                - {key: tls.key, path: tls.key}
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "temporal-api-key")]
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: renders the top-level Temporal block for the worker when only dataplane.temporal is set
+    set:
+      temporal.tls.enabled: true
+      temporal.tls.secretName: shared-temporal-tls
+      temporal.tls.caCert: true
+      dataplane.temporal:
+        hostPort: dp-temporal.example.com:7233
+        namespace: dp-ns
+        tls:
+          enabled: true
+          secretName: dp-temporal-tls
+          caCert: true
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'hostPort: "temporal.temporal.svc:7233"'
+        documentSelector:
+          path: metadata.name
+          value: tmprl-connector-api-controlplane-worker-config
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: temporal-tls
+            secret:
+              secretName: shared-temporal-tls
+              items:
+                - {key: ca.crt, path: ca.crt}
+        documentSelector:
+          path: kind
+          value: Deployment

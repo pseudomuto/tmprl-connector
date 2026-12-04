@@ -85,14 +85,14 @@ spec:
             - name: config
               mountPath: /etc/tmprl/config
               readOnly: true
-            {{- with include "tmprl-connector-api.temporalVolumeMounts" . }}
+            {{- with include "tmprl-connector-api.temporalVolumeMounts" (dict "ctx" $ "plane" "controlplane") }}
             {{- . | nindent 12 }}
             {{- end }}
       volumes:
         - name: config
           configMap:
             name: {{ $name }}-config
-        {{- with include "tmprl-connector-api.temporalVolumes" . }}
+        {{- with include "tmprl-connector-api.temporalVolumes" (dict "ctx" $ "plane" "controlplane") }}
         {{- . | nindent 8 }}
         {{- end }}
       {{- with $cp.nodeSelector }}

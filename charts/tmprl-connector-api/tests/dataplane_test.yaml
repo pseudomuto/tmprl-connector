@@ -304,3 +304,79 @@ tests:
           path: spec.template.spec.volumes[?(@.name == "temporal-tls")]
       - notExists:
           path: spec.template.spec.volumes[?(@.name == "temporal-api-key")]
+
+  - it: uses dataplane.temporal for the data plane, replacing the top-level block
+    set:
+      temporal.tls.enabled: true
+      temporal.tls.secretName: shared-temporal-tls
+      temporal.tls.caCert: true
+      temporal.apiKey.secretName: shared-api-key
+      dataplane.temporal:
+        hostPort: dp-temporal.example.com:7233
+        namespace: dp-ns
+        tls:
+          enabled: true
+          secretName: dp-temporal-tls
+          caCert: true
+          clientCert: true
+          serverName: dp-temporal.example.com
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --temporal-host-port=dp-temporal.example.com:7233
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --temporal-namespace=dp-ns
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --temporal-key-file=/etc/tmprl/temporal-tls/tls.key
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --temporal-server-name=dp-temporal.example.com
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --temporal-api-key-file=/etc/tmprl/temporal-api-key/api-key
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: temporal-tls
+            secret:
+              secretName: dp-temporal-tls
+              items:
+                - {key: ca.crt, path: ca.crt}
+                - {key: tls.crt, path: tls.crt}
+                - {key: tls.key, path: tls.key}
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "temporal-api-key")]
+
+  - it: renders the top-level Temporal block for the data plane when only controlplane.temporal is set
+    set:
+      temporal.apiKey.secretName: shared-api-key
+      temporal.tls.enabled: true
+      controlplane.temporal:
+        hostPort: cp-temporal.example.com:7233
+        namespace: cp-ns
+        tls:
+          enabled: true
+          secretName: cp-temporal-tls
+          caCert: true
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --temporal-host-port=temporal.temporal.svc:7233
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: temporal-api-key
+            secret:
+              secretName: shared-api-key
+              items:
+                - {key: api-key, path: api-key}
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "temporal-tls")]

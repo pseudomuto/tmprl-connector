@@ -65,6 +65,15 @@ temporal:
 dataplane:
   enabled: false
 
+  # Temporal settings for the data plane, with the same shape as the
+  # top-level temporal block. When set, it replaces the top-level block
+  # wholesale (nothing is merged field by field, so one plane's certificate
+  # can't be paired with another's key), so it needs hostPort and namespace
+  # of its own. Leave it empty to use the top-level block. See "Separate
+  # Temporal credentials per plane" in
+  # docs/playbooks/admin/initial-deployment.md.
+  temporal: {}
+
   image:
     repository: tmprl-dataplane
     # Defaults to the chart appVersion when empty.
@@ -128,6 +137,15 @@ dataplane:
 # client certificates, so it can sit behind any TLS-terminating proxy.
 controlplane:
   enabled: false
+
+  # Temporal settings for the control plane server and worker, with the same shape as the
+  # top-level temporal block. When set, it replaces the top-level block
+  # wholesale (nothing is merged field by field, so one plane's certificate
+  # can't be paired with another's key), so it needs hostPort and namespace
+  # of its own. Leave it empty to use the top-level block. See "Separate
+  # Temporal credentials per plane" in
+  # docs/playbooks/admin/initial-deployment.md.
+  temporal: {}
 
   image:
     repository: tmprl-controlplane

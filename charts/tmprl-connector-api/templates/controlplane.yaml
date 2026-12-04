@@ -122,7 +122,7 @@ spec:
               mountPath: /etc/tmprl/issuing-ca
               readOnly: true
             {{- end }}
-            {{- with include "tmprl-connector-api.temporalVolumeMounts" . }}
+            {{- with include "tmprl-connector-api.temporalVolumeMounts" (dict "ctx" $ "plane" "controlplane") }}
             {{- . | nindent 12 }}
             {{- end }}
       volumes:
@@ -168,7 +168,7 @@ spec:
               - {key: tls.crt, path: tls.crt}
               - {key: tls.key, path: tls.key}
         {{- end }}
-        {{- with include "tmprl-connector-api.temporalVolumes" $ }}
+        {{- with include "tmprl-connector-api.temporalVolumes" (dict "ctx" $ "plane" "controlplane") }}
         {{- . | nindent 8 }}
         {{- end }}
       {{- with $cp.nodeSelector }}

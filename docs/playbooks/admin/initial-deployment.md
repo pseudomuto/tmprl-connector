@@ -500,6 +500,120 @@ about a minute of the Secret changing.
 >   and new roots in one bundle Secret, re-issue the issuing CA from the new root, let sites renew, then
 >   drop the old root.
 
+## Separate Temporal credentials per plane
+
+By default both planes share the top-level `temporal` block, so they authenticate to Temporal as one identity. To give
+each plane its own, set `controlplane.temporal` (used by the control plane server and worker) and/or
+`dataplane.temporal` (used by the data plane). Each has the same shape as `temporal`:
+
+```yaml
+temporal:                # used by any plane with no block of its own
+  hostPort: temporal-frontend.temporal.svc:7233
+  namespace: tmprl
+
+dataplane:
+  temporal:              # replaces the block above for the data plane
+    hostPort: temporal-frontend.temporal.svc:7233
+    namespace: tmprl
+    tls:
+      enabled: true
+      secretName: tmprl-dataplane-temporal-tls
+      caCert: true
+      clientCert: true
+```
+
+- A plane's block replaces the top-level one wholesale. Nothing is merged field by field, so it needs its own
+  `hostPort` and `namespace`, and one plane's certificate is never paired with another's key.
+- A plane with no block of its own renders exactly what it did before.
+- A pod mounts only the Secrets of the block it uses. The data plane never mounts the control plane's, and the control
+  plane never mounts the data plane's.
+- The chart's checks apply to whichever block each enabled plane uses, and name it in the error
+  (`dataplane.temporal.hostPort is required`).
+
+### Why bother
+
+The data plane only needs to start workflows, send updates to them, and wait for the results. It never needs to run a
+workflow or an activity. But a Temporal Cloud namespace role can't express that: a role that lets an identity start
+workflows and send updates also lets it poll the task queue, so a stolen data plane credential could poll
+`tmprl-controlplane`, take workflow tasks, and respond to them. Enforcing the split needs a custom `authorization.Authorizer`,
+which only a self-hosted Temporal server supports. With Temporal Cloud, separate credentials still limit the blast
+radius of a leak and let you revoke one plane without the other, but they don't stop the data plane from polling.
+
+### The self-hosted authorizer recipe
+
+Give the data plane its own identity (a client certificate with its own subject, say), and have the server's
+authorizer allow it only these WorkflowService calls in the tmprl namespace:
+
+- `GetSystemInfo`: the SDK sends it once, before the client's first call (the client is lazy, so not at startup).
+- `ExecuteMultiOperation`: `Heartbeat` and `Report` send update-with-start, a start plus an update in one call.
+- `PollWorkflowExecutionUpdate`: the update handle's `Get` sends it when the update's result isn't in the
+  `ExecuteMultiOperation` reply.
+
+The data plane calls nothing else. In particular, it never starts, signals, or terminates a workflow on its own: those
+(`StartWorkflowExecution`, `SignalWorkflowExecution`, `TerminateWorkflowExecution`) are the control plane's. Deny
+everything else to the data plane's identity, and name these explicitly in your tests:
+
+- `PollWorkflowTaskQueue` and `PollActivityTaskQueue`;
+- every `Respond*` call (`RespondWorkflowTaskCompleted`, `RespondWorkflowTaskFailed`, `RespondActivityTaskCompleted`,
+  and the rest);
+- the namespace, operator, and admin services.
+
+`DescribeNamespace` is issued only by workers, so the data plane doesn't need it. The control plane server and worker
+keep whatever access they have now: the worker polls and responds, and the server starts, signals, and terminates
+workflows. The list comes from the SDK v1.52.0 calls behind `sitewf.Client.Heartbeat` and `taskwf.Client.Report`. If
+you upgrade the SDK or change what the data plane calls, rederive it before you tighten the authorizer, because a call
+you miss fails the data plane's heartbeats with `PermissionDenied`.
+
+Here is a sketch of the authorizer, to adapt to your server's claim mapper and version. It hasn't been tested.
+
+```go
+package authz
+
+import (
+	"context"
+
+	"go.temporal.io/server/common/authorization"
+)
+
+// dataPlaneSubject is the Subject your ClaimMapper sets for the data plane's
+// client certificate.
+const dataPlaneSubject = "tmprl-dataplane"
+
+var dataPlaneAllowed = map[string]bool{
+	"GetSystemInfo":               true,
+	"ExecuteMultiOperation":       true,
+	"PollWorkflowExecutionUpdate": true,
+}
+
+type authorizer struct {
+	next authorization.Authorizer // your existing rules, for everyone else
+}
+
+func (a authorizer) Authorize(
+	ctx context.Context,
+	claims *authorization.Claims,
+	target *authorization.CallTarget,
+) (authorization.Result, error) {
+	if claims != nil && claims.Subject == dataPlaneSubject {
+		// Check target.APIName's exact form (full method or short name) on
+		// your server version before relying on this.
+		if dataPlaneAllowed[target.APIName] {
+			return authorization.Result{Decision: authorization.DecisionAllow}, nil
+		}
+
+		return authorization.Result{
+			Decision: authorization.DecisionDeny,
+			Reason:   "the data plane may only start and update workflows",
+		}, nil
+	}
+
+	return a.next.Authorize(ctx, claims, target)
+}
+```
+
+Once it's in place, check it from the data plane's identity: a heartbeat succeeds, and `PollWorkflowTaskQueue` against
+the task queue returns `PermissionDenied`.
+
 ## If global admins are locked out
 
 The API refuses to delete or strip the platform account's last admin-capable provider, so this usually means the

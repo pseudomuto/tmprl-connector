@@ -179,3 +179,148 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "temporal.tls.secretName is set but neither temporal.tls.caCert nor temporal.tls.clientCert is"
+
+  - it: requires a Temporal frontend in controlplane.temporal
+    set:
+      dataplane.enabled: true
+      controlplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      controlplane.temporal:
+        namespace: tmprl
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "controlplane.temporal.hostPort is required"
+
+  - it: requires a Temporal namespace in controlplane.temporal
+    set:
+      dataplane.enabled: true
+      controlplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      controlplane.temporal:
+        hostPort: t.example.com:7233
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "controlplane.temporal.namespace is required"
+
+  - it: fails controlplane.temporal TLS settings without TLS enabled
+    set:
+      dataplane.enabled: true
+      controlplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      controlplane.temporal:
+        hostPort: t.example.com:7233
+        namespace: tmprl
+        tls:
+          serverName: t.example.com
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "controlplane.temporal.tls.serverName requires controlplane.temporal.tls.enabled"
+
+  - it: fails a controlplane.temporal API key combined with a client certificate
+    set:
+      dataplane.enabled: true
+      controlplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      controlplane.temporal:
+        hostPort: t.example.com:7233
+        namespace: tmprl
+        tls:
+          enabled: true
+          secretName: t-tls
+          clientCert: true
+        apiKey:
+          secretName: t-key
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "controlplane.temporal.apiKey.secretName can't be combined with controlplane.temporal.tls.clientCert"
+
+  - it: requires a Temporal frontend in dataplane.temporal
+    set:
+      dataplane.enabled: true
+      controlplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      dataplane.temporal:
+        namespace: tmprl
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "dataplane.temporal.hostPort is required"
+
+  - it: requires a Temporal namespace in dataplane.temporal
+    set:
+      dataplane.enabled: true
+      controlplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      dataplane.temporal:
+        hostPort: t.example.com:7233
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "dataplane.temporal.namespace is required"
+
+  - it: fails dataplane.temporal TLS settings without TLS enabled
+    set:
+      dataplane.enabled: true
+      controlplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      dataplane.temporal:
+        hostPort: t.example.com:7233
+        namespace: tmprl
+        tls:
+          serverName: t.example.com
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "dataplane.temporal.tls.serverName requires dataplane.temporal.tls.enabled"
+
+  - it: fails a dataplane.temporal API key combined with a client certificate
+    set:
+      dataplane.enabled: true
+      controlplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      dataplane.temporal:
+        hostPort: t.example.com:7233
+        namespace: tmprl
+        tls:
+          enabled: true
+          secretName: t-tls
+          clientCert: true
+        apiKey:
+          secretName: t-key
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "dataplane.temporal.apiKey.secretName can't be combined with dataplane.temporal.tls.clientCert"
+
+  - it: accepts per-plane Temporal blocks without a top-level frontend
+    set:
+      dataplane.enabled: true
+      controlplane.enabled: true
+      controlplane.temporal:
+        hostPort: cp.example.com:7233
+        namespace: cp
+      dataplane.temporal:
+        hostPort: dp.example.com:7233
+        namespace: dp
+    template: templates/validate.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: checks the top-level Temporal block for a plane with no block of its own
+    set:
+      dataplane.enabled: true
+      controlplane.enabled: true
+      temporal.tls.serverName: temporal.example.com
+      temporal.hostPort: temporal.example.com:7233
+      controlplane.temporal:
+        hostPort: cp.example.com:7233
+        namespace: cp
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "temporal.tls.serverName requires temporal.tls.enabled"
