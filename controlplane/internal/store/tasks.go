@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -448,14 +449,12 @@ func (s *Store) ListUnfinishedTaskIDs(ctx context.Context, accountID, siteID str
 // malformed whatever the task's state (a result that isn't a JSON object or
 // holds a NUL, a reason that isn't valid text, or either one too big).
 func (s *Store) ReportTask(ctx context.Context, accountID, id, siteID string, r TaskReport) (*Task, error) {
-	if err := validateReport(r); err != nil {
+	result, err := validateReport(r)
+	if err != nil {
 		return nil, fmt.Errorf("reporting task %q: %w", id, err)
 	}
 
-	if len(r.Result) == 0 {
-		// An empty result is no result; Postgres rejects empty bytes as JSON.
-		r.Result = nil
-	}
+	r.Result = result
 
 	return s.transitionTask(ctx, "reporting", accountID, id, func(q *dbq.Queries, cur dbq.Task) (dbq.Task, error) {
 		if cur.SiteID != siteID {
@@ -593,41 +592,60 @@ func canReport(from, to TaskState, cancelRequested bool) bool {
 	}
 }
 
-// validateReport checks what ReportTask can check without the task.
-func validateReport(r TaskReport) error {
+// validateReport checks what ReportTask can check without the task. It
+// returns the result to store: nil for none, otherwise the decoded result
+// encoded again. Go turns a lone UTF-16 surrogate escape into U+FFFD, which
+// jsonb accepts; the raw escape it rejects, as a retryable internal error.
+func validateReport(r TaskReport) (json.RawMessage, error) {
 	if utf8.RuneCountInString(r.Reason) > maxTaskReasonChars {
-		return fmt.Errorf("%w: reason is over %d characters", ErrInvalidReport, maxTaskReasonChars)
+		return nil, fmt.Errorf("%w: reason is over %d characters", ErrInvalidReport, maxTaskReasonChars)
 	}
 
 	// Postgres's text type rejects NUL and invalid UTF-8.
 	if strings.ContainsRune(r.Reason, 0) || !utf8.ValidString(r.Reason) {
-		return fmt.Errorf("%w: reason isn't valid text", ErrInvalidReport)
+		return nil, fmt.Errorf("%w: reason isn't valid text", ErrInvalidReport)
 	}
 
+	// An empty result is no result; Postgres rejects empty bytes as JSON.
 	if len(r.Result) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	if r.State != TaskSucceeded && r.State != TaskFailed {
-		return fmt.Errorf("%w: a %s report can't have a result", ErrInvalidReport, r.State)
+		return nil, fmt.Errorf("%w: a %s report can't have a result", ErrInvalidReport, r.State)
 	}
 
+	tooBig := fmt.Errorf("%w: result is over %d bytes", ErrInvalidReport, maxTaskResultBytes)
 	if len(r.Result) > maxTaskResultBytes {
-		return fmt.Errorf("%w: result is over %d bytes", ErrInvalidReport, maxTaskResultBytes)
+		return nil, tooBig
 	}
 
 	var object map[string]any
 	if err := json.Unmarshal(r.Result, &object); err != nil || object == nil {
-		return fmt.Errorf("%w: result isn't a JSON object", ErrInvalidReport)
+		return nil, fmt.Errorf("%w: result isn't a JSON object", ErrInvalidReport)
 	}
 
 	// jsonb can't hold a NUL (JSON's \u0000 escape), which would otherwise
 	// come back from the database as a retryable internal error.
 	if hasNUL(object) {
-		return fmt.Errorf("%w: result contains a NUL character", ErrInvalidReport)
+		return nil, fmt.Errorf("%w: result contains a NUL character", ErrInvalidReport)
 	}
 
-	return nil
+	var buf bytes.Buffer
+
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+
+	if err := enc.Encode(object); err != nil {
+		return nil, fmt.Errorf("%w: encoding result: %w", ErrInvalidReport, err)
+	}
+
+	encoded := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	if len(encoded) > maxTaskResultBytes {
+		return nil, tooBig
+	}
+
+	return encoded, nil
 }
 
 // hasNUL reports whether a decoded JSON value has a NUL in a string or key.

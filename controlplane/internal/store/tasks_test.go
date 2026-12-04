@@ -719,6 +719,45 @@ func TestReportTask(t *testing.T) {
 		require.NotNil(t, got.Result)
 	})
 
+	t.Run("a lone surrogate in a result value is stored as U+FFFD", func(t *testing.T) {
+		id := start(t, store.TaskRunning)
+
+		got, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskSucceeded, Result: json.RawMessage(`{"a":"x\ud800y"}`)})
+		require.NoError(t, err)
+		require.JSONEq(t, "{\"a\":\"x\ufffdy\"}", string(got.Result))
+
+		read, err := s.GetTask(t.Context(), acme.ID, id)
+		require.NoError(t, err)
+		require.JSONEq(t, "{\"a\":\"x\ufffdy\"}", string(read.Result))
+	})
+
+	t.Run("a lone surrogate in a result key is stored as U+FFFD", func(t *testing.T) {
+		id := start(t, store.TaskRunning)
+
+		got, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskFailed, Result: json.RawMessage(`{"k\udc00":[1,"\ud83d"]}`)})
+		require.NoError(t, err)
+		require.JSONEq(t, "{\"k\ufffd\":[1,\"\ufffd\"]}", string(got.Result))
+	})
+
+	t.Run("a valid surrogate pair round-trips", func(t *testing.T) {
+		id := start(t, store.TaskRunning)
+
+		got, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskSucceeded, Result: json.RawMessage(`{"a":"\ud83d\ude00 <&>"}`)})
+		require.NoError(t, err)
+		require.JSONEq(t, "{\"a\":\"\U0001F600 <&>\"}", string(got.Result))
+	})
+
+	t.Run("a result over 256 KiB is still invalid after the rewrite", func(t *testing.T) {
+		id := start(t, store.TaskRunning)
+
+		_, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskSucceeded, Result: bigObject(262145)})
+		require.ErrorIs(t, err, store.ErrInvalidReport)
+	})
+
 	t.Run("an empty result is no result", func(t *testing.T) {
 		id := start(t, store.TaskRunning)
 
