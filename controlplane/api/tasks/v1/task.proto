@@ -62,4 +62,12 @@ export message Task {
 
   // When the task finished. Unset until it does.
   google.protobuf.Timestamp finished_at = 16;
+
+  // The task's result, as reported by the site with a final state. Unset until
+  // a final report has one.
+  google.protobuf.Struct result = 17;
+
+  // When a global admin asked to cancel the task. Unset unless they did. A
+  // delivered task stays in its state until the site reports it cancelled.
+  google.protobuf.Timestamp cancel_requested_time = 18;
 }

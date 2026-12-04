@@ -1,0 +1,27 @@
+edition = "2024";
+
+package taskreports.v1;
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/dataplane/api/taskreports/v1;taskreports";
+
+// ReportState is a state a site reports for a task it was delivered.
+export enum ReportState {
+  // The zero value; never a valid report.
+  REPORT_STATE_UNSPECIFIED = 0;
+
+  // The site's operator has accepted the task.
+  REPORT_STATE_ACCEPTED = 1;
+
+  // The task's Job is running.
+  REPORT_STATE_RUNNING = 2;
+
+  // The Job finished successfully. A result may accompany it.
+  REPORT_STATE_SUCCEEDED = 3;
+
+  // The Job failed, or the site couldn't run it. A result may accompany it.
+  REPORT_STATE_FAILED = 4;
+
+  // The site stopped the task after a cancellation was requested.
+  REPORT_STATE_CANCELLED = 5;
+}

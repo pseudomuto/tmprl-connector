@@ -1,0 +1,18 @@
+edition = "2024";
+
+package taskreports.v1;
+
+import "taskreports/v1/report.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/dataplane/api/taskreports/v1;taskreports";
+
+// TaskReportsService is how a site reports the progress and result of the
+// tasks the data plane delivered to it in heartbeat responses.
+service TaskReportsService {
+  // Report records the state of one of the calling site's tasks. Only sites
+  // may call it, and only for their own tasks. Repeating a task's current
+  // state succeeds and changes nothing; an illegal transition fails with
+  // FAILED_PRECONDITION.
+  rpc Report(ReportRequest) returns (ReportResponse) {}
+}

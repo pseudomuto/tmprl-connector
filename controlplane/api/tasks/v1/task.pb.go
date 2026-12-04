@@ -25,27 +25,29 @@ const (
 
 // Task is a constrained Job that a global admin asked one site to run.
 type Task struct {
-	state                     protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_AccountId      *string                `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
-	xxx_hidden_SiteId         *string                `protobuf:"bytes,2,opt,name=site_id,json=siteId"`
-	xxx_hidden_Id             *string                `protobuf:"bytes,3,opt,name=id"`
-	xxx_hidden_Kind           *string                `protobuf:"bytes,4,opt,name=kind"`
-	xxx_hidden_State          State                  `protobuf:"varint,5,opt,name=state,enum=tasks.v1.State"`
-	xxx_hidden_StateReason    *string                `protobuf:"bytes,6,opt,name=state_reason,json=stateReason"`
-	xxx_hidden_Params         *structpb.Struct       `protobuf:"bytes,7,opt,name=params"`
-	xxx_hidden_Manifest       *structpb.Struct       `protobuf:"bytes,8,opt,name=manifest"`
-	xxx_hidden_Images         []string               `protobuf:"bytes,9,rep,name=images"`
-	xxx_hidden_Permissions    *[]*Permission         `protobuf:"bytes,10,rep,name=permissions"`
-	xxx_hidden_CreatedBy      *string                `protobuf:"bytes,11,opt,name=created_by,json=createdBy"`
-	xxx_hidden_CreatedByEmail *string                `protobuf:"bytes,12,opt,name=created_by_email,json=createdByEmail"`
-	xxx_hidden_Retention      *durationpb.Duration   `protobuf:"bytes,13,opt,name=retention"`
-	xxx_hidden_CreatedAt      *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=created_at,json=createdAt"`
-	xxx_hidden_UpdatedAt      *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=updated_at,json=updatedAt"`
-	xxx_hidden_FinishedAt     *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=finished_at,json=finishedAt"`
-	XXX_raceDetectHookData    protoimpl.RaceDetectHookData
-	XXX_presence              [1]uint32
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	state                          protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_AccountId           *string                `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
+	xxx_hidden_SiteId              *string                `protobuf:"bytes,2,opt,name=site_id,json=siteId"`
+	xxx_hidden_Id                  *string                `protobuf:"bytes,3,opt,name=id"`
+	xxx_hidden_Kind                *string                `protobuf:"bytes,4,opt,name=kind"`
+	xxx_hidden_State               State                  `protobuf:"varint,5,opt,name=state,enum=tasks.v1.State"`
+	xxx_hidden_StateReason         *string                `protobuf:"bytes,6,opt,name=state_reason,json=stateReason"`
+	xxx_hidden_Params              *structpb.Struct       `protobuf:"bytes,7,opt,name=params"`
+	xxx_hidden_Manifest            *structpb.Struct       `protobuf:"bytes,8,opt,name=manifest"`
+	xxx_hidden_Images              []string               `protobuf:"bytes,9,rep,name=images"`
+	xxx_hidden_Permissions         *[]*Permission         `protobuf:"bytes,10,rep,name=permissions"`
+	xxx_hidden_CreatedBy           *string                `protobuf:"bytes,11,opt,name=created_by,json=createdBy"`
+	xxx_hidden_CreatedByEmail      *string                `protobuf:"bytes,12,opt,name=created_by_email,json=createdByEmail"`
+	xxx_hidden_Retention           *durationpb.Duration   `protobuf:"bytes,13,opt,name=retention"`
+	xxx_hidden_CreatedAt           *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=created_at,json=createdAt"`
+	xxx_hidden_UpdatedAt           *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=updated_at,json=updatedAt"`
+	xxx_hidden_FinishedAt          *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=finished_at,json=finishedAt"`
+	xxx_hidden_Result              *structpb.Struct       `protobuf:"bytes,17,opt,name=result"`
+	xxx_hidden_CancelRequestedTime *timestamppb.Timestamp `protobuf:"bytes,18,opt,name=cancel_requested_time,json=cancelRequestedTime"`
+	XXX_raceDetectHookData         protoimpl.RaceDetectHookData
+	XXX_presence                   [1]uint32
+	unknownFields                  protoimpl.UnknownFields
+	sizeCache                      protoimpl.SizeCache
 }
 
 func (x *Task) Reset() {
@@ -210,34 +212,48 @@ func (x *Task) GetFinishedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Task) GetResult() *structpb.Struct {
+	if x != nil {
+		return x.xxx_hidden_Result
+	}
+	return nil
+}
+
+func (x *Task) GetCancelRequestedTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.xxx_hidden_CancelRequestedTime
+	}
+	return nil
+}
+
 func (x *Task) SetAccountId(v string) {
 	x.xxx_hidden_AccountId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 18)
 }
 
 func (x *Task) SetSiteId(v string) {
 	x.xxx_hidden_SiteId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 18)
 }
 
 func (x *Task) SetId(v string) {
 	x.xxx_hidden_Id = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 18)
 }
 
 func (x *Task) SetKind(v string) {
 	x.xxx_hidden_Kind = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 18)
 }
 
 func (x *Task) SetState(v State) {
 	x.xxx_hidden_State = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 18)
 }
 
 func (x *Task) SetStateReason(v string) {
 	x.xxx_hidden_StateReason = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 18)
 }
 
 func (x *Task) SetParams(v *structpb.Struct) {
@@ -258,12 +274,12 @@ func (x *Task) SetPermissions(v []*Permission) {
 
 func (x *Task) SetCreatedBy(v string) {
 	x.xxx_hidden_CreatedBy = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 10, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 10, 18)
 }
 
 func (x *Task) SetCreatedByEmail(v string) {
 	x.xxx_hidden_CreatedByEmail = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 11, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 11, 18)
 }
 
 func (x *Task) SetRetention(v *durationpb.Duration) {
@@ -280,6 +296,14 @@ func (x *Task) SetUpdatedAt(v *timestamppb.Timestamp) {
 
 func (x *Task) SetFinishedAt(v *timestamppb.Timestamp) {
 	x.xxx_hidden_FinishedAt = v
+}
+
+func (x *Task) SetResult(v *structpb.Struct) {
+	x.xxx_hidden_Result = v
+}
+
+func (x *Task) SetCancelRequestedTime(v *timestamppb.Timestamp) {
+	x.xxx_hidden_CancelRequestedTime = v
 }
 
 func (x *Task) HasAccountId() bool {
@@ -380,6 +404,20 @@ func (x *Task) HasFinishedAt() bool {
 	return x.xxx_hidden_FinishedAt != nil
 }
 
+func (x *Task) HasResult() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Result != nil
+}
+
+func (x *Task) HasCancelRequestedTime() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_CancelRequestedTime != nil
+}
+
 func (x *Task) ClearAccountId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_AccountId = nil
@@ -444,6 +482,14 @@ func (x *Task) ClearFinishedAt() {
 	x.xxx_hidden_FinishedAt = nil
 }
 
+func (x *Task) ClearResult() {
+	x.xxx_hidden_Result = nil
+}
+
+func (x *Task) ClearCancelRequestedTime() {
+	x.xxx_hidden_CancelRequestedTime = nil
+}
+
 type Task_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -481,6 +527,12 @@ type Task_builder struct {
 	UpdatedAt *timestamppb.Timestamp
 	// When the task finished. Unset until it does.
 	FinishedAt *timestamppb.Timestamp
+	// The task's result, as reported by the site with a final state. Unset until
+	// a final report has one.
+	Result *structpb.Struct
+	// When a global admin asked to cancel the task. Unset unless they did. A
+	// delivered task stays in its state until the site reports it cancelled.
+	CancelRequestedTime *timestamppb.Timestamp
 }
 
 func (b0 Task_builder) Build() *Task {
@@ -488,27 +540,27 @@ func (b0 Task_builder) Build() *Task {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.AccountId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 18)
 		x.xxx_hidden_AccountId = b.AccountId
 	}
 	if b.SiteId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 18)
 		x.xxx_hidden_SiteId = b.SiteId
 	}
 	if b.Id != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 18)
 		x.xxx_hidden_Id = b.Id
 	}
 	if b.Kind != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 18)
 		x.xxx_hidden_Kind = b.Kind
 	}
 	if b.State != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 18)
 		x.xxx_hidden_State = *b.State
 	}
 	if b.StateReason != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 18)
 		x.xxx_hidden_StateReason = b.StateReason
 	}
 	x.xxx_hidden_Params = b.Params
@@ -516,17 +568,19 @@ func (b0 Task_builder) Build() *Task {
 	x.xxx_hidden_Images = b.Images
 	x.xxx_hidden_Permissions = &b.Permissions
 	if b.CreatedBy != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 18)
 		x.xxx_hidden_CreatedBy = b.CreatedBy
 	}
 	if b.CreatedByEmail != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 11, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 11, 18)
 		x.xxx_hidden_CreatedByEmail = b.CreatedByEmail
 	}
 	x.xxx_hidden_Retention = b.Retention
 	x.xxx_hidden_CreatedAt = b.CreatedAt
 	x.xxx_hidden_UpdatedAt = b.UpdatedAt
 	x.xxx_hidden_FinishedAt = b.FinishedAt
+	x.xxx_hidden_Result = b.Result
+	x.xxx_hidden_CancelRequestedTime = b.CancelRequestedTime
 	return m0
 }
 
@@ -534,7 +588,7 @@ var File_tasks_v1_task_proto protoreflect.FileDescriptor
 
 const file_tasks_v1_task_proto_rawDesc = "" +
 	"\n" +
-	"\x13tasks/v1/task.proto\x12\btasks.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x19tasks/v1/permission.proto\x1a\x14tasks/v1/state.proto\"\x99\x05\n" +
+	"\x13tasks/v1/task.proto\x12\btasks.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x19tasks/v1/permission.proto\x1a\x14tasks/v1/state.proto\"\x9a\x06\n" +
 	"\x04Task\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x17\n" +
@@ -557,7 +611,9 @@ const file_tasks_v1_task_proto_rawDesc = "" +
 	"\n" +
 	"updated_at\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12;\n" +
 	"\vfinished_at\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"finishedAtX\x02B\xa4\x01\n" +
+	"finishedAt\x12/\n" +
+	"\x06result\x18\x11 \x01(\v2\x17.google.protobuf.StructR\x06result\x12N\n" +
+	"\x15cancel_requested_time\x18\x12 \x01(\v2\x1a.google.protobuf.TimestampR\x13cancelRequestedTimeX\x02B\xa4\x01\n" +
 	"\fcom.tasks.v1B\tTaskProtoP\x01ZEgithub.com/pseudomuto/tmprl-connector/controlplane/api/tasks/v1;tasks\xa2\x02\x03TXX\xaa\x02\bTasks.V1\xca\x02\bTasks\\V1\xe2\x02\x14Tasks\\V1\\GPBMetadata\xea\x02\tTasks::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_tasks_v1_task_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
@@ -570,19 +626,21 @@ var file_tasks_v1_task_proto_goTypes = []any{
 	(*timestamppb.Timestamp)(nil), // 5: google.protobuf.Timestamp
 }
 var file_tasks_v1_task_proto_depIdxs = []int32{
-	1, // 0: tasks.v1.Task.state:type_name -> tasks.v1.State
-	2, // 1: tasks.v1.Task.params:type_name -> google.protobuf.Struct
-	2, // 2: tasks.v1.Task.manifest:type_name -> google.protobuf.Struct
-	3, // 3: tasks.v1.Task.permissions:type_name -> tasks.v1.Permission
-	4, // 4: tasks.v1.Task.retention:type_name -> google.protobuf.Duration
-	5, // 5: tasks.v1.Task.created_at:type_name -> google.protobuf.Timestamp
-	5, // 6: tasks.v1.Task.updated_at:type_name -> google.protobuf.Timestamp
-	5, // 7: tasks.v1.Task.finished_at:type_name -> google.protobuf.Timestamp
-	8, // [8:8] is the sub-list for method output_type
-	8, // [8:8] is the sub-list for method input_type
-	8, // [8:8] is the sub-list for extension type_name
-	8, // [8:8] is the sub-list for extension extendee
-	0, // [0:8] is the sub-list for field type_name
+	1,  // 0: tasks.v1.Task.state:type_name -> tasks.v1.State
+	2,  // 1: tasks.v1.Task.params:type_name -> google.protobuf.Struct
+	2,  // 2: tasks.v1.Task.manifest:type_name -> google.protobuf.Struct
+	3,  // 3: tasks.v1.Task.permissions:type_name -> tasks.v1.Permission
+	4,  // 4: tasks.v1.Task.retention:type_name -> google.protobuf.Duration
+	5,  // 5: tasks.v1.Task.created_at:type_name -> google.protobuf.Timestamp
+	5,  // 6: tasks.v1.Task.updated_at:type_name -> google.protobuf.Timestamp
+	5,  // 7: tasks.v1.Task.finished_at:type_name -> google.protobuf.Timestamp
+	2,  // 8: tasks.v1.Task.result:type_name -> google.protobuf.Struct
+	5,  // 9: tasks.v1.Task.cancel_requested_time:type_name -> google.protobuf.Timestamp
+	10, // [10:10] is the sub-list for method output_type
+	10, // [10:10] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_tasks_v1_task_proto_init() }

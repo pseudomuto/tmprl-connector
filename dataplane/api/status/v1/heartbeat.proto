@@ -3,6 +3,7 @@ edition = "2024";
 package status.v1;
 
 import "buf/validate/validate.proto";
+import "status/v1/delivered_task.proto";
 
 option features.default_symbol_visibility = STRICT;
 option go_package = "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1;status";
@@ -28,4 +29,12 @@ export message HeartbeatRequest {
 }
 
 // HeartbeatResponse is the result of StatusService.Heartbeat.
-export message HeartbeatResponse {}
+export message HeartbeatResponse {
+  // Pending tasks for the site to run, oldest first, at most 10. Empty unless
+  // the request said tasks are enabled.
+  repeated DeliveredTask tasks = 1;
+
+  // The IDs of delivered tasks a global admin asked to cancel, at most 100.
+  // Sent whether or not tasks are enabled.
+  repeated string cancel_task_ids = 2;
+}

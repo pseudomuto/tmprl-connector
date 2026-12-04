@@ -1,0 +1,29 @@
+edition = "2024";
+
+package status.v1;
+
+import "google/protobuf/duration.proto";
+import "status/v1/permission.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1;status";
+
+// DeliveredTask is a pending task handed to a site in a heartbeat response.
+// The site reports its progress with taskreports.v1.TaskReportsService.
+export message DeliveredTask {
+  // The task's ID, a UUID. Reports use it.
+  string id = 1;
+
+  // The name of the task's kind, such as "noop".
+  string kind = 2;
+
+  // The Job manifest to run, as JSON (a batch/v1 Job).
+  bytes manifest = 3;
+
+  // The RBAC rules the Job is granted at the site.
+  repeated Permission permissions = 4;
+
+  // How long the finished task is kept before it's removed. Unset when the
+  // task is kept for the default time.
+  google.protobuf.Duration retention = 5;
+}

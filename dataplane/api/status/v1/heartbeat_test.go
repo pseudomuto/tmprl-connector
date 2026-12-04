@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"buf.build/go/protovalidate"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
 )
@@ -95,4 +97,27 @@ func images(n int) []string {
 		out[i] = fmt.Sprintf("ghcr.io/acme/app%d@sha256:%s", i, strings.Repeat("a", 64))
 	}
 	return out
+}
+
+func TestHeartbeatResponseCarriesDeliveries(t *testing.T) {
+	t.Parallel()
+
+	resp := status.HeartbeatResponse_builder{
+		Tasks: []*status.DeliveredTask{status.DeliveredTask_builder{
+			Id:       new("t1"),
+			Kind:     new("noop"),
+			Manifest: []byte(`{}`),
+			Permissions: []*status.Permission{status.Permission_builder{
+				Verb: new("get"), Group: new(""), Resource: new("pods"), Name: new("p"),
+			}.Build()},
+			Retention: durationpb.New(time.Hour),
+		}.Build()},
+		CancelTaskIds: []string{"t2"},
+	}.Build()
+
+	require.Len(t, resp.GetTasks(), 1)
+	require.Equal(t, "noop", resp.GetTasks()[0].GetKind())
+	require.Equal(t, "pods", resp.GetTasks()[0].GetPermissions()[0].GetResource())
+	require.Equal(t, time.Hour, resp.GetTasks()[0].GetRetention().AsDuration())
+	require.Equal(t, []string{"t2"}, resp.GetCancelTaskIds())
 }

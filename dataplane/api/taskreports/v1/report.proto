@@ -1,0 +1,46 @@
+edition = "2024";
+
+package taskreports.v1;
+
+import "buf/validate/validate.proto";
+import "taskreports/v1/state.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/dataplane/api/taskreports/v1;taskreports";
+
+// ReportRequest is the input to TaskReportsService.Report. The reporting site
+// and its account come from the caller's certificate, never the request.
+export message ReportRequest {
+  option (buf.validate.message).cel = {
+    id: "report.result.final_state"
+    message: "result is allowed only with REPORT_STATE_SUCCEEDED or REPORT_STATE_FAILED"
+    expression: "size(this.result) == 0 || this.state == 3 || this.state == 4"
+  };
+
+  // The ID of the task, a UUID.
+  string task_id = 1 [
+    (buf.validate.field).string.uuid = true,
+    (buf.validate.field).required = true
+  ];
+
+  // The state the task is in. It must be a defined state other than
+  // REPORT_STATE_UNSPECIFIED.
+  ReportState state = 2 [
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    },
+    (buf.validate.field).required = true
+  ];
+
+  // Why the task is in this state, such as why it failed. Optional, at most
+  // 1024 characters.
+  string reason = 3 [(buf.validate.field).string.max_len = 1024];
+
+  // The task's result, a JSON object of at most 262144 bytes (256 KiB).
+  // Allowed only with REPORT_STATE_SUCCEEDED or REPORT_STATE_FAILED.
+  bytes result = 4 [(buf.validate.field).bytes.max_len = 262144];
+}
+
+// ReportResponse is the result of TaskReportsService.Report.
+export message ReportResponse {}

@@ -13,6 +13,7 @@ import (
 
 	_ "github.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1"
 	_ "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
+	_ "github.com/pseudomuto/tmprl-connector/dataplane/api/taskreports/v1"
 )
 
 // strictVisibility matches the option on a line of its own, so a commented

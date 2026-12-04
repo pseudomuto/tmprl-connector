@@ -153,9 +153,11 @@ func (b0 HeartbeatRequest_builder) Build() *HeartbeatRequest {
 
 // HeartbeatResponse is the result of StatusService.Heartbeat.
 type HeartbeatResponse struct {
-	state         protoimpl.MessageState `protogen:"opaque.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                    protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Tasks         *[]*DeliveredTask      `protobuf:"bytes,1,rep,name=tasks"`
+	xxx_hidden_CancelTaskIds []string               `protobuf:"bytes,2,rep,name=cancel_task_ids,json=cancelTaskIds"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *HeartbeatResponse) Reset() {
@@ -183,15 +185,47 @@ func (x *HeartbeatResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
+func (x *HeartbeatResponse) GetTasks() []*DeliveredTask {
+	if x != nil {
+		if x.xxx_hidden_Tasks != nil {
+			return *x.xxx_hidden_Tasks
+		}
+	}
+	return nil
+}
+
+func (x *HeartbeatResponse) GetCancelTaskIds() []string {
+	if x != nil {
+		return x.xxx_hidden_CancelTaskIds
+	}
+	return nil
+}
+
+func (x *HeartbeatResponse) SetTasks(v []*DeliveredTask) {
+	x.xxx_hidden_Tasks = &v
+}
+
+func (x *HeartbeatResponse) SetCancelTaskIds(v []string) {
+	x.xxx_hidden_CancelTaskIds = v
+}
+
 type HeartbeatResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
+	// Pending tasks for the site to run, oldest first, at most 10. Empty unless
+	// the request said tasks are enabled.
+	Tasks []*DeliveredTask
+	// The IDs of delivered tasks a global admin asked to cancel, at most 100.
+	// Sent whether or not tasks are enabled.
+	CancelTaskIds []string
 }
 
 func (b0 HeartbeatResponse_builder) Build() *HeartbeatResponse {
 	m0 := &HeartbeatResponse{}
 	b, x := &b0, m0
 	_, _ = b, x
+	x.xxx_hidden_Tasks = &b.Tasks
+	x.xxx_hidden_CancelTaskIds = b.CancelTaskIds
 	return m0
 }
 
@@ -199,12 +233,14 @@ var File_status_v1_heartbeat_proto protoreflect.FileDescriptor
 
 const file_status_v1_heartbeat_proto_rawDesc = "" +
 	"\n" +
-	"\x19status/v1/heartbeat.proto\x12\tstatus.v1\x1a\x1bbuf/validate/validate.proto\"\xbf\x01\n" +
+	"\x19status/v1/heartbeat.proto\x12\tstatus.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1estatus/v1/delivered_task.proto\"\xbf\x01\n" +
 	"\x10HeartbeatRequest\x122\n" +
 	"\x10operator_version\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x18@R\x0foperatorVersion\x12P\n" +
 	"\x0eallowed_images\x18\x02 \x03(\tB)\xbaH&\x92\x01#\x10d\"\x1fr\x1d\x18\x80\x042\x18^.+@sha256:[0-9a-f]{64}$R\rallowedImages\x12#\n" +
-	"\rtasks_enabled\x18\x03 \x01(\bR\ftasksEnabledX\x02\"\x15\n" +
-	"\x11HeartbeatResponseX\x02B\xad\x01\n" +
+	"\rtasks_enabled\x18\x03 \x01(\bR\ftasksEnabledX\x02\"m\n" +
+	"\x11HeartbeatResponse\x12.\n" +
+	"\x05tasks\x18\x01 \x03(\v2\x18.status.v1.DeliveredTaskR\x05tasks\x12&\n" +
+	"\x0fcancel_task_ids\x18\x02 \x03(\tR\rcancelTaskIdsX\x02B\xad\x01\n" +
 	"\rcom.status.v1B\x0eHeartbeatProtoP\x01ZDgithub.com/pseudomuto/tmprl-connector/dataplane/api/status/v1;status\xa2\x02\x03SXX\xaa\x02\tStatus.V1\xca\x02\tStatus\\V1\xe2\x02\x15Status\\V1\\GPBMetadata\xea\x02\n" +
 	"Status::V1\x92\x03\x00b\beditionsp\xe9\a"
 
@@ -212,13 +248,15 @@ var file_status_v1_heartbeat_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_status_v1_heartbeat_proto_goTypes = []any{
 	(*HeartbeatRequest)(nil),  // 0: status.v1.HeartbeatRequest
 	(*HeartbeatResponse)(nil), // 1: status.v1.HeartbeatResponse
+	(*DeliveredTask)(nil),     // 2: status.v1.DeliveredTask
 }
 var file_status_v1_heartbeat_proto_depIdxs = []int32{
-	0, // [0:0] is the sub-list for method output_type
-	0, // [0:0] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	2, // 0: status.v1.HeartbeatResponse.tasks:type_name -> status.v1.DeliveredTask
+	1, // [1:1] is the sub-list for method output_type
+	1, // [1:1] is the sub-list for method input_type
+	1, // [1:1] is the sub-list for extension type_name
+	1, // [1:1] is the sub-list for extension extendee
+	0, // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_status_v1_heartbeat_proto_init() }
@@ -226,6 +264,7 @@ func file_status_v1_heartbeat_proto_init() {
 	if File_status_v1_heartbeat_proto != nil {
 		return
 	}
+	file_status_v1_delivered_task_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
