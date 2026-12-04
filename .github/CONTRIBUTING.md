@@ -71,7 +71,8 @@ controlplane/          The control plane (users), self-contained:
                          whether a waiting task is blocked or pending
   internal/worker/       The Temporal worker (`controlplane worker`) that polls the task queue and runs the workflows
   internal/workflows/    Temporal workflows and activities the worker runs, one package per workflow (site/, task/)
-dataplane/             The data plane (sites), laid out the same way as controlplane/
+dataplane/             The data plane (sites), laid out the same way as controlplane/; its api/ has one directory
+                       per API package (certificates, status, taskreports, each v1)
 internal/server/       gRPC server plumbing shared by the API servers (TLS, interceptors, authorization, health)
 internal/identity/     Client trust (root CAs, denylist, verifying the Dex broker's tokens) and tenant identity
 internal/temporal/     Temporal client config shared by both planes, and the workflow contracts: sitewf/ (each site's

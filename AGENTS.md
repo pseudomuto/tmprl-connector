@@ -10,7 +10,8 @@ A Kubernetes operator (`operator/`) plus two multi-tenant gRPC API servers built
 - the control plane (`controlplane/`), which users call with OIDC bearer tokens to manage accounts and issue sites'
   first certificates;
 - the data plane (`dataplane/`), which sites (through the operator in each site's cluster) call with their client
-  certificates (over mTLS or as signed assertions) to send heartbeats and renew their certificates.
+  certificates (over mTLS or as signed assertions) to send heartbeats (whose responses deliver their tasks), report on
+  those tasks, and renew their certificates.
 
 Identity and trust live in `internal/identity`.
 
@@ -69,9 +70,9 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   the data plane's `--temporal-*` flags), the lazy `NewClient` every process builds its client with, and the task queue
   (`TaskQueue`). Its `sitewf` package is the contract for each site's workflow (`WorkflowID`, the heartbeat update, and
   `Client`, which wraps the only calls the planes make: the data plane's heartbeat and the control plane's `End` when a
-  site is deleted). Its `taskwf` package is the same for each task's workflow (`WorkflowID`, `NudgeSignal`, and
-  `Client`, whose `Start` and `Nudge` the control plane calls). Nothing else builds a Temporal client or a site or task
-  workflow ID.
+  site is deleted). Its `taskwf` package is the same for each task's workflow (`WorkflowID`, `NudgeSignal`,
+  `ReportUpdate`, and `Client`, whose `Start` and `Nudge` the control plane calls and whose `Report` the data plane
+  calls). Nothing else builds a Temporal client or a site or task workflow ID.
 - `controlplane/internal/workflows` holds the workflows and activities the control plane worker runs, one package per
   workflow (`site`, `task`). Only `controlplane worker` registers them; the servers only start, update, signal, and end
   workflows through `sitewf.Client` and `taskwf.Client`. Activities reach Postgres through `store`, like the rest of
@@ -218,12 +219,26 @@ maintainer, not a drive-by fix.
   or an assertion), never from the request; on the control plane, `DeleteSite` takes the account from
   `identity.TenantFromContext`. The site workflow takes its account and site only from its own ID, never from its input
   or an update's arguments, so a caller can only reach its own site's workflow.
+- A heartbeat's response (the site's `PENDING` tasks and the delivered ones it should cancel) comes only from Postgres:
+  the site workflow's `Deliveries` activity reads the calling site's tasks from the store. The heartbeat's tasks flag
+  only narrows that read (no tasks without it; cancellations always), and never changes what anything writes.
+- The data plane serves `taskreports.v1.TaskReportsService`, tenant-scoped to the calling site (`identity.RequireSite`,
+  no `MethodRules` entry). `Report` takes the account and the reporting site from the verified site identity, never the
+  request, and sends the report to `taskwf.WorkflowID` built from the tenant's account and the requested task. A task
+  that's unknown or belongs to another site is `NotFound`, so a site learns nothing about tasks that aren't its own.
 - A task's workflow (`taskwf.WorkflowID`, `task/<account-id>/<task-id>`) has no input and takes its account and task
   only from its own ID. Its activities take only those IDs, read their authority (the task and its site's last
   reported status) from Postgres, and change a task's state only through the store's guarded transitions
   (`SetTaskWaitState`, `ExpireTask`, ...), which lock the row and refuse any move its current state doesn't allow,
   since anything holding the namespace's credentials can schedule them. Signals carry no data: `taskwf.NudgeSignal`
   only tells the workflow to re-read its task.
+- A site's report (`taskwf.ReportUpdate`) is the one exception: its authority is the reporting site, so
+  `RecordReport` also takes the report (site, state, reason, result). `store.ReportTask` still decides: a task another
+  site owns is `ErrNotFound`, and a move other than `BLOCKED`/`PENDING` to `ACCEPTED`, `ACCEPTED` to `RUNNING`,
+  `SUCCEEDED`, or `FAILED`, `RUNNING` to `SUCCEEDED` or `FAILED`, or `ACCEPTED`/`RUNNING` to `CANCELLED` once a
+  cancellation was requested is `ErrInvalidTransition`. Repeating the current state changes nothing but the task's
+  `last_reported_at`. A result must be a JSON object, kept only with `SUCCEEDED` or `FAILED`. An `ACCEPTED` or
+  `RUNNING` task whose site sends no report on it for `store.TaskReportTimeout` fails.
 - Only `controlplane worker` executes workflows and activities. The servers and the data plane are only Temporal
   clients. The worker's config file (`config.Worker`) holds only `databaseUrl`, `health`, and `temporal`, and refuses
   any other key, and the chart's worker Deployment mounts only its config and the Temporal Secrets, so the worker is
