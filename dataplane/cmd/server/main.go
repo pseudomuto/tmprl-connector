@@ -1,8 +1,10 @@
 // Command dataplane runs the data plane API server: the one each site's
 // operator calls with the site's client certificate (over mTLS or as a signed
-// assertion) to send heartbeats and renew its certificate. Heartbeats go to the
-// site's Temporal workflow, which the control plane's worker runs; the data
-// plane is only a Temporal client. It never accepts users' bearer tokens.
+// assertion) to send heartbeats, report on its tasks, and renew its
+// certificate. Heartbeats go to the site's Temporal workflow, which answers
+// with the tasks to deliver, and reports go to each task's workflow; the
+// control plane's worker runs both, and the data plane is only a Temporal
+// client. It never accepts users' bearer tokens.
 package main
 
 import (
@@ -22,6 +24,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/server"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/sitewf"
+	"github.com/pseudomuto/tmprl-connector/internal/temporal/taskwf"
 )
 
 func main() {
@@ -63,7 +66,7 @@ func main() {
 	flag.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", server.DefaultShutdownTimeout,
 		"How long to wait for in-flight RPCs on shutdown before stopping forcefully.")
 	flag.StringVar(&tc.HostPort, "temporal-host-port", "",
-		"Temporal frontend address (host:port), where heartbeats are sent. Required. Nothing connects until the first "+
+		"Temporal frontend address (host:port), where heartbeats and task reports are sent. Required. Nothing connects until the first "+
 			"heartbeat, so the data plane starts, and renews certificates, while Temporal is down.")
 	flag.StringVar(&tc.Namespace, "temporal-namespace", "default", "Temporal namespace.")
 	flag.BoolVar(&tc.TLS.Enabled, "temporal-tls", false, "Connect to Temporal over TLS.")
@@ -100,6 +103,7 @@ func main() {
 		os.Exit(1)
 	}
 	cfg.Heartbeats = sitewf.NewClient(tclient)
+	cfg.Reports = taskwf.NewClient(tclient)
 
 	srv, err := api.NewServer(cfg)
 	if err != nil {

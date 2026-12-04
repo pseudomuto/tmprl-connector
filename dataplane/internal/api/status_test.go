@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -12,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	statusv1 "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
@@ -30,6 +33,8 @@ type fakeHeartbeats struct {
 	calls    int
 	// block makes Heartbeat wait for its context, like a hung Temporal call.
 	block bool
+	// result is what Heartbeat returns on success; nil means no deliveries.
+	result *sitewf.HeartbeatResult
 }
 
 func (f *fakeHeartbeats) Heartbeat(ctx context.Context, accountID, siteID string,
@@ -38,7 +43,7 @@ func (f *fakeHeartbeats) Heartbeat(ctx context.Context, accountID, siteID string
 	f.calls++
 	f.account, f.site, f.hb = accountID, siteID, hb
 	f.deadline, f.hasDL = ctx.Deadline()
-	block, err := f.block, f.err
+	block, err, result := f.block, f.err, f.result
 	f.mu.Unlock()
 
 	if block {
@@ -48,7 +53,10 @@ func (f *fakeHeartbeats) Heartbeat(ctx context.Context, accountID, siteID string
 	if err != nil {
 		return nil, err
 	}
-	return &sitewf.HeartbeatResult{}, nil
+	if result == nil {
+		return &sitewf.HeartbeatResult{}, nil
+	}
+	return result, nil
 }
 
 func TestHeartbeatGoesToTheSiteWorkflow(t *testing.T) {
@@ -81,6 +89,92 @@ func TestHeartbeatGoesToTheSiteWorkflow(t *testing.T) {
 	require.True(t, fake.hasDL, "the heartbeat context has no deadline")
 	require.Positive(t, time.Until(fake.deadline))
 	require.LessOrEqual(t, time.Until(fake.deadline), 5*time.Second)
+}
+
+func TestHeartbeatDeliversTasks(t *testing.T) {
+	t.Parallel()
+
+	week := 7 * 24 * time.Hour
+	tests := []struct {
+		name   string
+		result *sitewf.HeartbeatResult
+		want   *statusv1.HeartbeatResponse
+	}{
+		{
+			name:   "no deliveries is an empty response",
+			result: &sitewf.HeartbeatResult{},
+			want:   statusv1.HeartbeatResponse_builder{}.Build(),
+		},
+		{
+			name: "tasks carry their manifest, permissions, and retention",
+			result: &sitewf.HeartbeatResult{
+				Tasks: []sitewf.Delivery{
+					{
+						ID:       "0b8e7c9e-3f0a-4d38-9d43-6f1c2f8c1a11",
+						Kind:     "noop",
+						Manifest: json.RawMessage(`{"apiVersion":"batch/v1","kind":"Job"}`),
+						Permissions: []sitewf.Permission{
+							{Verb: "get", Resource: "pods"},
+							{Verb: "list", Group: "apps", Resource: "deployments", Name: "web"},
+						},
+						Retention: &week,
+					},
+					{
+						ID:       "5d1f4a2b-8c3e-4f6a-9b7d-2e1c0a9f8b7c",
+						Kind:     "noop",
+						Manifest: json.RawMessage(`{}`),
+					},
+				},
+				Cancel: []string{"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"},
+			},
+			want: statusv1.HeartbeatResponse_builder{
+				Tasks: []*statusv1.DeliveredTask{
+					statusv1.DeliveredTask_builder{
+						Id:       new("0b8e7c9e-3f0a-4d38-9d43-6f1c2f8c1a11"),
+						Kind:     new("noop"),
+						Manifest: []byte(`{"apiVersion":"batch/v1","kind":"Job"}`),
+						Permissions: []*statusv1.Permission{
+							statusv1.Permission_builder{Verb: new("get"), Group: new(""), Resource: new("pods"), Name: new("")}.Build(),
+							statusv1.Permission_builder{
+								Verb: new("list"), Group: new("apps"), Resource: new("deployments"), Name: new("web"),
+							}.Build(),
+						},
+						Retention: durationpb.New(week),
+					}.Build(),
+					statusv1.DeliveredTask_builder{
+						Id:       new("5d1f4a2b-8c3e-4f6a-9b7d-2e1c0a9f8b7c"),
+						Kind:     new("noop"),
+						Manifest: []byte(`{}`),
+					}.Build(),
+				},
+				CancelTaskIds: []string{"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"},
+			}.Build(),
+		},
+		{
+			name:   "cancellations come without tasks",
+			result: &sitewf.HeartbeatResult{Cancel: []string{"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"}},
+			want: statusv1.HeartbeatResponse_builder{
+				CancelTaskIds: []string{"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"},
+			}.Build(),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			env := servertest.NewEnv(t)
+			cfg := config(t, env)
+			cfg.Heartbeats = &fakeHeartbeats{result: tt.result}
+			addr := startServer(t, cfg)
+
+			conn := servertest.Dial(t, addr, env.ClientTLS(env.AccountClient(t)))
+			resp, err := statusv1.NewStatusServiceClient(conn).Heartbeat(t.Context(),
+				statusv1.HeartbeatRequest_builder{TasksEnabled: new(true)}.Build())
+			require.NoError(t, err)
+			require.True(t, proto.Equal(tt.want, resp), "want %v, got %v", tt.want, resp)
+		})
+	}
 }
 
 func TestHeartbeatAnswersBeforeTheCallersDeadline(t *testing.T) {

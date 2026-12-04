@@ -223,6 +223,14 @@ func TestNewServerRejectsBadConfig(t *testing.T) {
 			wantErr: "config Heartbeats is required",
 		},
 		{
+			name: "no report sink",
+			cfg: func(c api.Config) api.Config {
+				c.Reports = nil
+				return c
+			},
+			wantErr: "config Reports is required",
+		},
+		{
 			name: "no TLS files",
 			cfg: func(c api.Config) api.Config {
 				c.CertFile, c.KeyFile = "", ""
@@ -270,6 +278,7 @@ func config(t *testing.T, env *servertest.Env) api.Config {
 		KeyFile:         env.ServerKeyFile,
 		ClientCAFile:    env.RootFile,
 		Heartbeats:      &fakeHeartbeats{},
+		Reports:         &fakeReports{},
 		Logger:          testr.New(t),
 		ShutdownTimeout: 5 * time.Second,
 	}

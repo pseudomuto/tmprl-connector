@@ -12,16 +12,40 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1"
 	"github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
+	"github.com/pseudomuto/tmprl-connector/dataplane/api/taskreports/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 	"github.com/pseudomuto/tmprl-connector/internal/server"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/sitewf"
+	"github.com/pseudomuto/tmprl-connector/internal/temporal/taskwf"
 )
 
-// heartbeater delivers a site's heartbeat to its workflow and returns the
-// site's deliveries. *sitewf.Client implements it.
-type heartbeater interface {
-	Heartbeat(ctx context.Context, accountID, siteID string, hb sitewf.Heartbeat) (*sitewf.HeartbeatResult, error)
-}
+const (
+	// temporalTimeout bounds how long an RPC waits on Temporal, so a down or
+	// slow cluster fails the RPC rather than hanging the operator. It is the
+	// bound for callers that send no deadline; a caller's own deadline
+	// shortens it (see deadlineMargin).
+	temporalTimeout = 5 * time.Second
+
+	// deadlineMargin is how much of a caller's remaining deadline the
+	// Temporal call leaves unused. gRPC propagates the client's deadline, so
+	// without it the client's own deadline fires first and it sees
+	// DeadlineExceeded instead of the Unavailable error the services return.
+	deadlineMargin = 2 * time.Second
+)
+
+type (
+	// heartbeater delivers a site's heartbeat to its workflow and returns
+	// the site's deliveries. *sitewf.Client implements it.
+	heartbeater interface {
+		Heartbeat(ctx context.Context, accountID, siteID string, hb sitewf.Heartbeat) (*sitewf.HeartbeatResult, error)
+	}
+
+	// reporter delivers a site's report on one of its tasks to the task's
+	// workflow. *taskwf.Client implements it.
+	reporter interface {
+		Report(ctx context.Context, accountID, taskID string, r taskwf.Report) error
+	}
+)
 
 // policy is who may call what, once authenticated. Only sites can
 // authenticate to the data plane at all; requiring one again here keeps that
@@ -89,6 +113,11 @@ type Config struct {
 	// *sitewf.Client.
 	Heartbeats heartbeater
 
+	// Reports receives the reports sites send on the tasks delivered to
+	// them, which go to each task's workflow on the control plane's worker.
+	// Required. Typically a *taskwf.Client.
+	Reports reporter
+
 	// Logger receives RPC logs, failed handshakes, and recovered panics.
 	Logger logr.Logger
 
@@ -106,6 +135,10 @@ func NewServer(cfg Config) (*server.Server, error) {
 
 	if cfg.Heartbeats == nil {
 		return nil, errors.New("config Heartbeats is required: the data plane sends site heartbeats to Temporal")
+	}
+
+	if cfg.Reports == nil {
+		return nil, errors.New("config Reports is required: the data plane sends sites' task reports to Temporal")
 	}
 
 	trust, err := identity.NewTrustStore(cfg.ClientCAFile, cfg.DenylistFile, cfg.Logger.WithName("trust"))
@@ -169,6 +202,10 @@ func NewServer(cfg Config) (*server.Server, error) {
 					heartbeats: cfg.Heartbeats,
 					logger:     cfg.Logger.WithName("status"),
 				})
+				taskreports.RegisterTaskReportsServiceServer(srv, &TaskReportsService{
+					reports: cfg.Reports,
+					logger:  cfg.Logger.WithName("taskreports"),
+				})
 				if issuer != nil {
 					certificates.RegisterCertificatesServiceServer(srv, &CertificatesService{
 						signer: server.NewCertificateSigner(issuer, trust, cfg.Logger.WithName("certificates")),
@@ -178,4 +215,22 @@ func NewServer(cfg Config) (*server.Server, error) {
 			Background: background,
 		},
 	)
+}
+
+// temporalContext derives the context a handler calls Temporal with. It
+// leaves the caller time to receive the answer: the call is bounded by
+// temporalTimeout and by the caller's remaining deadline less deadlineMargin.
+// ok is false when that leaves no time to try, and the handler should fail
+// fast; cancel is nil then.
+func temporalContext(ctx context.Context) (_ context.Context, cancel context.CancelFunc, ok bool) {
+	timeout := temporalTimeout
+	if dl, has := ctx.Deadline(); has {
+		timeout = min(timeout, time.Until(dl)-deadlineMargin)
+	}
+	if timeout <= 0 {
+		return ctx, nil, false
+	}
+
+	ctx, cancel = context.WithTimeout(ctx, timeout)
+	return ctx, cancel, true
 }
