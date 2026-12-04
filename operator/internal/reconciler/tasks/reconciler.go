@@ -43,6 +43,10 @@ const (
 	maxReasonChars = 1024
 	maxResultBytes = 256 * 1024
 
+	// maxResultDepth bounds how deeply a result's objects and arrays nest,
+	// the top-level object counting as one.
+	maxResultDepth = 64
+
 	// resultKey is the key in the result Secret a task writes its result to.
 	resultKey = "result.json"
 
@@ -53,12 +57,16 @@ const (
 	reasonNameTaken     = "a Job or Secret not created for the task already has its name"
 	reasonTasksDisabled = "the site doesn't run tasks"
 	reasonEnded         = "the control plane already finished the task"
+	reasonSiteGone      = "site no longer exists"
 )
 
 var (
 	// errNameTaken means the task's Job or result Secret name is held by an
 	// object the Task doesn't own.
 	errNameTaken = errors.New("name taken")
+
+	// errSiteGone means the Task's Site doesn't exist.
+	errSiteGone = errors.New("site not found")
 
 	// states maps each phase reported to the data plane to its report
 	// state. Ended is never reported.
@@ -188,10 +196,23 @@ func (r *Reconciler) step(ctx context.Context, task *v1alpha1.Task) (result ctrl
 		return r.cleanUp(ctx, task)
 	}
 
+	// Stopping work needs no credentials, so a cancelled task's running Job
+	// is deleted first. CANCELLED is reported below once the credentials
+	// are usable. A finished Job is kept: its outcome is reported instead.
+	if err := r.stopCancelled(ctx, task); err != nil {
+		return ctrl.Result{}, false, err
+	}
+
 	// Every step from here reports, so the Site's credentials come first:
-	// without them nothing is created or deleted.
+	// without them nothing is created.
 	site, creds, err := r.credentials(ctx, task)
-	if err != nil || creds == nil {
+	switch {
+	case errors.Is(err, errSiteGone):
+		if err := r.endWithoutSite(ctx, task); err != nil {
+			return ctrl.Result{}, false, err
+		}
+		return r.cleanUp(ctx, task)
+	case err != nil || creds == nil:
 		return ctrl.Result{RequeueAfter: waitInterval}, false, err
 	}
 
@@ -214,18 +235,16 @@ func (r *Reconciler) step(ctx context.Context, task *v1alpha1.Task) (result ctrl
 	return result, false, err
 }
 
-// credentials returns task's Site and its credentials. When there are none
-// to use (the Site is missing, its credentials are invalid, or they're for
-// another site), it returns nil credentials and no error, and sets the
+// credentials returns task's Site and its credentials. When the Site is
+// gone it returns errSiteGone. When its credentials are invalid or for
+// another site, it returns nil credentials and no error, and sets the
 // Reported condition to say why.
 func (r *Reconciler) credentials(ctx context.Context,
 	task *v1alpha1.Task) (*v1alpha1.Site, *dataplane.Credentials, error) {
 	var site v1alpha1.Site
 	if err := r.Get(ctx, types.NamespacedName{Name: task.Spec.SiteName}, &site); err != nil {
 		if apierrors.IsNotFound(err) {
-			setReported(task, metav1.ConditionFalse, v1alpha1.ReasonSiteNotFound,
-				fmt.Sprintf("site %q not found", task.Spec.SiteName))
-			return nil, nil, nil
+			return nil, nil, fmt.Errorf("site %q: %w", task.Spec.SiteName, errSiteGone)
 		}
 		return nil, nil, fmt.Errorf("reading Site %q for Task %s: %w", task.Spec.SiteName, task.Name, err)
 	}
@@ -294,7 +313,6 @@ func (r *Reconciler) start(ctx context.Context, task *v1alpha1.Task, site *v1alp
 		return ctrl.Result{}, err
 	}
 
-	task.Status.JobName = job.Name
 	if err := r.report(ctx, task, creds, v1alpha1.TaskPhaseRunning, "", nil); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -402,6 +420,9 @@ func (r *Reconciler) report(ctx context.Context, task *v1alpha1.Task, creds *dat
 	task.Status.ReportedPhase = phase
 	task.Status.Reason = reason
 	task.Status.LastReportedAt = &now
+	if phase == v1alpha1.TaskPhaseRunning {
+		task.Status.JobName = taskjobs.JobName(task.Name)
+	}
 	if finished(phase) {
 		task.Status.FinishedAt = &now
 	}
@@ -424,6 +445,42 @@ func (r *Reconciler) end(ctx context.Context, task *v1alpha1.Task) error {
 	setReported(task, metav1.ConditionFalse, v1alpha1.ReasonTaskEnded, reasonEnded)
 
 	return nil
+}
+
+// endWithoutSite stops a task whose Site no longer exists: with no
+// credentials it can't be reported, so its Job is deleted and it's marked
+// Ended.
+func (r *Reconciler) endWithoutSite(ctx context.Context, task *v1alpha1.Task) error {
+	if err := r.deleteJob(ctx, task); err != nil {
+		return err
+	}
+
+	now := metav1.NewTime(r.now())
+	task.Status.Phase = v1alpha1.TaskPhaseEnded
+	task.Status.Reason = reasonSiteGone
+	task.Status.FinishedAt = &now
+	setReported(task, metav1.ConditionFalse, v1alpha1.ReasonSiteNotFound,
+		fmt.Sprintf("site %q no longer exists", task.Spec.SiteName))
+
+	return nil
+}
+
+// stopCancelled deletes the Job of a task with spec.cancel, unless the Job
+// already finished.
+func (r *Reconciler) stopCancelled(ctx context.Context, task *v1alpha1.Task) error {
+	if !task.Spec.Cancel || task.Status.Phase == "" {
+		return nil
+	}
+
+	job, err := r.ownedJob(ctx, task)
+	if err != nil || job == nil {
+		return err
+	}
+	if done, _, _ := jobFinished(job); done {
+		return nil
+	}
+
+	return r.deleteJob(ctx, task)
 }
 
 // cleanUp deletes a finished task once its retention has passed since it
@@ -568,7 +625,7 @@ func (r *Reconciler) deleteJob(ctx context.Context, task *v1alpha1.Task) error {
 }
 
 // result reads the result task wrote to its result Secret. valid is false
-// when the result isn't a JSON object of at most maxResultBytes, or the
+// when the control plane would refuse the result (see validResult), or the
 // Secret isn't the Task's. No Secret, or no result in it, is a valid empty
 // result.
 func (r *Reconciler) result(ctx context.Context, task *v1alpha1.Task) (result []byte, valid bool, err error) {
@@ -590,7 +647,7 @@ func (r *Reconciler) result(ctx context.Context, task *v1alpha1.Task) (result []
 	if len(data) == 0 {
 		return nil, true, nil
 	}
-	if !isJSONObject(data) {
+	if !validResult(data) {
 		return nil, false, nil
 	}
 
@@ -647,21 +704,73 @@ func finished(phase string) bool {
 	return false
 }
 
-// isJSONObject reports whether data is a single JSON object of at most
-// maxResultBytes.
-func isJSONObject(data []byte) bool {
+// validResult reports whether data is a result the control plane accepts.
+// These checks mirror validateReport and checkResult in
+// controlplane/internal/store/tasks.go and must stay in sync with them:
+// a result the control plane refuses is answered InvalidArgument, which the
+// operator would retry until the task timed out.
+func validResult(data []byte) bool {
 	if len(data) > maxResultBytes {
 		return false
 	}
 
-	var object map[string]json.RawMessage
+	// UseNumber keeps numbers as their text, so checkResultValue can tell
+	// whether each fits a float64.
+	var object map[string]any
 	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
 	if err := dec.Decode(&object); err != nil || object == nil {
 		return false
 	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return false
+	}
+	if !checkResultValue(object, 1) {
+		return false
+	}
 
-	_, err := dec.Token()
-	return errors.Is(err, io.EOF)
+	// The control plane stores the result re-encoded, which can be longer
+	// than what the task wrote (some characters are escaped).
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(object); err != nil {
+		return false
+	}
+	return len(bytes.TrimSuffix(buf.Bytes(), []byte("\n"))) <= maxResultBytes
+}
+
+// checkResultValue reports whether v, a decoded result value at depth (the
+// top-level object is 1), has no NUL in any string or key, no number
+// outside float64's range, and no object or array deeper than
+// maxResultDepth.
+func checkResultValue(v any, depth int) bool {
+	switch v := v.(type) {
+	case string:
+		return !strings.ContainsRune(v, 0)
+	case json.Number:
+		_, err := v.Float64()
+		return err == nil
+	case []any:
+		if depth > maxResultDepth {
+			return false
+		}
+		for _, e := range v {
+			if !checkResultValue(e, depth+1) {
+				return false
+			}
+		}
+	case map[string]any:
+		if depth > maxResultDepth {
+			return false
+		}
+		for k, e := range v {
+			if strings.ContainsRune(k, 0) || !checkResultValue(e, depth+1) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // jobFinished reports whether job has finished, whether it failed, and the

@@ -165,6 +165,12 @@ func TestReconcilerRefusesInvalidResults(t *testing.T) {
 		{name: "null", result: []byte(`null`)},
 		{name: "two objects", result: []byte(`{}{}`)},
 		{name: "an object over 256 KiB", result: []byte(`{"a":"` + strings.Repeat("x", 256*1024) + `"}`)},
+		{name: "a NUL in a string", result: []byte(`{"a":"x\u0000y"}`)},
+		{name: "a NUL in a key", result: []byte(`{"a\u0000":1}`)},
+		{name: "a NUL in a nested key", result: []byte(`{"a":[{"b\u0000":1}]}`)},
+		{name: "a number past float64's range", result: []byte(`{"a":1e400}`)},
+		{name: "a nested number past float64's range", result: []byte(`{"a":{"b":[-1e309]}}`)},
+		{name: "nesting over 64 levels", result: nested(65)},
 	}
 
 	for _, tt := range tests {
@@ -184,6 +190,43 @@ func TestReconcilerRefusesInvalidResults(t *testing.T) {
 			require.Equal(t, "FAILED", last.report.State)
 			require.Equal(t, "invalid result", last.report.Reason)
 			require.Nil(t, last.report.Result)
+		})
+	}
+}
+
+func TestReconcilerAcceptsResultsAtTheLimits(t *testing.T) {
+	t.Parallel()
+
+	createSite(t, "limit-results")
+
+	// exactly is an object of exactly 256 KiB.
+	exactly := []byte(`{"a":"` + strings.Repeat("x", 256*1024-8) + `"}`)
+	require.Len(t, exactly, 256*1024)
+
+	tests := []struct {
+		name   string
+		result []byte
+	}{
+		{name: "an object of exactly 256 KiB", result: exactly},
+		{name: "nesting of exactly 64 levels", result: nested(64)},
+		{name: "the largest float64", result: []byte(`{"a":1.7976931348623157e308}`)},
+		{name: "an escaped character other than NUL", result: []byte(`{"a\u0001":"\u0001"}`)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			task := createTask(t, taskNamespace, uuid.NewString(), "limit-results", manifest(image))
+			waitForPhase(t, taskNamespace, task.Name, v1alpha1.TaskPhaseRunning)
+
+			writeResult(t, taskNamespace, task.Name, tt.result)
+			finishJob(t, taskNamespace, task.Name, batchv1.JobComplete, "")
+
+			waitForPhase(t, taskNamespace, task.Name, v1alpha1.TaskPhaseSucceeded)
+			last, _ := fakeDP.last(task.Name)
+			require.Equal(t, "SUCCEEDED", last.report.State)
+			require.Equal(t, tt.result, last.report.Result)
 		})
 	}
 }
@@ -335,12 +378,6 @@ func TestReconcilerWaitsForUsableCredentials(t *testing.T) {
 		wantReason string
 	}{
 		{
-			name:       "a missing Site",
-			site:       "no-such-site",
-			setup:      func(*testing.T) {},
-			wantReason: v1alpha1.ReasonSiteNotFound,
-		},
-		{
 			name: "a missing credentials Secret",
 			site: "no-secret",
 			setup: func(t *testing.T) {
@@ -374,6 +411,289 @@ func TestReconcilerWaitsForUsableCredentials(t *testing.T) {
 
 			require.Empty(t, fakeDP.calls(task.Name), "nothing is reported without the Site's credentials")
 			require.Empty(t, getTask(t, taskNamespace, task.Name).Status.Phase)
+		})
+	}
+}
+
+func TestReconcilerEndsTasksWhoseSiteIsGone(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a new task", func(t *testing.T) {
+		t.Parallel()
+
+		task := createTask(t, taskNamespace, uuid.NewString(), "no-such-site", manifest(image))
+		got := waitForPhase(t, taskNamespace, task.Name, v1alpha1.TaskPhaseEnded)
+		require.Equal(t, "site no longer exists", got.Status.Reason)
+		require.NotNil(t, got.Status.FinishedAt)
+		require.Empty(t, fakeDP.calls(task.Name), "there are no credentials to report with")
+		requireNoJob(t, taskNamespace, task.Name)
+	})
+
+	t.Run("a running task", func(t *testing.T) {
+		t.Parallel()
+
+		site := createSite(t, "vanishing")
+		clock := &fakeClock{now: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)}
+		r := directReconciler(clock)
+		task := createTask(t, directNamespace, uuid.NewString(), "vanishing", manifest(image))
+		reconcileUntil(t, r, task, v1alpha1.TaskPhaseRunning)
+		sent := len(fakeDP.calls(task.Name))
+
+		require.NoError(t, k8sClient.Delete(t.Context(), site))
+		res := reconcile(t, r, task)
+
+		got := getTask(t, directNamespace, task.Name)
+		require.Equal(t, v1alpha1.TaskPhaseEnded, got.Status.Phase)
+		require.Equal(t, "site no longer exists", got.Status.Reason)
+		require.True(t, clock.Now().Equal(got.Status.FinishedAt.Time))
+		require.Len(t, fakeDP.calls(task.Name), sent, "nothing more is reported")
+		requireNoJob(t, directNamespace, task.Name)
+		require.Equal(t, v1alpha1.DefaultTaskRetention, res.RequeueAfter,
+			"without a Site, the default retention applies")
+
+		clock.advance(v1alpha1.DefaultTaskRetention)
+		reconcile(t, r, task)
+		err := k8sClient.Get(t.Context(), client.ObjectKeyFromObject(task), &v1alpha1.Task{})
+		require.True(t, apierrors.IsNotFound(err), "the Task is deleted after retention, got: %v", err)
+	})
+}
+
+func TestReconcilerCancelsWithoutCredentials(t *testing.T) {
+	t.Parallel()
+
+	createSite(t, "cancel-nocreds")
+	clock := &fakeClock{now: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)}
+	r := directReconciler(clock)
+	task := createTask(t, directNamespace, uuid.NewString(), "cancel-nocreds", manifest(image))
+	reconcileUntil(t, r, task, v1alpha1.TaskPhaseRunning)
+
+	require.NoError(t, k8sClient.Delete(t.Context(),
+		&corev1.Secret{Namespace: namespace, Name: "cancel-nocreds-tls"}))
+	patch := client.MergeFrom(task.DeepCopy())
+	task.Spec.Cancel = true
+	require.NoError(t, k8sClient.Patch(t.Context(), task, patch))
+
+	reconcile(t, r, task)
+	requireNoJob(t, directNamespace, task.Name)
+	got := getTask(t, directNamespace, task.Name)
+	require.Equal(t, v1alpha1.TaskPhaseRunning, got.Status.Phase, "CANCELLED waits for usable credentials")
+	c := meta.FindStatusCondition(got.Status.Conditions, v1alpha1.ConditionReported)
+	require.NotNil(t, c)
+	require.Equal(t, v1alpha1.ReasonCredentialsInvalid, c.Reason)
+	require.Equal(t, []string{"ACCEPTED", "RUNNING"}, fakeDP.acked(task.Name))
+
+	createSecret(t, "cancel-nocreds-tls", newIssuing(t).IssueSite(t, "acmeco", "cancel-nocreds"))
+	reconcile(t, r, task)
+	require.Equal(t, v1alpha1.TaskPhaseCancelled, getTask(t, directNamespace, task.Name).Status.Phase)
+	require.Equal(t, []string{"ACCEPTED", "RUNNING", "CANCELLED"}, fakeDP.acked(task.Name))
+}
+
+func TestReconcilerEndsRunningTasksTheControlPlaneFinished(t *testing.T) {
+	t.Parallel()
+
+	gone := func(state string) func(dataplane.Report) error {
+		return func(r dataplane.Report) error {
+			if r.State == state {
+				return fmt.Errorf("reporting: %w", dataplane.ErrTaskGone)
+			}
+			return nil
+		}
+	}
+
+	t.Run("gone when RUNNING is first reported", func(t *testing.T) {
+		t.Parallel()
+
+		createSite(t, "gone-running")
+		clock := &fakeClock{now: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)}
+		r := directReconciler(clock)
+		id := uuid.NewString()
+		fakeDP.answer(id, gone("RUNNING"))
+		task := createTask(t, directNamespace, id, "gone-running", manifest(image))
+
+		reconcileUntil(t, r, task, v1alpha1.TaskPhaseEnded)
+		requireNoJob(t, directNamespace, id)
+		sent := len(fakeDP.calls(id))
+
+		clock.advance(2 * time.Hour)
+		reconcile(t, r, task)
+		require.Len(t, fakeDP.calls(id), sent, "an ended task isn't reported again")
+	})
+
+	t.Run("gone on an hourly re-report", func(t *testing.T) {
+		t.Parallel()
+
+		createSite(t, "gone-hourly")
+		clock := &fakeClock{now: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)}
+		r := directReconciler(clock)
+		task := createTask(t, directNamespace, uuid.NewString(), "gone-hourly", manifest(image))
+		reconcileUntil(t, r, task, v1alpha1.TaskPhaseRunning)
+		getJob(t, directNamespace, task.Name)
+
+		fakeDP.answer(task.Name, gone("RUNNING"))
+		clock.advance(time.Hour)
+		reconcile(t, r, task)
+
+		got := getTask(t, directNamespace, task.Name)
+		require.Equal(t, v1alpha1.TaskPhaseEnded, got.Status.Phase)
+		require.True(t, clock.Now().Equal(got.Status.FinishedAt.Time))
+		requireNoJob(t, directNamespace, task.Name)
+		sent := len(fakeDP.calls(task.Name))
+
+		clock.advance(2 * time.Hour)
+		reconcile(t, r, task)
+		require.Len(t, fakeDP.calls(task.Name), sent, "an ended task isn't reported again")
+	})
+}
+
+func TestReconcilerRecoversFromACrashAfterCreatingTheJob(t *testing.T) {
+	t.Parallel()
+
+	createSite(t, "crasher")
+	clock := &fakeClock{now: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)}
+	r := directReconciler(clock)
+	task := createTask(t, directNamespace, uuid.NewString(), "crasher", manifest(image))
+	reconcileUntil(t, r, task, v1alpha1.TaskPhaseAccepted)
+
+	// The RUNNING report fails after the Secret and Job exist: the same
+	// state a crash before recording Running leaves.
+	var down atomic.Bool
+	down.Store(true)
+	fakeDP.answer(task.Name, func(rep dataplane.Report) error {
+		if down.Load() && rep.State == "RUNNING" {
+			return status.Error(codes.Unavailable, "try again later")
+		}
+		return nil
+	})
+	_, err := r.Reconcile(t.Context(), request(task))
+	require.Error(t, err)
+
+	got := getTask(t, directNamespace, task.Name)
+	require.Equal(t, v1alpha1.TaskPhaseAccepted, got.Status.Phase)
+	require.Empty(t, got.Status.JobName, "jobName is only set once RUNNING is acknowledged")
+	job := getJob(t, directNamespace, task.Name)
+	getResultSecret(t, directNamespace, task.Name)
+
+	down.Store(false)
+	reconcile(t, r, task)
+	got = getTask(t, directNamespace, task.Name)
+	require.Equal(t, v1alpha1.TaskPhaseRunning, got.Status.Phase)
+	require.Equal(t, taskjobs.JobName(task.Name), got.Status.JobName)
+	require.Equal(t, []string{"ACCEPTED", "RUNNING"}, fakeDP.acked(task.Name))
+
+	var jobs batchv1.JobList
+	require.NoError(t, k8sClient.List(t.Context(), &jobs, client.InNamespace(directNamespace),
+		client.MatchingLabels{"tmprl.pseudomuto.com/task": task.Name}))
+	require.Len(t, jobs.Items, 1)
+	require.Equal(t, job.UID, jobs.Items[0].UID, "the Job from before the crash is kept")
+}
+
+func TestReconcilerCancelsAcceptedTasks(t *testing.T) {
+	t.Parallel()
+
+	createSite(t, "cancel-accepted")
+	clock := &fakeClock{now: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)}
+	r := directReconciler(clock)
+	task := createTask(t, directNamespace, uuid.NewString(), "cancel-accepted", manifest(image))
+	reconcileUntil(t, r, task, v1alpha1.TaskPhaseAccepted)
+
+	patch := client.MergeFrom(task.DeepCopy())
+	task.Spec.Cancel = true
+	require.NoError(t, k8sClient.Patch(t.Context(), task, patch))
+
+	reconcile(t, r, task)
+	require.Equal(t, v1alpha1.TaskPhaseCancelled, getTask(t, directNamespace, task.Name).Status.Phase)
+	require.Equal(t, []string{"ACCEPTED", "CANCELLED"}, fakeDP.acked(task.Name))
+	requireNoJob(t, directNamespace, task.Name)
+}
+
+func TestReconcilerReportsFinishedJobsDespiteCancel(t *testing.T) {
+	t.Parallel()
+
+	createSite(t, "cancel-late")
+
+	tests := []struct {
+		name      string
+		condType  batchv1.JobConditionType
+		wantPhase string
+		wantState string
+	}{
+		{name: "a completed Job", condType: batchv1.JobComplete,
+			wantPhase: v1alpha1.TaskPhaseSucceeded, wantState: "SUCCEEDED"},
+		{name: "a failed Job", condType: batchv1.JobFailed,
+			wantPhase: v1alpha1.TaskPhaseFailed, wantState: "FAILED"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			clock := &fakeClock{now: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)}
+			r := directReconciler(clock)
+			task := createTask(t, directNamespace, uuid.NewString(), "cancel-late", manifest(image))
+			reconcileUntil(t, r, task, v1alpha1.TaskPhaseRunning)
+
+			finishJob(t, directNamespace, task.Name, tt.condType, "boom")
+			patch := client.MergeFrom(task.DeepCopy())
+			task.Spec.Cancel = true
+			require.NoError(t, k8sClient.Patch(t.Context(), task, patch))
+
+			reconcile(t, r, task)
+			require.Equal(t, tt.wantPhase, getTask(t, directNamespace, task.Name).Status.Phase)
+			last, _ := fakeDP.last(task.Name)
+			require.Equal(t, tt.wantState, last.report.State, "the Job's real outcome wins over cancel")
+			getJob(t, directNamespace, task.Name)
+		})
+	}
+}
+
+func TestReconcilerRefusesTakenNames(t *testing.T) {
+	t.Parallel()
+
+	createSite(t, "squatted")
+
+	tests := []struct {
+		name    string
+		foreign func(id string) client.Object
+	}{
+		{
+			name: "a Job the Task doesn't own",
+			foreign: func(id string) client.Object {
+				return &batchv1.Job{
+					Namespace: taskNamespace, Name: taskjobs.JobName(id),
+					Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+						RestartPolicy: corev1.RestartPolicyNever,
+						Containers:    []corev1.Container{{Name: "main", Image: image}},
+					}}},
+				}
+			},
+		},
+		{
+			name: "a result Secret the Task doesn't own",
+			foreign: func(id string) client.Object {
+				return &corev1.Secret{
+					Namespace: taskNamespace, Name: taskjobs.ResultSecretName(id),
+					Data: map[string][]byte{"result.json": []byte(`{"forged":true}`)},
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			id := uuid.NewString()
+			foreign := tt.foreign(id)
+			require.NoError(t, k8sClient.Create(t.Context(), foreign))
+			t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), foreign) })
+
+			createTask(t, taskNamespace, id, "squatted", manifest(image))
+			got := waitForPhase(t, taskNamespace, id, v1alpha1.TaskPhaseFailed)
+			require.Equal(t, "a Job or Secret not created for the task already has its name", got.Status.Reason)
+
+			require.NoError(t, k8sClient.Get(t.Context(), client.ObjectKeyFromObject(foreign), foreign))
+			require.Nil(t, foreign.GetDeletionTimestamp(), "the foreign object is left alone")
+			require.Empty(t, foreign.GetOwnerReferences())
 		})
 	}
 }
@@ -540,6 +860,11 @@ func TestSetupWithManagerRequiresItsDependencies(t *testing.T) {
 			require.Error(t, r.SetupWithManager(nil))
 		})
 	}
+}
+
+// nested returns an object nesting levels deep: the object, then arrays.
+func nested(levels int) []byte {
+	return []byte(`{"a":` + strings.Repeat("[", levels-1) + strings.Repeat("]", levels-1) + `}`)
 }
 
 // createSite creates a Site named name that runs tasks as serviceAccount
