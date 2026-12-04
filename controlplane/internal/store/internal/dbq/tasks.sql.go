@@ -361,7 +361,9 @@ type SetTaskCancelRequestedParams struct {
 }
 
 // Records that a delivered task should be cancelled. It leaves updated_at
-// alone: asking the site to stop isn't the site reporting.
+// alone: that's when the task's state (or its reason) last changed, and a
+// cancel request changes neither. A site's silence is judged by
+// last_reported_at, which this leaves alone too.
 func (q *Queries) SetTaskCancelRequested(ctx context.Context, arg SetTaskCancelRequestedParams) (Task, error) {
 	row := q.db.QueryRow(ctx, setTaskCancelRequested, arg.AccountID, arg.ID)
 	var i Task
