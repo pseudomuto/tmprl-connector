@@ -29,6 +29,7 @@ import (
 	identityadminv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
 	sitesv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
 	taskadminv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/taskadmin/v1"
+	tasksv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/tasks/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/authhttp"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/ctl/auth"
@@ -86,6 +87,8 @@ type (
 		AdminIdentity *fakeAdminIdentity
 		// TaskAdmin is the fake TaskAdminService.
 		TaskAdmin *fakeTaskAdmin
+		// Tasks is the fake TasksService.
+		Tasks *fakeTasks
 
 		t *testing.T
 
@@ -143,6 +146,14 @@ type (
 		List   *call[*taskadminv1.ListTasksRequest, *taskadminv1.ListTasksResponse]
 		Cancel *call[*taskadminv1.CancelTaskRequest, *taskadminv1.CancelTaskResponse]
 		Kinds  *call[*taskadminv1.ListTaskKindsRequest, *taskadminv1.ListTaskKindsResponse]
+	}
+
+	// fakeTasks is a TasksService, like fakeSites.
+	fakeTasks struct {
+		tasksv1.UnimplementedTasksServiceServer
+
+		Get  *call[*tasksv1.GetTaskRequest, *tasksv1.GetTaskResponse]
+		List *call[*tasksv1.ListTasksRequest, *tasksv1.ListTasksResponse]
 	}
 
 	// taskAdminServer serves a fakeTaskAdmin, so the RPCs (CreateTask, ...)
@@ -242,6 +253,10 @@ func newHarness(t *testing.T) *harness {
 			Cancel: &call[*taskadminv1.CancelTaskRequest, *taskadminv1.CancelTaskResponse]{},
 			Kinds:  &call[*taskadminv1.ListTaskKindsRequest, *taskadminv1.ListTaskKindsResponse]{},
 		},
+		Tasks: &fakeTasks{
+			Get:  &call[*tasksv1.GetTaskRequest, *tasksv1.GetTaskResponse]{},
+			List: &call[*tasksv1.ListTasksRequest, *tasksv1.ListTasksResponse]{},
+		},
 		Accounts: &fakeAccounts{
 			Create:   &call[*accountsv1.CreateRequest, *accountsv1.CreateResponse]{},
 			Get:      &call[*accountsv1.GetRequest, *accountsv1.GetResponse]{},
@@ -273,6 +288,7 @@ func newHarness(t *testing.T) *harness {
 	identityv1.RegisterIdentityServiceServer(srv, h.Identity)
 	identityadminv1.RegisterIdentityAdminServiceServer(srv, adminIdentityServer{f: h.AdminIdentity})
 	taskadminv1.RegisterTaskAdminServiceServer(srv, taskAdminServer{f: h.TaskAdmin})
+	tasksv1.RegisterTasksServiceServer(srv, h.Tasks)
 	accountsv1.RegisterAccountsServiceServer(srv, accountsServer{f: h.Accounts})
 	callerv1.RegisterCallerServiceServer(srv, h.Caller)
 	h.Caller.Who.Respond(callerv1.WhoAmIResponse_builder{
@@ -494,6 +510,14 @@ func (a adminIdentityServer) DeleteProvider(
 	_ context.Context, r *identityadminv1.DeleteProviderRequest,
 ) (*identityadminv1.DeleteProviderResponse, error) {
 	return a.f.Delete.serve(r)
+}
+
+func (f *fakeTasks) GetTask(_ context.Context, r *tasksv1.GetTaskRequest) (*tasksv1.GetTaskResponse, error) {
+	return f.Get.serve(r)
+}
+
+func (f *fakeTasks) ListTasks(_ context.Context, r *tasksv1.ListTasksRequest) (*tasksv1.ListTasksResponse, error) {
+	return f.List.serve(r)
 }
 
 func (a taskAdminServer) CreateTask(
