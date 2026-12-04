@@ -410,6 +410,12 @@ alone doesn't open that path. And a host in `allowedPrivateHosts` is accepted fo
 it. List only hosts you are willing to expose that way. `values.yaml` documents every other setting (replicas, Service
 types, `trustReloadInterval`, the denylist).
 
+The data plane limits how fast each site may call it, with `dataplane.rateLimit` (2 requests a second and a burst of 20
+by default; `perSecond: 0` turns it off). The limit is per data plane replica, in memory, so each replica a site's calls
+reach allows it that much again. A site over the limit gets `ResourceExhausted`: its `Site`'s `Heartbeating` condition
+(and `Ready`) goes `False` with reason `HeartbeatFailed` and the message `heartbeat failed: ResourceExhausted: too many
+requests, slow down`. It recovers on its own once the site's calls slow down, with no action needed.
+
 ## 4. Install
 
 Dex must be up first: the bootstrap Job calls its gRPC API.
@@ -533,11 +539,12 @@ dataplane:
 ### Why bother
 
 The data plane only needs to send updates to workflows (starting one when it isn't running, through update-with-start)
-and wait for the results. It never needs to run a workflow or an activity. But a Temporal Cloud namespace role can't express that: a role that lets an identity start
-workflows and send updates also lets it poll the task queue, so a stolen data plane credential could poll
-`tmprl-controlplane`, take workflow tasks, and respond to them. Enforcing the split needs a custom `authorization.Authorizer`,
-which only a self-hosted Temporal server supports. With Temporal Cloud, separate credentials still limit the blast
-radius of a leak and let you revoke one plane without the other, but they don't stop the data plane from polling.
+and wait for the results. It never needs to run a workflow or an activity. But a Temporal Cloud namespace role can't
+express that: a role that lets an identity start workflows and send updates also lets it poll the task queue, so a
+stolen data plane credential could poll `tmprl-controlplane`, take workflow tasks, and respond to them. Enforcing the
+split needs a custom `authorization.Authorizer`, which only a self-hosted Temporal server supports. With Temporal Cloud,
+separate credentials still limit the blast radius of a leak and let you revoke one plane without the other, but they
+don't stop the data plane from polling.
 
 ### The self-hosted authorizer recipe
 
@@ -549,9 +556,9 @@ authorizer allow it only these WorkflowService calls in the tmprl namespace:
 - `PollWorkflowExecutionUpdate`: the update handle's `Get` sends it when the update's result isn't in the
   `ExecuteMultiOperation` reply.
 
-The data plane calls nothing else. In particular, it never starts a workflow except through update-with-start, and never signals or terminates one: those
-(`StartWorkflowExecution`, `SignalWorkflowExecution`, `TerminateWorkflowExecution`) are the control plane's. Deny
-everything else to the data plane's identity, and name these explicitly in your tests:
+The data plane calls nothing else. In particular, it never starts a workflow except through update-with-start, and never
+signals or terminates one: those (`StartWorkflowExecution`, `SignalWorkflowExecution`, `TerminateWorkflowExecution`) are
+the control plane's. Deny everything else to the data plane's identity, and name these explicitly in your tests:
 
 - `PollWorkflowTaskQueue` and `PollActivityTaskQueue`;
 - every `Respond*` call (`RespondWorkflowTaskCompleted`, `RespondWorkflowTaskFailed`, `RespondActivityTaskCompleted`,
@@ -593,6 +600,9 @@ var dataPlaneAllowed = map[string]bool{
 	"/temporal.api.workflowservice.v1.WorkflowService/PollWorkflowExecutionUpdate": true,
 }
 
+// tmprlNamespace is the Temporal namespace the planes use. Set it to yours:
+// the chart's temporal.namespace (or a plane's own temporal.namespace),
+// which is "default" unless you set it.
 const tmprlNamespace = "tmprl"
 
 type authorizer struct {
@@ -622,10 +632,14 @@ func (a authorizer) Authorize(
 }
 ```
 
-The recipe stops polling and responding, not impersonation. With `ExecuteMultiOperation`, a stolen data plane
-credential can still send update-with-start to any site or task workflow ID, which would let it read another site's
-deliveries or forge reports. An authorizer can narrow that further by inspecting `target.Request` (the workflow ID
-prefix, the workflow type, the task queue).
+The recipe stops polling and responding, not impersonation. With `ExecuteMultiOperation`, a stolen data plane credential
+can still send update-with-start to any site or task workflow ID, which would let it read another site's deliveries or
+forge reports. An authorizer can narrow that further by inspecting `target.Request` (the workflow ID prefix, the
+workflow type, the task queue). If you do, allow only workflow IDs starting `site/` with workflow type `Site`, and
+`task/` with type `Task`, on the `tmprl-controlplane` task queue. Pair each prefix with its type and deny every other
+ID: otherwise a stolen data plane credential could update-with-start a workflow the planes rely on under a bogus type,
+such as `task-sweeper` (the sweeper's ID). No worker can run that workflow, but it counts as running, so every worker's
+start of the sweeper (which uses the existing run) quietly does nothing, and sweeping stops until someone terminates it.
 
 Once it's in place, check it from the data plane's identity: a heartbeat succeeds, and `PollWorkflowTaskQueue` against
 the task queue returns `PermissionDenied`.
