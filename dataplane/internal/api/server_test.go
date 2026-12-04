@@ -38,6 +38,36 @@ func TestServerServesHeartbeatsOverMTLS(t *testing.T) {
 	requireAccepted(t, servertest.Dial(t, addr, env.ClientTLS(env.AccountClient(t))))
 }
 
+func TestServerRateLimitsEachSite(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	cfg := config(t, env)
+	cfg.RateLimitPerSecond = 0.0001
+	cfg.RateLimitBurst = 2
+	addr := startServer(t, cfg)
+
+	noisy := servertest.Dial(t, addr, env.ClientTLS(new(env.Issuing.IssueSite(t, "acmeco", "noisy"))))
+	requireAccepted(t, noisy)
+	requireAccepted(t, noisy)
+	_, err := statusv1.NewStatusServiceClient(noisy).Heartbeat(t.Context(), statusv1.HeartbeatRequest_builder{}.Build())
+	require.Equal(t, codes.ResourceExhausted, status.Code(err), "error: %v", err)
+
+	requireAccepted(t, servertest.Dial(t, addr, env.ClientTLS(new(env.Issuing.IssueSite(t, "acmeco", "quiet")))))
+}
+
+func TestServerWithoutARateIsNotLimited(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	addr := startServer(t, config(t, env))
+
+	conn := servertest.Dial(t, addr, env.ClientTLS(env.AccountClient(t)))
+	for range 50 {
+		requireAccepted(t, conn)
+	}
+}
+
 func TestServerRejectsClientWithoutCertificate(t *testing.T) {
 	t.Parallel()
 
@@ -327,3 +357,5 @@ func writeFile(t *testing.T, name, contents string) string {
 	require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
 	return path
 }
+
+//go:fix inline

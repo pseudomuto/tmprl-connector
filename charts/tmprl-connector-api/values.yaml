@@ -93,6 +93,14 @@ dataplane:
   # the TLS handshake.
   assertionAudience: ""
 
+  # How fast each site may call the data plane, counted per replica. A site
+  # can make `burst` requests at once, then `perSecond` a second; past that its
+  # calls fail with ResourceExhausted and the operator retries them. 0 for
+  # perSecond disables the limit.
+  rateLimit:
+    perSecond: 2
+    burst: 20
+
   service:
     type: ClusterIP
     port: 9443

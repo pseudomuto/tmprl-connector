@@ -28,3 +28,20 @@ func NewWithConnectionAge(cfg Config, p Plane, age, grace time.Duration) (*Serve
 	tr.keepalive.MaxConnectionAgeGrace = grace
 	return newServer(cfg, p, tr)
 }
+
+// SiteLimiter is a per-site limiter with an injectable clock, for testing
+// idle eviction without waiting.
+type SiteLimiter struct{ l *siteLimiter }
+
+// NewSiteLimiter returns a limiter for l that reads time from now.
+func NewSiteLimiter(l RateLimit, now func() time.Time) *SiteLimiter {
+	return &SiteLimiter{l: newSiteLimiter(l, now)}
+}
+
+// Allow takes a token for the site, reporting whether one was available.
+func (s *SiteLimiter) Allow(account, site string) bool {
+	return s.l.allow(siteKey{account: account, site: site})
+}
+
+// Len is how many sites have a limiter.
+func (s *SiteLimiter) Len() int { return s.l.size() }

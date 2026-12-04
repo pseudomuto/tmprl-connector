@@ -71,6 +71,11 @@ type (
 		// Policy authorizes every authenticated RPC.
 		Policy Policy
 
+		// RateLimit limits how fast each authenticated site may call, with an
+		// in-memory bucket per site on each replica. Nil, or a PerSecond of
+		// zero, means no limit.
+		RateLimit *RateLimit
+
 		// Register registers the plane's services. Health and reflection are
 		// always registered alongside them.
 		Register func(grpc.ServiceRegistrar)
@@ -177,6 +182,11 @@ func (p Plane) validate() error {
 	if p.Authenticator == nil {
 		return errors.New("an authenticator is required")
 	}
+	if p.RateLimit != nil {
+		if err := p.RateLimit.validate(); err != nil {
+			return err
+		}
+	}
 	return p.Policy.validate()
 }
 
@@ -222,28 +232,39 @@ func newServer(cfg Config, p Plane, tr transport) (*Server, error) {
 	// recovery. Recovery wraps everything below it. Auth runs before
 	// validation so unauthenticated callers learn nothing about the request
 	// schema.
-	authFunc := recordTenant(p.Authenticator.Authenticate)
+	//
+	// The rate limit follows the policy check, so calls that are
+	// unauthenticated or denied never use up a site's tokens, and precedes
+	// validation so a flood of invalid requests is limited too.
+	unary := []grpc.UnaryServerInterceptor{
+		tenantSlotUnary,
+		logging.UnaryServerInterceptor(interceptorLogger(cfg.Logger), logOpts...),
+		recovery.UnaryServerInterceptor(recovery.WithRecoveryHandlerContext(recoveryHandler(cfg.Logger))),
+		auth.UnaryServerInterceptor(recordTenant(p.Authenticator.Authenticate)),
+		p.Policy.unaryInterceptor,
+	}
+	stream := []grpc.StreamServerInterceptor{
+		tenantSlotStream,
+		logging.StreamServerInterceptor(interceptorLogger(cfg.Logger), logOpts...),
+		recovery.StreamServerInterceptor(recovery.WithRecoveryHandlerContext(recoveryHandler(cfg.Logger))),
+		auth.StreamServerInterceptor(recordTenant(p.Authenticator.Authenticate)),
+		p.Policy.streamInterceptor,
+	}
+	if p.RateLimit != nil && p.RateLimit.PerSecond > 0 {
+		limiter := newSiteLimiter(*p.RateLimit, time.Now)
+		unary = append(unary, limiter.unaryInterceptor)
+		stream = append(stream, limiter.streamInterceptor)
+	}
+	unary = append(unary, grpcprotovalidate.UnaryServerInterceptor(validator))
+	stream = append(stream, grpcprotovalidate.StreamServerInterceptor(validator))
+
 	opts := append(tr.serverOptions(),
 		grpc.Creds(&handshakeLogger{
 			TransportCredentials: credentials.NewTLS(tlsConfig),
 			logger:               cfg.Logger.WithName("tls"),
 		}),
-		grpc.ChainUnaryInterceptor(
-			tenantSlotUnary,
-			logging.UnaryServerInterceptor(interceptorLogger(cfg.Logger), logOpts...),
-			recovery.UnaryServerInterceptor(recovery.WithRecoveryHandlerContext(recoveryHandler(cfg.Logger))),
-			auth.UnaryServerInterceptor(authFunc),
-			p.Policy.unaryInterceptor,
-			grpcprotovalidate.UnaryServerInterceptor(validator),
-		),
-		grpc.ChainStreamInterceptor(
-			tenantSlotStream,
-			logging.StreamServerInterceptor(interceptorLogger(cfg.Logger), logOpts...),
-			recovery.StreamServerInterceptor(recovery.WithRecoveryHandlerContext(recoveryHandler(cfg.Logger))),
-			auth.StreamServerInterceptor(authFunc),
-			p.Policy.streamInterceptor,
-			grpcprotovalidate.StreamServerInterceptor(validator),
-		),
+		grpc.ChainUnaryInterceptor(unary...),
+		grpc.ChainStreamInterceptor(stream...),
 	)
 	srv := grpc.NewServer(opts...)
 

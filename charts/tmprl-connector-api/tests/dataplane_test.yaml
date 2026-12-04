@@ -47,6 +47,8 @@ tests:
             - --denylist-file=/etc/tmprl/denylist/denied.txt
             - --trust-reload-interval=10s
             - --shutdown-timeout=30s
+            - --rate-limit-per-second=2
+            - --rate-limit-burst=20
             - --temporal-host-port=temporal.temporal.svc:7233
             - --temporal-namespace=default
       - notContains:
@@ -54,6 +56,32 @@ tests:
           content:
             name: issuing-ca
           any: true
+
+  - it: rate limits each site by the configured rate and burst
+    set:
+      dataplane.rateLimit.perSecond: 0.5
+      dataplane.rateLimit.burst: 7
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --rate-limit-per-second=0.5
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --rate-limit-burst=7
+
+  - it: disables rate limiting when the rate is 0
+    set:
+      dataplane.rateLimit.perSecond: 0
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --rate-limit-per-second=0
 
   - it: mounts the client CA bundle from the configured key
     set:
@@ -219,6 +247,8 @@ tests:
             - --denylist-file=/etc/tmprl/denylist/denied.txt
             - --trust-reload-interval=10s
             - --shutdown-timeout=30s
+            - --rate-limit-per-second=2
+            - --rate-limit-burst=20
             - --temporal-host-port=temporal.example.com:7233
             - --temporal-namespace=tmprl
             - --temporal-tls

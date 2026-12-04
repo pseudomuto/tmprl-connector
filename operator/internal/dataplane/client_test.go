@@ -329,6 +329,9 @@ func TestClientReports(t *testing.T) {
 		"a FailedPrecondition answer is ErrTaskGone": {status.Error(codes.FailedPrecondition, "finished"), true},
 		"a NotFound answer is ErrTaskGone":           {status.Error(codes.NotFound, "no such task"), true},
 		"an Unavailable answer is not ErrTaskGone":   {status.Error(codes.Unavailable, "down"), false},
+		"a ResourceExhausted answer is not ErrTaskGone, so the report is retried": {
+			status.Error(codes.ResourceExhausted, "too many requests, slow down"), false,
+		},
 		"an InvalidArgument answer is not ErrTaskGone": {
 			status.Error(codes.InvalidArgument, "bad"), false,
 		},

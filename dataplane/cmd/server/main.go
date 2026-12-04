@@ -65,6 +65,10 @@ func main() {
 		"How often to re-read --tls-client-ca-file and --denylist-file.")
 	flag.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", server.DefaultShutdownTimeout,
 		"How long to wait for in-flight RPCs on shutdown before stopping forcefully.")
+	flag.Float64Var(&cfg.RateLimitPerSecond, "rate-limit-per-second", server.DefaultRateLimitPerSecond,
+		"Requests per second each site may make, counted per replica. 0 disables rate limiting.")
+	flag.IntVar(&cfg.RateLimitBurst, "rate-limit-burst", server.DefaultRateLimitBurst,
+		"Requests a site may make at once before --rate-limit-per-second applies.")
 	flag.StringVar(&tc.HostPort, "temporal-host-port", "",
 		"Temporal frontend address (host:port), where heartbeats and task reports are sent. Required. Nothing connects until the first "+
 			"heartbeat, so the data plane starts, and renews certificates, while Temporal is down.")

@@ -108,6 +108,13 @@ type Config struct {
 	// re-read. Defaults to identity.DefaultTrustReloadInterval when zero.
 	TrustReloadInterval time.Duration
 
+	// RateLimitPerSecond and RateLimitBurst limit how fast each site may
+	// call: a site can make RateLimitBurst requests at once, then
+	// RateLimitPerSecond a second. Counted per replica, in memory. A
+	// RateLimitPerSecond of zero disables the limit.
+	RateLimitPerSecond float64
+	RateLimitBurst     int
+
 	// Heartbeats receives the heartbeats sites send, which go to each site's
 	// workflow on the control plane's worker. Required. Typically a
 	// *sitewf.Client.
@@ -185,6 +192,11 @@ func NewServer(cfg Config) (*server.Server, error) {
 		})
 	}
 
+	var limit *server.RateLimit
+	if cfg.RateLimitPerSecond != 0 {
+		limit = &server.RateLimit{PerSecond: cfg.RateLimitPerSecond, Burst: cfg.RateLimitBurst}
+	}
+
 	return server.New(
 		server.Config{
 			CertFile:        cfg.CertFile,
@@ -197,6 +209,7 @@ func NewServer(cfg Config) (*server.Server, error) {
 			Trust:         trust,
 			Authenticator: identity.NewSiteAuthenticator(assertions, cfg.Logger.WithName("auth")),
 			Policy:        policy,
+			RateLimit:     limit,
 			Register: func(srv grpc.ServiceRegistrar) {
 				status.RegisterStatusServiceServer(srv, &StatusService{
 					heartbeats: cfg.Heartbeats,
