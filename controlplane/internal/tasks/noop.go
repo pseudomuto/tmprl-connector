@@ -12,6 +12,9 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 )
 
+// nobody is the uid and gid noop's container runs as.
+const nobody int64 = 65534
+
 type noop struct{}
 
 // Builtin returns every kind the control plane knows about.
@@ -38,6 +41,9 @@ func (k noop) Job(_ proto.Message, image string) (*batchv1.Job, error) {
 
 	backoff := int32(0)
 	deadline := int64(k.RunDeadline().Seconds())
+	// Sites run tasks under Pod Security `restricted`, which refuses a pod
+	// that might run as root, and images like busybox default to root, so
+	// the pod runs as nobody.
 	return &batchv1.Job{
 		Spec: batchv1.JobSpec{
 			BackoffLimit:          &backoff,
@@ -45,7 +51,20 @@ func (k noop) Job(_ proto.Message, image string) (*batchv1.Job, error) {
 			Template: corev1.PodTemplateSpec{
 				Spec: corev1.PodSpec{
 					RestartPolicy: corev1.RestartPolicyNever,
-					Containers:    []corev1.Container{{Name: "task", Image: image}},
+					SecurityContext: &corev1.PodSecurityContext{
+						RunAsNonRoot:   new(true),
+						RunAsUser:      new(nobody),
+						RunAsGroup:     new(nobody),
+						SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+					},
+					Containers: []corev1.Container{{
+						Name:  "task",
+						Image: image,
+						SecurityContext: &corev1.SecurityContext{
+							AllowPrivilegeEscalation: new(false),
+							Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+						},
+					}},
 				},
 			},
 		},

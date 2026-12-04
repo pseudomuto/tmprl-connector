@@ -118,12 +118,16 @@ func TestBuildJobAcceptsNoopManifest(t *testing.T) {
 	manifest := []byte(`{"kind":"Job","apiVersion":"batch/v1","metadata":{},` +
 		`"spec":{"activeDeadlineSeconds":300,"backoffLimit":0,` +
 		`"template":{"metadata":{},"spec":{"containers":[{"name":"task",` +
-		`"image":"` + allowedImage + `","resources":{}}],` +
-		`"restartPolicy":"Never"}}},"status":{}}`)
+		`"image":"` + allowedImage + `","resources":{},` +
+		`"securityContext":{"capabilities":{"drop":["ALL"]},"allowPrivilegeEscalation":false}}],` +
+		`"restartPolicy":"Never","securityContext":{"runAsUser":65534,"runAsGroup":65534,` +
+		`"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}}}}},"status":{}}`)
 
 	job, err := tasks.BuildJob(manifest, jobParams())
 	require.NoError(t, err)
 	require.Equal(t, allowedImage, job.Spec.Template.Spec.Containers[0].Image)
+	// Kept as sent: it's what lets the pod run under Pod Security restricted.
+	require.Equal(t, new(true), job.Spec.Template.Spec.SecurityContext.RunAsNonRoot)
 }
 
 func TestBuildJobAccepts(t *testing.T) {
