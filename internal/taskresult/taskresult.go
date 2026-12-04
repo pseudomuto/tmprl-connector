@@ -23,6 +23,10 @@ const (
 	// maxScale is the most digits Postgres's numeric keeps after the decimal
 	// point.
 	maxScale = 16383
+
+	// maxExponent is the largest exponent magnitude Postgres's numeric
+	// takes, even for a zero.
+	maxExponent = 1073741823
 )
 
 // ErrInvalid means a result breaks the rules. The error wrapping it says
@@ -133,11 +137,29 @@ func isZero(n json.Number) bool {
 	return strings.Trim(mantissa, "-0.") == ""
 }
 
+// exponentTooBig reports whether n's exponent is past what Postgres's
+// numeric takes in either direction, or too large to read as an int.
+func exponentTooBig(n json.Number) bool {
+	_, exp, _ := strings.Cut(strings.ToLower(n.String()), "e")
+	if exp == "" {
+		return false
+	}
+
+	e, err := strconv.Atoi(exp)
+
+	return err != nil || e > maxExponent || e < -maxExponent
+}
+
 // scale returns the digits n has after the decimal point once its exponent
 // is applied, floored at 0. Postgres's numeric keeps the written scale,
-// trailing zeros included. An exponent too large to read counts as the
-// largest scale.
+// trailing zeros included. An exponent too large to read, or past
+// maxExponent (so the arithmetic can't overflow), counts as the largest
+// scale.
 func scale(n json.Number) int {
+	if exponentTooBig(n) {
+		return math.MaxInt
+	}
+
 	mantissa, exp, _ := strings.Cut(strings.ToLower(n.String()), "e")
 
 	digits := 0
@@ -147,10 +169,7 @@ func scale(n json.Number) int {
 
 	e := 0
 	if exp != "" {
-		var err error
-		if e, err = strconv.Atoi(exp); err != nil {
-			return math.MaxInt
-		}
+		e, _ = strconv.Atoi(exp) // checked by exponentTooBig
 	}
 
 	return max(digits-e, 0)

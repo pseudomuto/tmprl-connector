@@ -9,5 +9,7 @@
 // (the top-level object is 1). Every number is inside float64's range (one
 // that underflows to zero is out of range; a zero literal is fine) and has
 // at most 16383 digits after the decimal point once its exponent is applied,
-// which is what Postgres's numeric keeps.
+// which is what Postgres's numeric keeps. Its exponent is at most
+// 1073741823 in magnitude, which is as far as Postgres's numeric goes, zero
+// literals included.
 package taskresult

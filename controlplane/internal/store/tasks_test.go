@@ -738,7 +738,7 @@ func TestReportTask(t *testing.T) {
 
 	// Postgres refuses these numbers ("value overflows numeric format"), which
 	// would be a retryable internal error, so they are refused up front.
-	for _, raw := range []string{`{"n":1e-16384}`, `{"n":1e-400}`, `{"n":0e-16384}`} {
+	for _, raw := range []string{`{"n":1e-16384}`, `{"n":1e-400}`, `{"n":0e-16384}`, `{"n":0e1073741824}`} {
 		t.Run("the unstorable number in "+raw+" is invalid and changes nothing", func(t *testing.T) {
 			id := start(t, store.TaskRunning)
 
