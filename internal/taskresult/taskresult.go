@@ -87,8 +87,11 @@ func Normalize(raw []byte) (json.RawMessage, error) {
 // database as a retryable internal error. The API returns results as
 // Structs, whose numbers are float64s, so a number past float64's range
 // would make the task unreadable, and so would one that underflows to 0,
-// which Postgres rejects as "value overflows numeric format", as it does a
-// number whose scale (see scale) is past maxScale; protobuf clients limit nesting too.
+// which Postgres rejects as "value overflows numeric format". Postgres also
+// rejects a number whose scale (see scale) is past maxScale or whose
+// exponent is past maxExponent in either direction, even a zero's; scale
+// counts such an exponent as past maxScale. Protobuf clients limit nesting
+// too, hence maxDepth.
 func check(v any, depth int) error {
 	switch v := v.(type) {
 	case string:
