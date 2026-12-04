@@ -3,8 +3,10 @@ package tasks
 import (
 	"errors"
 	"fmt"
+	"path"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -17,6 +19,24 @@ const (
 	envTaskID       = "TMPRL_TASK_ID"
 	envResultSecret = "TMPRL_RESULT_SECRET"
 
+	envTemporalHostPort   = "TMPRL_TEMPORAL_HOST_PORT"
+	envTemporalServerName = "TMPRL_TEMPORAL_SERVER_NAME"
+	envTemporalTLS        = "TMPRL_TEMPORAL_TLS"
+	envTemporalCredsDir   = "TMPRL_TEMPORAL_CREDENTIALS_DIR"
+	envPrometheusURL      = "TMPRL_PROMETHEUS_URL"
+	envPrometheusSelector = "TMPRL_PROMETHEUS_SELECTOR"
+
+	// TemporalVolumeName is the name of the pod volume that holds a task's
+	// copy of the Site's Temporal credentials. Manifests can't use it.
+	TemporalVolumeName = "tmprl-temporal"
+
+	// TemporalMountPath is where gated containers see the credentials copy
+	// (see TemporalCredentialKeys). Manifests can't mount anything at or
+	// under reservedMountRoot.
+	TemporalMountPath = "/var/run/tmprl/temporal"
+
+	reservedMountRoot = "/var/run/tmprl"
+
 	labelManagedBy = "app.kubernetes.io/managed-by"
 	labelTask      = "tmprl.pseudomuto.com/task"
 	labelSite      = "tmprl.pseudomuto.com/site"
@@ -26,6 +46,10 @@ const (
 	// quotes. Valid names are DNS labels (at most 63 characters); this keeps
 	// a bogus one from pushing a report's reason past its 1024 limit.
 	maxNameInReason = 63
+
+	reasonReservedVolume   = "volume name tmprl-temporal is reserved"
+	reasonFmtReservedMount = "%s %s mounts under /var/run/tmprl, which is reserved"
+	reasonNoTemporalImage  = "no container's image may use the site's Temporal access"
 
 	reasonNotJSON                = "manifest is not valid JSON"
 	reasonNotJob                 = "manifest is not a batch/v1 Job"
@@ -68,6 +92,14 @@ const (
 )
 
 var (
+	// TemporalCredentialKeys are the only keys of a Site's Temporal Secret
+	// that are copied for a task, and so the files gated containers find in
+	// TemporalMountPath.
+	TemporalCredentialKeys = []string{
+		"tls.crt", "tls.key", "ca.crt",
+		"token", "prometheus-token", "prometheus-ca.crt",
+	}
+
 	// allowedVolumeTypes are the VolumeSource fields (by JSON name) a task
 	// may use. Every other type, including ones added to the API later, is
 	// rejected.
@@ -132,6 +164,38 @@ type (
 
 		// Owner is the Job's only owner reference (the task's Task).
 		Owner metav1.OwnerReference
+
+		// Temporal is the access to the Site's Temporal that the task gets,
+		// or nil for none. When set, BuildJob refuses a manifest with no
+		// container whose image is in Temporal.AllowedImages, and gives only
+		// such containers the access.
+		Temporal *TemporalAccess
+	}
+
+	// TemporalAccess is what a task's gated containers get to reach the
+	// Site's Temporal: environment variables and, when SecretName is set, a
+	// read-only mount of that Secret (the task's copy of the credentials).
+	TemporalAccess struct {
+		// HostPort is the Temporal frontend's address.
+		HostPort string
+
+		// ServerName is the TLS server name to verify, if any.
+		ServerName string
+
+		// TLS says whether the connection uses TLS.
+		TLS bool
+
+		// PrometheusURL and PrometheusSelector are the Site's metrics
+		// endpoint and selector. Each is passed only when set.
+		PrometheusURL, PrometheusSelector string
+
+		// SecretName is the task's copy of the credentials, or "" when
+		// there's none (nothing is then mounted).
+		SecretName string
+
+		// AllowedImages are the Site's spec.temporal.allowedImages. A
+		// container is gated when its image is exactly one of them.
+		AllowedImages []string
 	}
 
 	// RejectedError is returned by BuildJob when a manifest breaks one of
@@ -170,12 +234,18 @@ func BuildJob(manifest []byte, p JobParams) (*batchv1.Job, error) {
 		return nil, err
 	}
 
-	if err := checkJob(job, p.AllowedImages); err != nil {
+	if err := checkJob(job, p); err != nil {
 		return nil, err
 	}
 
 	applyOverrides(job, p)
 	return job, nil
+}
+
+// TemporalSecretName returns the name of a task's copy of the Site's
+// Temporal credentials.
+func TemporalSecretName(taskID string) string {
+	return JobName(taskID) + "-temporal"
 }
 
 // JobName returns the name of a task's Job.
@@ -203,6 +273,12 @@ func (p JobParams) validate() error {
 	return nil
 }
 
+// gates reports whether c's image is one the Site allows Temporal access
+// for.
+func (a *TemporalAccess) gates(c *corev1.Container) bool {
+	return slices.Contains(a.AllowedImages, c.Image)
+}
+
 // Error implements error.
 func (e *RejectedError) Error() string {
 	return "task manifest rejected: " + e.Reason
@@ -227,7 +303,7 @@ func decodeJob(manifest []byte) (*batchv1.Job, error) {
 	return job, nil
 }
 
-func checkJob(job *batchv1.Job, allowedImages []string) error {
+func checkJob(job *batchv1.Job, p JobParams) error {
 	if job.Spec.ManualSelector != nil && *job.Spec.ManualSelector {
 		// A manual selector can match other tasks' pods, which the Job
 		// controller would then count and delete as its own.
@@ -252,9 +328,15 @@ func checkJob(job *batchv1.Job, allowedImages []string) error {
 		}
 	}
 	for _, c := range containers(&pod.Spec) {
-		if err := checkContainer(c, allowedImages); err != nil {
+		if err := checkContainer(c, p.AllowedImages); err != nil {
 			return err
 		}
+	}
+
+	if p.Temporal != nil && !slices.ContainsFunc(gatable(&pod.Spec), p.Temporal.gates) {
+		// Without a gated container the access would go to nobody, and the
+		// task couldn't do what it was sent for.
+		return reject(reasonNoTemporalImage)
 	}
 	return nil
 }
@@ -317,6 +399,12 @@ func checkPodSpec(spec *corev1.PodSpec) error {
 }
 
 func checkVolume(v corev1.Volume) error {
+	if v.Name == TemporalVolumeName {
+		// Injection adds this volume itself, after the checks, so a
+		// manifest's can never be taken for it.
+		return reject(reasonReservedVolume)
+	}
+
 	if v.HostPath != nil {
 		return reject(fmt.Sprintf(reasonFmtHostPath, quote(v.Name)))
 	}
@@ -358,6 +446,12 @@ func checkContainer(c container, allowedImages []string) error {
 	name := quote(c.Name)
 	if !slices.Contains(allowedImages, c.Image) {
 		return reject(fmt.Sprintf(reasonFmtImage, c.kind, name))
+	}
+
+	for _, m := range c.VolumeMounts {
+		if mountsUnderReserved(m.MountPath) {
+			return reject(fmt.Sprintf(reasonFmtReservedMount, c.kind, name))
+		}
 	}
 
 	for _, port := range c.Ports {
@@ -454,6 +548,56 @@ func applyOverrides(job *batchv1.Job, p JobParams) {
 			c.SecurityContext.AllowPrivilegeEscalation = new(false)
 		}
 	}
+
+	if p.Temporal != nil {
+		injectTemporal(&pod.Spec, p.Temporal)
+	}
+}
+
+// injectTemporal gives the containers a's gate admits the Temporal env and,
+// when there's a credentials copy, a read-only mount of it. It runs after
+// every check, so the Secret volume it adds is never judged as the
+// manifest's own.
+func injectTemporal(spec *corev1.PodSpec, a *TemporalAccess) {
+	env := []corev1.EnvVar{
+		{Name: envTemporalHostPort, Value: a.HostPort},
+		{Name: envTemporalTLS, Value: strconv.FormatBool(a.TLS)},
+	}
+	for _, opt := range []corev1.EnvVar{
+		{Name: envTemporalServerName, Value: a.ServerName},
+		{Name: envPrometheusURL, Value: a.PrometheusURL},
+		{Name: envPrometheusSelector, Value: a.PrometheusSelector},
+	} {
+		if opt.Value != "" {
+			env = append(env, opt)
+		}
+	}
+	if a.SecretName != "" {
+		env = append(env, corev1.EnvVar{Name: envTemporalCredsDir, Value: TemporalMountPath})
+		spec.Volumes = append(spec.Volumes, corev1.Volume{
+			Name: TemporalVolumeName,
+			Secret: &corev1.SecretVolumeSource{
+				SecretName:  a.SecretName,
+				DefaultMode: new(int32(0o400)),
+				Optional:    new(false),
+			},
+		})
+	}
+
+	// The loop variable is a pointer into spec's slices, so it edits them.
+	for _, c := range gatable(spec) {
+		if !a.gates(c) {
+			continue
+		}
+		c.Env = withEnv(c.Env, env)
+		if a.SecretName != "" {
+			c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{
+				Name:      TemporalVolumeName,
+				MountPath: TemporalMountPath,
+				ReadOnly:  true,
+			})
+		}
+	}
 }
 
 // containers returns every container in spec, of every kind, for checking.
@@ -473,6 +617,27 @@ func containers(spec *corev1.PodSpec) []container {
 		})
 	}
 	return all
+}
+
+// gatable returns pointers to the containers and init containers in spec,
+// which are the ones that can get Temporal access. Ephemeral containers
+// can't be part of a Job's pod template, so they never do.
+func gatable(spec *corev1.PodSpec) []*corev1.Container {
+	all := make([]*corev1.Container, 0, len(spec.InitContainers)+len(spec.Containers))
+	for _, list := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
+		for i := range list {
+			all = append(all, &list[i])
+		}
+	}
+	return all
+}
+
+// mountsUnderReserved reports whether a container path is reservedMountRoot
+// or below it, after cleaning, so "..", "." and trailing slashes don't hide
+// it.
+func mountsUnderReserved(mountPath string) bool {
+	clean := path.Clean(mountPath)
+	return clean == reservedMountRoot || strings.HasPrefix(clean, reservedMountRoot+"/")
 }
 
 func handlersHaveHost(c corev1.Container) bool {

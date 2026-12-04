@@ -19,4 +19,20 @@
 // A task finds its result Secret through the environment variables BuildJob
 // sets on every container and init container: TMPRL_TASK_ID and
 // TMPRL_RESULT_SECRET.
+//
+// Every path under /var/run/tmprl and the volume name tmprl-temporal are
+// reserved: BuildJob rejects a manifest that mounts under that path or names
+// that volume, whether or not the task has Temporal access.
+//
+// When JobParams.Temporal is set, the task gets access to the Site's
+// Temporal, but only in gated containers: those (containers and init
+// containers) whose image is exactly one of Temporal.AllowedImages. BuildJob
+// rejects a manifest with no gated container. A gated container gets the
+// TMPRL_TEMPORAL_HOST_PORT and TMPRL_TEMPORAL_TLS variables, plus
+// TMPRL_TEMPORAL_SERVER_NAME, TMPRL_PROMETHEUS_URL, and
+// TMPRL_PROMETHEUS_SELECTOR when set. When the task has a copy of the
+// credentials (Temporal.SecretName), it also gets that Secret mounted
+// read-only at TemporalMountPath, whose files are TemporalCredentialKeys,
+// and TMPRL_TEMPORAL_CREDENTIALS_DIR names that path. Other containers get
+// neither.
 package tasks

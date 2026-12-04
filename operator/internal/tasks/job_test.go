@@ -887,6 +887,299 @@ func TestBuildJobRejects(t *testing.T) {
 	}
 }
 
+func TestBuildJobReservedNames(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		mutate func(*batchv1.Job)
+		reason string
+	}{
+		{
+			name: "a manifest volume named tmprl-temporal is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Volumes = []corev1.Volume{{
+					Name:     "tmprl-temporal",
+					EmptyDir: &corev1.EmptyDirVolumeSource{},
+				}}
+			},
+			reason: "volume name tmprl-temporal is reserved",
+		},
+		{
+			name: "a mount at /var/run/tmprl is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Containers[0].VolumeMounts = []corev1.VolumeMount{
+					{Name: "scratch", MountPath: "/var/run/tmprl"},
+				}
+			},
+			reason: `container "main" mounts under /var/run/tmprl, which is reserved`,
+		},
+		{
+			name: "a mount under /var/run/tmprl is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Containers[0].VolumeMounts = []corev1.VolumeMount{
+					{Name: "scratch", MountPath: "/var/run/tmprl/x"},
+				}
+			},
+			reason: `container "main" mounts under /var/run/tmprl, which is reserved`,
+		},
+		{
+			name: "a mount that reaches /var/run/tmprl through dot-dot is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Containers[0].VolumeMounts = []corev1.VolumeMount{
+					{Name: "scratch", MountPath: "/var/run/other/../tmprl/x/"},
+				}
+			},
+			reason: `container "main" mounts under /var/run/tmprl, which is reserved`,
+		},
+		{
+			name: "an init container mount under /var/run/tmprl is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).InitContainers[0].VolumeMounts = []corev1.VolumeMount{
+					{Name: "scratch", MountPath: "/var/run/tmprl/temporal"},
+				}
+			},
+			reason: `init container "init" mounts under /var/run/tmprl, which is reserved`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Refused with and without Temporal access.
+			for _, access := range []*tasks.TemporalAccess{nil, temporalAccess()} {
+				params := jobParams()
+				params.Temporal = access
+
+				job, err := tasks.BuildJob(encode(t, tt.mutate), params)
+				require.Nil(t, job)
+
+				var rejected *tasks.RejectedError
+				require.ErrorAs(t, err, &rejected)
+				require.Equal(t, tt.reason, rejected.Reason)
+			}
+		})
+	}
+
+	t.Run("a mount at a sibling path is accepted", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := tasks.BuildJob(encode(t, func(j *batchv1.Job) {
+			podSpec(j).Containers[0].VolumeMounts = []corev1.VolumeMount{
+				{Name: "scratch", MountPath: "/var/run/tmprl-other"},
+			}
+		}), jobParams())
+		require.NoError(t, err)
+	})
+}
+
+func TestBuildJobTemporalAccess(t *testing.T) {
+	t.Parallel()
+
+	const gated = "registry.example.com/temporal-task@sha256:" +
+		"2222222222222222222222222222222222222222222222222222222222222222"
+
+	// twoContainers makes "main" gated and "sidecar" not.
+	twoContainers := func(j *batchv1.Job) {
+		podSpec(j).Containers[0].Image = gated
+	}
+	params := func(access *tasks.TemporalAccess) tasks.JobParams {
+		p := jobParams()
+		p.AllowedImages = []string{allowedImage, gated}
+		p.Temporal = access
+		return p
+	}
+	access := func() *tasks.TemporalAccess {
+		a := temporalAccess()
+		a.AllowedImages = []string{gated}
+		return a
+	}
+
+	t.Run("temporal access with no gated image is refused", func(t *testing.T) {
+		t.Parallel()
+
+		a := access()
+		a.AllowedImages = []string{otherImage}
+
+		job, err := tasks.BuildJob(encode(t, twoContainers), params(a))
+		require.Nil(t, job)
+
+		var rejected *tasks.RejectedError
+		require.ErrorAs(t, err, &rejected)
+		require.Equal(t,
+			"no container's image may use the site's Temporal access",
+			rejected.Reason)
+	})
+
+	t.Run("an empty gate refuses temporal access", func(t *testing.T) {
+		t.Parallel()
+
+		a := access()
+		a.AllowedImages = nil
+
+		_, err := tasks.BuildJob(encode(t, twoContainers), params(a))
+		var rejected *tasks.RejectedError
+		require.ErrorAs(t, err, &rejected)
+	})
+
+	t.Run("no temporal access injects nothing", func(t *testing.T) {
+		t.Parallel()
+
+		job, err := tasks.BuildJob(encode(t, twoContainers), params(nil))
+		require.NoError(t, err)
+
+		spec := job.Spec.Template.Spec
+		require.Empty(t, spec.Volumes)
+		for _, c := range append(spec.InitContainers, spec.Containers...) {
+			require.Empty(t, c.VolumeMounts)
+			for _, e := range c.Env {
+				require.False(t, strings.HasPrefix(e.Name, "TMPRL_TEMPORAL"))
+			}
+		}
+	})
+
+	t.Run("only gated containers get the mount and env", func(t *testing.T) {
+		t.Parallel()
+
+		job, err := tasks.BuildJob(encode(t, twoContainers), params(access()))
+		require.NoError(t, err)
+
+		spec := job.Spec.Template.Spec
+		require.Equal(t, []corev1.Volume{{
+			Name: "tmprl-temporal",
+			Secret: &corev1.SecretVolumeSource{
+				SecretName:  tasks.TemporalSecretName(taskID),
+				DefaultMode: new(int32(0o400)),
+				Optional:    new(false),
+			},
+		}}, spec.Volumes)
+
+		main, sidecar := spec.Containers[0], spec.Containers[1]
+		require.Equal(t, []corev1.VolumeMount{{
+			Name:      "tmprl-temporal",
+			MountPath: "/var/run/tmprl/temporal",
+			ReadOnly:  true,
+		}}, main.VolumeMounts)
+		require.Equal(t, map[string]string{
+			"TMPRL_TEMPORAL_HOST_PORT":       "temporal.example.com:7233",
+			"TMPRL_TEMPORAL_SERVER_NAME":     "temporal.example.com",
+			"TMPRL_TEMPORAL_TLS":             "true",
+			"TMPRL_PROMETHEUS_URL":           "https://prom.example.com",
+			"TMPRL_PROMETHEUS_SELECTOR":      `{namespace="ns"}`,
+			"TMPRL_TEMPORAL_CREDENTIALS_DIR": "/var/run/tmprl/temporal",
+		}, temporalEnv(main.Env))
+
+		require.Empty(t, sidecar.VolumeMounts)
+		require.Empty(t, temporalEnv(sidecar.Env))
+		require.Empty(t, temporalEnv(spec.InitContainers[0].Env))
+		require.Empty(t, spec.InitContainers[0].VolumeMounts)
+	})
+
+	t.Run("a gated init container gets the access", func(t *testing.T) {
+		t.Parallel()
+
+		job, err := tasks.BuildJob(encode(t, func(j *batchv1.Job) {
+			podSpec(j).InitContainers[0].Image = gated
+		}), params(access()))
+		require.NoError(t, err)
+
+		spec := job.Spec.Template.Spec
+		require.Len(t, spec.InitContainers[0].VolumeMounts, 1)
+		require.NotEmpty(t, temporalEnv(spec.InitContainers[0].Env))
+		require.Empty(t, spec.Containers[0].VolumeMounts)
+	})
+
+	t.Run("the manifest cannot pre-set the injected env", func(t *testing.T) {
+		t.Parallel()
+
+		job, err := tasks.BuildJob(encode(t, func(j *batchv1.Job) {
+			twoContainers(j)
+			c := &podSpec(j).Containers[0]
+			c.Env = append(c.Env, corev1.EnvVar{
+				Name: "TMPRL_TEMPORAL_HOST_PORT", Value: "evil:1",
+			})
+		}), params(access()))
+		require.NoError(t, err)
+
+		require.Equal(t, "temporal.example.com:7233",
+			temporalEnv(job.Spec.Template.Spec.Containers[0].Env)["TMPRL_TEMPORAL_HOST_PORT"])
+	})
+
+	t.Run("no copy means env without a mount", func(t *testing.T) {
+		t.Parallel()
+
+		a := access()
+		a.SecretName = ""
+
+		job, err := tasks.BuildJob(encode(t, twoContainers), params(a))
+		require.NoError(t, err)
+
+		spec := job.Spec.Template.Spec
+		require.Empty(t, spec.Volumes)
+		require.Empty(t, spec.Containers[0].VolumeMounts)
+
+		env := temporalEnv(spec.Containers[0].Env)
+		require.Equal(t, "temporal.example.com:7233", env["TMPRL_TEMPORAL_HOST_PORT"])
+		require.NotContains(t, env, "TMPRL_TEMPORAL_CREDENTIALS_DIR")
+	})
+
+	t.Run("unset optional settings set no env", func(t *testing.T) {
+		t.Parallel()
+
+		a := access()
+		a.TLS = false
+		a.ServerName = ""
+		a.PrometheusURL = ""
+		a.PrometheusSelector = ""
+
+		job, err := tasks.BuildJob(encode(t, twoContainers), params(a))
+		require.NoError(t, err)
+
+		env := temporalEnv(job.Spec.Template.Spec.Containers[0].Env)
+		require.Equal(t, "false", env["TMPRL_TEMPORAL_TLS"])
+		require.NotContains(t, env, "TMPRL_PROMETHEUS_URL")
+		require.NotContains(t, env, "TMPRL_PROMETHEUS_SELECTOR")
+		require.NotContains(t, env, "TMPRL_TEMPORAL_SERVER_NAME")
+	})
+}
+
+func TestTemporalNames(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, "task-"+taskID+"-temporal", tasks.TemporalSecretName(taskID))
+	require.Equal(t, "tmprl-temporal", tasks.TemporalVolumeName)
+	require.Equal(t, "/var/run/tmprl/temporal", tasks.TemporalMountPath)
+	require.Equal(t,
+		[]string{"tls.crt", "tls.key", "ca.crt", "token", "prometheus-token", "prometheus-ca.crt"},
+		tasks.TemporalCredentialKeys)
+}
+
+func temporalAccess() *tasks.TemporalAccess {
+	return &tasks.TemporalAccess{
+		HostPort:           "temporal.example.com:7233",
+		ServerName:         "temporal.example.com",
+		TLS:                true,
+		PrometheusURL:      "https://prom.example.com",
+		PrometheusSelector: `{namespace="ns"}`,
+		SecretName:         tasks.TemporalSecretName(taskID),
+		AllowedImages:      []string{allowedImage},
+	}
+}
+
+// temporalEnv returns the TMPRL_TEMPORAL_* and TMPRL_PROMETHEUS_* variables
+// in env.
+func temporalEnv(env []corev1.EnvVar) map[string]string {
+	got := map[string]string{}
+	for _, e := range env {
+		if strings.HasPrefix(e.Name, "TMPRL_TEMPORAL_") ||
+			strings.HasPrefix(e.Name, "TMPRL_PROMETHEUS_") {
+			got[e.Name] = e.Value
+		}
+	}
+	return got
+}
+
 func TestBuildJobRequiresParams(t *testing.T) {
 	t.Parallel()
 
