@@ -38,9 +38,13 @@
 // A result is reported only if the control plane would accept it (a JSON
 // object of at most 256 KiB, with no NUL, no number outside float64's
 // range, and at most 64 levels of nesting); anything else is reported
-// FAILED "invalid result" with no result.
+// FAILED "invalid result" with no result. When the Job had also failed, the
+// reason is its failure message followed by "; invalid result".
 //
 // Reasons sent to the data plane are fixed, or come from tasks.BuildJob's
 // RejectedError, the denied permission, or the Job's failure message, and
 // are capped at 1024 characters. Internal errors never reach the data plane.
+//
+// A Task a user deletes isn't reported: nothing is left to report from, and
+// the control plane fails the task after 24 hours of silence.
 package tasks

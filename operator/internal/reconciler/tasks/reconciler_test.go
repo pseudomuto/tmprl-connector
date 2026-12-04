@@ -194,6 +194,26 @@ func TestReconcilerRefusesInvalidResults(t *testing.T) {
 	}
 }
 
+func TestReconcilerKeepsTheJobFailureWhenTheResultIsInvalid(t *testing.T) {
+	t.Parallel()
+
+	createSite(t, "failed-bad-result")
+
+	task := createTask(t, taskNamespace, uuid.NewString(), "failed-bad-result", manifest(image))
+	waitForPhase(t, taskNamespace, task.Name, v1alpha1.TaskPhaseRunning)
+
+	writeResult(t, taskNamespace, task.Name, []byte(`not json`))
+	finishJob(t, taskNamespace, task.Name, batchv1.JobFailed, "pod crashed")
+
+	got := waitForPhase(t, taskNamespace, task.Name, v1alpha1.TaskPhaseFailed)
+	require.Equal(t, "pod crashed; invalid result", got.Status.Reason)
+
+	last, _ := fakeDP.last(task.Name)
+	require.Equal(t, "FAILED", last.report.State)
+	require.Equal(t, "pod crashed; invalid result", last.report.Reason)
+	require.Nil(t, last.report.Result)
+}
+
 func TestReconcilerAcceptsResultsAtTheLimits(t *testing.T) {
 	t.Parallel()
 

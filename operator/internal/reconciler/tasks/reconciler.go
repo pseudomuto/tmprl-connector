@@ -355,7 +355,16 @@ func (r *Reconciler) watch(ctx context.Context, task *v1alpha1.Task,
 		case err != nil:
 			return ctrl.Result{}, err
 		case !valid:
-			return ctrl.Result{}, r.report(ctx, task, creds, v1alpha1.TaskPhaseFailed, reasonInvalidResult, nil)
+			// Keep why the Job failed: the invalid result is only the
+			// second problem.
+			reason := reasonInvalidResult
+			if failed {
+				if msg == "" {
+					msg = reasonJobFailed
+				}
+				reason = msg + "; " + reasonInvalidResult
+			}
+			return ctrl.Result{}, r.report(ctx, task, creds, v1alpha1.TaskPhaseFailed, reason, nil)
 		case failed:
 			if msg == "" {
 				msg = reasonJobFailed
