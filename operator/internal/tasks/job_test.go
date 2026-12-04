@@ -933,6 +933,24 @@ func TestBuildJobReservedNames(t *testing.T) {
 			reason: `container "main" mounts under /var/run/tmprl, which is reserved`,
 		},
 		{
+			name: "an ungated container mounting tmprl-temporal elsewhere is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Containers[1].VolumeMounts = []corev1.VolumeMount{
+					{Name: "tmprl-temporal", MountPath: "/creds"},
+				}
+			},
+			reason: `container "sidecar" mounts volume tmprl-temporal, which is reserved`,
+		},
+		{
+			name: "a container using tmprl-temporal as a volume device is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Containers[1].VolumeDevices = []corev1.VolumeDevice{
+					{Name: "tmprl-temporal", DevicePath: "/dev/creds"},
+				}
+			},
+			reason: `container "sidecar" mounts volume tmprl-temporal, which is reserved`,
+		},
+		{
 			name: "an init container mount under /var/run/tmprl is refused",
 			mutate: func(j *batchv1.Job) {
 				podSpec(j).InitContainers[0].VolumeMounts = []corev1.VolumeMount{
@@ -1050,7 +1068,7 @@ func TestBuildJobTemporalAccess(t *testing.T) {
 			Name: "tmprl-temporal",
 			Secret: &corev1.SecretVolumeSource{
 				SecretName:  tasks.TemporalSecretName(taskID),
-				DefaultMode: new(int32(0o400)),
+				DefaultMode: new(int32(0o444)),
 				Optional:    new(false),
 			},
 		}}, spec.Volumes)

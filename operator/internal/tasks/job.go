@@ -47,9 +47,10 @@ const (
 	// a bogus one from pushing a report's reason past its 1024 limit.
 	maxNameInReason = 63
 
-	reasonReservedVolume   = "volume name tmprl-temporal is reserved"
-	reasonFmtReservedMount = "%s %s mounts under /var/run/tmprl, which is reserved"
-	reasonNoTemporalImage  = "no container's image may use the site's Temporal access"
+	reasonReservedVolume         = "volume name tmprl-temporal is reserved"
+	reasonFmtReservedVolumeMount = "%s %s mounts volume tmprl-temporal, which is reserved"
+	reasonFmtReservedMount       = "%s %s mounts under /var/run/tmprl, which is reserved"
+	reasonNoTemporalImage        = "no container's image may use the site's Temporal access"
 
 	reasonNotJSON                = "manifest is not valid JSON"
 	reasonNotJob                 = "manifest is not a batch/v1 Job"
@@ -454,6 +455,16 @@ func checkContainer(c container, allowedImages []string) error {
 		}
 	}
 
+	// Only injection may attach the credentials volume, and only to gated
+	// containers; a manifest naming it would give any container the Secret.
+	if slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool {
+		return m.Name == TemporalVolumeName
+	}) || slices.ContainsFunc(c.VolumeDevices, func(d corev1.VolumeDevice) bool {
+		return d.Name == TemporalVolumeName
+	}) {
+		return reject(fmt.Sprintf(reasonFmtReservedVolumeMount, c.kind, name))
+	}
+
 	for _, port := range c.Ports {
 		if port.HostPort != 0 {
 			return reject(fmt.Sprintf(reasonFmtHostPort, c.kind, name))
@@ -577,8 +588,11 @@ func injectTemporal(spec *corev1.PodSpec, a *TemporalAccess) {
 		spec.Volumes = append(spec.Volumes, corev1.Volume{
 			Name: TemporalVolumeName,
 			Secret: &corev1.SecretVolumeSource{
-				SecretName:  a.SecretName,
-				DefaultMode: new(int32(0o400)),
+				SecretName: a.SecretName,
+				// Task pods run non-root and Secret files are root-owned,
+				// so 0400 would be unreadable; only gated containers mount
+				// the volume.
+				DefaultMode: new(int32(0o444)),
 				Optional:    new(false),
 			},
 		})
