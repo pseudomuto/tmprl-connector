@@ -4,11 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"go.temporal.io/sdk/temporal"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/sitewf"
+)
+
+const (
+	// maxDeliveries caps the pending tasks one heartbeat delivers.
+	maxDeliveries = 10
+
+	// maxCancellations caps the cancellations one heartbeat delivers.
+	maxCancellations = 100
+
+	// nudgeConcurrency caps the nudges NudgeTasks has in flight at once.
+	nudgeConcurrency = 8
 )
 
 type (
@@ -26,25 +39,69 @@ type (
 	}
 )
 
+// Deliveries returns what a heartbeat from accountID's site siteID hands
+// back: up to maxDeliveries of its PENDING tasks, oldest first, and the IDs
+// of up to maxCancellations of its delivered tasks with a cancel request.
+// tasksEnabled is the heartbeat's tasks flag and only narrows the read: a
+// site with tasks disabled gets no new tasks, but always its cancellations.
+func (a *Activities) Deliveries(ctx context.Context, accountID, siteID string, tasksEnabled bool) (sitewf.HeartbeatResult, error) {
+	var res sitewf.HeartbeatResult
+	if tasksEnabled {
+		tasks, err := a.Store.ListDeliveries(ctx, accountID, siteID, maxDeliveries)
+		if err != nil {
+			return sitewf.HeartbeatResult{}, fmt.Errorf("reading site %q's deliveries: %w", siteID, err)
+		}
+
+		res.Tasks = make([]sitewf.Delivery, 0, len(tasks))
+		for _, t := range tasks {
+			res.Tasks = append(res.Tasks, delivery(t))
+		}
+	}
+
+	cancel, err := a.Store.ListCancellations(ctx, accountID, siteID, maxCancellations)
+	if err != nil {
+		return sitewf.HeartbeatResult{}, fmt.Errorf("reading site %q's cancellations: %w", siteID, err)
+	}
+	res.Cancel = cancel
+
+	return res, nil
+}
+
 // NudgeTasks nudges the workflow of every unfinished task of accountID's
 // site siteID, as listed in the store, so each re-evaluates the task against
-// the site's status. It tries every task and returns the first error, so
-// one unreachable workflow doesn't keep the rest from their nudge; a retry
-// nudges them all again, which only costs another re-read.
+// the site's status. It nudges up to nudgeConcurrency at a time and tries
+// every task, joining the errors, so one unreachable workflow doesn't keep
+// the rest from their nudge; a retry nudges them all again, which only costs
+// another re-read.
 func (a *Activities) NudgeTasks(ctx context.Context, accountID, siteID string) error {
 	ids, err := a.Store.ListUnfinishedTaskIDs(ctx, accountID, siteID)
 	if err != nil {
 		return fmt.Errorf("listing site %q's unfinished tasks: %w", siteID, err)
 	}
 
-	var first error
-	for _, id := range ids {
-		if err := a.Tasks.Nudge(ctx, accountID, id); err != nil && first == nil {
-			first = fmt.Errorf("nudging task %q: %w", id, err)
-		}
-	}
+	var (
+		g    errgroup.Group
+		mu   sync.Mutex
+		errs []error
+	)
+	g.SetLimit(nudgeConcurrency)
 
-	return first
+	for _, id := range ids {
+		g.Go(func() error {
+			if err := a.Tasks.Nudge(ctx, accountID, id); err != nil {
+				mu.Lock()
+				errs = append(errs, fmt.Errorf("nudging task %q: %w", id, err))
+				mu.Unlock()
+			}
+
+			// A failure is collected, not returned, so it doesn't stand in for
+			// the others.
+			return nil
+		})
+	}
+	_ = g.Wait()
+
+	return errors.Join(errs...)
 }
 
 // SiteExists reports whether accountID has a site with the ID siteID.
@@ -71,4 +128,26 @@ func (a *Activities) RecordSiteStatus(ctx context.Context, accountID, siteID str
 	}
 
 	return err
+}
+
+// delivery returns t as it's delivered to its site.
+func delivery(t *store.Task) sitewf.Delivery {
+	d := sitewf.Delivery{
+		ID:        t.ID,
+		Kind:      t.Kind,
+		Manifest:  t.Manifest,
+		Retention: t.Retention,
+	}
+
+	if len(t.Permissions) > 0 {
+		d.Permissions = make([]sitewf.Permission, 0, len(t.Permissions))
+	}
+
+	for _, p := range t.Permissions {
+		d.Permissions = append(d.Permissions, sitewf.Permission{
+			Verb: p.Verb, Group: p.Group, Resource: p.Resource, Name: p.Name,
+		})
+	}
+
+	return d
 }

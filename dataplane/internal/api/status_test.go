@@ -32,7 +32,8 @@ type fakeHeartbeats struct {
 	block bool
 }
 
-func (f *fakeHeartbeats) Heartbeat(ctx context.Context, accountID, siteID string, hb sitewf.Heartbeat) error {
+func (f *fakeHeartbeats) Heartbeat(ctx context.Context, accountID, siteID string,
+	hb sitewf.Heartbeat) (*sitewf.HeartbeatResult, error) {
 	f.mu.Lock()
 	f.calls++
 	f.account, f.site, f.hb = accountID, siteID, hb
@@ -42,9 +43,12 @@ func (f *fakeHeartbeats) Heartbeat(ctx context.Context, accountID, siteID string
 
 	if block {
 		<-ctx.Done()
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
-	return err
+	if err != nil {
+		return nil, err
+	}
+	return &sitewf.HeartbeatResult{}, nil
 }
 
 func TestHeartbeatGoesToTheSiteWorkflow(t *testing.T) {

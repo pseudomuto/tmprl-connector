@@ -26,9 +26,10 @@ func NewClient(c client.Client) *Client {
 
 // Heartbeat delivers hb to accountID's site siteID as a HeartbeatUpdate,
 // starting the site's workflow on temporal.TaskQueue if none is running, and
-// waits for the update to complete. It returns ErrUnknownSite when the
-// workflow rejects the heartbeat because the site doesn't exist.
-func (c *Client) Heartbeat(ctx context.Context, accountID, siteID string, hb Heartbeat) error {
+// waits for the update to complete. It returns the update's result, the
+// site's deliveries, or ErrUnknownSite when the workflow rejects the
+// heartbeat because the site doesn't exist.
+func (c *Client) Heartbeat(ctx context.Context, accountID, siteID string, hb Heartbeat) (*HeartbeatResult, error) {
 	id := WorkflowID(accountID, siteID)
 	start := c.c.NewWithStartWorkflowOperation(client.StartWorkflowOptions{
 		ID:                       id,
@@ -46,14 +47,15 @@ func (c *Client) Heartbeat(ctx context.Context, accountID, siteID string, hb Hea
 		},
 	})
 	if err != nil {
-		return heartbeatError(id, err)
+		return nil, heartbeatError(id, err)
 	}
 
-	if err := handle.Get(ctx, nil); err != nil {
-		return heartbeatError(id, err)
+	var res HeartbeatResult
+	if err := handle.Get(ctx, &res); err != nil {
+		return nil, heartbeatError(id, err)
 	}
 
-	return nil
+	return &res, nil
 }
 
 // End terminates accountID's site siteID's workflow, giving reason. A

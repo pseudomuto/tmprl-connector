@@ -2,6 +2,7 @@ package site_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -34,6 +35,10 @@ type (
 		existsCalls []call
 		records     []call
 		nudges      []call
+		// deliveries is what Deliveries returns, and deliveryCalls the calls
+		// it got.
+		deliveries    sitewf.HeartbeatResult
+		deliveryCalls []deliveryCall
 		// events is every RecordSiteStatus ("record") and NudgeTasks
 		// ("nudge") call, in order.
 		events []string
@@ -46,11 +51,19 @@ type (
 		status    store.SiteStatus
 	}
 
+	// deliveryCall is one Deliveries invocation.
+	deliveryCall struct {
+		accountID    string
+		siteID       string
+		tasksEnabled bool
+	}
+
 	// sent is a heartbeat sent by the harness and its outcome.
 	sent struct {
-		at   time.Time
-		done bool
-		err  error
+		at     time.Time
+		done   bool
+		result any
+		err    error
 	}
 )
 
@@ -277,6 +290,54 @@ func TestWorkflow(t *testing.T) {
 		require.Equal(t, []string{"record"}, h.events)
 	})
 
+	t.Run("a heartbeat returns the site's deliveries", func(t *testing.T) {
+		t.Parallel()
+
+		retention := time.Hour
+		disabled := hb
+		disabled.TasksEnabled = false
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.deliveries = sitewf.HeartbeatResult{
+			Tasks: []sitewf.Delivery{{
+				ID:       "task-1",
+				Kind:     "restart",
+				Manifest: json.RawMessage(`{"kind":"Job"}`),
+				Permissions: []sitewf.Permission{
+					{Verb: "get", Group: "apps", Resource: "deployments", Name: "web"},
+				},
+				Retention: &retention,
+			}},
+			Cancel: []string{"task-0"},
+		}
+		first := h.heartbeat(time.Second, hb)
+		second := h.heartbeat(6*time.Second, disabled)
+		h.run()
+
+		require.True(t, first.done)
+		require.NoError(t, first.err)
+		require.Equal(t, h.deliveries, first.result)
+		require.True(t, second.done)
+		require.NoError(t, second.err)
+		require.Equal(t, []deliveryCall{
+			{accountID: "acmeco", siteID: "gcp-1", tasksEnabled: true},
+			{accountID: "acmeco", siteID: "gcp-1", tasksEnabled: false},
+		}, h.deliveryCalls)
+	})
+
+	t.Run("an unknown site returns no deliveries", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.exists = false
+		first := h.heartbeat(0, hb)
+		h.run()
+
+		require.True(t, first.done)
+		requireUnknownSite(t, first.err)
+		require.Empty(t, h.deliveryCalls)
+	})
+
 	t.Run("a malformed workflow ID fails the workflow", func(t *testing.T) {
 		t.Parallel()
 
@@ -340,6 +401,18 @@ func newHarness(t *testing.T, workflowID string) *harness {
 			return nil
 		},
 	)
+	env.OnActivity(a.Deliveries, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(
+		func(_ context.Context, accountID, siteID string, tasksEnabled bool) (sitewf.HeartbeatResult, error) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+
+			h.deliveryCalls = append(h.deliveryCalls, deliveryCall{
+				accountID: accountID, siteID: siteID, tasksEnabled: tasksEnabled,
+			})
+
+			return h.deliveries, nil
+		},
+	)
 
 	return h
 }
@@ -353,8 +426,8 @@ func (h *harness) heartbeat(delay time.Duration, hb sitewf.Heartbeat) *sent {
 		s.at = h.env.Now().UTC()
 		h.env.UpdateWorkflow(sitewf.HeartbeatUpdate, "", &testsuite.TestUpdateCallback{
 			OnReject: func(err error) { s.done, s.err = true, err },
-			OnComplete: func(_ any, err error) {
-				s.done, s.err = true, err
+			OnComplete: func(result any, err error) {
+				s.done, s.result, s.err = true, result, err
 			},
 		}, hb)
 	}, delay)

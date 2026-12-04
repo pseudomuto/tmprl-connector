@@ -139,6 +139,37 @@ func TestNudgeTasks(t *testing.T) {
 		require.ElementsMatch(t, []string{acct.ID + "/" + first.ID, acct.ID + "/" + second.ID}, n.nudged)
 	})
 
+	t.Run("every one of many unfinished tasks is nudged exactly once", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := s.CreateSite(t.Context(), acct.ID, "gcp-many", "")
+		require.NoError(t, err)
+
+		var want []string
+		for range 20 {
+			want = append(want, acct.ID+"/"+createTask(t, s, acct.ID, "gcp-many").ID)
+		}
+
+		n := &fakeNudger{}
+		a := &site.Activities{Store: s, Tasks: n}
+
+		require.NoError(t, a.NudgeTasks(t.Context(), acct.ID, "gcp-many"))
+		require.ElementsMatch(t, want, n.nudged)
+	})
+
+	t.Run("two failed nudges return a joined error", func(t *testing.T) {
+		t.Parallel()
+
+		boom, bang := errors.New("boom"), errors.New("bang")
+		n := &fakeNudger{fail: map[string]error{first.ID: boom, second.ID: bang}}
+		a := &site.Activities{Store: s, Tasks: n}
+
+		err := a.NudgeTasks(t.Context(), acct.ID, "gcp-1")
+		require.ErrorIs(t, err, boom)
+		require.ErrorIs(t, err, bang)
+		require.ElementsMatch(t, []string{acct.ID + "/" + first.ID, acct.ID + "/" + second.ID}, n.nudged)
+	})
+
 	t.Run("a missing site nudges nothing", func(t *testing.T) {
 		t.Parallel()
 
@@ -147,6 +178,82 @@ func TestNudgeTasks(t *testing.T) {
 
 		require.NoError(t, a.NudgeTasks(t.Context(), acct.ID, "gcp-3"))
 		require.Empty(t, n.nudged)
+	})
+}
+
+func TestDeliveries(t *testing.T) {
+	t.Parallel()
+
+	s := storetest.NewStore(t)
+	acct, err := s.CreateAccount(t.Context(), "Acme")
+	require.NoError(t, err)
+	_, err = s.CreateSite(t.Context(), acct.ID, "gcp-1", "")
+	require.NoError(t, err)
+
+	retention := 2 * time.Hour
+	var want []sitewf.Delivery
+	for range 12 {
+		tk, err := s.CreateTask(t.Context(), store.NewTask{
+			AccountID: acct.ID,
+			SiteID:    "gcp-1",
+			Kind:      "restart",
+			Params:    json.RawMessage(`{}`),
+			Manifest:  json.RawMessage(`{"kind":"Job"}`),
+			Images:    []string{"example.com/restart:1"},
+			Permissions: []store.TaskPermission{
+				{Verb: "get", Group: "apps", Resource: "deployments", Name: "web"},
+				{Verb: "list", Resource: "pods"},
+			},
+			Retention: &retention,
+			CreatedBy: "user-1",
+		})
+		require.NoError(t, err)
+		stored, err := s.SetTaskWaitState(t.Context(), acct.ID, tk.ID, store.TaskPending, "")
+		require.NoError(t, err)
+		// The store hands back the manifest as Postgres renders it.
+		require.JSONEq(t, `{"kind":"Job"}`, string(stored.Manifest))
+
+		want = append(want, sitewf.Delivery{
+			ID:       tk.ID,
+			Kind:     "restart",
+			Manifest: stored.Manifest,
+			Permissions: []sitewf.Permission{
+				{Verb: "get", Group: "apps", Resource: "deployments", Name: "web"},
+				{Verb: "list", Resource: "pods"},
+			},
+			Retention: &retention,
+		})
+	}
+
+	// A delivered task with a cancel request, and a blocked one that's never
+	// delivered.
+	delivered := createTask(t, s, acct.ID, "gcp-1")
+	_, err = s.SetTaskWaitState(t.Context(), acct.ID, delivered.ID, store.TaskPending, "")
+	require.NoError(t, err)
+	_, err = s.ReportTask(t.Context(), acct.ID, delivered.ID, "gcp-1", store.TaskReport{State: store.TaskAccepted})
+	require.NoError(t, err)
+	_, err = s.CancelTask(t.Context(), acct.ID, delivered.ID)
+	require.NoError(t, err)
+	createTask(t, s, acct.ID, "gcp-1")
+
+	a := &site.Activities{Store: s}
+
+	t.Run("pending tasks are delivered oldest first, at most 10", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := a.Deliveries(t.Context(), acct.ID, "gcp-1", true)
+		require.NoError(t, err)
+		require.Equal(t, want[:10], got.Tasks)
+		require.Equal(t, []string{delivered.ID}, got.Cancel)
+	})
+
+	t.Run("disabled tasks get no deliveries but still their cancellations", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := a.Deliveries(t.Context(), acct.ID, "gcp-1", false)
+		require.NoError(t, err)
+		require.Empty(t, got.Tasks)
+		require.Equal(t, []string{delivered.ID}, got.Cancel)
 	})
 }
 

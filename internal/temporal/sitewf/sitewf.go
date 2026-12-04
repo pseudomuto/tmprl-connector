@@ -1,9 +1,11 @@
 package sitewf
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
 )
@@ -13,7 +15,7 @@ const (
 	WorkflowType = "Site"
 
 	// HeartbeatUpdate is the update a site's heartbeat is delivered as. Its one
-	// argument is a Heartbeat.
+	// argument is a Heartbeat and its result a HeartbeatResult.
 	HeartbeatUpdate = "heartbeat"
 
 	// ErrTypeUnknownSite is the temporal.ApplicationError type the workflow and
@@ -29,13 +31,41 @@ const (
 // rejects the heartbeat because the control plane has no record of the site.
 var ErrUnknownSite = errors.New("site isn't registered on the control plane")
 
-// Heartbeat is the status a site reports with each heartbeat. It carries no
-// identity: the workflow's ID names the site.
-type Heartbeat struct {
-	OperatorVersion string
-	TasksEnabled    bool
-	AllowedImages   []string
-}
+type (
+	// Heartbeat is the status a site reports with each heartbeat. It carries
+	// no identity: the workflow's ID names the site.
+	Heartbeat struct {
+		OperatorVersion string
+		TasksEnabled    bool
+		AllowedImages   []string
+	}
+
+	// HeartbeatResult is what a heartbeat hands back to its site: the tasks
+	// it should run and the delivered tasks it should cancel.
+	HeartbeatResult struct {
+		// Tasks are the site's pending tasks, oldest first. It's empty when the
+		// heartbeat said tasks are disabled.
+		Tasks []Delivery
+		// Cancel holds the IDs of delivered tasks with a cancel request.
+		Cancel []string
+	}
+
+	// Delivery is a task as delivered to its site: what the site needs to run
+	// its Job.
+	Delivery struct {
+		ID, Kind    string
+		Manifest    json.RawMessage
+		Permissions []Permission
+		// Retention is how long the site keeps the finished Job, or nil for
+		// the site's default.
+		Retention *time.Duration
+	}
+
+	// Permission is one Kubernetes RBAC rule a delivered task's Job needs.
+	Permission struct {
+		Verb, Group, Resource, Name string
+	}
+)
 
 // WorkflowID returns the ID of the site workflow for accountID's site siteID:
 // "site/<account>/<site>". Callers pass IDs that have already been validated.

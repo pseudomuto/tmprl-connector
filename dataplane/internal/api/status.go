@@ -79,7 +79,7 @@ func (s *StatusService) Heartbeat(ctx context.Context, r *status.HeartbeatReques
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	err := s.heartbeats.Heartbeat(ctx, t.AccountID, site, sitewf.Heartbeat{
+	_, err := s.heartbeats.Heartbeat(ctx, t.AccountID, site, sitewf.Heartbeat{
 		OperatorVersion: r.GetOperatorVersion(),
 		TasksEnabled:    r.GetTasksEnabled(),
 		AllowedImages:   r.GetAllowedImages(),

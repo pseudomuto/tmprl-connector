@@ -17,10 +17,10 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/sitewf"
 )
 
-// heartbeater delivers a site's heartbeat to its workflow. *sitewf.Client
-// implements it.
+// heartbeater delivers a site's heartbeat to its workflow and returns the
+// site's deliveries. *sitewf.Client implements it.
 type heartbeater interface {
-	Heartbeat(ctx context.Context, accountID, siteID string, hb sitewf.Heartbeat) error
+	Heartbeat(ctx context.Context, accountID, siteID string, hb sitewf.Heartbeat) (*sitewf.HeartbeatResult, error)
 }
 
 // policy is who may call what, once authenticated. Only sites can

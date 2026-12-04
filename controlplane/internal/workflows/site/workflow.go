@@ -19,6 +19,10 @@ const (
 	// retry with Temporal's default policy.
 	activityTimeout = 10 * time.Second
 
+	// nudgeTimeout bounds each attempt of NudgeTasks, which nudges every
+	// unfinished task of the site.
+	nudgeTimeout = time.Minute
+
 	// contactInterval is how long a heartbeat that changes nothing but the
 	// contact time waits for its write, so steady heartbeats cost at most one
 	// write a minute.
@@ -42,6 +46,9 @@ type (
 	// run is one run of a site's workflow. The workflow's coroutines never run
 	// concurrently, so its fields need no locking.
 	run struct {
+		// accountID and siteID come from the workflow ID.
+		accountID, siteID string
+
 		state State
 
 		// checked is set once the existence check has run, and exists holds its
@@ -70,7 +77,7 @@ func Workflow(ctx workflow.Context, state *State) error {
 		return fmt.Errorf("starting site workflow: %w", err)
 	}
 
-	r := &run{}
+	r := &run{accountID: accountID, siteID: siteID}
 	if state != nil {
 		r.state = *state
 	}
@@ -80,6 +87,7 @@ func Workflow(ctx workflow.Context, state *State) error {
 	}
 
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: activityTimeout})
+	nudgeCtx := workflow.WithStartToCloseTimeout(ctx, nudgeTimeout)
 
 	var a *Activities
 	if err := workflow.ExecuteActivity(ctx, a.SiteExists, accountID, siteID).Get(ctx, &r.exists); err != nil {
@@ -107,7 +115,7 @@ func Workflow(ctx workflow.Context, state *State) error {
 			// Tasks re-read the site, so they're nudged only once it's
 			// written, and not at all once it's gone.
 			if nudge && r.exists {
-				if err := workflow.ExecuteActivity(ctx, a.NudgeTasks, accountID, siteID).Get(ctx, nil); err != nil {
+				if err := workflow.ExecuteActivity(nudgeCtx, a.NudgeTasks, accountID, siteID).Get(ctx, nil); err != nil {
 					return fmt.Errorf("nudging the site's tasks: %w", err)
 				}
 			}
@@ -143,14 +151,18 @@ func Register(w worker.Registry, a *Activities) {
 // updates the state and marks it for writing if the status changed or the
 // last written contact is at least contactInterval old. It also marks the
 // site's tasks for a nudge if the allowlist or tasks flag changed or this is
-// the site's first contact.
-func (r *run) heartbeat(ctx workflow.Context, hb sitewf.Heartbeat) error {
+// the site's first contact. Once the state is updated it returns the site's
+// deliveries, read by the Deliveries activity, which the state's write
+// doesn't wait for.
+func (r *run) heartbeat(ctx workflow.Context, hb sitewf.Heartbeat) (sitewf.HeartbeatResult, error) {
 	if err := workflow.Await(ctx, func() bool { return r.checked }); err != nil {
-		return err
+		return sitewf.HeartbeatResult{}, err
 	}
 
 	if !r.exists {
-		return temporal.NewNonRetryableApplicationError(sitewf.ErrUnknownSite.Error(), sitewf.ErrTypeUnknownSite, nil)
+		return sitewf.HeartbeatResult{}, temporal.NewNonRetryableApplicationError(
+			sitewf.ErrUnknownSite.Error(), sitewf.ErrTypeUnknownSite, nil,
+		)
 	}
 
 	now := workflow.Now(ctx)
@@ -173,7 +185,16 @@ func (r *run) heartbeat(ctx workflow.Context, hb sitewf.Heartbeat) error {
 		r.nudge = true
 	}
 
-	return nil
+	var (
+		a   *Activities
+		res sitewf.HeartbeatResult
+	)
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: activityTimeout})
+	if err := workflow.ExecuteActivity(ctx, a.Deliveries, r.accountID, r.siteID, hb.TasksEnabled).Get(ctx, &res); err != nil {
+		return sitewf.HeartbeatResult{}, fmt.Errorf("reading the site's deliveries: %w", err)
+	}
+
+	return res, nil
 }
 
 // record writes the current state to the store. A site that no longer
