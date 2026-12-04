@@ -45,7 +45,9 @@ CREATE TABLE sites (
 -- lists every state; finished_at is set on entering a finished one.
 -- permissions is a JSON array of {verb, group, resource, name} objects, and
 -- retention is how long the site keeps the finished Job (NULL for its
--- default).
+-- default). result is the JSON object a site reported with a SUCCEEDED or
+-- FAILED state; cancel_requested_at is when an admin asked for a delivered
+-- task to stop (the site then reports CANCELLED).
 CREATE TABLE tasks (
   account_id       text NOT NULL,
   site_id          text NOT NULL,
@@ -63,6 +65,8 @@ CREATE TABLE tasks (
   created_at       timestamptz NOT NULL DEFAULT now(),
   updated_at       timestamptz NOT NULL DEFAULT now(),
   finished_at      timestamptz,
+  result           jsonb,
+  cancel_requested_at timestamptz,
   PRIMARY KEY (account_id, id),
   FOREIGN KEY (account_id, site_id) REFERENCES sites (account_id, id) ON DELETE CASCADE
 );

@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -284,7 +285,10 @@ func TestSetTaskWaitState(t *testing.T) {
 func TestCancelTask(t *testing.T) {
 	t.Parallel()
 
-	s := storetest.NewStore(t)
+	databaseURL := storetest.NewDatabase(t)
+	s := storetest.OpenStore(t, databaseURL)
+	_, err := s.Migrate(t.Context())
+	require.NoError(t, err)
 	acme, _ := twoAccounts(t, s)
 
 	t.Run("from blocked", func(t *testing.T) {
@@ -305,6 +309,31 @@ func TestCancelTask(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, store.TaskCancelled, got.State)
 		require.NotNil(t, got.FinishedAt)
+	})
+
+	for _, state := range []store.TaskState{store.TaskAccepted, store.TaskRunning} {
+		t.Run("a "+string(state)+" task keeps its state and records the request", func(t *testing.T) {
+			ensureSite(t, s, acme.ID, "edge-1")
+			id := insertTasks(t, databaseURL, acme.ID, "edge-1", state, 1)[0]
+
+			got, err := s.CancelTask(t.Context(), acme.ID, id)
+			require.NoError(t, err)
+			require.Equal(t, state, got.State)
+			require.NotNil(t, got.CancelRequestedAt)
+			require.Nil(t, got.FinishedAt)
+
+			again, err := s.CancelTask(t.Context(), acme.ID, id)
+			require.NoError(t, err)
+			require.Equal(t, got, again)
+		})
+	}
+
+	t.Run("a finished task is refused", func(t *testing.T) {
+		ensureSite(t, s, acme.ID, "edge-1")
+		id := insertTasks(t, databaseURL, acme.ID, "edge-1", store.TaskSucceeded, 1)[0]
+
+		_, err := s.CancelTask(t.Context(), acme.ID, id)
+		require.ErrorIs(t, err, store.ErrInvalidTransition)
 	})
 
 	t.Run("cancelling again is refused and changes nothing", func(t *testing.T) {
@@ -391,6 +420,376 @@ func TestFailTask(t *testing.T) {
 	})
 }
 
+func TestReportTask(t *testing.T) {
+	t.Parallel()
+
+	databaseURL := storetest.NewDatabase(t)
+	s := storetest.OpenStore(t, databaseURL)
+	_, err := s.Migrate(t.Context())
+	require.NoError(t, err)
+	acme, _ := twoAccounts(t, s)
+	ensureSite(t, s, acme.ID, "edge-1")
+	ensureSite(t, s, acme.ID, "edge-2")
+
+	// start puts a task for edge-1 in the state.
+	start := func(t *testing.T, state store.TaskState) string {
+		t.Helper()
+
+		return insertTasks(t, databaseURL, acme.ID, "edge-1", state, 1)[0]
+	}
+
+	result := json.RawMessage(`{"ok":true}`)
+
+	legal := []struct {
+		from, to store.TaskState
+		result   json.RawMessage
+	}{
+		{store.TaskBlocked, store.TaskAccepted, nil},
+		{store.TaskPending, store.TaskAccepted, nil},
+		{store.TaskAccepted, store.TaskRunning, nil},
+		{store.TaskAccepted, store.TaskSucceeded, result},
+		{store.TaskAccepted, store.TaskFailed, result},
+		{store.TaskAccepted, store.TaskFailed, nil},
+		{store.TaskRunning, store.TaskSucceeded, result},
+		{store.TaskRunning, store.TaskFailed, nil},
+	}
+	for _, tt := range legal {
+		t.Run(string(tt.from)+" to "+string(tt.to)+" is recorded", func(t *testing.T) {
+			id := start(t, tt.from)
+
+			got, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+				store.TaskReport{State: tt.to, Reason: "because", Result: tt.result})
+			require.NoError(t, err)
+			require.Equal(t, tt.to, got.State)
+			require.Equal(t, "because", got.StateReason)
+
+			read, err := s.GetTask(t.Context(), acme.ID, id)
+			require.NoError(t, err)
+			require.Equal(t, got, read)
+
+			if tt.to.Finished() {
+				require.NotNil(t, got.FinishedAt)
+			} else {
+				require.Nil(t, got.FinishedAt)
+			}
+
+			if tt.result != nil {
+				require.JSONEq(t, string(tt.result), string(got.Result))
+			} else {
+				require.Nil(t, got.Result)
+			}
+		})
+	}
+
+	illegal := []struct{ from, to store.TaskState }{
+		{store.TaskPending, store.TaskRunning},
+		{store.TaskBlocked, store.TaskSucceeded},
+		{store.TaskPending, store.TaskFailed},
+		{store.TaskPending, store.TaskCancelled},
+		{store.TaskRunning, store.TaskAccepted},
+		{store.TaskAccepted, store.TaskPending},
+		{store.TaskAccepted, store.TaskExpired},
+		{store.TaskSucceeded, store.TaskFailed},
+		{store.TaskFailed, store.TaskRunning},
+		{store.TaskCancelled, store.TaskAccepted},
+		{store.TaskExpired, store.TaskAccepted},
+	}
+	for _, tt := range illegal {
+		t.Run(string(tt.from)+" to "+string(tt.to)+" is refused", func(t *testing.T) {
+			id := start(t, tt.from)
+
+			_, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1", store.TaskReport{State: tt.to})
+			require.ErrorIs(t, err, store.ErrInvalidTransition)
+
+			read, err := s.GetTask(t.Context(), acme.ID, id)
+			require.NoError(t, err)
+			require.Equal(t, tt.from, read.State)
+		})
+	}
+
+	t.Run("repeating a final state keeps the first result and reason", func(t *testing.T) {
+		id := start(t, store.TaskRunning)
+		first, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskSucceeded, Reason: "done", Result: result})
+		require.NoError(t, err)
+
+		again, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskSucceeded, Reason: "other", Result: json.RawMessage(`{"ok":false}`)})
+		require.NoError(t, err)
+		require.Equal(t, first, again)
+	})
+
+	t.Run("repeating a non-final state changes nothing", func(t *testing.T) {
+		id := start(t, store.TaskAccepted)
+		first, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1", store.TaskReport{State: store.TaskRunning})
+		require.NoError(t, err)
+
+		again, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskRunning, Reason: "later"})
+		require.NoError(t, err)
+		require.Equal(t, first, again)
+	})
+
+	t.Run("a task re-blocked after delivery can still be accepted", func(t *testing.T) {
+		id := start(t, store.TaskBlocked)
+
+		got, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1", store.TaskReport{State: store.TaskAccepted})
+		require.NoError(t, err)
+		require.Equal(t, store.TaskAccepted, got.State)
+	})
+
+	for _, from := range []store.TaskState{store.TaskAccepted, store.TaskRunning} {
+		t.Run("cancelled from "+string(from)+" needs a request", func(t *testing.T) {
+			id := start(t, from)
+
+			_, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1", store.TaskReport{State: store.TaskCancelled})
+			require.ErrorIs(t, err, store.ErrInvalidTransition)
+
+			_, err = s.CancelTask(t.Context(), acme.ID, id)
+			require.NoError(t, err)
+
+			got, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1", store.TaskReport{State: store.TaskCancelled})
+			require.NoError(t, err)
+			require.Equal(t, store.TaskCancelled, got.State)
+			require.NotNil(t, got.FinishedAt)
+			require.NotNil(t, got.CancelRequestedAt)
+		})
+	}
+
+	t.Run("another site's task is not found and unchanged", func(t *testing.T) {
+		id := start(t, store.TaskAccepted)
+
+		_, err := s.ReportTask(t.Context(), acme.ID, id, "edge-2", store.TaskReport{State: store.TaskRunning})
+		require.ErrorIs(t, err, store.ErrNotFound)
+
+		read, err := s.GetTask(t.Context(), acme.ID, id)
+		require.NoError(t, err)
+		require.Equal(t, store.TaskAccepted, read.State)
+	})
+
+	t.Run("another site gets not found whatever it reports", func(t *testing.T) {
+		id := start(t, store.TaskSucceeded)
+
+		_, err := s.ReportTask(t.Context(), acme.ID, id, "edge-2", store.TaskReport{State: store.TaskAccepted})
+		require.ErrorIs(t, err, store.ErrNotFound)
+	})
+
+	t.Run("another account's task is not found", func(t *testing.T) {
+		_, globex := twoAccounts(t, s)
+		id := start(t, store.TaskAccepted)
+
+		_, err := s.ReportTask(t.Context(), globex.ID, id, "edge-1", store.TaskReport{State: store.TaskRunning})
+		require.ErrorIs(t, err, store.ErrNotFound)
+	})
+
+	t.Run("unknown and malformed IDs are not found", func(t *testing.T) {
+		for _, id := range []string{"00000000-0000-0000-0000-000000000000", "nope"} {
+			_, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1", store.TaskReport{State: store.TaskRunning})
+			require.ErrorIs(t, err, store.ErrNotFound)
+		}
+	})
+
+	invalid := map[string]store.TaskReport{
+		"a result that is an array":            {State: store.TaskSucceeded, Result: json.RawMessage(`[1,2]`)},
+		"a result that is a string":            {State: store.TaskSucceeded, Result: json.RawMessage(`"x"`)},
+		"a result that is null":                {State: store.TaskSucceeded, Result: json.RawMessage(`null`)},
+		"a result that isn't JSON":             {State: store.TaskFailed, Result: json.RawMessage(`{`)},
+		"a result with a non-final state":      {State: store.TaskRunning, Result: result},
+		"a result with a cancelled state":      {State: store.TaskCancelled, Result: result},
+		"a result over 256 KiB":                {State: store.TaskSucceeded, Result: bigObject(262145)},
+		"a reason over 1024 characters":        {State: store.TaskFailed, Reason: strings.Repeat("x", 1025)},
+		"a reason over 1024 multibyte letters": {State: store.TaskFailed, Reason: strings.Repeat("é", 1025)},
+	}
+	for name, r := range invalid {
+		t.Run(name+" is invalid", func(t *testing.T) {
+			id := start(t, store.TaskRunning)
+
+			_, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1", r)
+			require.ErrorIs(t, err, store.ErrInvalidReport)
+
+			read, err := s.GetTask(t.Context(), acme.ID, id)
+			require.NoError(t, err)
+			require.Equal(t, store.TaskRunning, read.State)
+		})
+	}
+
+	t.Run("a result of exactly 256 KiB and a 1024 character reason are accepted", func(t *testing.T) {
+		id := start(t, store.TaskRunning)
+
+		got, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1", store.TaskReport{
+			State: store.TaskSucceeded, Reason: strings.Repeat("é", 1024), Result: bigObject(262144),
+		})
+		require.NoError(t, err)
+		require.JSONEq(t, string(bigObject(262144)), string(got.Result)) // jsonb adds a space
+	})
+
+	t.Run("an empty result is no result", func(t *testing.T) {
+		id := start(t, store.TaskRunning)
+
+		got, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskSucceeded, Result: json.RawMessage{}})
+		require.NoError(t, err)
+		require.Nil(t, got.Result)
+	})
+}
+
+func TestListDeliveries(t *testing.T) {
+	t.Parallel()
+
+	databaseURL := storetest.NewDatabase(t)
+	s := storetest.OpenStore(t, databaseURL)
+	_, err := s.Migrate(t.Context())
+	require.NoError(t, err)
+	acme, globex := twoAccounts(t, s)
+	ensureSite(t, s, acme.ID, "edge-1")
+	ensureSite(t, s, acme.ID, "edge-2")
+
+	var want []string
+	for range 3 {
+		task := createTask(t, s, acme.ID, "edge-1")
+		_, err := s.SetTaskWaitState(t.Context(), acme.ID, task.ID, store.TaskPending, "")
+		require.NoError(t, err)
+		want = append(want, task.ID)
+	}
+
+	createTask(t, s, acme.ID, "edge-1") // BLOCKED
+	insertTasks(t, databaseURL, acme.ID, "edge-1", store.TaskAccepted, 1)
+	other := createTask(t, s, acme.ID, "edge-2")
+	_, err = s.SetTaskWaitState(t.Context(), acme.ID, other.ID, store.TaskPending, "")
+	require.NoError(t, err)
+
+	ids := func(tasks []*store.Task) []string {
+		out := make([]string, 0, len(tasks))
+		for _, task := range tasks {
+			out = append(out, task.ID)
+		}
+
+		return out
+	}
+
+	t.Run("only the site's pending tasks, oldest first", func(t *testing.T) {
+		got, err := s.ListDeliveries(t.Context(), acme.ID, "edge-1", 10)
+		require.NoError(t, err)
+		require.Equal(t, want, ids(got))
+		require.Equal(t, newTask(acme.ID, "edge-1").Images, got[0].Images)
+		require.NotEmpty(t, got[0].Manifest)
+		require.NotEmpty(t, got[0].Permissions)
+	})
+
+	t.Run("the limit caps the page", func(t *testing.T) {
+		got, err := s.ListDeliveries(t.Context(), acme.ID, "edge-1", 2)
+		require.NoError(t, err)
+		require.Equal(t, want[:2], ids(got))
+	})
+
+	t.Run("another account sees nothing, as an empty slice", func(t *testing.T) {
+		got, err := s.ListDeliveries(t.Context(), globex.ID, "edge-1", 10)
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		require.Empty(t, got)
+	})
+
+	t.Run("a limit below 1 is refused", func(t *testing.T) {
+		_, err := s.ListDeliveries(t.Context(), acme.ID, "edge-1", 0)
+		require.Error(t, err)
+	})
+}
+
+func TestListCancellations(t *testing.T) {
+	t.Parallel()
+
+	databaseURL := storetest.NewDatabase(t)
+	s := storetest.OpenStore(t, databaseURL)
+	_, err := s.Migrate(t.Context())
+	require.NoError(t, err)
+	acme, globex := twoAccounts(t, s)
+	ensureSite(t, s, acme.ID, "edge-1")
+	ensureSite(t, s, acme.ID, "edge-2")
+
+	accepted := insertTasks(t, databaseURL, acme.ID, "edge-1", store.TaskAccepted, 1)[0]
+	running := insertTasks(t, databaseURL, acme.ID, "edge-1", store.TaskRunning, 1)[0]
+	insertTasks(t, databaseURL, acme.ID, "edge-1", store.TaskRunning, 1) // no request
+	elsewhere := insertTasks(t, databaseURL, acme.ID, "edge-2", store.TaskRunning, 1)[0]
+	finished := insertTasks(t, databaseURL, acme.ID, "edge-1", store.TaskRunning, 1)[0]
+	pending := createTask(t, s, acme.ID, "edge-1")
+
+	for _, id := range []string{running, accepted, elsewhere, finished} {
+		_, err := s.CancelTask(t.Context(), acme.ID, id)
+		require.NoError(t, err)
+	}
+
+	_, err = s.ReportTask(t.Context(), acme.ID, finished, "edge-1", store.TaskReport{State: store.TaskCancelled})
+	require.NoError(t, err)
+	_, err = s.CancelTask(t.Context(), acme.ID, pending.ID) // cancelled outright, not delivered
+	require.NoError(t, err)
+
+	t.Run("only the site's delivered tasks with a request, oldest request first", func(t *testing.T) {
+		got, err := s.ListCancellations(t.Context(), acme.ID, "edge-1", 10)
+		require.NoError(t, err)
+		require.Equal(t, []string{running, accepted}, got)
+	})
+
+	t.Run("the limit caps the list", func(t *testing.T) {
+		got, err := s.ListCancellations(t.Context(), acme.ID, "edge-1", 1)
+		require.NoError(t, err)
+		require.Equal(t, []string{running}, got)
+	})
+
+	t.Run("another account sees nothing, as an empty slice", func(t *testing.T) {
+		got, err := s.ListCancellations(t.Context(), globex.ID, "edge-1", 10)
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		require.Empty(t, got)
+	})
+
+	t.Run("a limit below 1 is refused", func(t *testing.T) {
+		_, err := s.ListCancellations(t.Context(), acme.ID, "edge-1", 0)
+		require.Error(t, err)
+	})
+}
+
+func TestTimeOutTask(t *testing.T) {
+	t.Parallel()
+
+	databaseURL := storetest.NewDatabase(t)
+	s := storetest.OpenStore(t, databaseURL)
+	_, err := s.Migrate(t.Context())
+	require.NoError(t, err)
+	acme, _ := twoAccounts(t, s)
+	ensureSite(t, s, acme.ID, "edge-1")
+
+	for _, state := range []store.TaskState{store.TaskAccepted, store.TaskRunning} {
+		t.Run("a "+string(state)+" task fails once the silence reaches the timeout", func(t *testing.T) {
+			id := insertTasks(t, databaseURL, acme.ID, "edge-1", state, 1)[0]
+			task, err := s.GetTask(t.Context(), acme.ID, id)
+			require.NoError(t, err)
+
+			_, err = s.TimeOutTask(t.Context(), acme.ID, id, task.UpdatedAt.Add(store.TaskReportTimeout-time.Second))
+			require.ErrorIs(t, err, store.ErrInvalidTransition)
+
+			got, err := s.TimeOutTask(t.Context(), acme.ID, id, task.UpdatedAt.Add(store.TaskReportTimeout))
+			require.NoError(t, err)
+			require.Equal(t, store.TaskFailed, got.State)
+			require.Equal(t, "site stopped reporting", got.StateReason)
+			require.NotNil(t, got.FinishedAt)
+		})
+	}
+
+	for _, state := range []store.TaskState{store.TaskBlocked, store.TaskPending, store.TaskSucceeded, store.TaskExpired} {
+		t.Run("a "+string(state)+" task is refused", func(t *testing.T) {
+			id := insertTasks(t, databaseURL, acme.ID, "edge-1", state, 1)[0]
+
+			_, err := s.TimeOutTask(t.Context(), acme.ID, id, time.Now().Add(100*store.TaskReportTimeout))
+			require.ErrorIs(t, err, store.ErrInvalidTransition)
+		})
+	}
+
+	t.Run("an unknown task is not found", func(t *testing.T) {
+		_, err := s.TimeOutTask(t.Context(), acme.ID, "00000000-0000-0000-0000-000000000000", time.Now())
+		require.ErrorIs(t, err, store.ErrNotFound)
+	})
+}
+
 func TestListUnfinishedTaskIDs(t *testing.T) {
 	t.Parallel()
 
@@ -436,6 +835,13 @@ func TestTaskStateFinished(t *testing.T) {
 			require.Equal(t, want, state.Finished())
 		})
 	}
+}
+
+// bigObject returns a JSON object of exactly n bytes.
+func bigObject(n int) json.RawMessage {
+	const wrap = len(`{"a":""}`)
+
+	return json.RawMessage(`{"a":"` + strings.Repeat("x", n-wrap) + `"}`)
 }
 
 // newTask returns a valid NewTask for the site.

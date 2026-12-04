@@ -52,3 +52,41 @@ SELECT id::text FROM tasks
 WHERE account_id = $1 AND site_id = $2
   AND state NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED', 'EXPIRED')
 ORDER BY created_at, id;
+
+-- name: SetTaskState :one
+-- Moves a task to an unfinished state the site reported.
+UPDATE tasks SET state = $3, state_reason = $4, updated_at = now()
+WHERE account_id = $1 AND id = $2
+RETURNING *;
+
+-- name: SetTaskReported :one
+-- Moves a task to a finished state the site reported, with its result (NULL
+-- for none), which also stamps finished_at.
+UPDATE tasks
+SET state = $3, state_reason = $4, result = $5, updated_at = now(), finished_at = now()
+WHERE account_id = $1 AND id = $2
+RETURNING *;
+
+-- name: SetTaskCancelRequested :one
+-- Records that a delivered task should be cancelled. It leaves updated_at
+-- alone: asking the site to stop isn't the site reporting.
+UPDATE tasks SET cancel_requested_at = now()
+WHERE account_id = $1 AND id = $2
+RETURNING *;
+
+-- name: ListDeliveries :many
+-- A site's PENDING tasks, oldest first, at most @lim of them.
+SELECT * FROM tasks
+WHERE account_id = @account_id AND site_id = @site_id AND state = 'PENDING'
+ORDER BY created_at, id
+LIMIT @lim;
+
+-- name: ListCancellations :many
+-- The IDs of a site's delivered tasks that have a cancel request, oldest
+-- request first, at most @lim of them.
+SELECT id::text FROM tasks
+WHERE account_id = @account_id AND site_id = @site_id
+  AND state IN ('ACCEPTED', 'RUNNING')
+  AND cancel_requested_at IS NOT NULL
+ORDER BY cancel_requested_at, id
+LIMIT @lim;

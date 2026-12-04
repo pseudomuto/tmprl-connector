@@ -19,7 +19,7 @@ INSERT INTO tasks (
   state_reason, created_by, created_by_email, retention
 ) VALUES (
   $1, $2, $3, $4, $5, $6, $7, 'BLOCKED', 'not yet scheduled', $8, $9, $10
-) RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at
+) RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at
 `
 
 type CreateTaskParams struct {
@@ -72,12 +72,14 @@ func (q *Queries) CreateTask(ctx context.Context, arg CreateTaskParams) (Task, e
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FinishedAt,
+		&i.Result,
+		&i.CancelRequestedAt,
 	)
 	return i, err
 }
 
 const getTask = `-- name: GetTask :one
-SELECT account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at FROM tasks WHERE account_id = $1 AND id = $2
+SELECT account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at FROM tasks WHERE account_id = $1 AND id = $2
 `
 
 type GetTaskParams struct {
@@ -105,12 +107,14 @@ func (q *Queries) GetTask(ctx context.Context, arg GetTaskParams) (Task, error) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FinishedAt,
+		&i.Result,
+		&i.CancelRequestedAt,
 	)
 	return i, err
 }
 
 const getTaskForUpdate = `-- name: GetTaskForUpdate :one
-SELECT account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at FROM tasks WHERE account_id = $1 AND id = $2 FOR UPDATE
+SELECT account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at FROM tasks WHERE account_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetTaskForUpdateParams struct {
@@ -140,12 +144,104 @@ func (q *Queries) GetTaskForUpdate(ctx context.Context, arg GetTaskForUpdatePara
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FinishedAt,
+		&i.Result,
+		&i.CancelRequestedAt,
 	)
 	return i, err
 }
 
+const listCancellations = `-- name: ListCancellations :many
+SELECT id::text FROM tasks
+WHERE account_id = $1 AND site_id = $2
+  AND state IN ('ACCEPTED', 'RUNNING')
+  AND cancel_requested_at IS NOT NULL
+ORDER BY cancel_requested_at, id
+LIMIT $3
+`
+
+type ListCancellationsParams struct {
+	AccountID string
+	SiteID    string
+	Lim       int32
+}
+
+// The IDs of a site's delivered tasks that have a cancel request, oldest
+// request first, at most @lim of them.
+func (q *Queries) ListCancellations(ctx context.Context, arg ListCancellationsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listCancellations, arg.AccountID, arg.SiteID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDeliveries = `-- name: ListDeliveries :many
+SELECT account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at FROM tasks
+WHERE account_id = $1 AND site_id = $2 AND state = 'PENDING'
+ORDER BY created_at, id
+LIMIT $3
+`
+
+type ListDeliveriesParams struct {
+	AccountID string
+	SiteID    string
+	Lim       int32
+}
+
+// A site's PENDING tasks, oldest first, at most @lim of them.
+func (q *Queries) ListDeliveries(ctx context.Context, arg ListDeliveriesParams) ([]Task, error) {
+	rows, err := q.db.Query(ctx, listDeliveries, arg.AccountID, arg.SiteID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Task
+	for rows.Next() {
+		var i Task
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.SiteID,
+			&i.ID,
+			&i.Kind,
+			&i.Params,
+			&i.Manifest,
+			&i.Images,
+			&i.Permissions,
+			&i.State,
+			&i.StateReason,
+			&i.CreatedBy,
+			&i.CreatedByEmail,
+			&i.Retention,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FinishedAt,
+			&i.Result,
+			&i.CancelRequestedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTasks = `-- name: ListTasks :many
-SELECT account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at FROM tasks
+SELECT account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at FROM tasks
 WHERE account_id = $1
   AND ($2::text = '' OR site_id = $2)
   AND ($3::text = '' OR state = $3)
@@ -201,6 +297,8 @@ func (q *Queries) ListTasks(ctx context.Context, arg ListTasksParams) ([]Task, e
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.FinishedAt,
+			&i.Result,
+			&i.CancelRequestedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -246,11 +344,50 @@ func (q *Queries) ListUnfinishedTaskIDs(ctx context.Context, arg ListUnfinishedT
 	return items, nil
 }
 
+const setTaskCancelRequested = `-- name: SetTaskCancelRequested :one
+UPDATE tasks SET cancel_requested_at = now()
+WHERE account_id = $1 AND id = $2
+RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at
+`
+
+type SetTaskCancelRequestedParams struct {
+	AccountID string
+	ID        string
+}
+
+// Records that a delivered task should be cancelled. It leaves updated_at
+// alone: asking the site to stop isn't the site reporting.
+func (q *Queries) SetTaskCancelRequested(ctx context.Context, arg SetTaskCancelRequestedParams) (Task, error) {
+	row := q.db.QueryRow(ctx, setTaskCancelRequested, arg.AccountID, arg.ID)
+	var i Task
+	err := row.Scan(
+		&i.AccountID,
+		&i.SiteID,
+		&i.ID,
+		&i.Kind,
+		&i.Params,
+		&i.Manifest,
+		&i.Images,
+		&i.Permissions,
+		&i.State,
+		&i.StateReason,
+		&i.CreatedBy,
+		&i.CreatedByEmail,
+		&i.Retention,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FinishedAt,
+		&i.Result,
+		&i.CancelRequestedAt,
+	)
+	return i, err
+}
+
 const setTaskFinished = `-- name: SetTaskFinished :one
 UPDATE tasks
 SET state = $3, state_reason = $4, updated_at = now(), finished_at = now()
 WHERE account_id = $1 AND id = $2
-RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at
+RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at
 `
 
 type SetTaskFinishedParams struct {
@@ -286,6 +423,102 @@ func (q *Queries) SetTaskFinished(ctx context.Context, arg SetTaskFinishedParams
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FinishedAt,
+		&i.Result,
+		&i.CancelRequestedAt,
+	)
+	return i, err
+}
+
+const setTaskReported = `-- name: SetTaskReported :one
+UPDATE tasks
+SET state = $3, state_reason = $4, result = $5, updated_at = now(), finished_at = now()
+WHERE account_id = $1 AND id = $2
+RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at
+`
+
+type SetTaskReportedParams struct {
+	AccountID   string
+	ID          string
+	State       string
+	StateReason string
+	Result      []byte
+}
+
+// Moves a task to a finished state the site reported, with its result (NULL
+// for none), which also stamps finished_at.
+func (q *Queries) SetTaskReported(ctx context.Context, arg SetTaskReportedParams) (Task, error) {
+	row := q.db.QueryRow(ctx, setTaskReported,
+		arg.AccountID,
+		arg.ID,
+		arg.State,
+		arg.StateReason,
+		arg.Result,
+	)
+	var i Task
+	err := row.Scan(
+		&i.AccountID,
+		&i.SiteID,
+		&i.ID,
+		&i.Kind,
+		&i.Params,
+		&i.Manifest,
+		&i.Images,
+		&i.Permissions,
+		&i.State,
+		&i.StateReason,
+		&i.CreatedBy,
+		&i.CreatedByEmail,
+		&i.Retention,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FinishedAt,
+		&i.Result,
+		&i.CancelRequestedAt,
+	)
+	return i, err
+}
+
+const setTaskState = `-- name: SetTaskState :one
+UPDATE tasks SET state = $3, state_reason = $4, updated_at = now()
+WHERE account_id = $1 AND id = $2
+RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at
+`
+
+type SetTaskStateParams struct {
+	AccountID   string
+	ID          string
+	State       string
+	StateReason string
+}
+
+// Moves a task to an unfinished state the site reported.
+func (q *Queries) SetTaskState(ctx context.Context, arg SetTaskStateParams) (Task, error) {
+	row := q.db.QueryRow(ctx, setTaskState,
+		arg.AccountID,
+		arg.ID,
+		arg.State,
+		arg.StateReason,
+	)
+	var i Task
+	err := row.Scan(
+		&i.AccountID,
+		&i.SiteID,
+		&i.ID,
+		&i.Kind,
+		&i.Params,
+		&i.Manifest,
+		&i.Images,
+		&i.Permissions,
+		&i.State,
+		&i.StateReason,
+		&i.CreatedBy,
+		&i.CreatedByEmail,
+		&i.Retention,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FinishedAt,
+		&i.Result,
+		&i.CancelRequestedAt,
 	)
 	return i, err
 }
@@ -293,7 +526,7 @@ func (q *Queries) SetTaskFinished(ctx context.Context, arg SetTaskFinishedParams
 const setTaskWaitState = `-- name: SetTaskWaitState :one
 UPDATE tasks SET state = $3, state_reason = $4, updated_at = now()
 WHERE account_id = $1 AND id = $2
-RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at
+RETURNING account_id, site_id, id, kind, params, manifest, images, permissions, state, state_reason, created_by, created_by_email, retention, created_at, updated_at, finished_at, result, cancel_requested_at
 `
 
 type SetTaskWaitStateParams struct {
@@ -328,6 +561,8 @@ func (q *Queries) SetTaskWaitState(ctx context.Context, arg SetTaskWaitStatePara
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FinishedAt,
+		&i.Result,
+		&i.CancelRequestedAt,
 	)
 	return i, err
 }

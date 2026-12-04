@@ -31,20 +31,22 @@ type Site struct {
 }
 
 type Task struct {
-	AccountID      string
-	SiteID         string
-	ID             string
-	Kind           string
-	Params         []byte
-	Manifest       []byte
-	Images         []string
-	Permissions    []byte
-	State          string
-	StateReason    string
-	CreatedBy      string
-	CreatedByEmail string
-	Retention      pgtype.Interval
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	FinishedAt     *time.Time
+	AccountID         string
+	SiteID            string
+	ID                string
+	Kind              string
+	Params            []byte
+	Manifest          []byte
+	Images            []string
+	Permissions       []byte
+	State             string
+	StateReason       string
+	CreatedBy         string
+	CreatedByEmail    string
+	Retention         pgtype.Interval
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	FinishedAt        *time.Time
+	Result            []byte
+	CancelRequestedAt *time.Time
 }
