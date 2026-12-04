@@ -28,7 +28,7 @@ func (e Env) tasksCommand() *cli.Command {
 				Usage: "List your account's tasks, newest first.",
 				Flags: []cli.Flag{
 					&cli.StringFlag{Name: "site", Usage: "Only list this site's tasks."},
-					&cli.StringFlag{Name: "state", Usage: "Only list tasks in this state."},
+					&cli.StringFlag{Name: "state", Usage: stateUsage},
 				},
 				Action: e.listAccountTasks,
 			},

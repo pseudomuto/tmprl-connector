@@ -2,6 +2,7 @@ package ctl
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -17,15 +18,20 @@ const statePrefix = "STATE_"
 
 // stateNames lists the names --state accepts, in the enum's order.
 var stateNames = func() []string {
+	nums := slices.Sorted(maps.Keys(tasksv1.State_name))
+
 	var names []string
-	for n := int32(1); ; n++ {
-		s := tasksv1.State(n)
-		if _, ok := tasksv1.State_name[n]; !ok {
-			return names
+	for _, n := range nums {
+		if tasksv1.State(n) == tasksv1.State_STATE_UNSPECIFIED {
+			continue
 		}
-		names = append(names, strings.ToLower(strings.TrimPrefix(s.String(), statePrefix)))
+		names = append(names, strings.ToLower(strings.TrimPrefix(tasksv1.State_name[n], statePrefix)))
 	}
+	return names
 }()
+
+// stateUsage is the --state flag's usage text.
+var stateUsage = "Only list tasks in this state: " + strings.Join(stateNames, ", ") + "."
 
 // parseState returns the task state a --state value names, ignoring case. An
 // empty value is no filter (STATE_UNSPECIFIED); anything else that isn't a

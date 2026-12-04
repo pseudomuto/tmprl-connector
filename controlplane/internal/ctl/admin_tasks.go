@@ -33,7 +33,7 @@ func (e Env) adminTasksCommand() *cli.Command {
 				Usage: "Create a task for a site.",
 				Flags: account(
 					&cli.StringFlag{Name: "site", Usage: "The ID of the site that runs the task.", Required: true},
-					&cli.StringFlag{Name: "kind", Usage: "The task's kind (see `tasks kinds`).", Required: true},
+					&cli.StringFlag{Name: "kind", Usage: "The task's kind (see ctl admin tasks kinds).", Required: true},
 					&cli.StringFlag{Name: "params", Usage: "The kind's parameters, as a JSON object."},
 					&cli.StringFlag{Name: "retention", Usage: "How long to keep the task once it's done, such as 72h."},
 				),
@@ -51,7 +51,7 @@ func (e Env) adminTasksCommand() *cli.Command {
 				Usage: "List an account's tasks, newest first.",
 				Flags: account(
 					&cli.StringFlag{Name: "site", Usage: "Only list this site's tasks."},
-					&cli.StringFlag{Name: "state", Usage: "Only list tasks in this state."},
+					&cli.StringFlag{Name: "state", Usage: stateUsage},
 				),
 				Action: e.listTasks,
 			},

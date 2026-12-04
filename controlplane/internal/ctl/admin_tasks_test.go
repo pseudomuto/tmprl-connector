@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -153,8 +154,10 @@ func TestAdminTasks(t *testing.T) {
 
 		out, _, err := h.run("admin", "tasks", "get", taskID, "--account", "k3x9q", "-o", "json")
 		require.NoError(t, err)
-		require.Contains(t, out, `"result"`)
-		require.Contains(t, out, `"restarted": "yes"`)
+
+		var resp taskadminv1.GetTaskResponse
+		require.NoError(t, protojson.Unmarshal([]byte(out), &resp))
+		require.Equal(t, "yes", resp.GetTask().GetResult().GetFields()["restarted"].GetStringValue())
 	})
 
 	t.Run("list follows every page and passes the site and state", func(t *testing.T) {
@@ -218,6 +221,43 @@ func TestAdminTasks(t *testing.T) {
 		require.ErrorContains(t, err, `unknown state "done"`)
 		require.ErrorContains(t, err, "blocked, pending, accepted, running, succeeded, failed, cancelled, expired")
 		require.Empty(t, h.TaskAdmin.List.Requests())
+	})
+
+	t.Run("list rejects unspecified and STATE_ prefixed states before any request", func(t *testing.T) {
+		t.Parallel()
+
+		for _, state := range []string{"unspecified", "STATE_BLOCKED"} {
+			h := newHarness(t)
+
+			_, _, err := h.run("admin", "tasks", "list", "--account", "k3x9q", "--state", state)
+			require.ErrorContains(t, err, "unknown state")
+			require.Empty(t, h.TaskAdmin.List.Requests())
+		}
+	})
+
+	t.Run("get labels an accepted task with a cancel requested as cancelling", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		task := testTask(tasksv1.State_STATE_ACCEPTED)
+		task.SetCancelRequestedTime(timestamppb.New(time.Date(2026, 3, 4, 6, 0, 0, 0, time.UTC)))
+		h.TaskAdmin.Get.Respond(taskadminv1.GetTaskResponse_builder{Task: task}.Build())
+
+		out, _, err := h.run("admin", "tasks", "get", taskID, "--account", "k3x9q")
+		require.NoError(t, err)
+		require.Contains(t, out, "ACCEPTED (cancelling)")
+	})
+
+	t.Run("get shows no suffix for a terminal task with a cancel requested", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		task := testTask(tasksv1.State_STATE_CANCELLED)
+		task.SetCancelRequestedTime(timestamppb.New(time.Date(2026, 3, 4, 6, 0, 0, 0, time.UTC)))
+		h.TaskAdmin.Get.Respond(taskadminv1.GetTaskResponse_builder{Task: task}.Build())
+
+		out, _, err := h.run("admin", "tasks", "get", taskID, "--account", "k3x9q")
+		require.NoError(t, err)
+		require.Contains(t, out, "CANCELLED")
+		require.NotContains(t, out, "cancelling")
 	})
 
 	t.Run("cancel with --yes sends the request and prints the task", func(t *testing.T) {
