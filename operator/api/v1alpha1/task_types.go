@@ -55,7 +55,8 @@ const (
 type (
 	// TaskSpec defines a task delivered to a Site. The operator writes it once
 	// from a delivery. Everything but cancel is immutable, and cancel can only
-	// go from false to true.
+	// go from false to true. Every new spec field needs its own immutability
+	// rule below, or it stays editable.
 	// +kubebuilder:validation:XValidation:rule="self.cancel || !oldSelf.cancel",message="cancel can't go from true to false"
 	// +kubebuilder:validation:XValidation:rule="has(self.permissions) == has(oldSelf.permissions) && (!has(self.permissions) || self.permissions == oldSelf.permissions)",message="permissions are immutable"
 	// +kubebuilder:validation:XValidation:rule="has(self.retention) == has(oldSelf.retention) && (!has(self.retention) || self.retention == oldSelf.retention)",message="retention is immutable"
@@ -160,8 +161,8 @@ type (
 
 	// Task is the Schema for the tasks API.
 	//
-	// A Task's name is its task ID, a lowercase UUID. It lives in the operator's task namespace
-	// and owns the task's Job and result Secret.
+	// A Task's name is its task ID, a lowercase UUID. It lives in the
+	// operator's task namespace and owns the task's Job and result Secret.
 	Task struct {
 		metav1.TypeMeta   `json:",inline"`
 		metav1.ObjectMeta `json:"metadata,omitempty"`

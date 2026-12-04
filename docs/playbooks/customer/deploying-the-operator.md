@@ -246,13 +246,24 @@ ServiceAccount, whatever the task asks for, and fails a task whose Job would run
 the host's network, PID, or IPC namespaces or ports, mount `hostPath`, Secret, or ConfigMap volumes, run privileged
 containers, allow privilege escalation, or add capabilities. Pod Security `restricted` on the namespace backs that up.
 
+Some limits are yours to set, because the operator doesn't:
+
+- A `ResourceQuota` and a `LimitRange` on the task namespace bound a task's CPU and memory and how many Jobs run at
+  once. Without them a task can use whatever the nodes have.
+- Don't turn on namespace-level sidecar injection (for example `istio-injection=enabled`) for the task namespace.
+  Injected containers aren't checked against `allowedImages`.
+- Every `Site` in the cluster shares the task namespace, and a task ServiceAccount needs `update` on its Secrets, so
+  tasks of different Sites can affect each other's results. Run one `Site` per cluster, or accept that.
+- Tasks don't tolerate taints, so a cluster whose nodes are all tainted can't run them.
+
 Each task is a `Task` in the task namespace, named for its ID, with a Job named `task-<id>` and a result Secret named
 `task-<id>-result`. Watch them with `kubectl -n tmprl-tasks get tasks`.
 
 ## Troubleshooting
 
-`kubectl describe site my-site` shows four conditions: `Heartbeating`, `CertificateRenewed` (once a renewal has been
-attempted), `TasksEnabled`, and `Ready`, which is `False` with the reason below when anything is wrong. The operator's logs
+`kubectl describe site my-site` shows these conditions: `Heartbeating`, `CertificateRenewed` (once a renewal has been
+attempted), `TasksEnabled`, `TasksDelivered` (while tasks are on), and `Ready`, which is `False` with the reason
+below when anything is wrong. The operator's logs
 (`kubectl -n tmprl-connector logs deployment/tmprl-connector`) have the details.
 
 | `Ready` reason | What it means | What to do |
@@ -268,6 +279,10 @@ attempted), `TasksEnabled`, and `Ready`, which is `False` with the reason below 
 | --- | --- | --- |
 | `NoTaskNamespace` | The operator has no task namespace, so no `Site` runs tasks. | Set `tasks.namespace` (step 6). |
 | `NotConfigured` | The operator has a task namespace, but the `Site` has no `spec.tasks`. | Add `spec.tasks` to the `Site` (step 6). |
+
+`TasksDelivered` is `False` with the reason `DeliveryFailed` when the operator couldn't create a `Task` or cancel one
+that the last heartbeat named; the message counts them and the operator's logs have the cause. It doesn't affect
+`Ready`: the platform sends them again on the next heartbeat.
 
 A task the operator fails before its Job runs (a manifest it refuses, or a permission the task ServiceAccount lacks)
 has the reason in its `Task`'s `status.reason`, and the platform shows the same reason for the task. A `Task` whose
