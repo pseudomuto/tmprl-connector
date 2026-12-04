@@ -190,6 +190,18 @@ func TestDeliveries(t *testing.T) {
 	_, err = s.CreateSite(t.Context(), acct.ID, "gcp-1", "")
 	require.NoError(t, err)
 
+	// A delivered task with a cancel request and a blocked one, both older
+	// than every pending task, so a read that ignored state would return
+	// them first.
+	delivered := createTask(t, s, acct.ID, "gcp-1")
+	_, err = s.SetTaskWaitState(t.Context(), acct.ID, delivered.ID, store.TaskPending, "")
+	require.NoError(t, err)
+	_, err = s.ReportTask(t.Context(), acct.ID, delivered.ID, "gcp-1", store.TaskReport{State: store.TaskAccepted})
+	require.NoError(t, err)
+	_, err = s.CancelTask(t.Context(), acct.ID, delivered.ID)
+	require.NoError(t, err)
+	createTask(t, s, acct.ID, "gcp-1")
+
 	retention := 2 * time.Hour
 	var want []sitewf.Delivery
 	for range 12 {
@@ -224,17 +236,6 @@ func TestDeliveries(t *testing.T) {
 			Retention: &retention,
 		})
 	}
-
-	// A delivered task with a cancel request, and a blocked one that's never
-	// delivered.
-	delivered := createTask(t, s, acct.ID, "gcp-1")
-	_, err = s.SetTaskWaitState(t.Context(), acct.ID, delivered.ID, store.TaskPending, "")
-	require.NoError(t, err)
-	_, err = s.ReportTask(t.Context(), acct.ID, delivered.ID, "gcp-1", store.TaskReport{State: store.TaskAccepted})
-	require.NoError(t, err)
-	_, err = s.CancelTask(t.Context(), acct.ID, delivered.ID)
-	require.NoError(t, err)
-	createTask(t, s, acct.ID, "gcp-1")
 
 	a := &site.Activities{Store: s}
 

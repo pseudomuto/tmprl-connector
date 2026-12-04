@@ -23,11 +23,20 @@ const (
 	// unfinished task of the site.
 	nudgeTimeout = time.Minute
 
+	// deliveriesTimeout bounds a heartbeat's Deliveries activity, retries
+	// included, so while the store is down the heartbeat fails rather than
+	// waiting for it to come back. The site retries with its next heartbeat.
+	deliveriesTimeout = 10 * time.Second
+
 	// contactInterval is how long a heartbeat that changes nothing but the
 	// contact time waits for its write, so steady heartbeats cost at most one
 	// write a minute.
 	contactInterval = time.Minute
 )
+
+// activityOptions are the options every activity of the workflow starts
+// from.
+var activityOptions = workflow.ActivityOptions{StartToCloseTimeout: activityTimeout}
 
 type (
 	// State is the site's last reported status, carried across
@@ -86,7 +95,7 @@ func Workflow(ctx workflow.Context, state *State) error {
 		return fmt.Errorf("registering heartbeat handler: %w", err)
 	}
 
-	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: activityTimeout})
+	ctx = workflow.WithActivityOptions(ctx, activityOptions)
 	nudgeCtx := workflow.WithStartToCloseTimeout(ctx, nudgeTimeout)
 
 	var a *Activities
@@ -153,7 +162,8 @@ func Register(w worker.Registry, a *Activities) {
 // site's tasks for a nudge if the allowlist or tasks flag changed or this is
 // the site's first contact. Once the state is updated it returns the site's
 // deliveries, read by the Deliveries activity, which the state's write
-// doesn't wait for.
+// doesn't wait for. If they can't be read within deliveriesTimeout the
+// heartbeat fails, but its state change stands.
 func (r *run) heartbeat(ctx workflow.Context, hb sitewf.Heartbeat) (sitewf.HeartbeatResult, error) {
 	if err := workflow.Await(ctx, func() bool { return r.checked }); err != nil {
 		return sitewf.HeartbeatResult{}, err
@@ -189,7 +199,9 @@ func (r *run) heartbeat(ctx workflow.Context, hb sitewf.Heartbeat) (sitewf.Heart
 		a   *Activities
 		res sitewf.HeartbeatResult
 	)
-	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: activityTimeout})
+	opts := activityOptions
+	opts.ScheduleToCloseTimeout = deliveriesTimeout
+	ctx = workflow.WithActivityOptions(ctx, opts)
 	if err := workflow.ExecuteActivity(ctx, a.Deliveries, r.accountID, r.siteID, hb.TasksEnabled).Get(ctx, &res); err != nil {
 		return sitewf.HeartbeatResult{}, fmt.Errorf("reading the site's deliveries: %w", err)
 	}

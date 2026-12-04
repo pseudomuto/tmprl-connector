@@ -38,7 +38,10 @@ type (
 		// deliveries is what Deliveries returns, and deliveryCalls the calls
 		// it got.
 		deliveries    sitewf.HeartbeatResult
-		deliveryCalls []deliveryCall
+		deliveriesErr error
+		// deliveriesDelay is how long each Deliveries attempt takes.
+		deliveriesDelay time.Duration
+		deliveryCalls   []deliveryCall
 		// events is every RecordSiteStatus ("record") and NudgeTasks
 		// ("nudge") call, in order.
 		events []string
@@ -62,6 +65,7 @@ type (
 	sent struct {
 		at     time.Time
 		done   bool
+		doneAt time.Time
 		result any
 		err    error
 	}
@@ -338,6 +342,32 @@ func TestWorkflow(t *testing.T) {
 		require.Empty(t, h.deliveryCalls)
 	})
 
+	t.Run("failing deliveries fail the heartbeat but keep its state change", func(t *testing.T) {
+		t.Parallel()
+
+		changed := hb
+		changed.AllowedImages = []string{"docker.io/acme/*"}
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		// Each attempt hangs most of its StartToClose before failing, like a
+		// database that's down.
+		h.deliveriesErr = errors.New("database is down")
+		h.deliveriesDelay = 8 * time.Second
+		first := h.heartbeat(time.Second, changed)
+		h.runFrom(h.priorState(hb))
+
+		require.True(t, first.done)
+		require.Error(t, first.err)
+		// It fails within its bound rather than waiting for the database.
+		// The test environment lets a running attempt finish past the
+		// 10 second ScheduleToClose (the server would cut it short), so the
+		// bound here is that plus one 10 second StartToClose. Unbounded, the
+		// environment's 10 attempts take about 90 seconds.
+		require.LessOrEqual(t, first.doneAt.Sub(first.at), 20*time.Second)
+		require.Len(t, h.records, 1)
+		require.Equal(t, changed.AllowedImages, h.records[0].status.AllowedImages)
+	})
+
 	t.Run("a malformed workflow ID fails the workflow", func(t *testing.T) {
 		t.Parallel()
 
@@ -410,9 +440,14 @@ func newHarness(t *testing.T, workflowID string) *harness {
 				accountID: accountID, siteID: siteID, tasksEnabled: tasksEnabled,
 			})
 
-			return h.deliveries, nil
+			return h.deliveries, h.deliveriesErr
 		},
-	)
+	).AfterFn(func() time.Duration {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+
+		return h.deliveriesDelay
+	})
 
 	return h
 }
@@ -427,7 +462,7 @@ func (h *harness) heartbeat(delay time.Duration, hb sitewf.Heartbeat) *sent {
 		h.env.UpdateWorkflow(sitewf.HeartbeatUpdate, "", &testsuite.TestUpdateCallback{
 			OnReject: func(err error) { s.done, s.err = true, err },
 			OnComplete: func(result any, err error) {
-				s.done, s.result, s.err = true, result, err
+				s.done, s.doneAt, s.result, s.err = true, h.env.Now().UTC(), result, err
 			},
 		}, hb)
 	}, delay)
