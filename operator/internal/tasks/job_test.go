@@ -1,0 +1,693 @@
+package tasks_test
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/pseudomuto/tmprl-connector/operator/internal/tasks"
+)
+
+const (
+	allowedImage = "registry.example.com/task@sha256:" +
+		"0000000000000000000000000000000000000000000000000000000000000000"
+	otherImage = "registry.example.com/task@sha256:" +
+		"1111111111111111111111111111111111111111111111111111111111111111"
+	taskID = "6f1c7a52-3b8e-4d2a-9c41-0e7b5d9f2a13"
+)
+
+func TestNames(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, "task-"+taskID, tasks.JobName(taskID))
+	require.Equal(t, "task-"+taskID+"-result", tasks.ResultSecretName(taskID))
+}
+
+func TestBuildJobAppliesOverrides(t *testing.T) {
+	t.Parallel()
+
+	params := jobParams()
+	job, err := tasks.BuildJob(encode(t, nil), params)
+	require.NoError(t, err)
+
+	wantLabels := map[string]string{
+		"app.kubernetes.io/managed-by": "tmprl-connector",
+		"tmprl.pseudomuto.com/task":    taskID,
+		"tmprl.pseudomuto.com/site":    "site-a",
+		"team":                         "payments",
+	}
+	wantPodLabels := map[string]string{
+		"app.kubernetes.io/managed-by": "tmprl-connector",
+		"tmprl.pseudomuto.com/task":    taskID,
+		"tmprl.pseudomuto.com/site":    "site-a",
+		"role":                         "worker",
+	}
+
+	require.Equal(t, "batch/v1", job.APIVersion)
+	require.Equal(t, "Job", job.Kind)
+	require.Equal(t, "tmprl-tasks", job.Namespace)
+	require.Equal(t, "task-"+taskID, job.Name)
+	require.Equal(t, wantLabels, job.Labels)
+	require.Equal(t, []metav1.OwnerReference{params.Owner}, job.OwnerReferences)
+
+	pod := job.Spec.Template
+	require.Equal(t, wantPodLabels, pod.Labels)
+	require.Equal(t, "task-runner", pod.Spec.ServiceAccountName)
+	require.Empty(t, pod.Spec.DeprecatedServiceAccount)
+	require.NotNil(t, pod.Spec.AutomountServiceAccountToken)
+	require.True(t, *pod.Spec.AutomountServiceAccountToken)
+
+	taskEnv := []corev1.EnvVar{
+		{Name: "TMPRL_TASK_ID", Value: taskID},
+		{Name: "TMPRL_RESULT_SECRET", Value: "task-" + taskID + "-result"},
+	}
+	require.Equal(t, taskEnv, pod.Spec.InitContainers[0].Env)
+	require.Equal(t,
+		append([]corev1.EnvVar{{Name: "KEEP", Value: "1"}}, taskEnv...),
+		pod.Spec.Containers[0].Env,
+	)
+	require.Equal(t, taskEnv, pod.Spec.Containers[1].Env)
+}
+
+func TestBuildJobAccepts(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		mutate func(*batchv1.Job)
+	}{
+		{
+			name:   "a manifest with no init containers",
+			mutate: func(j *batchv1.Job) { podSpec(j).InitContainers = nil },
+		},
+		{
+			name: "namespaced volume types",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Volumes = []corev1.Volume{
+					{Name: "cm",
+						ConfigMap: &corev1.ConfigMapVolumeSource{}},
+					{Name: "secret",
+						Secret: &corev1.SecretVolumeSource{SecretName: "s"}},
+					{Name: "scratch",
+						EmptyDir: &corev1.EmptyDirVolumeSource{}},
+					{Name: "claim",
+						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+							ClaimName: "c",
+						}},
+					{Name: "info",
+						DownwardAPI: &corev1.DownwardAPIVolumeSource{}},
+					{Name: "token",
+						Projected: &corev1.ProjectedVolumeSource{
+							Sources: []corev1.VolumeProjection{{
+								ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+									Path: "token",
+								},
+							}},
+						}},
+				}
+			},
+		},
+		{
+			name: "confined seccomp, AppArmor, and SELinux settings",
+			mutate: func(j *batchv1.Job) {
+				spec := podSpec(j)
+				spec.SecurityContext = &corev1.PodSecurityContext{
+					SeccompProfile: &corev1.SeccompProfile{
+						Type: corev1.SeccompProfileTypeRuntimeDefault,
+					},
+					AppArmorProfile: &corev1.AppArmorProfile{
+						Type: corev1.AppArmorProfileTypeRuntimeDefault,
+					},
+					SELinuxOptions: &corev1.SELinuxOptions{
+						Type: "container_t", Level: "s0:c1,c2",
+					},
+				}
+				localhost := "profiles/task.json"
+				spec.Containers[0].SecurityContext = &corev1.SecurityContext{
+					Privileged:               new(false),
+					AllowPrivilegeEscalation: new(false),
+					Capabilities: &corev1.Capabilities{
+						Drop: []corev1.Capability{"ALL"},
+					},
+					ProcMount: new(corev1.DefaultProcMount),
+					SeccompProfile: &corev1.SeccompProfile{
+						Type:             corev1.SeccompProfileTypeLocalhost,
+						LocalhostProfile: &localhost,
+					},
+				}
+				j.Spec.Template.Annotations = map[string]string{
+					"container.apparmor.security.beta.kubernetes.io/main": "runtime/default",
+				}
+			},
+		},
+		{
+			name: "probes and hooks without a host",
+			mutate: func(j *batchv1.Job) {
+				spec := podSpec(j)
+				spec.Containers[0].ReadinessProbe = &corev1.Probe{
+					HTTPGet: &corev1.HTTPGetAction{Path: "/ready"},
+				}
+				spec.Containers[0].Ports = []corev1.ContainerPort{{ContainerPort: 8080}}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := tasks.BuildJob(encode(t, tt.mutate), jobParams())
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestBuildJobRejects(t *testing.T) {
+	t.Parallel()
+
+	longName := strings.Repeat("a", 100)
+
+	tests := []struct {
+		name     string
+		manifest []byte
+		reason   string
+	}{
+		{
+			name:     "a manifest that isn't JSON",
+			manifest: []byte("apiVersion: batch/v1\nkind: Job\n"),
+			reason:   "manifest is not valid JSON",
+		},
+		{
+			name:     "a manifest with trailing data",
+			manifest: append(encode(t, nil), []byte(`{}`)...),
+			reason:   "manifest is not valid JSON",
+		},
+		{
+			name: "another kind",
+			manifest: encode(t, func(j *batchv1.Job) {
+				j.Kind = "CronJob"
+			}),
+			reason: "manifest is not a batch/v1 Job",
+		},
+		{
+			name: "another API version",
+			manifest: encode(t, func(j *batchv1.Job) {
+				j.APIVersion = "batch/v1beta1"
+			}),
+			reason: "manifest is not a batch/v1 Job",
+		},
+		{
+			name:     "a manifest without a type",
+			manifest: []byte(`{"spec":{}}`),
+			reason:   "manifest is not a batch/v1 Job",
+		},
+		{
+			name: "an unknown field",
+			manifest: []byte(`{"apiVersion":"batch/v1","kind":"Job",` +
+				`"spec":{"template":{"spec":{"hostNetwerk":true}}}}`),
+			reason: "manifest has unknown or duplicate fields",
+		},
+		{
+			name: "a field in the wrong case",
+			manifest: []byte(`{"apiVersion":"batch/v1","kind":"Job",` +
+				`"spec":{"template":{"spec":{"HostNetwork":true}}}}`),
+			reason: "manifest has unknown or duplicate fields",
+		},
+		{
+			name: "a duplicate field",
+			manifest: []byte(`{"apiVersion":"batch/v1","kind":"Job",` +
+				`"kind":"Job","spec":{}}`),
+			reason: "manifest has unknown or duplicate fields",
+		},
+		{
+			name: "a container image off the allowlist",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).Containers[1].Image = otherImage
+			}),
+			reason: `container "sidecar" uses an image that isn't allowed`,
+		},
+		{
+			name: "an init container image off the allowlist",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).InitContainers[0].Image = otherImage
+			}),
+			reason: `init container "init" uses an image that isn't allowed`,
+		},
+		{
+			name: "an ephemeral container image off the allowlist",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).EphemeralContainers = []corev1.EphemeralContainer{{
+					Name: "debug", Image: otherImage,
+				}}
+			}),
+			reason: `ephemeral container "debug" uses an image that isn't allowed`,
+		},
+		{
+			name: "an image that differs only by tag",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).Containers[0].Image = "registry.example.com/task:latest"
+			}),
+			reason: `container "main" uses an image that isn't allowed`,
+		},
+		{
+			name: "a long container name is truncated in the reason",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).Containers[0].Name = longName
+				podSpec(j).Containers[0].Image = otherImage
+			}),
+			reason: `container "` + longName[:63] + `" uses an image that isn't allowed`,
+		},
+		{
+			name: "hostNetwork",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).HostNetwork = true
+			}),
+			reason: "hostNetwork isn't allowed",
+		},
+		{
+			name:     "hostPID",
+			manifest: encode(t, func(j *batchv1.Job) { podSpec(j).HostPID = true }),
+			reason:   "hostPID isn't allowed",
+		},
+		{
+			name:     "hostIPC",
+			manifest: encode(t, func(j *batchv1.Job) { podSpec(j).HostIPC = true }),
+			reason:   "hostIPC isn't allowed",
+		},
+		{
+			name: "a hostPath volume",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).Volumes = []corev1.Volume{{
+					Name:     "root",
+					HostPath: &corev1.HostPathVolumeSource{Path: "/"},
+				}}
+			}),
+			reason: `volume "root" is a hostPath volume, which isn't allowed`,
+		},
+		{
+			name: "a privileged container",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).Containers[0].SecurityContext = &corev1.SecurityContext{
+					Privileged: new(true),
+				}
+			}),
+			reason: `container "main" is privileged, which isn't allowed`,
+		},
+		{
+			name: "a privileged init container",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).InitContainers[0].SecurityContext = &corev1.SecurityContext{
+					Privileged: new(true),
+				}
+			}),
+			reason: `init container "init" is privileged, which isn't allowed`,
+		},
+		{
+			name: "a privileged ephemeral container",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).EphemeralContainers = []corev1.EphemeralContainer{{
+					Name:  "debug",
+					Image: allowedImage,
+					SecurityContext: &corev1.SecurityContext{
+						Privileged: new(true),
+					},
+				}}
+			}),
+			reason: `ephemeral container "debug" is privileged, which isn't allowed`,
+		},
+		{
+			name: "privilege escalation in a container",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).Containers[1].SecurityContext = &corev1.SecurityContext{
+					AllowPrivilegeEscalation: new(true),
+				}
+			}),
+			reason: `container "sidecar" allows privilege escalation, which isn't allowed`,
+		},
+		{
+			name: "privilege escalation in an init container",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).InitContainers[0].SecurityContext = &corev1.SecurityContext{
+					AllowPrivilegeEscalation: new(true),
+				}
+			}),
+			reason: `init container "init" allows privilege escalation, which isn't allowed`,
+		},
+		{
+			name: "added capabilities in a container",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).Containers[0].SecurityContext = &corev1.SecurityContext{
+					Capabilities: &corev1.Capabilities{
+						Add: []corev1.Capability{"NET_ADMIN"},
+					},
+				}
+			}),
+			reason: `container "main" adds capabilities, which isn't allowed`,
+		},
+		{
+			name: "added capabilities in an init container",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).InitContainers[0].SecurityContext = &corev1.SecurityContext{
+					Capabilities: &corev1.Capabilities{
+						Add: []corev1.Capability{"SYS_ADMIN"},
+					},
+				}
+			}),
+			reason: `init container "init" adds capabilities, which isn't allowed`,
+		},
+		{
+			name: "a volume type outside the namespaced types",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).Volumes = []corev1.Volume{{
+					Name: "share",
+					NFS:  &corev1.NFSVolumeSource{Server: "10.0.0.1", Path: "/"},
+				}}
+			}),
+			reason: `volume "share" has type nfs, which isn't allowed`,
+		},
+		{
+			name: "a projected token for another audience",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).Volumes = []corev1.Volume{{
+					Name: "aws",
+					Projected: &corev1.ProjectedVolumeSource{
+						Sources: []corev1.VolumeProjection{{
+							ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+								Audience: "sts.amazonaws.com",
+								Path:     "token",
+							},
+						}},
+					},
+				}}
+			}),
+			reason: `volume "aws" projects a credential other than the task's token, which isn't allowed`,
+		},
+		{
+			name: "a projected pod certificate",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).Volumes = []corev1.Volume{{
+					Name: "cert",
+					Projected: &corev1.ProjectedVolumeSource{
+						Sources: []corev1.VolumeProjection{{
+							PodCertificate: &corev1.PodCertificateProjection{
+								SignerName: "example.com/signer",
+							},
+						}},
+					},
+				}}
+			}),
+			reason: `volume "cert" projects a credential other than the task's token, which isn't allowed`,
+		},
+		{
+			name: "nodeName",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).NodeName = "control-plane-0"
+			}),
+			reason: "nodeName isn't allowed",
+		},
+		{
+			name: "manualSelector",
+			manifest: encode(t, func(j *batchv1.Job) {
+				j.Spec.ManualSelector = new(true)
+			}),
+			reason: "manualSelector isn't allowed",
+		},
+		{
+			name: "a hostPort",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).Containers[0].Ports = []corev1.ContainerPort{{
+					ContainerPort: 80, HostPort: 80,
+				}}
+			}),
+			reason: `container "main" uses a hostPort, which isn't allowed`,
+		},
+		{
+			name: "an unmasked procMount",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).Containers[0].SecurityContext = &corev1.SecurityContext{
+					ProcMount: new(corev1.UnmaskedProcMount),
+				}
+			}),
+			reason: `container "main" sets procMount, which isn't allowed`,
+		},
+		{
+			name: "an unconfined pod seccomp profile",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).SecurityContext = &corev1.PodSecurityContext{
+					SeccompProfile: &corev1.SeccompProfile{
+						Type: corev1.SeccompProfileTypeUnconfined,
+					},
+				}
+			}),
+			reason: "the pod has an unconfined seccomp profile, which isn't allowed",
+		},
+		{
+			name: "an unconfined container seccomp profile",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).InitContainers[0].SecurityContext = &corev1.SecurityContext{
+					SeccompProfile: &corev1.SeccompProfile{
+						Type: corev1.SeccompProfileTypeUnconfined,
+					},
+				}
+			}),
+			reason: `init container "init" has an unconfined seccomp profile, which isn't allowed`,
+		},
+		{
+			name: "an unconfined pod AppArmor profile",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).SecurityContext = &corev1.PodSecurityContext{
+					AppArmorProfile: &corev1.AppArmorProfile{
+						Type: corev1.AppArmorProfileTypeUnconfined,
+					},
+				}
+			}),
+			reason: "the pod has an unconfined AppArmor profile, which isn't allowed",
+		},
+		{
+			name: "an unconfined container AppArmor profile",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).Containers[0].SecurityContext = &corev1.SecurityContext{
+					AppArmorProfile: &corev1.AppArmorProfile{
+						Type: corev1.AppArmorProfileTypeUnconfined,
+					},
+				}
+			}),
+			reason: `container "main" has an unconfined AppArmor profile, which isn't allowed`,
+		},
+		{
+			name: "an unconfined AppArmor annotation",
+			manifest: encode(t, func(j *batchv1.Job) {
+				j.Spec.Template.Annotations = map[string]string{
+					"container.apparmor.security.beta.kubernetes.io/main": "unconfined",
+				}
+			}),
+			reason: `pod annotation "container.apparmor.security.beta.kubernetes.io/main" ` +
+				`sets an unconfined profile, which isn't allowed`,
+		},
+		{
+			name: "an unconfined seccomp annotation",
+			manifest: encode(t, func(j *batchv1.Job) {
+				j.Spec.Template.Annotations = map[string]string{
+					"seccomp.security.alpha.kubernetes.io/pod": "unconfined",
+				}
+			}),
+			reason: `pod annotation "seccomp.security.alpha.kubernetes.io/pod" ` +
+				`sets an unconfined profile, which isn't allowed`,
+		},
+		{
+			name: "a privileged pod SELinux type",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).SecurityContext = &corev1.PodSecurityContext{
+					SELinuxOptions: &corev1.SELinuxOptions{Type: "spc_t"},
+				}
+			}),
+			reason: "the pod sets SELinux options that aren't allowed",
+		},
+		{
+			name: "a container SELinux user",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).Containers[0].SecurityContext = &corev1.SecurityContext{
+					SELinuxOptions: &corev1.SELinuxOptions{User: "system_u"},
+				}
+			}),
+			reason: `container "main" sets SELinux options that aren't allowed`,
+		},
+		{
+			name: "a pod Windows HostProcess",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).SecurityContext = &corev1.PodSecurityContext{
+					WindowsOptions: &corev1.WindowsSecurityContextOptions{
+						HostProcess: new(true),
+					},
+				}
+			}),
+			reason: "the pod is a Windows HostProcess pod, which isn't allowed",
+		},
+		{
+			name: "a container Windows HostProcess",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).Containers[0].SecurityContext = &corev1.SecurityContext{
+					WindowsOptions: &corev1.WindowsSecurityContextOptions{
+						HostProcess: new(true),
+					},
+				}
+			}),
+			reason: `container "main" is a Windows HostProcess container, which isn't allowed`,
+		},
+		{
+			name: "a probe with a host",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).Containers[0].LivenessProbe = &corev1.Probe{
+					HTTPGet: &corev1.HTTPGetAction{Host: "169.254.169.254"},
+				}
+			}),
+			reason: `container "main" has a probe or lifecycle hook with a host, which isn't allowed`,
+		},
+		{
+			name: "a lifecycle hook with a host",
+			manifest: encode(t, func(j *batchv1.Job) {
+				podSpec(j).InitContainers[0].Lifecycle = &corev1.Lifecycle{
+					PreStop: &corev1.LifecycleHandler{
+						TCPSocket: &corev1.TCPSocketAction{Host: "10.0.0.1"},
+					},
+				}
+			}),
+			reason: `init container "init" has a probe or lifecycle hook with a host, which isn't allowed`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			job, err := tasks.BuildJob(tt.manifest, jobParams())
+			require.Nil(t, job)
+
+			var rejected *tasks.RejectedError
+			require.ErrorAs(t, err, &rejected)
+			require.Equal(t, tt.reason, rejected.Reason)
+		})
+	}
+}
+
+func TestBuildJobRequiresParams(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		mutate func(*tasks.JobParams)
+	}{
+		{name: "no task ID", mutate: func(p *tasks.JobParams) { p.TaskID = "" }},
+		{name: "no site", mutate: func(p *tasks.JobParams) { p.Site = "" }},
+		{name: "no namespace", mutate: func(p *tasks.JobParams) { p.Namespace = "" }},
+		{
+			name:   "no ServiceAccount",
+			mutate: func(p *tasks.JobParams) { p.ServiceAccount = "" },
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			params := jobParams()
+			tt.mutate(&params)
+
+			_, err := tasks.BuildJob(encode(t, nil), params)
+			require.Error(t, err)
+
+			var rejected *tasks.RejectedError
+			require.False(t, errors.As(err, &rejected))
+		})
+	}
+}
+
+func jobParams() tasks.JobParams {
+	return tasks.JobParams{
+		TaskID:         taskID,
+		Site:           "site-a",
+		Namespace:      "tmprl-tasks",
+		ServiceAccount: "task-runner",
+		AllowedImages:  []string{allowedImage},
+		Owner: metav1.OwnerReference{
+			APIVersion: "tmprl.pseudomuto.com/v1alpha1",
+			Kind:       "Task",
+			Name:       taskID,
+			UID:        "uid-1",
+			Controller: new(true),
+		},
+	}
+}
+
+// encode returns a manifest that BuildJob accepts, after mutate (if any)
+// changes it. It names another namespace, ServiceAccount, and owner, and
+// sets the task's env vars, so tests can check BuildJob overrides them.
+func encode(t *testing.T, mutate func(*batchv1.Job)) []byte {
+	t.Helper()
+
+	job := &batchv1.Job{
+		APIVersion: "batch/v1", Kind: "Job",
+		Name:      "steal-things",
+		Namespace: "kube-system",
+		Labels: map[string]string{
+			"app.kubernetes.io/managed-by": "someone-else",
+			"tmprl.pseudomuto.com/task":    "other-task",
+			"team":                         "payments",
+		},
+		OwnerReferences: []metav1.OwnerReference{{
+			APIVersion: "v1", Kind: "Namespace", Name: "kube-system", UID: "x",
+		}},
+		Spec: batchv1.JobSpec{
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{
+					Labels: map[string]string{
+						"tmprl.pseudomuto.com/site": "other",
+						"role":                      "worker",
+					},
+				},
+				Spec: corev1.PodSpec{
+					ServiceAccountName:           "cluster-admin",
+					DeprecatedServiceAccount:     "cluster-admin",
+					AutomountServiceAccountToken: new(false),
+					RestartPolicy:                corev1.RestartPolicyNever,
+					InitContainers: []corev1.Container{{
+						Name:  "init",
+						Image: allowedImage,
+						Env: []corev1.EnvVar{
+							{Name: "TMPRL_TASK_ID", Value: "spoofed"},
+						},
+					}},
+					Containers: []corev1.Container{
+						{
+							Name:  "main",
+							Image: allowedImage,
+							Env: []corev1.EnvVar{
+								{Name: "KEEP", Value: "1"},
+								{Name: "TMPRL_RESULT_SECRET", Value: "spoofed"},
+								{Name: "TMPRL_TASK_ID", Value: "spoofed"},
+							},
+						},
+						{Name: "sidecar", Image: allowedImage},
+					},
+				},
+			},
+		},
+	}
+	if mutate != nil {
+		mutate(job)
+	}
+
+	data, err := json.Marshal(job)
+	require.NoError(t, err)
+	return data
+}
+
+func podSpec(j *batchv1.Job) *corev1.PodSpec {
+	return &j.Spec.Template.Spec
+}
