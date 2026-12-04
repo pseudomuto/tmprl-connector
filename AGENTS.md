@@ -88,6 +88,9 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   It generates the manifests the operator runs (`Registry.Prepare`) and never talks to Temporal. A kind's Job must
   pass Pod Security `restricted` on its own (non-root, `RuntimeDefault` seccomp, every capability dropped), since
   sites run tasks in a namespace that enforces it.
+- `internal/taskresult` owns the result rules (`Normalize`): what a task's result may be and the form it's stored in.
+  The operator checks a result with it before reporting it, and the control plane's store checks it again before
+  storing it, so the two can't drift apart. Change the rules only there.
 - `internal/identity/identitytest` builds throwaway X.509 hierarchies and OIDC issuers for tests. Use it instead of
   hand-rolling certs or tokens.
 - `operator/internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls

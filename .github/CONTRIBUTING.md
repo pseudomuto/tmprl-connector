@@ -72,13 +72,16 @@ controlplane/          The control plane (users), self-contained:
   internal/tasks/        Task kinds, the registry of those with an image configured, and the rule that decides
                          whether a waiting task is blocked or pending
   internal/worker/       The Temporal worker (`controlplane worker`) that polls the task queue and runs the workflows
-  internal/workflows/    Temporal workflows and activities the worker runs, one package per workflow (site/, task/)
+  internal/workflows/    Temporal workflows and activities the worker runs, one package per workflow (site/, task/,
+                         and sweeper/, which restarts the workflow of every unfinished task)
 dataplane/             The data plane (sites), laid out the same way as controlplane/; its api/ has one directory
                        per API package (certificates, status, taskreports, each v1)
 internal/server/       gRPC server plumbing shared by the API servers (TLS, interceptors, authorization, health)
 internal/identity/     Client trust (root CAs, denylist, verifying the Dex broker's tokens) and tenant identity
 internal/temporal/     Temporal client config shared by both planes, and the workflow contracts: sitewf/ (each site's
                        workflow) and taskwf/ (each task's workflow)
+internal/taskresult/   The rules for a task's result, shared by the operator (before it reports one) and the
+                       control plane's store (before it stores one)
 internal/serde/        Strict YAML config decoding
 internal/build/        Build metadata (version, commit) set at link time
 charts/                Helm charts: tmprl-connector (the operator) and tmprl-connector-api (the API planes)

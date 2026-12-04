@@ -559,10 +559,13 @@ everything else to the data plane's identity, and name these explicitly in your 
 - the namespace, operator, and admin services.
 
 `DescribeNamespace` is issued only by workers, so the data plane doesn't need it. The control plane server and worker
-keep whatever access they have now: the worker polls and responds, and the server starts, signals, and terminates
-workflows. The list comes from the SDK v1.52.0 calls behind `sitewf.Client.Heartbeat` and `taskwf.Client.Report`. If
-you upgrade the SDK or change what the data plane calls, rederive it before you tighten the authorizer, because a call
-you miss fails the data plane's heartbeats with `PermissionDenied`.
+keep whatever access they have now. Both start and signal workflows, so don't narrow either to polling: the server
+starts, signals, and terminates workflows; the worker polls and responds, starts the sweeper and the task workflows it
+restarts, and signals task workflows when a site's status changes. A worker that can't start or signal fails sweeps and
+nudges, so tasks stall until they expire. The data plane's list comes from the SDK v1.52.0 calls behind
+`sitewf.Client.Heartbeat` and `taskwf.Client.Report`. If you upgrade the SDK or change what the data plane calls,
+rederive it before you tighten the authorizer, because a call you miss fails the data plane's heartbeats with
+`PermissionDenied`.
 
 Here is a sketch of the authorizer, to adapt to your server's claim mapper and version. It hasn't been tested. It
 matches the full method names the server puts in `CallTarget.APIName`, and requires the tmprl namespace on the calls
