@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -96,6 +97,16 @@ func TestReportGoesToTheTaskWorkflow(t *testing.T) {
 				Result: []byte{},
 			}.Build(),
 			want: taskwf.Report{SiteID: "gcp-1", State: "FAILED", Reason: "image pull failed"},
+		},
+		{
+			// The workflow ID takes the canonical lowercase form, which
+			// protovalidate's UUID rule doesn't require.
+			name: "an uppercase task ID reaches the workflow in lowercase",
+			req: taskreports.ReportRequest_builder{
+				TaskId: new(strings.ToUpper(testTaskID)),
+				State:  taskreports.ReportState_REPORT_STATE_RUNNING.Enum(),
+			}.Build(),
+			want: taskwf.Report{SiteID: "gcp-1", State: "RUNNING"},
 		},
 		{
 			name: "a cancelled report",

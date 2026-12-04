@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/go-logr/logr"
 	"google.golang.org/grpc/codes"
@@ -60,7 +61,10 @@ func (s *TaskReportsService) Report(ctx context.Context, r *taskreports.ReportRe
 		s.logger.Error(nil, "task report without a site tenant")
 		return nil, status.Error(codes.Internal, "internal error")
 	}
-	site, taskID := t.Principal.Name, r.GetTaskId()
+	// protovalidate's UUID rule accepts uppercase, but a task workflow ID
+	// holds the canonical lowercase form, so anything else would never
+	// reach the task's workflow.
+	site, taskID := t.Principal.Name, strings.ToLower(r.GetTaskId())
 
 	state, ok := reportStates[r.GetState()]
 	if !ok {
