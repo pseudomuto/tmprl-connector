@@ -18,7 +18,7 @@ const nobody int64 = 65534
 type noop struct{}
 
 // Builtin returns every kind the control plane knows about.
-func Builtin() []Kind { return []Kind{noop{}} }
+func Builtin() []Kind { return []Kind{noop{}, getSiteDetails{}} }
 
 func (noop) Name() string { return "noop" }
 

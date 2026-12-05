@@ -1,0 +1,19 @@
+edition = "2024";
+
+package taskkinds.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/taskkinds/v1;taskkinds";
+
+// GetSiteDetailsParams are the parameters of the get-site-details task kind.
+export message GetSiteDetailsParams {
+  // How far back to measure throughput, from 1 hour to 30 days. Unset means
+  // 7 days.
+  google.protobuf.Duration window = 1 [(buf.validate.field).duration = {
+    gte: {seconds: 3600}
+    lte: {seconds: 2592000}
+  }];
+}

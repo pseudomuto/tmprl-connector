@@ -15,7 +15,7 @@ func TestNoopKind(t *testing.T) {
 	t.Parallel()
 
 	kinds := tasks.Builtin()
-	require.Len(t, kinds, 1)
+	require.GreaterOrEqual(t, len(kinds), 1)
 	k := kinds[0]
 
 	require.Equal(t, "noop", k.Name())
