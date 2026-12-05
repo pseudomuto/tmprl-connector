@@ -107,18 +107,18 @@ The result is one JSON object (`schemaVersion` 1). From a run against the local 
 ```json
 {
   "schemaVersion": 1,
-  "collectedAt": "2026-12-05T01:50:53Z",
+  "collectedAt": "2026-12-05T02:32:26Z",
   "window": "168h",
   "cluster": {"name": "active", "serverVersion": "1.32.2", "historyShardCount": 1, "persistenceStore": "sqlite",
               "visibilityStore": "sqlite", "clusters": [...], "error": ""},
   "nodes": {"frontend": 1, "history": 1, "matching": 1, "worker": 1, "error": ""},
   "versions": [{"version": "1.32.2", "nodes": 1}],
-  "throughput": {"source": "prometheus", "coverage": "2461s", "totalAvgAps": 0.0875, "totalPeakAps": 0.0807,
+  "throughput": {"source": "prometheus", "coverage": "4714s", "totalAvgAps": 0.0918, "totalPeakAps": 0.1228,
                  "error": ""},
   "namespaces": [
     {"name": "default", "state": "registered", "retention": "24h", "archival": false, "global": false,
-     "customSearchAttributes": 0, "openWorkflows": 8, "startedInWindow": 8, "avgAps": 0.0875, "peakAps": 0.0807,
-     "error": ""}
+     "customSearchAttributes": 0, "openWorkflows": 8, "startedInWindow": 12, "countedOver": "24h",
+     "avgAps": 0.0918, "peakAps": 0.1228, "apsSource": "prometheus", "error": ""}
   ],
   "namespacesTruncated": 0
 }
@@ -128,17 +128,27 @@ The result is one JSON object (`schemaVersion` 1). From a run against the local 
   can't do without: if `GetClusterInfo` fails, the task fails with no result.
 - `nodes` counts the cluster's processes per role, from the admin API.
 - `versions` counts the processes running each server version, from Prometheus' `build_information`. Without it, it's
-  the frontend's version on every node `nodes` counted.
-- `throughput` is in actions per second (APS). `source` says where it came from:
-  - `prometheus`: measured. The averages are the window's actions over `coverage`, the part of the window Prometheus
-    holds data for (less than `window` when its retention is shorter, or the server started since). The peaks are the
-    highest 5-minute rate. They leave out the last few minutes before `collectedAt`, which the averages count, so
-    with a short `coverage` and a recent burst, as in the example above, a peak can read lower than its average.
-  - `estimate`: workflows started in the window times their mean history length, spread over the whole window. It's
+  the frontend's version alone with `nodes` `null`: the API can't tell which node runs which version.
+- `throughput` is in actions per second (APS). Its `source` is `prometheus` when the totals were measured, and
+  `estimate` otherwise:
+  - Measured averages are the window's actions over `coverage`, the part of the window Prometheus holds data for (less
+    than `window` when its retention is shorter, or the server started since). `totalAvgAps` is the sum of every
+    namespace's measured average, `temporal-system` included.
+  - Measured peaks are the highest 5-minute rate, sampled every step, or the 5-minute rate at `collectedAt` when that's
+    higher. The step is the window over 720, rounded up to whole minutes and at least 5 minutes (14 minutes for a 7-day
+    window, 60 for 30 days), which keeps the queries cheap on a big Prometheus. A burst shorter than the step can fall
+    between samples, so a peak can read lower than its average.
+  - The estimate is workflows started in the window times their mean history length, spread over the window. It's
     rough, and there are no peaks (`null`). It's used when the `Site` has no `spec.temporal.prometheus`, or when
-    `error` says Prometheus didn't work.
-- `namespaces` lists at most 500, busiest first, then those whose APS is unknown. `namespacesTruncated` counts the rest.
-  `temporal-system` is left out of the list, but measured totals include it.
+    `error` says Prometheus didn't work, and for any namespace Prometheus has no series for.
+- `namespaces` lists at most 500, busiest first, then those whose APS is unknown. `namespacesTruncated` counts the rest,
+  including any dropped to keep the report under 256 KiB (long namespace names). `temporal-system` is left out of the
+  list, but measured totals include it. In each namespace:
+  - `apsSource` says where its `avgAps` came from, `prometheus` or `estimate`, so a measured report still shows which
+    namespaces were estimated. It's left out when `avgAps` is `null`.
+  - `countedOver` appears when the namespace's retention is shorter than the window. Workflows that closed before the
+    retention are deleted, so `startedInWindow` and the estimate count only the retention (`"24h"`, say) and spread the
+    estimate over it.
 
 `null` means unknown, never zero: a `null` `avgAps` is a namespace the report couldn't measure or estimate (an estimate
 needs closed workflows to sample history lengths from), and `0` is a measured zero.
@@ -152,11 +162,11 @@ when you need more. The errors:
 | `permission denied` | `cluster`, `nodes`, a namespace, `namespacesError` | The Temporal server's authorizer refused the call. A custom authorizer often refuses the admin API, so `nodes` has this while the rest works. The customer can grant it, or you can size without node counts. |
 | `not supported by this server` | the same | The server doesn't implement the call (an older or trimmed-down server). |
 | `advanced visibility isn't enabled` | a namespace | The server's visibility store can't count workflows, so `openWorkflows` and `startedInWindow` are `null`, and so is an estimated `avgAps`. Ask for Prometheus instead. |
-| `request failed` | `cluster`, `nodes`, a namespace, `namespacesError` | Any other failure. |
-| `prometheus query failed` | `throughput` | Prometheus didn't answer a query (unreachable, an auth error, a timeout). The report fell back to the estimate. |
+| `request failed` | `cluster`, `nodes`, a namespace, `namespacesError` | Any other failure, including a call that took over 30 seconds. |
+| `prometheus query failed` | `throughput` | Prometheus didn't answer a query (unreachable, an auth error, a query that took over 2 minutes). The report fell back to the estimate. |
 | `metric not found` | `throughput` | Prometheus answered but has no `action` series for this cluster: a selector that matches nothing, or a server that doesn't emit the metric. The report fell back to the estimate; it never reports a measured 0 it didn't see. |
 
-`namespacesError` appears only when listing namespaces failed; then `namespaces` is empty.
+`namespacesError` appears only when listing namespaces failed; then `namespaces` is `null`.
 
 ## 5. Cancel a task
 

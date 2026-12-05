@@ -13,7 +13,8 @@ export message DescribeClusterRequest {
 }
 
 // DescribeClusterResponse mirrors the server's response, keeping only
-// membership_info. Every other field is dropped as unknown on decode.
+// membership_info. Every other field is kept only as the message's unknown
+// bytes on decode, which nothing reads.
 export message DescribeClusterResponse {
   // MembershipInfo mirrors temporal.server.api.cluster.v1.MembershipInfo.
   // It leaves out current_host = 1 and reachable_members = 2, which hold

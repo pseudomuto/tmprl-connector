@@ -102,7 +102,8 @@ func (b0 DescribeClusterRequest_builder) Build() *DescribeClusterRequest {
 }
 
 // DescribeClusterResponse mirrors the server's response, keeping only
-// membership_info. Every other field is dropped as unknown on decode.
+// membership_info. Every other field is kept only as the message's unknown
+// bytes on decode, which nothing reads.
 type DescribeClusterResponse struct {
 	state                     protoimpl.MessageState                  `protogen:"opaque.v1"`
 	xxx_hidden_MembershipInfo *DescribeClusterResponse_MembershipInfo `protobuf:"bytes,3,opt,name=membership_info,json=membershipInfo"`

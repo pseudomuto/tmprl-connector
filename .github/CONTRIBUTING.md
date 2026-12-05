@@ -31,6 +31,7 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev token` | Print an ID token from the cluster's broker Dex for a dev user, e.g. `dev token --account devacct --user member` (see [Authentication and tenants](#authentication-and-tenants)) |
 | `dev seed` | Create the dev account and its connector to the upstream Dex, record both in `hack/cluster/.certs/devacct.env`, and print the account's ID (safe to re-run) |
 | `dev dex-api` | Call the cluster's Dex gRPC API with `buf curl` and the control plane's client cert, e.g. `dev dex-api https://localhost:15557/api.Dex/ListConnectors` |
+| `dev task-image` | Build the `get-site-details` task image, push it to the kind cluster's registry (`localhost:5001`), and print its digest-pinned reference (see [the local playbook](../docs/playbooks/local.md#run-get-site-details)) |
 | `dev issue-site` | Create a site in the dev account and issue its cert through the cluster's control plane as an account admin; `--secret` also writes it to the Secret the site's `Site` reads |
 | `dev test` | Run the tests, including envtest-based controller tests. Pass `./paths` to limit which packages run |
 | `dev generate` | Regenerate protobuf code, deepcopy code, CRDs, and RBAC, and sync them into the Helm chart |
