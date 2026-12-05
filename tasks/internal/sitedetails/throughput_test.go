@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	promv1 "github.com/prometheus/client_golang/api/prometheus/v1"
@@ -21,10 +23,12 @@ import (
 	"github.com/pseudomuto/tmprl-connector/tasks/internal/sitedetails"
 )
 
+// measured is a cluster Prometheus measured. The total average isn't
+// queried: it's the sum of the per-namespace rows, temporal_system
+// included (2.5 + 1 + 0.5).
 var measured = promData{
 	nsAvg:     vector(map[string]float64{"orders": 2.5, "probe_ns": 1, "temporal_system": 0.5}),
 	nsPeak:    vector(map[string]float64{"orders": 10, "probe_ns": 4, "temporal_system": 1}),
-	totalAvg:  vector(map[string]float64{"": 4}),
 	totalPeak: vector(map[string]float64{"": 15}),
 }
 
@@ -35,15 +39,22 @@ type (
 		mu      sync.Mutex
 		queries []string
 		times   []time.Time
+		// timeouts is how long each query had before its deadline, or
+		// zero when it had none.
+		timeouts []time.Duration
 	}
 
 	// promData is what each throughput query returns.
 	promData struct {
-		nsAvg, nsPeak, totalAvg, totalPeak model.Vector
+		nsAvg, nsPeak, totalPeak model.Vector
+
+		// nsNow and totalNow are the current 5-minute rates.
+		nsNow, totalNow model.Vector
 
 		// oldest is the coverage query's result, the oldest sample's Unix
-		// time in seconds; nil gives no series.
-		oldest model.Vector
+		// time in seconds; nil gives no series. oldestRetry is the
+		// retry's, over the last step at a 5-minute resolution.
+		oldest, oldestRetry model.Vector
 	}
 )
 
@@ -66,10 +77,97 @@ func TestCollectThroughput(t *testing.T) {
 		require.Contains(t, prom.queries,
 			`sum by (namespace) (increase(action[604800s])) / 604800`)
 		require.Contains(t, prom.queries,
-			`max_over_time((sum by (namespace) (rate(action[5m])))[604800s:5m])`)
-		require.Contains(t, prom.queries, `sum(increase(action[604800s])) / 604800`)
+			`max_over_time((sum by (namespace) (rate(action[5m])))[604800s:14m])`)
 		require.Contains(t, prom.queries,
-			`max_over_time((sum(rate(action[5m])))[604800s:5m])`)
+			`max_over_time((sum(rate(action[5m])))[604800s:14m])`)
+		require.Contains(t, prom.queries, `sum by (namespace) (rate(action[5m]))`)
+		require.Contains(t, prom.queries, `sum(rate(action[5m]))`)
+	})
+
+	t.Run("the step grows with the window", func(t *testing.T) {
+		t.Parallel()
+
+		// window/720, rounded up to whole minutes, and at least 5m.
+		for _, tc := range []struct {
+			window time.Duration
+			w      string
+			step   string
+		}{
+			{window: 720 * time.Hour, w: "2592000s", step: "60m"},
+			{window: 168 * time.Hour, w: "604800s", step: "14m"},
+			{window: 100 * time.Hour, w: "360000s", step: "9m"}, // 8.33m
+			{window: time.Hour, w: "3600s", step: "5m"},
+		} {
+			prom := &fakeProm{}
+			c := tpCollector(t, "orders")
+			c.Window = tc.window
+			c.Prometheus = prom
+			_, err := c.Collect(t.Context())
+			require.NoError(t, err)
+
+			require.Contains(t, prom.queries,
+				`min(min_over_time(timestamp(action)[`+tc.w+`:`+tc.step+`]))`, tc.window)
+			require.Contains(t, prom.queries,
+				`max_over_time((sum by (namespace) (rate(action[5m])))[`+tc.w+`:`+tc.step+`])`, tc.window)
+			require.Contains(t, prom.queries,
+				`max_over_time((sum(rate(action[5m])))[`+tc.w+`:`+tc.step+`])`, tc.window)
+		}
+	})
+
+	t.Run("the total average is the sum of the namespace rows", func(t *testing.T) {
+		t.Parallel()
+
+		prom := &fakeProm{respond: actionResponder("action", measured)}
+		c := tpCollector(t, "orders")
+		c.Prometheus = prom
+		r, err := c.Collect(t.Context())
+		require.NoError(t, err)
+
+		for _, q := range prom.queries {
+			require.NotContains(t, q, "sum(increase(", "no total average query")
+		}
+		// orders, probe_ns, and temporal_system, though only orders is a
+		// namespace in the report.
+		require.Equal(t, "prometheus", r.Throughput.Source)
+		require.Equal(t, 4.0, *r.Throughput.TotalAvgAps)
+	})
+
+	t.Run("a peak below the current rate is the current rate", func(t *testing.T) {
+		t.Parallel()
+
+		// The subquery samples every step, so a burst since its last
+		// sample only shows in the current rate.
+		d := measured
+		d.nsNow = vector(map[string]float64{"orders": 12, "probe_ns": 3})
+		d.totalNow = vector(map[string]float64{"": 20})
+		c := tpCollector(t, "orders", "probe-ns", "fresh")
+		d.nsNow = append(d.nsNow, vector(map[string]float64{"fresh": 0.5})...)
+		c.Prometheus = &fakeProm{respond: actionResponder("action", d)}
+		r, err := c.Collect(t.Context())
+		require.NoError(t, err)
+
+		byName := namespacesByName(r)
+		require.Equal(t, new(12.0), byName["orders"].PeakAps, "the current rate is higher")
+		require.Equal(t, new(4.0), byName["probe-ns"].PeakAps, "the peak is higher")
+		require.Equal(t, new(0.5), byName["fresh"].PeakAps, "only a current rate")
+		require.Equal(t, new(20.0), r.Throughput.TotalPeakAps)
+	})
+
+	t.Run("every query has its own timeout", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			prom := &fakeProm{respond: actionResponder("action", measured)}
+			c := tpCollector(t, "orders")
+			c.Prometheus = prom
+			_, err := c.Collect(t.Context())
+			require.NoError(t, err)
+
+			require.NotEmpty(t, prom.timeouts)
+			for i, d := range prom.timeouts {
+				require.Equal(t, 2*time.Minute, d, prom.queries[i])
+			}
+		})
 	})
 
 	t.Run("the selector is added to every query", func(t *testing.T) {
@@ -149,7 +247,7 @@ func TestCollectThroughput(t *testing.T) {
 
 		require.Equal(t, "prometheus", r.Throughput.Source)
 		require.Empty(t, r.Throughput.Error)
-		require.Equal(t, 4.0, *r.Throughput.TotalAvgAps)
+		require.Equal(t, 3.5, *r.Throughput.TotalAvgAps, "the sum of its rows")
 		byName := namespacesByName(r)
 		require.Equal(t, 2.5, *byName["orders"].AvgAps)
 		require.Equal(t, 1.0, *byName["probe-ns"].AvgAps)
@@ -274,14 +372,13 @@ func TestCollectThroughput(t *testing.T) {
 		d := measured
 		d.nsAvg = vector(map[string]float64{"orders": math.NaN(), "payments": 3})
 		d.nsPeak = vector(map[string]float64{"orders": math.Inf(1), "payments": 6})
-		d.totalAvg = vector(map[string]float64{"": math.NaN()})
 		c := tpCollector(t, "orders", "payments")
 		c.Prometheus = &fakeProm{respond: actionResponder("action", d)}
 		r, err := c.Collect(t.Context())
 		require.NoError(t, err)
 
-		// orders is estimated, and without a measured total the known
-		// averages are added up instead.
+		// orders is estimated, and since one row isn't a number there's no
+		// measured total: the known averages are added up instead.
 		est := 42.0 * 15 / 604800
 		byName := namespacesByName(r)
 		require.InDelta(t, est, *byName["orders"].AvgAps, 1e-12)
@@ -310,10 +407,9 @@ func TestCollectThroughput(t *testing.T) {
 		require.NoError(t, err)
 
 		require.Contains(t, prom.queries,
-			`min(min_over_time(timestamp(action)[2592000s:5m]))`)
+			`min(min_over_time(timestamp(action)[2592000s:60m]))`)
 		require.Contains(t, prom.queries,
 			`sum by (namespace) (increase(action[2592000s])) / 1296000`)
-		require.Contains(t, prom.queries, `sum(increase(action[2592000s])) / 1296000`)
 		require.Equal(t, "prometheus", r.Throughput.Source)
 		require.Equal(t, "360h", r.Throughput.Coverage)
 	})
@@ -332,7 +428,6 @@ func TestCollectThroughput(t *testing.T) {
 
 			require.Contains(t, prom.queries,
 				`sum by (namespace) (increase(action[604800s])) / 604800`, age)
-			require.Contains(t, prom.queries, `sum(increase(action[604800s])) / 604800`, age)
 			require.Equal(t, "168h", r.Throughput.Coverage, age)
 		}
 	})
@@ -348,8 +443,47 @@ func TestCollectThroughput(t *testing.T) {
 		r, err := c.Collect(t.Context())
 		require.NoError(t, err)
 
-		require.Contains(t, prom.queries, `sum(increase(action[604800s])) / 5400`)
+		require.Contains(t, prom.queries, `sum by (namespace) (increase(action[604800s])) / 5400`)
 		require.Equal(t, "5400s", r.Throughput.Coverage)
+	})
+
+	t.Run("a counter younger than one step is found by the retry", func(t *testing.T) {
+		t.Parallel()
+
+		// No 14m step lands after a 10-minute-old series' first sample, so
+		// the coverage is retried over the last step every 5m.
+		d := measured
+		d.oldestRetry = vector(map[string]float64{"": float64(collectedAt.Add(-10 * time.Minute).Unix())})
+		prom := &fakeProm{respond: actionResponder("action", d)}
+		c := tpCollector(t, "orders")
+		c.Prometheus = prom
+		r, err := c.Collect(t.Context())
+		require.NoError(t, err)
+
+		require.Contains(t, prom.queries, `min(min_over_time(timestamp(action)[604800s:14m]))`)
+		require.Contains(t, prom.queries, `min(min_over_time(timestamp(action)[840s:5m]))`)
+		require.Contains(t, prom.queries, `sum by (namespace) (increase(action[604800s])) / 600`)
+		require.Equal(t, "600s", r.Throughput.Coverage)
+	})
+
+	t.Run("a 5m step isn't retried", func(t *testing.T) {
+		t.Parallel()
+
+		prom := &fakeProm{respond: actionResponder("action", measured)}
+		c := tpCollector(t, "orders")
+		c.Window = time.Hour
+		c.Prometheus = prom
+		r, err := c.Collect(t.Context())
+		require.NoError(t, err)
+
+		var coverage []string
+		for _, q := range prom.queries {
+			if strings.HasPrefix(q, "min(") {
+				coverage = append(coverage, q)
+			}
+		}
+		require.Equal(t, []string{`min(min_over_time(timestamp(action)[3600s:5m]))`}, coverage)
+		require.Equal(t, "1h", r.Throughput.Coverage)
 	})
 
 	t.Run("an unusable oldest sample uses the window", func(t *testing.T) {
@@ -365,7 +499,8 @@ func TestCollectThroughput(t *testing.T) {
 			r, err := c.Collect(t.Context())
 			require.NoError(t, err)
 
-			require.Contains(t, prom.queries, `sum(increase(action[604800s])) / 604800`, oldest)
+			require.Contains(t, prom.queries,
+				`sum by (namespace) (increase(action[604800s])) / 604800`, oldest)
 			require.Equal(t, "168h", r.Throughput.Coverage, oldest)
 		}
 	})
@@ -466,14 +601,19 @@ func TestCollectVersions(t *testing.T) {
 }
 
 func (p *fakeProm) Query(
-	_ context.Context,
+	ctx context.Context,
 	query string,
 	ts time.Time,
 	_ ...promv1.Option,
 ) (model.Value, promv1.Warnings, error) {
+	var timeout time.Duration
+	if dl, ok := ctx.Deadline(); ok {
+		timeout = time.Until(dl)
+	}
 	p.mu.Lock()
 	p.queries = append(p.queries, query)
 	p.times = append(p.times, ts)
+	p.timeouts = append(p.timeouts, timeout)
 	p.mu.Unlock()
 	if p.respond == nil {
 		return model.Vector{}, nil, nil
@@ -497,8 +637,19 @@ func vector(values map[string]float64) model.Vector {
 }
 
 // actionResponder answers the throughput queries on metric with d, and every
-// other query with no series.
+// other query with no series. A query it doesn't expect fails, so a query
+// added or changed shows up as "prometheus query failed".
 func actionResponder(metric string, d promData) func(string) (model.Value, error) {
+	var (
+		mu        sync.Mutex
+		coverages int
+	)
+	orEmpty := func(v model.Vector) (model.Value, error) {
+		if v == nil {
+			return model.Vector{}, nil
+		}
+		return v, nil
+	}
 	return func(q string) (model.Value, error) {
 		if !strings.Contains(q, metric+"[") && !strings.Contains(q, metric+"{") &&
 			!strings.Contains(q, metric+")") {
@@ -507,18 +658,26 @@ func actionResponder(metric string, d promData) func(string) (model.Value, error
 		perNamespace := strings.Contains(q, "by (namespace)")
 		switch {
 		case strings.HasPrefix(q, "min("):
-			if d.oldest == nil {
-				return model.Vector{}, nil
+			mu.Lock()
+			coverages++
+			first := coverages == 1
+			mu.Unlock()
+			if first {
+				return orEmpty(d.oldest)
 			}
-			return d.oldest, nil
+			return orEmpty(d.oldestRetry)
 		case strings.HasPrefix(q, "max_over_time") && perNamespace:
-			return d.nsPeak, nil
+			return orEmpty(d.nsPeak)
 		case strings.HasPrefix(q, "max_over_time"):
-			return d.totalPeak, nil
-		case perNamespace:
-			return d.nsAvg, nil
+			return orEmpty(d.totalPeak)
+		case strings.HasPrefix(q, "sum by (namespace) (rate("):
+			return orEmpty(d.nsNow)
+		case strings.HasPrefix(q, "sum(rate("):
+			return orEmpty(d.totalNow)
+		case strings.HasPrefix(q, "sum by (namespace) (increase("):
+			return orEmpty(d.nsAvg)
 		default:
-			return d.totalAvg, nil
+			return nil, fmt.Errorf("unexpected query %q", q)
 		}
 	}
 }

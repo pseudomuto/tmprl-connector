@@ -18,20 +18,30 @@
 // Throughput comes from this counter. The report asks for `action` first and,
 // if none of its queries return a series, for `action_total`, which a server
 // configured with the opentelemetry framework emits instead (unless
-// withoutCounterSuffix is set). Per namespace and in total, the average is the
-// window's increase over the coverage (below), and the peak is the highest
-// 5-minute rate in the window. Every duration is whole seconds ("604800s"),
-// since PromQL rejects time.Duration's "168h0m0s". Prometheus 3 notes that
-// `action` "might not be a counter" in rate queries because of the missing
-// suffix; that's informational and the query still succeeds. The totals cover
-// the whole cluster, temporal-system included.
+// withoutCounterSuffix is set). Per namespace, the average is the window's
+// increase over the coverage (below). The total average is the sum of every
+// per-namespace row, so it isn't queried on its own; it's unknown when a row
+// isn't a number. The peak, per namespace and in total, is the highest
+// 5-minute rate sampled every step, or the current 5-minute rate when that's
+// higher (a burst since the last sample). The step is the window over 720,
+// rounded up to whole minutes and at least 5m (14m for 7 days, 60m for 30),
+// so a long window costs Prometheus no more points than a short one; a burst
+// shorter than the step can fall between samples. Each query has its own
+// 2-minute timeout. Every window is whole seconds ("604800s"), since PromQL
+// rejects time.Duration's "168h0m0s". Prometheus 3 notes that `action`
+// "might not be a counter" in rate queries because of the missing suffix;
+// that's informational and the query still succeeds. The totals cover the
+// whole cluster, temporal-system included.
 //
 // Prometheus can hold less than the window (its retention, or a server that
 // started since), so the averages divide by the coverage instead of the
 // window: the time since the counter's oldest sample in the window
-// (`min(min_over_time(timestamp(action)[<window>s:5m]))`), in whole seconds
-// and at most the window. When that's unknown, the coverage is the window.
-// The report's throughput.coverage says which it was.
+// (`min(min_over_time(timestamp(action)[<window>s:<step>]))`), in whole
+// seconds and at most the window. A counter younger than one step can have no
+// sample at any step, so when that returns nothing and the step is over 5m,
+// it's retried over the last step every 5m (`[<step>s:5m]`). When it's still
+// unknown, the coverage is the window. The report's throughput.coverage says
+// which it was.
 //
 // The namespace label is not always the namespace's name: the server's
 // default metrics framework (tally) replaces every character outside
