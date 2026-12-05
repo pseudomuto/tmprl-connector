@@ -256,6 +256,54 @@ Some limits are yours to set, because the operator doesn't:
   tasks of different Sites can affect each other's results. Run one `Site` per cluster, or accept that.
 - Tasks don't tolerate taints, so a cluster whose nodes are all tainted can't run them.
 
+### Sharing Temporal access with tasks (optional)
+
+Some task kinds need to reach your Temporal namespace or Prometheus. A task gets that access only when its kind asks
+for it and your `Site` shares it, so the platform can't grant it alone. Put the credentials in a Secret in the
+operator's namespace (`tmprl-connector`). The operator copies only these keys:
+
+| Key                  | Holds                              |
+| -------------------- | ---------------------------------- |
+| `tls.crt`, `tls.key` | client certificate for Temporal mTLS |
+| `ca.crt`             | CA bundle for the Temporal server  |
+| `token`              | Temporal API key                   |
+| `prometheus-token`   | bearer token for Prometheus        |
+| `prometheus-ca.crt`  | CA bundle for Prometheus           |
+
+Then add `spec.temporal` to the `Site`:
+
+```yaml
+spec:
+  # ...
+  temporal:
+    hostPort: my-ns.abc12.tmprl.cloud:7233
+    serverName: my-ns.abc12.tmprl.cloud
+    tls: true
+    credentialsSecretName: my-site-temporal
+    # Only containers running one of these images get access. Each must also be in tasks.allowedImages.
+    allowedImages:
+      - docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    prometheus:
+      url: https://prometheus.example.com
+      # Label matchers only, added to every query the task makes.
+      selector: '{namespace="my-ns"}'
+```
+
+Omit `credentialsSecretName` to share the connection settings as env only, with no credentials. The `selector` limits
+what a task can read from a shared Prometheus.
+
+How it works:
+
+- The gate: a container gets access only if its image is exactly one of `temporal.allowedImages`. A task that asks for
+  access when `spec.temporal` is missing, no container's image is listed, or the Secret is missing or empty fails
+  without running.
+- The operator copies the recognized keys into a Secret named `task-<id>-temporal` in the task namespace, mounts it
+  read-only in gated containers at `/var/run/tmprl/temporal`, and sets `TMPRL_TEMPORAL_*` and `TMPRL_PROMETHEUS_*` env.
+  It deletes the copy when the Job finishes or is deleted. Editing the source Secret doesn't change a running task.
+- The task namespace `Role` the chart creates includes `delete` on Secrets, for that copy only.
+- Never grant the task ServiceAccount `get` or `list` on Secrets. A task could then read the copy, and every other
+  Secret in the namespace. `update` is all a task needs to write its result.
+
 Each task is a `Task` in the task namespace, named for its ID, with a Job named `task-<id>` and a result Secret named
 `task-<id>-result`. Watch them with `kubectl -n tmprl-tasks get tasks`.
 

@@ -15,3 +15,18 @@ spec:
     serviceAccountName: tmprl-task
     allowedImages:
       - docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+  # Shares Temporal access with tasks whose kind asks for it. Only containers
+  # running one of these images (each also in tasks.allowedImages) get it.
+  # credentialsSecretName names an Opaque Secret in the operator's namespace
+  # with tls.crt, tls.key, ca.crt, token, prometheus-token, or
+  # prometheus-ca.crt; leave it out to share connection settings only.
+  # temporal:
+  #   hostPort: my-ns.abc12.tmprl.cloud:7233
+  #   serverName: my-ns.abc12.tmprl.cloud
+  #   tls: true
+  #   credentialsSecretName: gcp-us-east1-001-temporal
+  #   allowedImages:
+  #     - docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+  #   prometheus:
+  #     url: https://prometheus.example.com
+  #     selector: '{namespace="my-ns"}'
