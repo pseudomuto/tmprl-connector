@@ -28,9 +28,18 @@ ctl admin tasks kinds
 
 Each row is a kind you can create: its `NAME`, a `DESCRIPTION`, the `IMAGE` its Job runs, and the `PERMISSIONS` the task
 needs in the customer's task namespace (as `verb group/resource[/name]`; core group resources omit the group, as in
-`update secrets`). The only kind today is `noop`, which runs the image the control plane's `tasks.images.noop` names
-(busybox in the local setup) as a non-root user and exits with no result. It's for checking that a site can run tasks at
-all.
+`update secrets`). There are two kinds:
+
+- `noop` runs the image the control plane's `tasks.images.noop` names (busybox in the local setup) as a non-root user
+  and exits with no result. It's for checking that a site can run tasks at all.
+- `get-site-details` reports the customer's self-hosted Temporal cluster: its version, topology, namespaces, and
+  throughput, for sizing a move to Temporal Cloud. It needs Temporal access, which the customer shares through the
+  `Site`'s `spec.temporal` (see
+  [Sharing Temporal access with tasks](../customer/deploying-the-operator.md#sharing-temporal-access-with-tasks-optional)),
+  with its image in both `spec.tasks.allowedImages` and `spec.temporal.allowedImages`. Without that, the task fails
+  without running. Throughput comes from Prometheus when the customer adds `spec.temporal.prometheus`, and from an
+  estimate otherwise.
+
 Kinds are offered by the control plane's `tasks.images` setting; one with no image there isn't listed.
 
 ## 2. Create the task
@@ -42,7 +51,10 @@ ctl admin tasks create --account k3x9q --site gcp-us-east1-001 --kind noop
 The output is the new task's row; note its `ID`. Two options are available:
 
 - `--params '<json object>'` gives the kind its parameters. It must be a JSON object, and `ctl` refuses anything else
-  before it contacts the server. `noop` takes none.
+  before it contacts the server. `noop` takes none. `get-site-details` takes `window`, how far back to measure
+  throughput, in whole seconds with an `s` suffix: `--params '{"window":"259200s"}'` is 3 days. It must be from
+  `3600s` (1 hour) to `2592000s` (30 days), and defaults to 7 days. Other forms, such as `"72h"`, are refused with
+  `a parameter has the wrong type or value`.
 - `--retention <duration>` (such as `72h`) sets how long the control plane and the site keep the task once it's done.
   The default is 24h, and it must be from 1h to 720h.
 
@@ -88,6 +100,64 @@ ctl admin tasks get <task-id> --account k3x9q -o json | jq .task.result
 `null` means the kind produced no result (`noop` never does). Results never carry secrets: a kind whose output is
 secret keeps it in the customer's cluster and returns only what's safe to send.
 
+### Reading a get-site-details report
+
+The result is one JSON object (`schemaVersion` 1). From a run against the local dev server, trimmed:
+
+```json
+{
+  "schemaVersion": 1,
+  "collectedAt": "2026-12-05T01:50:53Z",
+  "window": "168h",
+  "cluster": {"name": "active", "serverVersion": "1.32.2", "historyShardCount": 1, "persistenceStore": "sqlite",
+              "visibilityStore": "sqlite", "clusters": [...], "error": ""},
+  "nodes": {"frontend": 1, "history": 1, "matching": 1, "worker": 1, "error": ""},
+  "versions": [{"version": "1.32.2", "nodes": 1}],
+  "throughput": {"source": "prometheus", "coverage": "2461s", "totalAvgAps": 0.0875, "totalPeakAps": 0.0807,
+                 "error": ""},
+  "namespaces": [
+    {"name": "default", "state": "registered", "retention": "24h", "archival": false, "global": false,
+     "customSearchAttributes": 0, "openWorkflows": 8, "startedInWindow": 8, "avgAps": 0.0875, "peakAps": 0.0807,
+     "error": ""}
+  ],
+  "namespacesTruncated": 0
+}
+```
+
+- `cluster` is the frontend's `GetClusterInfo`, plus every cluster it replicates with. It's the only section the task
+  can't do without: if `GetClusterInfo` fails, the task fails with no result.
+- `nodes` counts the cluster's processes per role, from the admin API.
+- `versions` counts the processes running each server version, from Prometheus' `build_information`. Without it, it's
+  the frontend's version on every node `nodes` counted.
+- `throughput` is in actions per second (APS). `source` says where it came from:
+  - `prometheus`: measured. The averages are the window's actions over `coverage`, the part of the window Prometheus
+    holds data for (less than `window` when its retention is shorter, or the server started since). The peaks are the
+    highest 5-minute rate. They leave out the last few minutes before `collectedAt`, which the averages count, so
+    with a short `coverage` and a recent burst, as in the example above, a peak can read lower than its average.
+  - `estimate`: workflows started in the window times their mean history length, spread over the whole window. It's
+    rough, and there are no peaks (`null`). It's used when the `Site` has no `spec.temporal.prometheus`, or when
+    `error` says Prometheus didn't work.
+- `namespaces` lists at most 500, busiest first, then those whose APS is unknown. `namespacesTruncated` counts the rest.
+  `temporal-system` is left out of the list, but measured totals include it.
+
+`null` means unknown, never zero: a `null` `avgAps` is a namespace the report couldn't measure or estimate (an estimate
+needs closed workflows to sample history lengths from), and `0` is a measured zero.
+
+Each section that fails records a fixed error and the rest of the report still goes out. The cause is only in the
+Job's log on the customer's cluster (`kubectl -n <task namespace> logs job/task-<task-id>`), so ask the customer for it
+when you need more. The errors:
+
+| Error | Where | Means |
+| --- | --- | --- |
+| `permission denied` | `cluster`, `nodes`, a namespace, `namespacesError` | The Temporal server's authorizer refused the call. A custom authorizer often refuses the admin API, so `nodes` has this while the rest works. The customer can grant it, or you can size without node counts. |
+| `not supported by this server` | the same | The server doesn't implement the call (an older or trimmed-down server). |
+| `advanced visibility isn't enabled` | a namespace | The server's visibility store can't count workflows, so `openWorkflows` and `startedInWindow` are `null`, and so is an estimated `avgAps`. Ask for Prometheus instead. |
+| `request failed` | `cluster`, `nodes`, a namespace, `namespacesError` | Any other failure. |
+| `prometheus query failed` | `throughput` | Prometheus didn't answer a query (unreachable, an auth error, a timeout). The report fell back to the estimate. |
+| `metric not found` | `throughput` | Prometheus answered but has no `action` series for this cluster: a selector that matches nothing, or a server that doesn't emit the metric. The report fell back to the estimate; it never reports a measured 0 it didn't see. |
+
+`namespacesError` appears only when listing namespaces failed; then `namespaces` is empty.
+
 ## 5. Cancel a task
 
 ```sh
@@ -103,8 +173,9 @@ state reads `ACCEPTED (cancelling)` or `RUNNING (cancelling)` until the operator
 ## 6. Check it worked
 
 For `noop`, `ctl admin tasks get` should reach `SUCCEEDED` within a heartbeat interval or two of the site picking it
-up. The customer can see the same task as an account user with `ctl tasks get <task-id>` or `ctl tasks list`, and on
-their cluster as a `Task` (`kubectl -n <task namespace> get tasks`).
+up. `get-site-details` takes seconds on a small cluster and longer with many namespaces; its Job's deadline is 15
+minutes. The customer can see the same task as an account user with `ctl tasks get <task-id>` or `ctl tasks list`,
+and on their cluster as a `Task` (`kubectl -n <task namespace> get tasks`).
 
 ## Troubleshooting
 
@@ -113,9 +184,14 @@ their cluster as a `Task` (`kubectl -n <task namespace> get tasks`).
   `Site`'s `Ready` condition on their cluster.
 - **`FAILED`:** the `REASON` explains. An operator that refuses a task names the rule it broke (an image outside
   `allowedImages`, or a manifest the operator won't run) or the permission its task ServiceAccount lacks; the customer
-  fixes their RBAC or allowlist and you create a new task. Two reasons are different:
+  fixes their RBAC or allowlist and you create a new task. These reasons are different:
   - `site stopped reporting`: the site went 24 hours without reporting on an `ACCEPTED` or `RUNNING` task. Its operator
     or cluster is down; the Job may still have run.
+  - `Job has reached the specified backoff limit` on a `get-site-details` task: the report couldn't be made at all.
+    It needs the frontend's `GetClusterInfo` and to write its result; anything else that fails only marks a section.
+    Usually Temporal is unreachable from the task namespace (a wrong `spec.temporal.hostPort`, TLS settings, or a
+    NetworkPolicy), or the `Site` shares a token without TLS. The cause is in the Job's log on the customer's
+    cluster, as in `transport: Error while dialing: dial tcp 10.96.247.97:1: connect: connection refused`.
   - `invalid result`: the reason ends with this (a failed Job gives `<message>; invalid result`) when the Job's result
     wasn't one the control plane accepts (a JSON object of at most 256 KiB, with numbers that fit a float64, nested at
     most 64 levels). The operator reports the task `FAILED` with no result.
