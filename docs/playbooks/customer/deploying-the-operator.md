@@ -285,8 +285,8 @@ spec:
       - docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
     prometheus:
       url: https://prometheus.example.com
-      # Label matchers only, added to every query the task makes.
-      selector: '{namespace="my-ns"}'
+      # Label matchers only (no braces), added to every query the task makes.
+      selector: 'cluster="prod"'
 ```
 
 Omit `credentialsSecretName` to share the connection settings as env only, with no credentials. The `selector` limits
