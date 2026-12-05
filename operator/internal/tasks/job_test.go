@@ -11,6 +11,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 
 	"github.com/pseudomuto/tmprl-connector/operator/internal/tasks"
 )
@@ -1172,6 +1173,36 @@ func TestBuildJobTemporalAccess(t *testing.T) {
 		require.Equal(t, "/work", main.WorkingDir)
 	})
 
+	t.Run("an ungated container may use exec probes and hooks", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := tasks.BuildJob(encode(t, func(j *batchv1.Job) {
+			twoContainers(j)
+			podSpec(j).Containers[1].LivenessProbe = &corev1.Probe{
+				Exec: execAction(),
+			}
+			podSpec(j).Containers[1].Lifecycle = &corev1.Lifecycle{
+				PostStart: &corev1.LifecycleHandler{Exec: execAction()},
+			}
+		}), params(access()))
+		require.NoError(t, err)
+	})
+
+	t.Run("a gated container may use probes without exec or a host", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := tasks.BuildJob(encode(t, func(j *batchv1.Job) {
+			twoContainers(j)
+			podSpec(j).Containers[0].LivenessProbe = &corev1.Probe{
+				HTTPGet: &corev1.HTTPGetAction{Path: "/healthz", Port: intstr.FromInt32(8080)},
+			}
+			podSpec(j).Containers[0].ReadinessProbe = &corev1.Probe{
+				TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(8080)},
+			}
+		}), params(access()))
+		require.NoError(t, err)
+	})
+
 	t.Run("ClusterFirst and Default DNS policies are accepted", func(t *testing.T) {
 		t.Parallel()
 
@@ -1300,6 +1331,73 @@ func TestBuildJobTemporalAccess(t *testing.T) {
 			reason: "dnsConfig isn't allowed with Temporal access",
 		},
 		{
+			name: "shareProcessNamespace is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).ShareProcessNamespace = new(true)
+			},
+			reason: "shareProcessNamespace isn't allowed with Temporal access",
+		},
+		{
+			name: "a pod hostname is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Hostname = "temporal"
+			},
+			reason: "hostname isn't allowed with Temporal access",
+		},
+		{
+			name: "a pod subdomain is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Subdomain = "svc"
+			},
+			reason: "subdomain isn't allowed with Temporal access",
+		},
+		{
+			name: "a gated container's postStart exec is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Containers[0].Lifecycle = &corev1.Lifecycle{
+					PostStart: &corev1.LifecycleHandler{Exec: execAction()},
+				}
+			},
+			reason: `container "main" uses the site's Temporal access, so it can't run an exec probe or lifecycle hook`,
+		},
+		{
+			name: "a gated container's preStop exec is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Containers[0].Lifecycle = &corev1.Lifecycle{
+					PreStop: &corev1.LifecycleHandler{Exec: execAction()},
+				}
+			},
+			reason: `container "main" uses the site's Temporal access, so it can't run an exec probe or lifecycle hook`,
+		},
+		{
+			name: "a gated container's liveness exec probe is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Containers[0].LivenessProbe = &corev1.Probe{
+					Exec: execAction(),
+				}
+			},
+			reason: `container "main" uses the site's Temporal access, so it can't run an exec probe or lifecycle hook`,
+		},
+		{
+			name: "a gated container's readiness exec probe is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Containers[0].ReadinessProbe = &corev1.Probe{
+					Exec: execAction(),
+				}
+			},
+			reason: `container "main" uses the site's Temporal access, so it can't run an exec probe or lifecycle hook`,
+		},
+		{
+			name: "a gated init container's startup exec probe is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).InitContainers[0].Image = gated
+				podSpec(j).InitContainers[0].StartupProbe = &corev1.Probe{
+					Exec: execAction(),
+				}
+			},
+			reason: `init container "init" uses the site's Temporal access, so it can't run an exec probe or lifecycle hook`,
+		},
+		{
 			name: "a dnsPolicy of None is refused",
 			mutate: func(j *batchv1.Job) {
 				podSpec(j).DNSPolicy = corev1.DNSNone
@@ -1416,6 +1514,10 @@ func TestTemporalNames(t *testing.T) {
 	require.Equal(t,
 		[]string{"tls.crt", "tls.key", "ca.crt", "token", "prometheus-token", "prometheus-ca.crt"},
 		tasks.TemporalCredentialKeys)
+}
+
+func execAction() *corev1.ExecAction {
+	return &corev1.ExecAction{Command: []string{"/bin/sh", "-c", "env"}}
 }
 
 func temporalAccess() *tasks.TemporalAccess {

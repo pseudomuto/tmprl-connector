@@ -141,10 +141,11 @@ type (
 		// CredentialsSecretName names an Opaque Secret in the operator's
 		// namespace holding the credentials tasks use. Leave it unset for a
 		// cluster with no auth. It can't be the Site's own
-		// spec.credentialsSecretName, whose key is the site's identity. Recognized keys, all optional: tls.crt and
-		// tls.key (client certificate), ca.crt (server CA), token (bearer
-		// token for a custom authorizer), prometheus-token, and
-		// prometheus-ca.crt. Other keys are not copied.
+		// spec.credentialsSecretName, whose key is the site's identity.
+		// Recognized keys, all optional: tls.crt and tls.key (client
+		// certificate), ca.crt (server CA), token (bearer token for a custom
+		// authorizer), prometheus-token, and prometheus-ca.crt. Other keys
+		// are not copied.
 		// +kubebuilder:validation:MaxLength=253
 		// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 		// +optional

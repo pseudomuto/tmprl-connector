@@ -63,9 +63,13 @@ const (
 	reasonNoTemporalImage        = "no container's image may use the site's Temporal access"
 	reasonFmtReservedEnv         = "%s %s sets a TMPRL_ environment variable, which is reserved"
 	reasonFmtGatedField          = "%s %s uses the site's Temporal access, so it can't set %s"
+	reasonFmtGatedExec           = "%s %s uses the site's Temporal access, so it can't run an exec probe or lifecycle hook"
 	reasonTemporalHostAliases    = "hostAliases aren't allowed with Temporal access"
 	reasonTemporalDNSConfig      = "dnsConfig isn't allowed with Temporal access"
 	reasonTemporalDNSPolicy      = "dnsPolicy must be ClusterFirst or Default with Temporal access"
+	reasonTemporalShareProcesses = "shareProcessNamespace isn't allowed with Temporal access"
+	reasonTemporalHostname       = "hostname isn't allowed with Temporal access"
+	reasonTemporalSubdomain      = "subdomain isn't allowed with Temporal access"
 
 	reasonNotJSON                = "manifest is not valid JSON"
 	reasonNotJob                 = "manifest is not a batch/v1 Job"
@@ -428,9 +432,21 @@ func checkPodSpec(spec *corev1.PodSpec) error {
 
 // checkTemporalPodSpec checks the pod of a task with Temporal access. Its
 // gated containers take where to connect only from the operator's env, so
-// the manifest can't change how those hosts resolve either.
+// the manifest can't change how those hosts resolve either, or let another
+// container read a gated process's environment and files.
 func checkTemporalPodSpec(spec *corev1.PodSpec) error {
 	switch {
+	case spec.ShareProcessNamespace != nil && *spec.ShareProcessNamespace:
+		// An ungated container could read the gated process's
+		// /proc/<pid>/environ and /proc/<pid>/root, which hold the env and
+		// the credentials mount.
+		return reject(reasonTemporalShareProcesses)
+	case spec.Hostname != "":
+		// The kubelet writes the pod's hostname and subdomain into
+		// /etc/hosts, so a single-label host could resolve to the pod.
+		return reject(reasonTemporalHostname)
+	case spec.Subdomain != "":
+		return reject(reasonTemporalSubdomain)
 	case len(spec.HostAliases) > 0:
 		return reject(reasonTemporalHostAliases)
 	case spec.DNSConfig != nil:
@@ -512,6 +528,12 @@ func checkContainer(c container, p JobParams) error {
 	if c.gated(p.Temporal) {
 		if field := gatedField(c.Container); field != "" {
 			return reject(fmt.Sprintf(reasonFmtGatedField, c.kind, name, field))
+		}
+		if handlersExec(c.Container) {
+			// An exec probe or hook runs any binary in the gated image with
+			// the operator's env and mount, which refusing command would
+			// otherwise prevent.
+			return reject(fmt.Sprintf(reasonFmtGatedExec, c.kind, name))
 		}
 	}
 
@@ -733,11 +755,14 @@ func gatedField(c corev1.Container) string {
 	return ""
 }
 
-func handlersHaveHost(c corev1.Container) bool {
-	var handlers []corev1.LifecycleHandler
+// handlers returns c's probes and lifecycle hooks as lifecycle handlers.
+// gRPC probes have no host or exec, so they're left out.
+func handlers(c corev1.Container) []corev1.LifecycleHandler {
+	var all []corev1.LifecycleHandler
 	for _, probe := range []*corev1.Probe{c.LivenessProbe, c.ReadinessProbe, c.StartupProbe} {
 		if probe != nil {
-			handlers = append(handlers, corev1.LifecycleHandler{
+			all = append(all, corev1.LifecycleHandler{
+				Exec:      probe.Exec,
 				HTTPGet:   probe.HTTPGet,
 				TCPSocket: probe.TCPSocket,
 			})
@@ -746,14 +771,23 @@ func handlersHaveHost(c corev1.Container) bool {
 	if c.Lifecycle != nil {
 		for _, h := range []*corev1.LifecycleHandler{c.Lifecycle.PostStart, c.Lifecycle.PreStop} {
 			if h != nil {
-				handlers = append(handlers, *h)
+				all = append(all, *h)
 			}
 		}
 	}
+	return all
+}
 
-	return slices.ContainsFunc(handlers, func(h corev1.LifecycleHandler) bool {
+func handlersHaveHost(c corev1.Container) bool {
+	return slices.ContainsFunc(handlers(c), func(h corev1.LifecycleHandler) bool {
 		return (h.HTTPGet != nil && h.HTTPGet.Host != "") ||
 			(h.TCPSocket != nil && h.TCPSocket.Host != "")
+	})
+}
+
+func handlersExec(c corev1.Container) bool {
+	return slices.ContainsFunc(handlers(c), func(h corev1.LifecycleHandler) bool {
+		return h.Exec != nil
 	})
 }
 

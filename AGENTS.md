@@ -292,8 +292,10 @@ maintainer, not a drive-by fix.
   redirect or intercept where the credentials go (`SSL_CERT_FILE`, proxies, a `TMPRL_` setting the Site left unset).
   `tasks.BuildJob` refuses, in every container, any env var starting with `TMPRL_` (the operator owns the prefix); in
   a gated container, any `env`, `envFrom`, `command`, `volumeMounts`, or `volumeDevices` (`args` and `workingDir`
-  stay allowed: kinds pass their parameters as args); and, when the task has Temporal access, pod `hostAliases`,
-  `dnsConfig`, and any `dnsPolicy` but `ClusterFirst` or `Default`. A task binary that uses Temporal access must
+  stay allowed: kinds pass their parameters as args) and any exec probe or lifecycle hook (which would run any binary
+  in the image with that env and mount); and, when the task has Temporal access, pod `hostAliases`, `dnsConfig`, any
+  `dnsPolicy` but `ClusterFirst` or `Default`, `hostname`, `subdomain` (the kubelet writes both into `/etc/hosts`), and
+  `shareProcessNamespace: true` (another container could read a gated process's `/proc`). A task binary that uses Temporal access must
   ignore proxy env (gRPC `WithNoProxy`, an HTTP `Transport` with `Proxy` nil) and take its connection targets only
   from the operator's env, never from args.
 - The Temporal credentials copy (`task-<id>-temporal`, Opaque, in the task namespace) holds only the recognized keys

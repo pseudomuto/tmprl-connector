@@ -43,6 +43,8 @@
 // the control plane can't redirect or intercept where the credentials go:
 // BuildJob rejects a gated container that sets env, envFrom, command,
 // volumeMounts, or volumeDevices (kinds pass their parameters as args), and
-// a pod with Temporal access that sets hostAliases, dnsConfig, or a
-// dnsPolicy other than ClusterFirst or Default.
+// a gated container that has an exec probe or lifecycle hook (which would
+// run any binary in its image with that environment), and a pod with Temporal
+// access that sets hostAliases, dnsConfig, a dnsPolicy other than
+// ClusterFirst or Default, hostname, subdomain, or shareProcessNamespace.
 package tasks
