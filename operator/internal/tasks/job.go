@@ -71,6 +71,8 @@ const (
 	reasonTemporalShareProcesses = "shareProcessNamespace isn't allowed with Temporal access"
 	reasonTemporalHostname       = "hostname isn't allowed with Temporal access"
 	reasonTemporalSubdomain      = "subdomain isn't allowed with Temporal access"
+	reasonTemporalParallelism    = "parallelism above 1 isn't allowed with Temporal access"
+	reasonTemporalCompletions    = "completions above 1 aren't allowed with Temporal access"
 
 	reasonNotJSON                = "manifest is not valid JSON"
 	reasonNotJob                 = "manifest is not a batch/v1 Job"
@@ -351,6 +353,14 @@ func checkJob(job *batchv1.Job, p JobParams) error {
 		return err
 	}
 	if p.Temporal != nil {
+		// Each pod gets the Site's credentials and writes the one result,
+		// so a task with Temporal access runs one pod at a time and once.
+		switch {
+		case job.Spec.Parallelism != nil && *job.Spec.Parallelism > 1:
+			return reject(reasonTemporalParallelism)
+		case job.Spec.Completions != nil && *job.Spec.Completions > 1:
+			return reject(reasonTemporalCompletions)
+		}
 		if err := checkTemporalPodSpec(&pod.Spec); err != nil {
 			return err
 		}

@@ -1107,6 +1107,19 @@ func TestBuildJobTemporalAccess(t *testing.T) {
 		require.ErrorAs(t, err, &rejected)
 	})
 
+	t.Run("one pod at a time is allowed with temporal access", func(t *testing.T) {
+		t.Parallel()
+
+		job, err := tasks.BuildJob(encode(t, func(j *batchv1.Job) {
+			twoContainers(j)
+			j.Spec.Parallelism = new(int32(1))
+			j.Spec.Completions = new(int32(1))
+		}), params(access()))
+		require.NoError(t, err)
+		require.Equal(t, int32(1), *job.Spec.Parallelism)
+		require.Equal(t, int32(1), *job.Spec.Completions)
+	})
+
 	t.Run("no temporal access injects nothing", func(t *testing.T) {
 		t.Parallel()
 
@@ -1440,6 +1453,20 @@ func TestBuildJobTemporalAccess(t *testing.T) {
 				podSpec(j).DNSPolicy = corev1.DNSClusterFirstWithHostNet
 			},
 			reason: "dnsPolicy must be ClusterFirst or Default with Temporal access",
+		},
+		{
+			name: "parallelism above 1 is refused",
+			mutate: func(j *batchv1.Job) {
+				j.Spec.Parallelism = new(int32(2))
+			},
+			reason: "parallelism above 1 isn't allowed with Temporal access",
+		},
+		{
+			name: "completions above 1 are refused",
+			mutate: func(j *batchv1.Job) {
+				j.Spec.Completions = new(int32(3))
+			},
+			reason: "completions above 1 aren't allowed with Temporal access",
 		},
 	}
 	for _, tt := range refusals {
