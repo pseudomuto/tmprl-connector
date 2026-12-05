@@ -70,10 +70,12 @@ func (c *Collector) listNamespaces(ctx context.Context) ([]*workflowservice.Desc
 		token []byte
 	)
 	for {
-		resp, err := c.Frontend.ListNamespaces(ctx, &workflowservice.ListNamespacesRequest{
+		callCtx, cancel := callContext(ctx)
+		resp, err := c.Frontend.ListNamespaces(callCtx, &workflowservice.ListNamespacesRequest{
 			PageSize:      namespacesPageSize,
 			NextPageToken: token,
 		})
+		cancel()
 		if err != nil {
 			return nil, err
 		}
@@ -109,9 +111,11 @@ func (c *Collector) fillNamespace(ctx context.Context, ns *Namespace, since stri
 		}
 	}
 
-	attrs, err := c.Operator.ListSearchAttributes(ctx, &operatorservice.ListSearchAttributesRequest{
+	callCtx, cancel := callContext(ctx)
+	attrs, err := c.Operator.ListSearchAttributes(callCtx, &operatorservice.ListSearchAttributesRequest{
 		Namespace: ns.Name,
 	})
+	cancel()
 	if err != nil {
 		fail("listing the search attributes", err, sectionError(err))
 	} else {
@@ -132,11 +136,13 @@ func (c *Collector) fillNamespace(ctx context.Context, ns *Namespace, since stri
 	}
 	ns.StartedInWindow = &started
 
-	resp, err := c.Frontend.ListWorkflowExecutions(ctx, &workflowservice.ListWorkflowExecutionsRequest{
+	callCtx, cancel = callContext(ctx)
+	resp, err := c.Frontend.ListWorkflowExecutions(callCtx, &workflowservice.ListWorkflowExecutionsRequest{
 		Namespace: ns.Name,
 		PageSize:  sampleSize,
 		Query:     fmt.Sprintf(`ExecutionStatus != "Running" AND CloseTime > %q`, since),
 	})
+	cancel()
 	if err != nil {
 		fail("sampling the closed workflows", err, sectionError(err))
 		return
@@ -153,6 +159,9 @@ func (c *Collector) fillNamespace(ctx context.Context, ns *Namespace, since stri
 
 // count runs a visibility count query in a namespace.
 func (c *Collector) count(ctx context.Context, namespace, query string) (int64, error) {
+	ctx, cancel := callContext(ctx)
+	defer cancel()
+
 	resp, err := c.Frontend.CountWorkflowExecutions(ctx, &workflowservice.CountWorkflowExecutionsRequest{
 		Namespace: namespace,
 		Query:     query,

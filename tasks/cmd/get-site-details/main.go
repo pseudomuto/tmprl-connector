@@ -32,9 +32,16 @@ const (
 	// namespaceFile holds the namespace the pod runs in.
 	namespaceFile = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 
-	// deadline bounds the whole run, a bit under the Job's 15 minutes, so a
-	// slow cluster ends in a logged failure instead of a killed pod.
-	deadline = 14 * time.Minute
+	// collectBudget bounds collecting the report. With writeTimeout, it
+	// stays under the Job's 15 minutes, so a slow cluster still ends in a
+	// result (with whatever sections timed out marked) or a logged failure
+	// instead of a killed pod.
+	collectBudget = 12 * time.Minute
+
+	// writeTimeout bounds writing the result. It's separate from the
+	// collection's budget, so a collection that used all of it still
+	// writes what it has.
+	writeTimeout = time.Minute
 )
 
 func main() {
@@ -54,7 +61,7 @@ func run(log *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, deadline)
+	collectCtx, cancel := context.WithTimeout(ctx, collectBudget)
 	defer cancel()
 
 	cfg, err := sitedetails.ConfigFromEnv(os.Getenv, *window)
@@ -62,14 +69,14 @@ func run(log *slog.Logger) error {
 		return fmt.Errorf("reading the configuration: %w", err)
 	}
 
-	collector, conn, err := sitedetails.Dial(ctx, cfg)
+	collector, conn, err := sitedetails.Dial(collectCtx, cfg)
 	if err != nil {
 		return fmt.Errorf("connecting: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
 	collector.Log = log
 
-	report, err := collector.Collect(ctx)
+	report, err := collector.Collect(collectCtx)
 	if err != nil {
 		return fmt.Errorf("collecting the report: %w", err)
 	}
@@ -82,7 +89,9 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if err := result.Write(ctx, secrets, os.Getenv, raw); err != nil {
+	writeCtx, cancelWrite := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+	defer cancelWrite()
+	if err := result.Write(writeCtx, secrets, os.Getenv, raw); err != nil {
 		return fmt.Errorf("writing the result: %w", err)
 	}
 	log.Info("wrote the result", "bytes", len(raw), "namespaces", len(report.Namespaces))

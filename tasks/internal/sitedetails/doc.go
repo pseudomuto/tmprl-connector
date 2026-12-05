@@ -3,6 +3,11 @@
 // sizing a move to Temporal Cloud. Each section is collected on its own, so
 // one that fails records a fixed error and the rest still go out.
 //
+// Every call to the cluster's APIs has its own 30-second timeout, and every
+// Prometheus query its own 2 minutes, so one slow namespace or query can't
+// use up the run. One that times out fails like any other request; only
+// GetClusterInfo failing fails the report.
+//
 // # Metrics
 //
 // Confirmed against the temporalio/temporal 1.10.1 CLI image (Server 1.32.2)

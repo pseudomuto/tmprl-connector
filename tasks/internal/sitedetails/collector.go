@@ -15,9 +15,15 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// schemaVersion is the report's format version. Bump it when a change would
-// break a reader of the previous format.
-const schemaVersion = 1
+const (
+	// schemaVersion is the report's format version. Bump it when a change
+	// would break a reader of the previous format.
+	schemaVersion = 1
+
+	// callTimeout bounds each call to the cluster's APIs on its own, so one
+	// slow namespace can't use up the whole run's budget.
+	callTimeout = 30 * time.Second
+)
 
 type (
 	// Collector gathers the report from a cluster's APIs. Dial builds one.
@@ -188,6 +194,11 @@ func (n Nodes) MarshalJSON() ([]byte, error) {
 	}
 	flat["error"] = n.Error
 	return json.Marshal(flat)
+}
+
+// callContext returns ctx bounded by callTimeout, for one API call.
+func callContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, callTimeout)
 }
 
 // sectionError is the fixed message a section reports for err. The cause

@@ -16,7 +16,9 @@ const clustersPageSize = 100
 // cluster fills the cluster section. Its error is GetClusterInfo's, which
 // fails the report; a ListClusters failure only sets the section's Error.
 func (c *Collector) cluster(ctx context.Context) (Cluster, error) {
-	info, err := c.Frontend.GetClusterInfo(ctx, &workflowservice.GetClusterInfoRequest{})
+	callCtx, cancel := callContext(ctx)
+	info, err := c.Frontend.GetClusterInfo(callCtx, &workflowservice.GetClusterInfoRequest{})
+	cancel()
 	if err != nil {
 		return Cluster{}, fmt.Errorf("getting the cluster's info: %w", err)
 	}
@@ -48,10 +50,12 @@ func (c *Collector) clusters(ctx context.Context) ([]RemoteCluster, error) {
 		token []byte
 	)
 	for {
-		resp, err := c.Operator.ListClusters(ctx, &operatorservice.ListClustersRequest{
+		callCtx, cancel := callContext(ctx)
+		resp, err := c.Operator.ListClusters(callCtx, &operatorservice.ListClustersRequest{
 			PageSize:      clustersPageSize,
 			NextPageToken: token,
 		})
+		cancel()
 		if err != nil {
 			return nil, err
 		}
@@ -77,7 +81,9 @@ func (c *Collector) nodes(ctx context.Context) Nodes {
 		return Nodes{Error: sectionError(status.Error(codes.Unimplemented, "no admin client"))}
 	}
 
-	counts, err := c.Admin.NodeCounts(ctx)
+	callCtx, cancel := callContext(ctx)
+	counts, err := c.Admin.NodeCounts(callCtx)
+	cancel()
 	if err != nil {
 		c.Log.WarnContext(ctx, "counting the cluster's nodes", "error", err)
 		return Nodes{Error: sectionError(err)}
