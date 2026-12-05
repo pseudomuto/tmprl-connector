@@ -3,6 +3,7 @@ package sitedetails
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,33 +73,47 @@ func ConfigFromEnv(getenv func(string) string, window time.Duration) (Config, er
 		return Config{}, fmt.Errorf("%s must be true or false, got %q", envTLS, v)
 	}
 
-	if cfg.has(fileToken) && !cfg.TLS {
+	if _, ok, err := cfg.token(fileToken); err != nil {
+		return Config{}, err
+	} else if ok && !cfg.TLS {
 		return Config{}, errors.New("a bearer token needs TLS, but TLS is off")
 	}
-	if cfg.has(filePromToken) && !strings.HasPrefix(cfg.PrometheusURL, "https://") {
+	if _, ok, err := cfg.token(filePromToken); err != nil {
+		return Config{}, err
+	} else if ok && !strings.HasPrefix(cfg.PrometheusURL, "https://") {
 		return Config{}, errors.New("a Prometheus token needs an https Prometheus URL")
 	}
 	return cfg, nil
 }
 
-// has reports whether the credentials directory holds name.
-func (c Config) has(name string) bool {
+// read returns the contents of name in the credentials directory and
+// whether it's there. A file that's absent is not an error; one that can't be
+// read is. Contents are never logged.
+func (c Config) read(name string) ([]byte, bool, error) {
 	if c.CredentialsDir == "" {
-		return false
-	}
-	_, err := os.Stat(filepath.Join(c.CredentialsDir, name))
-	return err == nil
-}
-
-// read returns the contents of name in the credentials directory, or nil
-// when the file isn't there. Contents are never logged.
-func (c Config) read(name string) ([]byte, error) {
-	if !c.has(name) {
-		return nil, nil
+		return nil, false, nil
 	}
 	b, err := os.ReadFile(filepath.Join(c.CredentialsDir, name))
-	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", name, err)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, false, nil
+	case err != nil:
+		return nil, false, fmt.Errorf("reading %s: %w", name, err)
 	}
-	return b, nil
+	return b, true, nil
+}
+
+// token returns the trimmed bearer token in name and whether it's there. A
+// file with no token in it is an error, since sending an empty bearer would
+// fail every call in a way that hides the cause.
+func (c Config) token(name string) (string, bool, error) {
+	b, ok, err := c.read(name)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	tok := strings.TrimSpace(string(b))
+	if tok == "" {
+		return "", false, fmt.Errorf("%s is empty", name)
+	}
+	return tok, true, nil
 }

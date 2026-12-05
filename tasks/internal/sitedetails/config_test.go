@@ -56,6 +56,25 @@ func TestConfigFromEnv(t *testing.T) {
 			wantErr: "https",
 		},
 		{
+			name: "an empty token file is an error",
+			env: map[string]string{
+				"TMPRL_TEMPORAL_HOST_PORT": "t:7233",
+				"TMPRL_TEMPORAL_TLS":       "true",
+			},
+			files:   map[string]string{"token": "\n"},
+			wantErr: "token is empty",
+		},
+		{
+			name: "an empty prometheus token file is an error",
+			env: map[string]string{
+				"TMPRL_TEMPORAL_HOST_PORT": "t:7233",
+				"TMPRL_TEMPORAL_TLS":       "true",
+				"TMPRL_PROMETHEUS_URL":     "https://prom:9090",
+			},
+			files:   map[string]string{"prometheus-token": ""},
+			wantErr: "prometheus-token is empty",
+		},
+		{
 			name: "TLS other than true or false is an error",
 			env: map[string]string{
 				"TMPRL_TEMPORAL_HOST_PORT": "t:7233",
@@ -130,4 +149,21 @@ func TestConfigFromEnv(t *testing.T) {
 			require.Equal(t, tc.want(dir), got)
 		})
 	}
+}
+
+func TestConfigFromEnvUnreadableCredentials(t *testing.T) {
+	t.Parallel()
+
+	// A file where the directory should be makes every stat fail with
+	// something other than "not found".
+	f := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(f, nil, 0o600))
+	env := map[string]string{
+		"TMPRL_TEMPORAL_HOST_PORT":       "t:7233",
+		"TMPRL_TEMPORAL_TLS":             "true",
+		"TMPRL_TEMPORAL_CREDENTIALS_DIR": f,
+	}
+
+	_, err := sitedetails.ConfigFromEnv(func(k string) string { return env[k] }, time.Hour)
+	require.ErrorContains(t, err, "token")
 }
