@@ -83,7 +83,7 @@ controlplane:
   tasks:
     images:
       noop: docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
-      get-site-details: localhost:5001/tmprl-task-get-site-details@sha256:acd891670353b90807f842adf5d655c5064771d6877d68a6a249b026adfdc49f
+      get-site-details: localhost:5001/tmprl-task-get-site-details@sha256:3fd128586ea8f2987cdd9cf3de6f1f2c526b1d89a5c0cd93bee9e86cea5d9db6
   service:
     type: NodePort
     nodePort: 30443
