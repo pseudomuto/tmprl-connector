@@ -46,7 +46,7 @@ func main() {
 }
 
 func run(log *slog.Logger) error {
-	window := flag.Duration("window", 0, "how far back to measure throughput (required)")
+	window := flag.Duration("window", 0, "how far back to measure throughput, from 1h to 720h (required)")
 	flag.Parse()
 	if *window <= 0 {
 		return errors.New("--window is required and must be positive, as in --window=168h")

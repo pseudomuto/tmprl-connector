@@ -28,6 +28,7 @@ func TestConfigFromEnv(t *testing.T) {
 		name    string
 		env     map[string]string
 		files   map[string]string
+		window  time.Duration // an hour when zero
 		want    func(dir string) sitedetails.Config
 		wantErr string
 	}{
@@ -81,6 +82,97 @@ func TestConfigFromEnv(t *testing.T) {
 				"TMPRL_TEMPORAL_TLS":       "yes",
 			},
 			wantErr: "TMPRL_TEMPORAL_TLS",
+		},
+		{
+			name: "a client certificate without TLS is an error",
+			env: map[string]string{
+				"TMPRL_TEMPORAL_HOST_PORT": "t:7233",
+				"TMPRL_TEMPORAL_TLS":       "false",
+			},
+			files:   map[string]string{"tls.crt": "cert"},
+			wantErr: "tls.crt is set, but TLS is off",
+		},
+		{
+			name: "a client key without TLS is an error",
+			env: map[string]string{
+				"TMPRL_TEMPORAL_HOST_PORT": "t:7233",
+				"TMPRL_TEMPORAL_TLS":       "false",
+			},
+			files:   map[string]string{"tls.key": "key"},
+			wantErr: "tls.key is set, but TLS is off",
+		},
+		{
+			name: "a CA without TLS is an error",
+			env: map[string]string{
+				"TMPRL_TEMPORAL_HOST_PORT": "t:7233",
+				"TMPRL_TEMPORAL_TLS":       "false",
+			},
+			files:   map[string]string{"ca.crt": "ca"},
+			wantErr: "ca.crt is set, but TLS is off",
+		},
+		{
+			name: "a prometheus CA without TLS to the frontend is fine",
+			env: map[string]string{
+				"TMPRL_TEMPORAL_HOST_PORT": "t:7233",
+				"TMPRL_TEMPORAL_TLS":       "false",
+				"TMPRL_PROMETHEUS_URL":     "https://prom:9090",
+			},
+			files: map[string]string{"prometheus-ca.crt": "ca"},
+			want: func(dir string) sitedetails.Config {
+				return sitedetails.Config{
+					HostPort:       "t:7233",
+					CredentialsDir: dir,
+					PrometheusURL:  "https://prom:9090",
+					Window:         time.Hour,
+				}
+			},
+		},
+		{
+			name: "a prometheus URL that isn't http or https is an error",
+			env: map[string]string{
+				"TMPRL_TEMPORAL_HOST_PORT": "t:7233",
+				"TMPRL_TEMPORAL_TLS":       "false",
+				"TMPRL_PROMETHEUS_URL":     "ftp://prom:9090",
+			},
+			wantErr: "TMPRL_PROMETHEUS_URL must be an http or https URL",
+		},
+		{
+			name: "a prometheus URL without a scheme is an error",
+			env: map[string]string{
+				"TMPRL_TEMPORAL_HOST_PORT": "t:7233",
+				"TMPRL_TEMPORAL_TLS":       "false",
+				"TMPRL_PROMETHEUS_URL":     "prom:9090",
+			},
+			wantErr: "TMPRL_PROMETHEUS_URL must be an http or https URL",
+		},
+		{
+			name: "a window under an hour is an error",
+			env: map[string]string{
+				"TMPRL_TEMPORAL_HOST_PORT": "t:7233",
+				"TMPRL_TEMPORAL_TLS":       "false",
+			},
+			window:  59 * time.Minute,
+			wantErr: "the window must be from 1h to 720h, got 59m0s",
+		},
+		{
+			name: "a window over 30 days is an error",
+			env: map[string]string{
+				"TMPRL_TEMPORAL_HOST_PORT": "t:7233",
+				"TMPRL_TEMPORAL_TLS":       "false",
+			},
+			window:  720*time.Hour + time.Second,
+			wantErr: "the window must be from 1h to 720h",
+		},
+		{
+			name: "a window of 30 days is fine",
+			env: map[string]string{
+				"TMPRL_TEMPORAL_HOST_PORT": "t:7233",
+				"TMPRL_TEMPORAL_TLS":       "false",
+			},
+			window: 720 * time.Hour,
+			want: func(string) sitedetails.Config {
+				return sitedetails.Config{HostPort: "t:7233", Window: 720 * time.Hour}
+			},
 		},
 		{
 			name: "TLS is read from the env as true",
@@ -140,7 +232,11 @@ func TestConfigFromEnv(t *testing.T) {
 				env["TMPRL_TEMPORAL_CREDENTIALS_DIR"] = dir
 			}
 
-			got, err := sitedetails.ConfigFromEnv(func(k string) string { return env[k] }, time.Hour)
+			window := tc.window
+			if window == 0 {
+				window = time.Hour
+			}
+			got, err := sitedetails.ConfigFromEnv(func(k string) string { return env[k] }, window)
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
 				return

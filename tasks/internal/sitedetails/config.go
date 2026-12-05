@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,10 @@ const (
 	fileCA        = "ca.crt"
 	filePromToken = "prometheus-token"
 	filePromCA    = "prometheus-ca.crt"
+
+	// minWindow and maxWindow bound the window, as the kind's params do.
+	minWindow = time.Hour
+	maxWindow = 30 * 24 * time.Hour
 )
 
 // Config is where to reach the cluster and its Prometheus. The operator sets
@@ -49,10 +54,17 @@ type Config struct {
 }
 
 // ConfigFromEnv reads a Config from the operator's environment and checks
-// it: a host port is required, TLS must be "true" or "false", a bearer token
-// needs TLS, and a Prometheus token needs an https Prometheus URL. The
-// credential files are only checked for presence here.
+// it: a host port is required, TLS must be "true" or "false", a bearer
+// token or any of the frontend's TLS files needs TLS, a Prometheus URL must
+// be http or https (and https with a Prometheus token), and the window must
+// be from 1h to 30 days, as the kind's params allow. The credential files
+// are only checked for presence here.
 func ConfigFromEnv(getenv func(string) string, window time.Duration) (Config, error) {
+	if window < minWindow || window > maxWindow {
+		return Config{}, fmt.Errorf("the window must be from %s to %s, got %s",
+			formatWindow(minWindow), formatWindow(maxWindow), window)
+	}
+
 	cfg := Config{
 		HostPort:           getenv(envHostPort),
 		ServerName:         getenv(envServerName),
@@ -77,6 +89,23 @@ func ConfigFromEnv(getenv func(string) string, window time.Duration) (Config, er
 		return Config{}, err
 	} else if ok && !cfg.TLS {
 		return Config{}, errors.New("a bearer token needs TLS, but TLS is off")
+	}
+	if !cfg.TLS {
+		// Without TLS, Dial never reads these, so a Site that shares them
+		// expects something the connection wouldn't do.
+		for _, name := range []string{fileTLSCert, fileTLSKey, fileCA} {
+			if _, ok, err := cfg.read(name); err != nil {
+				return Config{}, err
+			} else if ok {
+				return Config{}, fmt.Errorf("%s is set, but TLS is off", name)
+			}
+		}
+	}
+	if cfg.PrometheusURL != "" {
+		u, err := url.Parse(cfg.PrometheusURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			return Config{}, fmt.Errorf("%s must be an http or https URL", envPromURL)
+		}
 	}
 	if _, ok, err := cfg.token(filePromToken); err != nil {
 		return Config{}, err
