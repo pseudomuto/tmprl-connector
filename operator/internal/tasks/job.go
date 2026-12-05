@@ -18,6 +18,7 @@ import (
 const (
 	envTaskID       = "TMPRL_TASK_ID"
 	envResultSecret = "TMPRL_RESULT_SECRET"
+	envTaskUID      = "TMPRL_TASK_UID"
 
 	envTemporalHostPort   = "TMPRL_TEMPORAL_HOST_PORT"
 	envTemporalServerName = "TMPRL_TEMPORAL_SERVER_NAME"
@@ -547,6 +548,7 @@ func applyOverrides(job *batchv1.Job, p JobParams) {
 
 	env := []corev1.EnvVar{
 		{Name: envTaskID, Value: p.TaskID},
+		{Name: envTaskUID, Value: string(p.Owner.UID)},
 		{Name: envResultSecret, Value: ResultSecretName(p.TaskID)},
 	}
 	for _, list := range [][]corev1.Container{pod.Spec.InitContainers, pod.Spec.Containers} {

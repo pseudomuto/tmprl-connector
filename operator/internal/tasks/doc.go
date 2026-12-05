@@ -17,8 +17,10 @@
 // layer, not a substitute.
 //
 // A task finds its result Secret through the environment variables BuildJob
-// sets on every container and init container: TMPRL_TASK_ID and
-// TMPRL_RESULT_SECRET.
+// sets on every container and init container: TMPRL_TASK_ID, TMPRL_TASK_UID
+// (the Task's UID), and TMPRL_RESULT_SECRET. A task has only update on its
+// result Secret, which replaces the object, so it needs the UID to write
+// the Task's controller owner reference back; tasks/internal/result does.
 //
 // Every path under /var/run/tmprl and the volume name tmprl-temporal are
 // reserved: BuildJob rejects a manifest that mounts under that path or names

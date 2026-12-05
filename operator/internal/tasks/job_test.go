@@ -3,6 +3,7 @@ package tasks_test
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,6 +63,7 @@ func TestBuildJobAppliesOverrides(t *testing.T) {
 
 	taskEnv := []corev1.EnvVar{
 		{Name: "TMPRL_TASK_ID", Value: taskID},
+		{Name: "TMPRL_TASK_UID", Value: "uid-1"},
 		{Name: "TMPRL_RESULT_SECRET", Value: "task-" + taskID + "-result"},
 	}
 	require.Equal(t, taskEnv, pod.Spec.InitContainers[0].Env)
@@ -83,6 +85,34 @@ func TestBuildJobAppliesOverrides(t *testing.T) {
 		RunAsNonRoot:             new(true),
 	}, pod.Spec.Containers[0].SecurityContext)
 	require.Equal(t, noEscalation, pod.Spec.Containers[1].SecurityContext)
+}
+
+func TestBuildJobSetsTaskUID(t *testing.T) {
+	t.Parallel()
+
+	t.Run("every container gets the Task UID", func(t *testing.T) {
+		t.Parallel()
+
+		job, err := tasks.BuildJob(encode(t, func(j *batchv1.Job) {
+			// A manifest can't spoof the UID.
+			c := &j.Spec.Template.Spec.Containers[0]
+			c.Env = append(c.Env, corev1.EnvVar{Name: "TMPRL_TASK_UID", Value: "spoofed"})
+		}), jobParams())
+		require.NoError(t, err)
+
+		spec := job.Spec.Template.Spec
+		all := append(slices.Clone(spec.InitContainers), spec.Containers...)
+		require.NotEmpty(t, all)
+		for _, c := range all {
+			var got []string
+			for _, e := range c.Env {
+				if e.Name == "TMPRL_TASK_UID" {
+					got = append(got, e.Value)
+				}
+			}
+			require.Equal(t, []string{"uid-1"}, got, c.Name)
+		}
+	})
 }
 
 func TestBuildJobDropsClaimTemplateMetadata(t *testing.T) {
