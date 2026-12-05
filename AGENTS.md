@@ -267,10 +267,10 @@ maintainer, not a drive-by fix.
   never given the issuing CA, Dex's API client certificate, or serving TLS material.
 - The operator runs tasks only in its task namespace (`--task-namespace`, the chart's `tasks.namespace`), which is
   never its own namespace, where the site credentials live: the operator refuses to start and the chart fails to
-  render when they're equal. Jobs, result Secrets, Temporal access copies, and `Task`s exist only there, and the operator's access to them is
-  a Role the chart creates there, never a ClusterRole. Its only cluster-wide permission for tasks is `create` on
-  `subjectaccessreviews`, so no kubebuilder RBAC marker may grant `jobs`, `secrets`, `pods`, or `tasks`. It never
-  `update`s a result Secret: the task writes it as the task ServiceAccount.
+  render when they're equal. Jobs, result Secrets, Temporal access copies, and `Task`s exist only there, and the
+  operator's access to them is a Role the chart creates there, never a ClusterRole. Its only cluster-wide permission
+  for tasks is `create` on `subjectaccessreviews`, so no kubebuilder RBAC marker may grant `jobs`, `secrets`, `pods`,
+  or `tasks`. It never `update`s a result Secret: the task writes it as the task ServiceAccount.
 - A task manifest comes from the control plane, which a site's cluster doesn't fully trust. The operator runs it only
   through `tasks.BuildJob`, which refuses any image outside the Site's `spec.tasks.allowedImages`, host namespaces
   and ports, node-level and credential-bearing volumes (`hostPath`, Secret, ConfigMap, ...), privileged containers,
@@ -284,18 +284,27 @@ maintainer, not a drive-by fix.
   it deletes the Job, stops reporting, and marks the `Task` `Ended`.
 - A task gets Temporal access only when both sides agree, so the control plane alone can't grant it. The kind asks
   (`TemporalAccess()`, delivered as `Task` `spec.temporalAccess`), and the Site shares it (`spec.temporal`, with
-  `allowedImages` within `spec.tasks.allowedImages`). Only a container whose image is exactly in
-  `spec.temporal.allowedImages` gets the `TMPRL_TEMPORAL_*` and `TMPRL_PROMETHEUS_*` env and the credentials mount. A
-  task with `temporalAccess` is refused before anything is created when the Site has no `spec.temporal`, no container
-  is gated, or the credentials Secret is missing or empty.
+  `allowedImages` within `spec.tasks.allowedImages`). Only a gated container (a container or init container whose
+  image is exactly in `spec.temporal.allowedImages`) gets the `TMPRL_TEMPORAL_*` and `TMPRL_PROMETHEUS_*` env and the
+  credentials mount. A task with `temporalAccess` is refused before anything is created when the Site has no
+  `spec.temporal`, no container is gated, or the credentials Secret is missing or empty.
+- A gated container's environment, files, and name resolution are the operator's alone, so the manifest can't
+  redirect or intercept where the credentials go (`SSL_CERT_FILE`, proxies, a `TMPRL_` setting the Site left unset).
+  `tasks.BuildJob` refuses, in every container, any env var starting with `TMPRL_` (the operator owns the prefix); in
+  a gated container, any `env`, `envFrom`, `command`, `volumeMounts`, or `volumeDevices` (`args` and `workingDir`
+  stay allowed: kinds pass their parameters as args); and, when the task has Temporal access, pod `hostAliases`,
+  `dnsConfig`, and any `dnsPolicy` but `ClusterFirst` or `Default`. A task binary that uses Temporal access must
+  ignore proxy env (gRPC `WithNoProxy`, an HTTP `Transport` with `Proxy` nil) and take its connection targets only
+  from the operator's env, never from args.
 - The Temporal credentials copy (`task-<id>-temporal`, Opaque, in the task namespace) holds only the recognized keys
   (`tls.crt`, `tls.key`, `ca.crt`, `token`, `prometheus-token`, `prometheus-ca.crt`) and is owned by the `Task`. The
   operator deletes it as soon as the Job is deleted, found missing, or finished, before any report, so a failed report
   can't leave it behind; the owner reference is only the fallback. It's never re-copied, so a running task keeps the
   credentials it started with. Credentials never appear in a result, log line, Job or Pod spec, condition, event, or
   refusal reason.
-- The volume name `tmprl-temporal` and every path under `/var/run/tmprl` are reserved: `tasks.BuildJob` refuses a
-  manifest that uses them (as a volume, `volumeMount`, or `volumeDevice`), whether or not the task has Temporal access.
+- The volume name `tmprl-temporal`, every path under `/var/run/tmprl`, and every env var starting with `TMPRL_` are
+  reserved: `tasks.BuildJob` refuses a manifest that uses them (as a volume, `volumeMount`, `volumeDevice`, or env
+  var), whether or not the task has Temporal access.
 - The operator's task-namespace Role has `delete` on Secrets for the Temporal copy only. Tasks write results with
   `update` only, through `tasks/internal/result.Write`, which keeps the `Task` as the Secret's controller (every task
   container gets `TMPRL_TASK_UID` for it). Never grant a task ServiceAccount `get` or `list` on Secrets: it would

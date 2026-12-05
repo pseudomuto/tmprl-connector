@@ -38,6 +38,15 @@ const (
 
 	reservedMountRoot = "/var/run/tmprl"
 
+	kindInit      = "init container"
+	kindContainer = "container"
+	kindEphemeral = "ephemeral container"
+
+	// reservedEnvPrefix starts the name of every variable the operator sets.
+	// Manifests can't set any, so a task's settings and Temporal access only
+	// ever come from the operator.
+	reservedEnvPrefix = "TMPRL_"
+
 	labelManagedBy = "app.kubernetes.io/managed-by"
 	labelTask      = "tmprl.pseudomuto.com/task"
 	labelSite      = "tmprl.pseudomuto.com/site"
@@ -52,6 +61,11 @@ const (
 	reasonFmtReservedVolumeMount = "%s %s mounts volume tmprl-temporal, which is reserved"
 	reasonFmtReservedMount       = "%s %s mounts under /var/run/tmprl, which is reserved"
 	reasonNoTemporalImage        = "no container's image may use the site's Temporal access"
+	reasonFmtReservedEnv         = "%s %s sets a TMPRL_ environment variable, which is reserved"
+	reasonFmtGatedField          = "%s %s uses the site's Temporal access, so it can't set %s"
+	reasonTemporalHostAliases    = "hostAliases aren't allowed with Temporal access"
+	reasonTemporalDNSConfig      = "dnsConfig isn't allowed with Temporal access"
+	reasonTemporalDNSPolicy      = "dnsPolicy must be ClusterFirst or Default with Temporal access"
 
 	reasonNotJSON                = "manifest is not valid JSON"
 	reasonNotJob                 = "manifest is not a batch/v1 Job"
@@ -169,8 +183,9 @@ type (
 
 		// Temporal is the access to the Site's Temporal that the task gets,
 		// or nil for none. When set, BuildJob refuses a manifest with no
-		// container whose image is in Temporal.AllowedImages, and gives only
-		// such containers the access.
+		// container whose image is in Temporal.AllowedImages, or one that
+		// could change a gated container's environment, files, or name
+		// resolution, and gives only such containers the access.
 		Temporal *TemporalAccess
 	}
 
@@ -286,6 +301,12 @@ func (e *RejectedError) Error() string {
 	return "task manifest rejected: " + e.Reason
 }
 
+// gated reports whether c gets a's Temporal access. Ephemeral containers
+// never do (see gatable).
+func (c container) gated(a *TemporalAccess) bool {
+	return a != nil && c.kind != kindEphemeral && a.gates(&c.Container)
+}
+
 func decodeJob(manifest []byte) (*batchv1.Job, error) {
 	job := &batchv1.Job{}
 	strictErrs, err := sigsjson.UnmarshalStrict(
@@ -324,13 +345,18 @@ func checkJob(job *batchv1.Job, p JobParams) error {
 	if err := checkPodSpec(&pod.Spec); err != nil {
 		return err
 	}
+	if p.Temporal != nil {
+		if err := checkTemporalPodSpec(&pod.Spec); err != nil {
+			return err
+		}
+	}
 	for _, v := range pod.Spec.Volumes {
 		if err := checkVolume(v); err != nil {
 			return err
 		}
 	}
 	for _, c := range containers(&pod.Spec) {
-		if err := checkContainer(c, p.AllowedImages); err != nil {
+		if err := checkContainer(c, p); err != nil {
 			return err
 		}
 	}
@@ -400,6 +426,23 @@ func checkPodSpec(spec *corev1.PodSpec) error {
 	return nil
 }
 
+// checkTemporalPodSpec checks the pod of a task with Temporal access. Its
+// gated containers take where to connect only from the operator's env, so
+// the manifest can't change how those hosts resolve either.
+func checkTemporalPodSpec(spec *corev1.PodSpec) error {
+	switch {
+	case len(spec.HostAliases) > 0:
+		return reject(reasonTemporalHostAliases)
+	case spec.DNSConfig != nil:
+		return reject(reasonTemporalDNSConfig)
+	case spec.DNSPolicy != "" &&
+		spec.DNSPolicy != corev1.DNSClusterFirst &&
+		spec.DNSPolicy != corev1.DNSDefault:
+		return reject(reasonTemporalDNSPolicy)
+	}
+	return nil
+}
+
 func checkVolume(v corev1.Volume) error {
 	if v.Name == TemporalVolumeName {
 		// Injection adds this volume itself, after the checks, so a
@@ -444,9 +487,9 @@ func checkVolume(v corev1.Volume) error {
 	return nil
 }
 
-func checkContainer(c container, allowedImages []string) error {
+func checkContainer(c container, p JobParams) error {
 	name := quote(c.Name)
-	if !slices.Contains(allowedImages, c.Image) {
+	if !slices.Contains(p.AllowedImages, c.Image) {
 		return reject(fmt.Sprintf(reasonFmtImage, c.kind, name))
 	}
 
@@ -464,6 +507,18 @@ func checkContainer(c container, allowedImages []string) error {
 		return d.Name == TemporalVolumeName
 	}) {
 		return reject(fmt.Sprintf(reasonFmtReservedVolumeMount, c.kind, name))
+	}
+
+	if c.gated(p.Temporal) {
+		if field := gatedField(c.Container); field != "" {
+			return reject(fmt.Sprintf(reasonFmtGatedField, c.kind, name, field))
+		}
+	}
+
+	if slices.ContainsFunc(c.Env, func(e corev1.EnvVar) bool {
+		return strings.HasPrefix(e.Name, reservedEnvPrefix)
+	}) {
+		return reject(fmt.Sprintf(reasonFmtReservedEnv, c.kind, name))
 	}
 
 	for _, port := range c.Ports {
@@ -621,14 +676,14 @@ func containers(spec *corev1.PodSpec) []container {
 	all := make([]container, 0,
 		len(spec.InitContainers)+len(spec.Containers)+len(spec.EphemeralContainers))
 	for _, c := range spec.InitContainers {
-		all = append(all, container{kind: "init container", Container: c})
+		all = append(all, container{kind: kindInit, Container: c})
 	}
 	for _, c := range spec.Containers {
-		all = append(all, container{kind: "container", Container: c})
+		all = append(all, container{kind: kindContainer, Container: c})
 	}
 	for _, c := range spec.EphemeralContainers {
 		all = append(all, container{
-			kind:      "ephemeral container",
+			kind:      kindEphemeral,
 			Container: corev1.Container(c.EphemeralContainerCommon),
 		})
 	}
@@ -654,6 +709,28 @@ func gatable(spec *corev1.PodSpec) []*corev1.Container {
 func mountsUnderReserved(mountPath string) bool {
 	clean := path.Clean(mountPath)
 	return clean == reservedMountRoot || strings.HasPrefix(clean, reservedMountRoot+"/")
+}
+
+// gatedField returns the JSON name of the first field c sets that a gated
+// container can't, or "" if there's none. A gated container gets only the
+// operator's env and mount: env could redirect or intercept where its
+// credentials go (SSL_CERT_FILE, proxies, TMPRL_ settings the Site left
+// unset), and a command or mount could swap the binary or its trust store.
+// Kinds pass their parameters as args.
+func gatedField(c corev1.Container) string {
+	switch {
+	case len(c.Env) > 0:
+		return "env"
+	case len(c.EnvFrom) > 0:
+		return "envFrom"
+	case len(c.Command) > 0:
+		return "command"
+	case len(c.VolumeMounts) > 0:
+		return "volumeMounts"
+	case len(c.VolumeDevices) > 0:
+		return "volumeDevices"
+	}
+	return ""
 }
 
 func handlersHaveHost(c corev1.Container) bool {

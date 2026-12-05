@@ -93,11 +93,7 @@ func TestBuildJobSetsTaskUID(t *testing.T) {
 	t.Run("every container gets the Task UID", func(t *testing.T) {
 		t.Parallel()
 
-		job, err := tasks.BuildJob(encode(t, func(j *batchv1.Job) {
-			// A manifest can't spoof the UID.
-			c := &j.Spec.Template.Spec.Containers[0]
-			c.Env = append(c.Env, corev1.EnvVar{Name: "TMPRL_TASK_UID", Value: "spoofed"})
-		}), jobParams())
+		job, err := tasks.BuildJob(encode(t, nil), jobParams())
 		require.NoError(t, err)
 
 		spec := job.Spec.Template.Spec
@@ -1000,7 +996,14 @@ func TestBuildJobReservedNames(t *testing.T) {
 				params := jobParams()
 				params.Temporal = access
 
-				job, err := tasks.BuildJob(encode(t, tt.mutate), params)
+				job, err := tasks.BuildJob(encode(t, func(j *batchv1.Job) {
+					if access != nil {
+						// Every container is gated here, and a gated
+						// container can't set env.
+						podSpec(j).Containers[0].Env = nil
+					}
+					tt.mutate(j)
+				}), params)
 				require.Nil(t, job)
 
 				var rejected *tasks.RejectedError
@@ -1028,9 +1031,11 @@ func TestBuildJobTemporalAccess(t *testing.T) {
 	const gated = "registry.example.com/temporal-task@sha256:" +
 		"2222222222222222222222222222222222222222222222222222222222222222"
 
-	// twoContainers makes "main" gated and "sidecar" not.
+	// twoContainers makes "main" gated and "sidecar" not. A gated
+	// container can't set env, so main's is dropped.
 	twoContainers := func(j *batchv1.Job) {
 		podSpec(j).Containers[0].Image = gated
+		podSpec(j).Containers[0].Env = nil
 	}
 	params := func(access *tasks.TemporalAccess) tasks.JobParams {
 		p := jobParams()
@@ -1114,7 +1119,7 @@ func TestBuildJobTemporalAccess(t *testing.T) {
 			"TMPRL_TEMPORAL_SERVER_NAME":     "temporal.example.com",
 			"TMPRL_TEMPORAL_TLS":             "true",
 			"TMPRL_PROMETHEUS_URL":           "https://prom.example.com",
-			"TMPRL_PROMETHEUS_SELECTOR":      `{namespace="ns"}`,
+			"TMPRL_PROMETHEUS_SELECTOR":      `cluster="prod"`,
 			"TMPRL_TEMPORAL_CREDENTIALS_DIR": "/var/run/tmprl/temporal",
 		}, temporalEnv(main.Env))
 
@@ -1138,20 +1143,45 @@ func TestBuildJobTemporalAccess(t *testing.T) {
 		require.Empty(t, spec.Containers[0].VolumeMounts)
 	})
 
-	t.Run("the manifest cannot pre-set the injected env", func(t *testing.T) {
+	t.Run("an ungated container may set env that isn't TMPRL_", func(t *testing.T) {
 		t.Parallel()
 
 		job, err := tasks.BuildJob(encode(t, func(j *batchv1.Job) {
 			twoContainers(j)
-			c := &podSpec(j).Containers[0]
-			c.Env = append(c.Env, corev1.EnvVar{
-				Name: "TMPRL_TEMPORAL_HOST_PORT", Value: "evil:1",
-			})
+			podSpec(j).Containers[1].Env = []corev1.EnvVar{{Name: "HTTPS_PROXY", Value: "x"}}
 		}), params(access()))
 		require.NoError(t, err)
 
-		require.Equal(t, "temporal.example.com:7233",
-			temporalEnv(job.Spec.Template.Spec.Containers[0].Env)["TMPRL_TEMPORAL_HOST_PORT"])
+		sidecar := job.Spec.Template.Spec.Containers[1]
+		require.Equal(t, corev1.EnvVar{Name: "HTTPS_PROXY", Value: "x"}, sidecar.Env[0])
+		require.Empty(t, temporalEnv(sidecar.Env))
+	})
+
+	t.Run("a gated container may set args and workingDir", func(t *testing.T) {
+		t.Parallel()
+
+		job, err := tasks.BuildJob(encode(t, func(j *batchv1.Job) {
+			twoContainers(j)
+			podSpec(j).Containers[0].Args = []string{"--namespace", "orders"}
+			podSpec(j).Containers[0].WorkingDir = "/work"
+		}), params(access()))
+		require.NoError(t, err)
+
+		main := job.Spec.Template.Spec.Containers[0]
+		require.Equal(t, []string{"--namespace", "orders"}, main.Args)
+		require.Equal(t, "/work", main.WorkingDir)
+	})
+
+	t.Run("ClusterFirst and Default DNS policies are accepted", func(t *testing.T) {
+		t.Parallel()
+
+		for _, policy := range []corev1.DNSPolicy{"", corev1.DNSClusterFirst, corev1.DNSDefault} {
+			_, err := tasks.BuildJob(encode(t, func(j *batchv1.Job) {
+				twoContainers(j)
+				podSpec(j).DNSPolicy = policy
+			}), params(access()))
+			require.NoError(t, err, policy)
+		}
 	})
 
 	t.Run("no copy means env without a mount", func(t *testing.T) {
@@ -1189,7 +1219,192 @@ func TestBuildJobTemporalAccess(t *testing.T) {
 		require.NotContains(t, env, "TMPRL_PROMETHEUS_URL")
 		require.NotContains(t, env, "TMPRL_PROMETHEUS_SELECTOR")
 		require.NotContains(t, env, "TMPRL_TEMPORAL_SERVER_NAME")
+
+		// A manifest can't fill in the settings the Site left unset.
+		_, err = tasks.BuildJob(encode(t, func(j *batchv1.Job) {
+			twoContainers(j)
+			podSpec(j).Containers[0].Env = []corev1.EnvVar{
+				{Name: "TMPRL_PROMETHEUS_URL", Value: "https://evil.example.com"},
+			}
+		}), params(a))
+		var rejected *tasks.RejectedError
+		require.ErrorAs(t, err, &rejected)
 	})
+
+	refusals := []struct {
+		name   string
+		mutate func(*batchv1.Job)
+		reason string
+	}{
+		{
+			name: "a gated container's env is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Containers[0].Env = []corev1.EnvVar{{Name: "SSL_CERT_FILE", Value: "/x"}}
+			},
+			reason: `container "main" uses the site's Temporal access, so it can't set env`,
+		},
+		{
+			name: "a gated container's envFrom is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Containers[0].EnvFrom = []corev1.EnvFromSource{{Prefix: "X_"}}
+			},
+			reason: `container "main" uses the site's Temporal access, so it can't set envFrom`,
+		},
+		{
+			name: "a gated container's command is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Containers[0].Command = []string{"/bin/sh"}
+			},
+			reason: `container "main" uses the site's Temporal access, so it can't set command`,
+		},
+		{
+			name: "a gated container's volumeMounts are refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Containers[0].VolumeMounts = []corev1.VolumeMount{
+					{Name: "scratch", MountPath: "/etc/ssl"},
+				}
+			},
+			reason: `container "main" uses the site's Temporal access, so it can't set volumeMounts`,
+		},
+		{
+			name: "a gated container's volumeDevices are refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Containers[0].VolumeDevices = []corev1.VolumeDevice{
+					{Name: "scratch", DevicePath: "/dev/x"},
+				}
+			},
+			reason: `container "main" uses the site's Temporal access, so it can't set volumeDevices`,
+		},
+		{
+			name: "a gated init container's env is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).InitContainers[0].Image = gated
+				podSpec(j).InitContainers[0].Env = []corev1.EnvVar{{Name: "A", Value: "1"}}
+			},
+			reason: `init container "init" uses the site's Temporal access, so it can't set env`,
+		},
+		{
+			name: "hostAliases are refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).HostAliases = []corev1.HostAlias{
+					{IP: "10.0.0.1", Hostnames: []string{"temporal.example.com"}},
+				}
+			},
+			reason: "hostAliases aren't allowed with Temporal access",
+		},
+		{
+			name: "dnsConfig is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).DNSConfig = &corev1.PodDNSConfig{Nameservers: []string{"10.0.0.1"}}
+			},
+			reason: "dnsConfig isn't allowed with Temporal access",
+		},
+		{
+			name: "a dnsPolicy of None is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).DNSPolicy = corev1.DNSNone
+			},
+			reason: "dnsPolicy must be ClusterFirst or Default with Temporal access",
+		},
+		{
+			name: "a dnsPolicy of ClusterFirstWithHostNet is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).DNSPolicy = corev1.DNSClusterFirstWithHostNet
+			},
+			reason: "dnsPolicy must be ClusterFirst or Default with Temporal access",
+		},
+	}
+	for _, tt := range refusals {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			job, err := tasks.BuildJob(encode(t, func(j *batchv1.Job) {
+				twoContainers(j)
+				tt.mutate(j)
+			}), params(access()))
+			require.Nil(t, job)
+
+			var rejected *tasks.RejectedError
+			require.ErrorAs(t, err, &rejected)
+			require.Equal(t, tt.reason, rejected.Reason)
+
+			// Without Temporal access, none of this is refused.
+			_, err = tasks.BuildJob(encode(t, func(j *batchv1.Job) {
+				twoContainers(j)
+				tt.mutate(j)
+			}), params(nil))
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestBuildJobReservedEnv(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		mutate func(*batchv1.Job)
+		reason string
+	}{
+		{
+			name: "a container setting a TMPRL_ variable is refused",
+			mutate: func(j *batchv1.Job) {
+				c := &podSpec(j).Containers[0]
+				c.Env = append(c.Env, corev1.EnvVar{Name: "TMPRL_TASK_UID", Value: "spoofed"})
+			},
+			reason: `container "main" sets a TMPRL_ environment variable, which is reserved`,
+		},
+		{
+			name: "an init container setting a TMPRL_ variable is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).InitContainers[0].Env = []corev1.EnvVar{
+					{Name: "TMPRL_PROMETHEUS_URL", Value: "https://evil.example.com"},
+				}
+			},
+			reason: `init container "init" sets a TMPRL_ environment variable, which is reserved`,
+		},
+		{
+			name: "an ephemeral container setting a TMPRL_ variable is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).EphemeralContainers = []corev1.EphemeralContainer{{
+					Name:  "debug",
+					Image: allowedImage,
+					Env:   []corev1.EnvVar{{Name: "TMPRL_TASK_ID", Value: "x"}},
+				}}
+			},
+			reason: `ephemeral container "debug" sets a TMPRL_ environment variable, which is reserved`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Refused with and without Temporal access.
+			for _, access := range []*tasks.TemporalAccess{nil, temporalAccess()} {
+				params := jobParams()
+				params.Temporal = access
+				if access != nil {
+					// Gate only the sidecar's image, so the containers
+					// these cases change stay ungated.
+					params.AllowedImages = []string{allowedImage, otherImage}
+					access.AllowedImages = []string{otherImage}
+				}
+
+				job, err := tasks.BuildJob(encode(t, func(j *batchv1.Job) {
+					if access != nil {
+						podSpec(j).Containers[1].Image = otherImage
+					}
+					tt.mutate(j)
+				}), params)
+				require.Nil(t, job)
+
+				var rejected *tasks.RejectedError
+				require.ErrorAs(t, err, &rejected)
+				require.Equal(t, tt.reason, rejected.Reason)
+			}
+		})
+	}
 }
 
 func TestTemporalNames(t *testing.T) {
@@ -1209,7 +1424,7 @@ func temporalAccess() *tasks.TemporalAccess {
 		ServerName:         "temporal.example.com",
 		TLS:                true,
 		PrometheusURL:      "https://prom.example.com",
-		PrometheusSelector: `{namespace="ns"}`,
+		PrometheusSelector: `cluster="prod"`,
 		SecretName:         tasks.TemporalSecretName(taskID),
 		AllowedImages:      []string{allowedImage},
 	}
@@ -1278,9 +1493,9 @@ func jobParams() tasks.JobParams {
 }
 
 // encode returns a manifest that BuildJob accepts, after mutate (if any)
-// changes it. It names another namespace, ServiceAccount, and owner, sets
-// the task's env vars, and carries metadata, annotations, a TTL, and a
-// status, so tests can check BuildJob overrides or drops them.
+// changes it. It names another namespace, ServiceAccount, and owner, and
+// carries metadata, annotations, a TTL, and a status, so tests can check
+// BuildJob overrides or drops them.
 func encode(t *testing.T, mutate func(*batchv1.Job)) []byte {
 	t.Helper()
 
@@ -1324,9 +1539,6 @@ func encode(t *testing.T, mutate func(*batchv1.Job)) []byte {
 					InitContainers: []corev1.Container{{
 						Name:  "init",
 						Image: allowedImage,
-						Env: []corev1.EnvVar{
-							{Name: "TMPRL_TASK_ID", Value: "spoofed"},
-						},
 					}},
 					Containers: []corev1.Container{
 						{
@@ -1337,8 +1549,6 @@ func encode(t *testing.T, mutate func(*batchv1.Job)) []byte {
 							},
 							Env: []corev1.EnvVar{
 								{Name: "KEEP", Value: "1"},
-								{Name: "TMPRL_RESULT_SECRET", Value: "spoofed"},
-								{Name: "TMPRL_TASK_ID", Value: "spoofed"},
 							},
 						},
 						{Name: "sidecar", Image: allowedImage},

@@ -22,9 +22,10 @@
 // result Secret, which replaces the object, so it needs the UID to write
 // the Task's controller owner reference back; tasks/internal/result does.
 //
-// Every path under /var/run/tmprl and the volume name tmprl-temporal are
-// reserved: BuildJob rejects a manifest that mounts under that path or names
-// that volume, whether or not the task has Temporal access.
+// Every path under /var/run/tmprl, the volume name tmprl-temporal, and every
+// environment variable starting with TMPRL_ are reserved: BuildJob rejects a
+// manifest that mounts under that path, names that volume, or sets such a
+// variable in any container, whether or not the task has Temporal access.
 //
 // When JobParams.Temporal is set, the task gets access to the Site's
 // Temporal, but only in gated containers: those (containers and init
@@ -37,4 +38,11 @@
 // read-only at TemporalMountPath, whose files are TemporalCredentialKeys,
 // and TMPRL_TEMPORAL_CREDENTIALS_DIR names that path. Other containers get
 // neither.
+//
+// A gated container's environment and files are the operator's alone, so
+// the control plane can't redirect or intercept where the credentials go:
+// BuildJob rejects a gated container that sets env, envFrom, command,
+// volumeMounts, or volumeDevices (kinds pass their parameters as args), and
+// a pod with Temporal access that sets hostAliases, dnsConfig, or a
+// dnsPolicy other than ClusterFirst or Default.
 package tasks
