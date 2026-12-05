@@ -153,6 +153,9 @@ func (c *Collector) Collect(ctx context.Context) (*Report, error) {
 	r.Namespaces, r.NamespacesError = c.namespaces(ctx)
 	r.Throughput = c.throughput(ctx, r.Namespaces)
 	r.Versions = c.versions(ctx, r.Cluster.ServerVersion, r.Nodes)
+
+	// The throughput needs every namespace, so the cap comes last.
+	r.Namespaces, r.NamespacesTruncated = finalizeNamespaces(r.Namespaces)
 	return r, nil
 }
 

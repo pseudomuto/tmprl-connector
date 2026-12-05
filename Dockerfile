@@ -2,7 +2,7 @@
 
 # One build stage per binary, so BuildKit only compiles what the requested
 # target needs. Targets: operator (the default, so it must stay last),
-# controlplane, and dataplane.
+# controlplane, dataplane, and task-get-site-details.
 
 FROM golang:1.27 AS base
 
@@ -58,6 +58,14 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags="$LDFLAGS" -o /out/dataplane ./dataplane/cmd/server
 
+FROM base AS build-task-get-site-details
+# Tasks run in a site's cluster and import nothing from the planes or the
+# operator, so only tasks/ is copied (and the shared internal/ from base).
+COPY tasks/ tasks/
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go build -trimpath -ldflags="$LDFLAGS" -o /out/get-site-details ./tasks/cmd/get-site-details
+
 FROM gcr.io/distroless/static:nonroot AS controlplane
 COPY --from=build-controlplane /out/controlplane /controlplane
 USER 65532:65532
@@ -67,6 +75,11 @@ FROM gcr.io/distroless/static:nonroot AS dataplane
 COPY --from=build-dataplane /out/dataplane /dataplane
 USER 65532:65532
 ENTRYPOINT ["/dataplane"]
+
+FROM gcr.io/distroless/static:nonroot AS task-get-site-details
+COPY --from=build-task-get-site-details /out/get-site-details /get-site-details
+USER 65532:65532
+ENTRYPOINT ["/get-site-details"]
 
 FROM gcr.io/distroless/static:nonroot AS operator
 COPY --from=build-operator /out/operator /operator
