@@ -546,11 +546,14 @@ func (r *Reconciler) stopCancelled(ctx context.Context, task *v1alpha1.Task) err
 // it up. Every path that finishes a task (refuse, cancel, end,
 // endWithoutSite, and a reported outcome) comes through here, so no copy
 // outlives the task's last reconcile.
+//
+// A failed delete doesn't stop the clean-up: it's returned (so it's
+// retried with backoff) alongside whatever cleanUp does, and once the
+// retention passes, deleting the Task takes the copy it owns with it.
 func (r *Reconciler) finish(ctx context.Context, task *v1alpha1.Task) (ctrl.Result, bool, error) {
-	if err := r.deleteTemporalSecret(ctx, task); err != nil {
-		return ctrl.Result{}, false, err
-	}
-	return r.cleanUp(ctx, task)
+	delErr := r.deleteTemporalSecret(ctx, task)
+	result, deleted, err := r.cleanUp(ctx, task)
+	return result, deleted, errors.Join(delErr, err)
 }
 
 // cleanUp deletes a finished task once its retention has passed since it

@@ -3,6 +3,7 @@ package tasks_test
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
@@ -793,6 +795,49 @@ func TestReconcilerDeletesFinishedTasksAfterRetention(t *testing.T) {
 	require.True(t, apierrors.IsNotFound(err), "the Task is deleted once its retention passes, got: %v", err)
 }
 
+func TestReconcilerDeletesFinishedTasksWhoseCopyWontDelete(t *testing.T) {
+	t.Parallel()
+
+	createSite(t, "stuck-copy")
+	clock := &fakeClock{now: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)}
+	r := directReconciler(clock)
+	id := uuid.NewString()
+	copyName := taskjobs.TemporalSecretName(id)
+	r.Client = interceptor.NewClient(k8sClient, interceptor.Funcs{
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			if _, ok := obj.(*corev1.Secret); ok && obj.GetName() == copyName {
+				return errors.New("the copy's delete keeps failing")
+			}
+			return c.Delete(ctx, obj, opts...)
+		},
+	})
+
+	task := newTaskObject(directNamespace, id, "stuck-copy", manifest(image))
+	task.Spec.Retention = &metav1.Duration{Duration: time.Minute}
+	createTaskObject(t, task)
+	reconcileUntil(t, r, task, v1alpha1.TaskPhaseRunning)
+	finishJob(t, directNamespace, id, batchv1.JobComplete, "")
+	reconcileUntil(t, r, task, v1alpha1.TaskPhaseSucceeded)
+
+	// A copy the finished Task still owns, whose delete never succeeds.
+	stuck := &corev1.Secret{Namespace: directNamespace, Name: copyName}
+	require.NoError(t, controllerutil.SetControllerReference(getTask(t, directNamespace, id), stuck,
+		k8sClient.Scheme()))
+	require.NoError(t, k8sClient.Create(t.Context(), stuck))
+	t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), stuck) })
+
+	_, err := r.Reconcile(t.Context(), request(task))
+	require.ErrorContains(t, err, "the copy's delete keeps failing")
+	getTask(t, directNamespace, id)
+
+	clock.advance(time.Minute)
+	_, err = r.Reconcile(t.Context(), request(task))
+	require.ErrorContains(t, err, "the copy's delete keeps failing", "the failure is still returned")
+	err = k8sClient.Get(t.Context(), client.ObjectKeyFromObject(task), &v1alpha1.Task{})
+	require.True(t, apierrors.IsNotFound(err),
+		"the Task is deleted once its retention passes, so its copy goes with it; got: %v", err)
+}
+
 func TestReconcilerUsesTheSitesRetention(t *testing.T) {
 	t.Parallel()
 
@@ -1170,6 +1215,27 @@ func TestReconcilerSharesTemporalAccess(t *testing.T) {
 		require.Equal(t, v1alpha1.TaskPhaseAccepted, getTask(t, directNamespace, id).Status.Phase)
 		getJob(t, directNamespace, id)
 		requireNoTemporalSecret(t, directNamespace, id)
+	})
+
+	t.Run("a site with no credentials Secret shares env only", func(t *testing.T) {
+		t.Parallel()
+
+		createTemporalSite(t, "temporal-noauth", "")
+		task := createTemporalTask(t, taskNamespace, uuid.NewString(), "temporal-noauth", manifest(temporalImage))
+
+		waitForPhase(t, taskNamespace, task.Name, v1alpha1.TaskPhaseRunning)
+		requireNoTemporalSecret(t, taskNamespace, task.Name)
+		spec := getJob(t, taskNamespace, task.Name).Spec.Template.Spec
+		require.Empty(t, spec.Volumes)
+		require.Empty(t, spec.Containers[0].VolumeMounts)
+
+		env := map[string]string{}
+		for _, e := range spec.Containers[0].Env {
+			env[e.Name] = e.Value
+		}
+		require.Equal(t, "temporal-frontend.temporal.svc:7233", env["TMPRL_TEMPORAL_HOST_PORT"])
+		require.Equal(t, "true", env["TMPRL_TEMPORAL_TLS"])
+		require.NotContains(t, env, "TMPRL_TEMPORAL_CREDENTIALS_DIR")
 	})
 
 	t.Run("a task without temporal access gets no copy", func(t *testing.T) {
