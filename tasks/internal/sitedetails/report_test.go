@@ -98,6 +98,35 @@ func TestReport(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("a report over the size limit drops namespaces until it fits", func(t *testing.T) {
+		t.Parallel()
+
+		// 500 namespaces with 400-character names are well over 256 KiB.
+		name := func(i int) string { return fmt.Sprintf("%s-%04d", strings.Repeat("n", 400), i) }
+		var batch []*workflowservice.DescribeNamespaceResponse
+		for i := range 600 {
+			batch = append(batch, describeNS(name(i), time.Hour))
+		}
+		fe := &nsFrontend{pages: [][]*workflowservice.DescribeNamespaceResponse{batch}}
+		r, err := nsCollector(t, fe, nil).Collect(t.Context())
+		require.NoError(t, err)
+
+		require.Less(t, len(r.Namespaces), 500)
+		require.Equal(t, 600-len(r.Namespaces), r.NamespacesTruncated)
+		// Dropped from the end: every APS is unknown, so the kept ones
+		// are the first by name.
+		for i, n := range r.Namespaces {
+			require.Equal(t, name(i), n.Name)
+		}
+
+		raw, err := json.Marshal(r)
+		require.NoError(t, err)
+		require.LessOrEqual(t, len(raw), 256*1024)
+		require.Greater(t, len(raw), 250*1024, "only what's needed is dropped")
+		_, err = taskresult.Normalize(raw)
+		require.NoError(t, err)
+	})
+
 	t.Run("schemaVersion, collectedAt, and window are set", func(t *testing.T) {
 		t.Parallel()
 

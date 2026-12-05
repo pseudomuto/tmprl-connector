@@ -149,8 +149,11 @@ type (
 )
 
 // Collect gathers the report. It fails only when GetClusterInfo does, since
-// without it the frontend isn't reachable or isn't a Temporal server; every
-// other section that fails records its error and the rest still go out.
+// without it the frontend isn't reachable or isn't a Temporal server, or
+// when the report can't be encoded within the size limit even without
+// namespaces; every other section that fails records its error and the rest
+// still go out. Namespaces past the cap or the size limit are dropped, least
+// busy first, and counted in NamespacesTruncated.
 func (c *Collector) Collect(ctx context.Context) (*Report, error) {
 	r := &Report{
 		SchemaVersion: schemaVersion,
@@ -170,6 +173,9 @@ func (c *Collector) Collect(ctx context.Context) (*Report, error) {
 
 	// The throughput needs every namespace, so the cap comes last.
 	r.Namespaces, r.NamespacesTruncated = finalizeNamespaces(r.Namespaces)
+	if err := fitReport(r); err != nil {
+		return nil, err
+	}
 	return r, nil
 }
 
