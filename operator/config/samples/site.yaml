@@ -8,15 +8,28 @@ spec:
   # certificate (see the deploying-the-operator playbook). In the dev cluster,
   # `dev issue-site gcp-us-east1-001 --secret` creates it.
   credentialsSecretName: gcp-us-east1-001-tls
-  # Runs the noop task kind (hack/cluster/api-values.yaml offers it with this
-  # image) as the ServiceAccount hack/cluster/tasks.yaml creates in the
-  # operator's task namespace.
+  # Runs the noop and get-site-details task kinds (hack/cluster/api-values.yaml
+  # offers them with these images) as the ServiceAccount
+  # hack/cluster/tasks.yaml creates in the operator's task namespace.
   tasks:
     serviceAccountName: tmprl-task
     allowedImages:
       - docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+      - localhost:5001/tmprl-task-get-site-details@sha256:acd891670353b90807f842adf5d655c5064771d6877d68a6a249b026adfdc49f
   # Shares Temporal access with tasks whose kind asks for it. Only containers
   # running one of these images (each also in tasks.allowedImages) get it.
+  # Here it's the kind cluster's Temporal dev server and Prometheus
+  # (hack/cluster/infra), which have no auth or TLS, so there's no
+  # credentialsSecretName and tasks get connection settings only.
+  temporal:
+    hostPort: temporal.tmprl-system.svc:7233
+    tls: false
+    allowedImages:
+      - localhost:5001/tmprl-task-get-site-details@sha256:acd891670353b90807f842adf5d655c5064771d6877d68a6a249b026adfdc49f
+    prometheus:
+      url: http://prometheus.tmprl-system.svc:9090
+      selector: 'cluster="dev"'
+  # A production cluster with TLS and credentials looks like this.
   # credentialsSecretName names an Opaque Secret in the operator's namespace
   # with tls.crt, tls.key, ca.crt, token, prometheus-token, or
   # prometheus-ca.crt; leave it out to share connection settings only.

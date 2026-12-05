@@ -3,8 +3,8 @@
 # tasks.namespace to it): the namespace, under Pod Security `restricted`,
 # and the ServiceAccount every task Job runs as
 # (operator/config/samples/site.yaml), with the permissions the task kinds
-# declare. noop declares `update` on Secrets, which a task uses to write its
-# result Secret. Grant it nothing in tmprl-system, which holds the site
+# declare. noop and get-site-details declare only `update` on Secrets, which a
+# task uses to write its result Secret. Grant it nothing in tmprl-system, which holds the site
 # credentials. Dev only.
 apiVersion: v1
 kind: Namespace

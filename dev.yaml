@@ -50,6 +50,24 @@ commands:
         --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         -t tmprl-connector:latest "$@" .
 
+  task-image:
+    desc: Build the get-site-details task image, push it to the kind cluster's registry (localhost:5001), and print its digest-pinned reference
+    run: |
+      set -eu
+      # Task images are pinned by digest (tasks.images, a Site's
+      # allowedImages), and the kubelet only resolves a digest reference
+      # against a registry, not an image loaded with `kind load`, so push to
+      # the dev registry from `dev up` (scripts/dev-cluster.sh).
+      repo=localhost:5001/tmprl-task-get-site-details
+      docker build \
+        --build-arg VERSION="$(git describe --tags --always --dirty)" \
+        --build-arg COMMIT="$(git rev-parse HEAD)" \
+        --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        --target task-get-site-details \
+        -t "$repo:dev" "$@" .
+      docker push --quiet "$repo:dev" >/dev/null
+      docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$repo:dev" | grep "^$repo@"
+
   token:
     desc: Print an ID token from the cluster's broker Dex for a dev user (e.g. `dev token --account devacct --user member`; needs `dev seed` for devacct)
     run: scripts/dev-token.sh "$@"

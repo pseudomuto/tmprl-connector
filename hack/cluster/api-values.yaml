@@ -76,10 +76,14 @@ controlplane:
       - upstream-dex.tmprl-system.svc
       - upstream-dex.localtest.me
   # Offers the noop task kind: busybox 1.37.0's multi-arch index, pinned by
-  # digest. The sample Site (operator/config/samples/site.yaml) allows it.
+  # digest. And get-site-details, from the kind cluster's registry: `dev
+  # task-image` builds and pushes it and prints the reference, which changes
+  # with every build. The sample Site (operator/config/samples/site.yaml)
+  # allows both.
   tasks:
     images:
       noop: docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+      get-site-details: localhost:5001/tmprl-task-get-site-details@sha256:acd891670353b90807f842adf5d655c5064771d6877d68a6a249b026adfdc49f
   service:
     type: NodePort
     nodePort: 30443
