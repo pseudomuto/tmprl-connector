@@ -24,8 +24,10 @@
 //
 // Every path under /var/run/tmprl, the volume name tmprl-temporal, and every
 // environment variable starting with TMPRL_ are reserved: BuildJob rejects a
-// manifest that mounts under that path, names that volume, or sets such a
-// variable in any container, whether or not the task has Temporal access.
+// manifest that mounts under that path (or puts a terminationMessagePath
+// there, which the kubelet would mount over a credential file), names that
+// volume, or sets such a variable in any container, whether or not the task
+// has Temporal access.
 //
 // When JobParams.Temporal is set, the task gets access to the Site's
 // Temporal, but only in gated containers: those (containers and init

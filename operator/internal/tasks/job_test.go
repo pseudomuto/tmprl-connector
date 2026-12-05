@@ -960,6 +960,27 @@ func TestBuildJobReservedNames(t *testing.T) {
 			reason: `container "main" mounts under /var/run/tmprl, which is reserved`,
 		},
 		{
+			name: "a terminationMessagePath at a credential file is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Containers[0].TerminationMessagePath = "/var/run/tmprl/temporal/ca.crt"
+			},
+			reason: `container "main" sets a terminationMessagePath under /var/run/tmprl, which is reserved`,
+		},
+		{
+			name: "a terminationMessagePath reaching /var/run/tmprl through dot-dot is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).Containers[1].TerminationMessagePath = "/var/run/other/../tmprl/temporal/token"
+			},
+			reason: `container "sidecar" sets a terminationMessagePath under /var/run/tmprl, which is reserved`,
+		},
+		{
+			name: "an init container's terminationMessagePath at /var/run/tmprl is refused",
+			mutate: func(j *batchv1.Job) {
+				podSpec(j).InitContainers[0].TerminationMessagePath = "/var/run/tmprl"
+			},
+			reason: `init container "init" sets a terminationMessagePath under /var/run/tmprl, which is reserved`,
+		},
+		{
 			name: "an ungated container mounting tmprl-temporal elsewhere is refused",
 			mutate: func(j *batchv1.Job) {
 				podSpec(j).Containers[1].VolumeMounts = []corev1.VolumeMount{
@@ -1013,6 +1034,15 @@ func TestBuildJobReservedNames(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("a terminationMessagePath at a sibling path is accepted", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := tasks.BuildJob(encode(t, func(j *batchv1.Job) {
+			podSpec(j).Containers[0].TerminationMessagePath = "/var/run/tmprl-other/log"
+		}), jobParams())
+		require.NoError(t, err)
+	})
 
 	t.Run("a mount at a sibling path is accepted", func(t *testing.T) {
 		t.Parallel()

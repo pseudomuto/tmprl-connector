@@ -295,9 +295,9 @@ maintainer, not a drive-by fix.
   stay allowed: kinds pass their parameters as args) and any exec probe or lifecycle hook (which would run any binary
   in the image with that env and mount); and, when the task has Temporal access, pod `hostAliases`, `dnsConfig`, any
   `dnsPolicy` but `ClusterFirst` or `Default`, `hostname`, `subdomain` (the kubelet writes both into `/etc/hosts`), and
-  `shareProcessNamespace: true` (another container could read a gated process's `/proc`). A task binary that uses Temporal access must
-  ignore proxy env (gRPC `WithNoProxy`, an HTTP `Transport` with `Proxy` nil) and take its connection targets only
-  from the operator's env, never from args.
+  `shareProcessNamespace: true` (another container could read a gated process's `/proc`). A task binary that uses
+  Temporal access must ignore proxy env (gRPC `WithNoProxy`, an HTTP `Transport` with `Proxy` nil) and take its
+  connection targets only from the operator's env, never from args.
 - The Temporal credentials copy (`task-<id>-temporal`, Opaque, in the task namespace) holds only the recognized keys
   (`tls.crt`, `tls.key`, `ca.crt`, `token`, `prometheus-token`, `prometheus-ca.crt`) and is owned by the `Task`. The
   operator deletes it as soon as the Job is deleted, found missing, or finished, before any report, so a failed report

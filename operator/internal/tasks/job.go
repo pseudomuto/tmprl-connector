@@ -60,6 +60,7 @@ const (
 	reasonReservedVolume         = "volume name tmprl-temporal is reserved"
 	reasonFmtReservedVolumeMount = "%s %s mounts volume tmprl-temporal, which is reserved"
 	reasonFmtReservedMount       = "%s %s mounts under /var/run/tmprl, which is reserved"
+	reasonFmtReservedTermination = "%s %s sets a terminationMessagePath under /var/run/tmprl, which is reserved"
 	reasonNoTemporalImage        = "no container's image may use the site's Temporal access"
 	reasonFmtReservedEnv         = "%s %s sets a TMPRL_ environment variable, which is reserved"
 	reasonFmtGatedField          = "%s %s uses the site's Temporal access, so it can't set %s"
@@ -515,6 +516,13 @@ func checkContainer(c container, p JobParams) error {
 		}
 	}
 
+	// The kubelet bind-mounts the termination log at this path after the
+	// volume mounts, so one under the credentials mount would shadow a
+	// credential file with an empty, writable one.
+	if mountsUnderReserved(c.TerminationMessagePath) {
+		return reject(fmt.Sprintf(reasonFmtReservedTermination, c.kind, name))
+	}
+
 	// Only injection may attach the credentials volume, and only to gated
 	// containers; a manifest naming it would give any container the Secret.
 	if slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool {
@@ -725,10 +733,13 @@ func gatable(spec *corev1.PodSpec) []*corev1.Container {
 	return all
 }
 
-// mountsUnderReserved reports whether a container path is reservedMountRoot
-// or below it, after cleaning, so "..", "." and trailing slashes don't hide
-// it.
+// mountsUnderReserved reports whether a container path (a mount or a
+// termination message path; "" is neither) is reservedMountRoot or below it,
+// after cleaning, so "..", "." and trailing slashes don't hide it.
 func mountsUnderReserved(mountPath string) bool {
+	if mountPath == "" {
+		return false
+	}
 	clean := path.Clean(mountPath)
 	return clean == reservedMountRoot || strings.HasPrefix(clean, reservedMountRoot+"/")
 }
