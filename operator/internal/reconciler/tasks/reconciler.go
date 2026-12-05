@@ -317,8 +317,22 @@ func (r *Reconciler) start(ctx context.Context, task *v1alpha1.Task, site *v1alp
 		}
 	}
 
-	err = r.createResultSecret(ctx, task)
-	if err == nil && source != nil {
+	// The Job's name is checked before the copy is made, so a Job the Task
+	// doesn't own never gets the chance to mount it. A Job an earlier
+	// attempt made that has already finished needs no copy either.
+	existing, err := r.existingJob(ctx, task)
+	var jobDone bool
+	if existing != nil {
+		jobDone, _, _ = jobFinished(existing)
+	}
+	if err == nil {
+		err = r.createResultSecret(ctx, task)
+	}
+	switch {
+	case err != nil:
+	case jobDone:
+		err = r.deleteTemporalSecret(ctx, task)
+	case source != nil:
 		err = r.ensureTemporalSecret(ctx, task, source)
 	}
 	if err == nil {
@@ -338,12 +352,13 @@ func (r *Reconciler) start(ctx context.Context, task *v1alpha1.Task, site *v1alp
 	return ctrl.Result{RequeueAfter: reportInterval}, nil
 }
 
-// refuse fails an Accepted task without running it. A Job left by an
-// earlier attempt (one that crashed before recording Running) is deleted
-// first, so nothing that failed a check keeps running.
+// refuse fails an Accepted task without running it. A Job and Temporal
+// credentials copy left by an earlier attempt (one that crashed before
+// recording Running) are deleted first, so nothing that failed a check
+// keeps running or keeps the credentials.
 func (r *Reconciler) refuse(ctx context.Context, task *v1alpha1.Task, creds *dataplane.Credentials,
 	reason string) error {
-	if err := r.deleteJob(ctx, task); err != nil {
+	if err := r.stopJob(ctx, task); err != nil {
 		return err
 	}
 	return r.report(ctx, task, creds, v1alpha1.TaskPhaseFailed, reason, nil)
@@ -363,6 +378,10 @@ func (r *Reconciler) watch(ctx context.Context, task *v1alpha1.Task,
 			// An earlier attempt deleted the Job but its CANCELLED report
 			// failed.
 			return ctrl.Result{}, r.cancel(ctx, task, creds)
+		}
+		// Nothing runs that needs the credentials any more.
+		if err := r.deleteTemporalSecret(ctx, task); err != nil {
+			return ctrl.Result{}, err
 		}
 		return ctrl.Result{}, r.report(ctx, task, creds, v1alpha1.TaskPhaseFailed, reasonJobMissing, nil)
 	}
@@ -416,9 +435,10 @@ func (r *Reconciler) watch(ctx context.Context, task *v1alpha1.Task,
 	return ctrl.Result{RequeueAfter: reportInterval}, nil
 }
 
-// cancel deletes task's Job, if it has one, and reports CANCELLED.
+// cancel deletes task's Job and Temporal credentials copy, if it has them,
+// and reports CANCELLED.
 func (r *Reconciler) cancel(ctx context.Context, task *v1alpha1.Task, creds *dataplane.Credentials) error {
-	if err := r.deleteJob(ctx, task); err != nil {
+	if err := r.stopJob(ctx, task); err != nil {
 		return err
 	}
 	return r.report(ctx, task, creds, v1alpha1.TaskPhaseCancelled, "", nil)
@@ -467,7 +487,7 @@ func (r *Reconciler) report(ctx context.Context, task *v1alpha1.Task, creds *dat
 // end stops a task the control plane already finished: it deletes the
 // task's Job and marks it Ended, so it's never reported again.
 func (r *Reconciler) end(ctx context.Context, task *v1alpha1.Task) error {
-	if err := r.deleteJob(ctx, task); err != nil {
+	if err := r.stopJob(ctx, task); err != nil {
 		return err
 	}
 
@@ -484,7 +504,7 @@ func (r *Reconciler) end(ctx context.Context, task *v1alpha1.Task) error {
 // credentials it can't be reported, so its Job is deleted and it's marked
 // Ended.
 func (r *Reconciler) endWithoutSite(ctx context.Context, task *v1alpha1.Task) error {
-	if err := r.deleteJob(ctx, task); err != nil {
+	if err := r.stopJob(ctx, task); err != nil {
 		return err
 	}
 
@@ -499,23 +519,26 @@ func (r *Reconciler) endWithoutSite(ctx context.Context, task *v1alpha1.Task) er
 }
 
 // stopCancelled deletes the Job of a task with spec.cancel, unless the Job
-// already finished.
+// already finished (its outcome is reported instead), and its Temporal
+// credentials copy either way. The copy's delete is retried on every pass,
+// even once the Job is gone.
 func (r *Reconciler) stopCancelled(ctx context.Context, task *v1alpha1.Task) error {
 	if !task.Spec.Cancel || task.Status.Phase == "" {
 		return nil
 	}
 
 	job, err := r.ownedJob(ctx, task)
-	if err != nil || job == nil {
+	if err != nil {
 		return err
 	}
-	if done, _, _ := jobFinished(job); done {
-		return nil
+	if job != nil {
+		if done, _, _ := jobFinished(job); !done {
+			if err := r.deleteJob(ctx, task); err != nil {
+				return err
+			}
+		}
 	}
 
-	if err := r.deleteJob(ctx, task); err != nil {
-		return err
-	}
 	return r.deleteTemporalSecret(ctx, task)
 }
 
@@ -700,6 +723,16 @@ func (r *Reconciler) createJob(ctx context.Context, task *v1alpha1.Task, job *ba
 
 // ownedJob returns task's Job, or nil if there's none the Task owns.
 func (r *Reconciler) ownedJob(ctx context.Context, task *v1alpha1.Task) (*batchv1.Job, error) {
+	job, err := r.existingJob(ctx, task)
+	if errors.Is(err, errNameTaken) {
+		return nil, nil
+	}
+	return job, err
+}
+
+// existingJob returns task's Job, or nil if there's none. It returns
+// errNameTaken when a Job the Task doesn't own has its name.
+func (r *Reconciler) existingJob(ctx context.Context, task *v1alpha1.Task) (*batchv1.Job, error) {
 	key := types.NamespacedName{Namespace: task.Namespace, Name: taskjobs.JobName(task.Name)}
 
 	var job batchv1.Job
@@ -711,7 +744,7 @@ func (r *Reconciler) ownedJob(ctx context.Context, task *v1alpha1.Task) (*batchv
 	}
 
 	if !metav1.IsControlledBy(&job, task) {
-		return nil, nil
+		return nil, fmt.Errorf("job %s: %w", key, errNameTaken)
 	}
 	return &job, nil
 }
@@ -759,6 +792,15 @@ func (r *Reconciler) deleteTemporalSecret(ctx context.Context, task *v1alpha1.Ta
 	}
 
 	return nil
+}
+
+// stopJob deletes task's Job, then its Temporal credentials copy, so a
+// report that follows and fails never keeps the copy alive.
+func (r *Reconciler) stopJob(ctx context.Context, task *v1alpha1.Task) error {
+	if err := r.deleteJob(ctx, task); err != nil {
+		return err
+	}
+	return r.deleteTemporalSecret(ctx, task)
 }
 
 // result reads the result task wrote to its result Secret. valid is false

@@ -29,8 +29,10 @@
 // those keys into an Opaque Secret the Task owns (tasks.TemporalSecretName),
 // which only the gated containers mount. The copy is made once: a retry
 // keeps the Task's own copy, and one the Task doesn't own refuses the task.
-// It's deleted as soon as the Job finishes or is cancelled, before any
-// report, and again on every reconcile of a finished Task.
+// It's deleted wherever the Job is deleted, found missing, or found
+// finished, always before the report that follows, so a report that fails
+// never keeps it alive; and again on every reconcile of a finished Task.
+// A Job the Task doesn't own refuses the task before the copy is made.
 //
 // A phase changes only when the data plane acknowledges the report, so a
 // report that fails is worked out again and retried, and a Task is never

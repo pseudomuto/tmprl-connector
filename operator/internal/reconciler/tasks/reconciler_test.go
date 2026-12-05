@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
@@ -1054,7 +1055,7 @@ func TestReconcilerSharesTemporalAccess(t *testing.T) {
 		require.Equal(t, []byte("first"), after.Data["token"], "an edited source isn't copied again")
 	})
 
-	t.Run("a refused task's copy is deleted in the same reconcile", func(t *testing.T) {
+	t.Run("a name-taken refusal leaves no copy", func(t *testing.T) {
 		t.Parallel()
 
 		createTemporalSite(t, "temporal-refused", "temporal-refused-creds")
@@ -1063,16 +1064,8 @@ func TestReconcilerSharesTemporalAccess(t *testing.T) {
 		r := directReconciler(clock)
 		id := uuid.NewString()
 
-		// A Job the Task doesn't own refuses it after its copy is made.
-		foreign := &batchv1.Job{
-			Namespace: directNamespace, Name: taskjobs.JobName(id),
-			Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
-				RestartPolicy: corev1.RestartPolicyNever,
-				Containers:    []corev1.Container{{Name: "main", Image: image}},
-			}}},
-		}
-		require.NoError(t, k8sClient.Create(t.Context(), foreign))
-		t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), foreign) })
+		// A Job the Task doesn't own holds the task's Job name.
+		createForeignJob(t, directNamespace, id)
 
 		task := createTemporalTask(t, directNamespace, id, "temporal-refused", manifest(temporalImage))
 		reconcileUntil(t, r, task, v1alpha1.TaskPhaseAccepted)
@@ -1081,6 +1074,101 @@ func TestReconcilerSharesTemporalAccess(t *testing.T) {
 		got := getTask(t, directNamespace, id)
 		require.Equal(t, v1alpha1.TaskPhaseFailed, got.Status.Phase)
 		require.Equal(t, "a Job or Secret not created for the task already has its name", got.Status.Reason)
+		requireNoTemporalSecret(t, directNamespace, id)
+	})
+
+	t.Run("a name-taken refusal whose report fails leaves no copy", func(t *testing.T) {
+		t.Parallel()
+
+		createTemporalSite(t, "temporal-taken-down", "temporal-taken-down-creds")
+		createTemporalCredentials(t, "temporal-taken-down-creds", map[string][]byte{"token": []byte("tok")})
+		r := directReconciler(&fakeClock{now: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)})
+		id := uuid.NewString()
+		createForeignJob(t, directNamespace, id)
+		failReports(id, "FAILED")
+
+		task := createTemporalTask(t, directNamespace, id, "temporal-taken-down", manifest(temporalImage))
+		reconcileUntil(t, r, task, v1alpha1.TaskPhaseAccepted)
+		_, err := r.Reconcile(t.Context(), request(task))
+		require.Error(t, err, "the FAILED report failed")
+
+		require.Equal(t, v1alpha1.TaskPhaseAccepted, getTask(t, directNamespace, id).Status.Phase)
+		requireNoTemporalSecret(t, directNamespace, id)
+	})
+
+	t.Run("a Job deleted out of band whose report fails leaves no copy", func(t *testing.T) {
+		t.Parallel()
+
+		createTemporalSite(t, "temporal-jobgone", "temporal-jobgone-creds")
+		createTemporalCredentials(t, "temporal-jobgone-creds", map[string][]byte{"token": []byte("tok")})
+		r := directReconciler(&fakeClock{now: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)})
+		id := uuid.NewString()
+		task := createTemporalTask(t, directNamespace, id, "temporal-jobgone", manifest(temporalImage))
+		reconcileUntil(t, r, task, v1alpha1.TaskPhaseRunning)
+		getTemporalSecret(t, directNamespace, id)
+
+		failReports(id, "FAILED")
+		require.NoError(t, k8sClient.Delete(t.Context(), getJob(t, directNamespace, id),
+			client.PropagationPolicy(metav1.DeletePropagationBackground)))
+		_, err := r.Reconcile(t.Context(), request(task))
+		require.Error(t, err, "the FAILED report failed")
+
+		require.Equal(t, v1alpha1.TaskPhaseRunning, getTask(t, directNamespace, id).Status.Phase)
+		requireNoTemporalSecret(t, directNamespace, id)
+	})
+
+	t.Run("a cancel whose report fails leaves no copy", func(t *testing.T) {
+		t.Parallel()
+
+		createTemporalSite(t, "temporal-cancel-down", "temporal-cancel-down-creds")
+		createTemporalCredentials(t, "temporal-cancel-down-creds", map[string][]byte{"token": []byte("tok")})
+		r := directReconciler(&fakeClock{now: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)})
+		id := uuid.NewString()
+		task := createTemporalTask(t, directNamespace, id, "temporal-cancel-down", manifest(temporalImage))
+		reconcileUntil(t, r, task, v1alpha1.TaskPhaseRunning)
+
+		failReports(id, "CANCELLED")
+		patch := client.MergeFrom(task.DeepCopy())
+		task.Spec.Cancel = true
+		require.NoError(t, k8sClient.Patch(t.Context(), task, patch))
+		_, err := r.Reconcile(t.Context(), request(task))
+		require.Error(t, err, "the CANCELLED report failed")
+		requireNoJob(t, directNamespace, id)
+		requireNoTemporalSecret(t, directNamespace, id)
+
+		// A copy whose delete failed is retried with the Job already gone,
+		// even while the Site's credentials can't be used to report.
+		owned := &corev1.Secret{Namespace: directNamespace, Name: taskjobs.TemporalSecretName(id)}
+		require.NoError(t, controllerutil.SetControllerReference(getTask(t, directNamespace, id), owned,
+			k8sClient.Scheme()))
+		require.NoError(t, k8sClient.Create(t.Context(), owned))
+		require.NoError(t, k8sClient.Delete(t.Context(),
+			&corev1.Secret{Namespace: namespace, Name: "temporal-cancel-down-tls"}))
+		reconcile(t, r, task)
+		requireNoTemporalSecret(t, directNamespace, id)
+	})
+
+	t.Run("a Job that finishes before RUNNING is acknowledged leaves no copy", func(t *testing.T) {
+		t.Parallel()
+
+		createTemporalSite(t, "temporal-early", "temporal-early-creds")
+		createTemporalCredentials(t, "temporal-early-creds", map[string][]byte{"token": []byte("tok")})
+		r := directReconciler(&fakeClock{now: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)})
+		id := uuid.NewString()
+		task := createTemporalTask(t, directNamespace, id, "temporal-early", manifest(temporalImage))
+		reconcileUntil(t, r, task, v1alpha1.TaskPhaseAccepted)
+
+		failReports(id, "RUNNING")
+		_, err := r.Reconcile(t.Context(), request(task))
+		require.Error(t, err, "the RUNNING report failed")
+		getTemporalSecret(t, directNamespace, id)
+
+		finishJob(t, directNamespace, id, batchv1.JobComplete, "")
+		_, err = r.Reconcile(t.Context(), request(task))
+		require.Error(t, err, "the RUNNING report failed again")
+
+		require.Equal(t, v1alpha1.TaskPhaseAccepted, getTask(t, directNamespace, id).Status.Phase)
+		getJob(t, directNamespace, id)
 		requireNoTemporalSecret(t, directNamespace, id)
 	})
 
@@ -1273,6 +1361,33 @@ func createTemporalTask(t *testing.T, ns, id, site, manifest string) *v1alpha1.T
 // task named id.
 func temporalSecretKey(ns, id string) types.NamespacedName {
 	return types.NamespacedName{Namespace: ns, Name: taskjobs.TemporalSecretName(id)}
+}
+
+// createForeignJob creates a Job no Task owns under the name of the task
+// named id in ns, deleted when the test ends.
+func createForeignJob(t *testing.T, ns, id string) {
+	t.Helper()
+
+	foreign := &batchv1.Job{
+		Namespace: ns, Name: taskjobs.JobName(id),
+		Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+			RestartPolicy: corev1.RestartPolicyNever,
+			Containers:    []corev1.Container{{Name: "main", Image: image}},
+		}}},
+	}
+	require.NoError(t, k8sClient.Create(t.Context(), foreign))
+	t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), foreign) })
+}
+
+// failReports makes the data plane fail every report of state for the
+// task named id, as if it were down.
+func failReports(id, state string) {
+	fakeDP.answer(id, func(r dataplane.Report) error {
+		if r.State == state {
+			return status.Error(codes.Unavailable, "try again later")
+		}
+		return nil
+	})
 }
 
 // getTemporalSecret returns the Temporal credentials copy of the task
