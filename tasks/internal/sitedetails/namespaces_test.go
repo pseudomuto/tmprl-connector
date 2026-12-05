@@ -27,12 +27,13 @@ type (
 		pages   [][]*workflowservice.DescribeNamespaceResponse
 		listErr error
 
-		mu       sync.Mutex
-		queries  []string
-		countErr error
-		counts   func(namespace, query string) int64
-		sample   []*workflow.WorkflowExecutionInfo
-		block    func()
+		mu        sync.Mutex
+		queries   []string
+		countErr  error
+		sampleErr error
+		counts    func(namespace, query string) int64
+		sample    []*workflow.WorkflowExecutionInfo
+		block     func()
 	}
 
 	nsOperator struct {
@@ -101,8 +102,10 @@ func TestCollectNamespaces(t *testing.T) {
 	t.Run("counts use the window", func(t *testing.T) {
 		t.Parallel()
 
+		// A retention longer than the window keeps every workflow that
+		// closed in it, so the window is counted whole.
 		fe := &nsFrontend{
-			pages: [][]*workflowservice.DescribeNamespaceResponse{{describeNS("orders", time.Hour)}},
+			pages: [][]*workflowservice.DescribeNamespaceResponse{{describeNS("orders", 720*time.Hour)}},
 			counts: func(_, q string) int64 {
 				if q == `ExecutionStatus = "Running"` {
 					return 7
@@ -129,10 +132,48 @@ func TestCollectNamespaces(t *testing.T) {
 		require.Equal(t, int64(42), *n.StartedInWindow)
 		require.Equal(t, 15.0, *n.MeanHistoryLength)
 		require.InDelta(t, 42.0*15/604800, *n.AvgAps, 1e-12) // the estimate
+		require.Empty(t, n.CountedOver)
 
 		raw, err := json.Marshal(n)
 		require.NoError(t, err)
 		require.NotContains(t, string(raw), "eanHistory")
+		require.NotContains(t, string(raw), "countedOver")
+	})
+
+	t.Run("a retention shorter than the window narrows the counts", func(t *testing.T) {
+		t.Parallel()
+
+		// Closed workflows older than the retention are gone, so counting
+		// the whole window would miss them: count the retention instead.
+		for _, tc := range []struct {
+			retention time.Duration
+			span      time.Duration
+			counted   string
+		}{
+			{retention: 24 * time.Hour, span: 24 * time.Hour, counted: "24h"},
+			{retention: 90 * time.Minute, span: 90 * time.Minute, counted: "5400s"},
+			{retention: 168 * time.Hour, span: 168 * time.Hour},
+			{retention: 0, span: 168 * time.Hour}, // unknown: the window
+		} {
+			fe := &nsFrontend{
+				pages:  [][]*workflowservice.DescribeNamespaceResponse{{describeNS("orders", tc.retention)}},
+				counts: func(string, string) int64 { return 42 },
+				sample: []*workflow.WorkflowExecutionInfo{{HistoryLength: 10}, {HistoryLength: 20}},
+			}
+			r, err := nsCollector(t, fe, nil).Collect(t.Context())
+			require.NoError(t, err)
+
+			since := collectedAt.Add(-tc.span).Format(time.RFC3339)
+			require.ElementsMatch(t, []string{
+				`ExecutionStatus = "Running"`,
+				`StartTime > "` + since + `"`,
+				`ExecutionStatus != "Running" AND CloseTime > "` + since + `"`,
+			}, fe.queries, tc.retention)
+
+			n := r.Namespaces[0]
+			require.InDelta(t, 42.0*15/tc.span.Seconds(), *n.AvgAps, 1e-12, tc.retention)
+			require.Equal(t, tc.counted, n.CountedOver, tc.retention)
+		}
 	})
 
 	t.Run("an empty sample leaves the mean history length unknown", func(t *testing.T) {
@@ -165,6 +206,33 @@ func TestCollectNamespaces(t *testing.T) {
 				require.Nil(t, n.MeanHistoryLength)
 			}
 			require.Empty(t, r.NamespacesError)
+		}
+	})
+
+	t.Run("a failed sample is a request failure, not missing visibility", func(t *testing.T) {
+		t.Parallel()
+
+		// The counts worked, so visibility is advanced: a list that fails
+		// with the same codes failed for another reason.
+		for _, code := range []codes.Code{codes.InvalidArgument, codes.Unimplemented, codes.Internal} {
+			c := nsCollector(t, &nsFrontend{
+				pages:     [][]*workflowservice.DescribeNamespaceResponse{{describeNS("a", time.Hour)}},
+				counts:    func(string, string) int64 { return 3 },
+				sample:    []*workflow.WorkflowExecutionInfo{{HistoryLength: 10}},
+				sampleErr: status.Error(code, "list failed at 10.0.0.4"),
+			}, nil)
+			r, err := c.Collect(t.Context())
+			require.NoError(t, err)
+
+			n := r.Namespaces[0]
+			want := "request failed"
+			if code == codes.Unimplemented {
+				want = "not supported by this server"
+			}
+			require.Equal(t, want, n.Error, code.String())
+			require.Equal(t, int64(3), *n.StartedInWindow, code.String())
+			require.Nil(t, n.MeanHistoryLength, code.String())
+			require.Nil(t, n.AvgAps, code.String())
 		}
 	})
 
@@ -307,6 +375,9 @@ func (f *nsFrontend) ListWorkflowExecutions(
 	}
 	if f.countErr != nil {
 		return nil, f.countErr
+	}
+	if f.sampleErr != nil {
+		return nil, f.sampleErr
 	}
 	return &workflowservice.ListWorkflowExecutionsResponse{Executions: f.sample}, nil
 }

@@ -47,9 +47,20 @@
 // Every namespace gets an estimate when Prometheus isn't configured, has no
 // series for either name (throughput.error is "metric not found"), or fails a
 // query ("prometheus query failed"), and so does any namespace that isn't
-// measured. The estimate is the workflows started in the window times their
-// mean history length, over the window, and no peak is known. Without
-// measured totals, the total sums the known averages.
+// measured. Each namespace's apsSource says which it got ("prometheus" or
+// "estimate", left out when its APS is unknown), so a measured report still
+// shows the namespaces it estimated. The estimate is the workflows started
+// in the namespace's span times their mean history length, over the span,
+// and no peak is known. The span is the window, or the namespace's retention
+// when that's shorter: closed workflows are deleted after the retention, so
+// counting further back would miss them. A namespace counted over less than
+// the window says so in countedOver. Without measured totals, the total sums
+// the known averages and throughput.source is "estimate".
+//
+// The mean history length comes from one page of the workflows that closed
+// in the span. Only a failed count means the visibility store can't count
+// ("advanced visibility isn't enabled"); a sample that fails after the
+// counts worked is any other request failure, and leaves the mean unknown.
 //
 // The build-info metric is `build_information`, a gauge of 1 per service
 // (service_name is frontend, history, matching, or worker), labeled
@@ -63,7 +74,8 @@
 // There's one series per service per process (Prometheus adds instance), so
 // the report counts the instances per build_version, which is the number of
 // processes running each version. Without the metric, the versions are the
-// frontend's version alone, on every node the admin API counted.
+// frontend's version alone, with nodes null: the API can't tell which node
+// runs which version.
 //
 // Neither `service_requests` (every RPC, polls included) nor
 // `state_transition_count` is an action count, so they aren't used.

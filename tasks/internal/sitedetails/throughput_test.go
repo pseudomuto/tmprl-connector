@@ -129,6 +129,7 @@ func TestCollectThroughput(t *testing.T) {
 		for _, n := range r.Namespaces {
 			require.InDelta(t, est, *n.AvgAps, 1e-12, n.Name)
 			require.Nil(t, n.PeakAps, n.Name)
+			require.Equal(t, "estimate", n.ApsSource, n.Name)
 		}
 		require.Contains(t, prom.queries,
 			`sum by (namespace) (increase(action_total[604800s])) / 604800`)
@@ -181,10 +182,16 @@ func TestCollectThroughput(t *testing.T) {
 		r, err := c.Collect(t.Context())
 		require.NoError(t, err)
 
-		quiet := namespacesByName(r)["quiet"]
+		byName := namespacesByName(r)
+		quiet := byName["quiet"]
 		require.InDelta(t, 42.0*15/604800, *quiet.AvgAps, 1e-12)
 		require.Nil(t, quiet.PeakAps)
 		require.Equal(t, 4.0, *r.Throughput.TotalAvgAps, "the measured total")
+		require.Equal(t, "prometheus", r.Throughput.Source)
+
+		// A measured report still says which namespaces were estimated.
+		require.Equal(t, "estimate", quiet.ApsSource)
+		require.Equal(t, "prometheus", byName["orders"].ApsSource)
 	})
 
 	t.Run("a query error reports prometheus query failed and falls back", func(t *testing.T) {
@@ -252,6 +259,7 @@ func TestCollectThroughput(t *testing.T) {
 
 		require.Equal(t, sitedetails.Throughput{Source: "estimate"}, r.Throughput)
 		require.Nil(t, r.Namespaces[0].AvgAps)
+		require.Empty(t, r.Namespaces[0].ApsSource, "no APS, so no source")
 
 		raw, err := json.Marshal(r.Throughput)
 		require.NoError(t, err)
@@ -279,7 +287,9 @@ func TestCollectThroughput(t *testing.T) {
 		require.InDelta(t, est, *byName["orders"].AvgAps, 1e-12)
 		require.Nil(t, byName["orders"].PeakAps)
 		require.Equal(t, 3.0, *byName["payments"].AvgAps)
-		require.Equal(t, "estimate", r.Throughput.Source)
+		require.Equal(t, "prometheus", byName["payments"].ApsSource)
+		require.Equal(t, "estimate", byName["orders"].ApsSource)
+		require.Equal(t, "estimate", r.Throughput.Source, "the total is a sum, not measured")
 		require.InDelta(t, 3+est, *r.Throughput.TotalAvgAps, 1e-12)
 		require.Nil(t, r.Throughput.TotalPeakAps)
 		_, err = json.Marshal(r)
@@ -368,7 +378,7 @@ func TestCollectThroughput(t *testing.T) {
 		r, err := c.Collect(t.Context())
 		require.NoError(t, err)
 		require.Equal(t, "prometheus query failed", r.Throughput.Error)
-		require.Equal(t, []sitedetails.Version{{Version: "1.29.1", Nodes: 14}}, r.Versions)
+		require.Equal(t, []sitedetails.Version{{Version: "1.29.1"}}, r.Versions)
 	})
 
 	t.Run("every query is evaluated at the collection time", func(t *testing.T) {
@@ -411,14 +421,16 @@ func TestCollectVersions(t *testing.T) {
 		require.Contains(t, prom.queries,
 			`count by (build_version) (count by (build_version, instance) (build_information{job="temporal"}))`)
 		require.Equal(t, []sitedetails.Version{
-			{Version: "1.31.0", Nodes: 1},
-			{Version: "1.32.2", Nodes: 3},
+			{Version: "1.31.0", Nodes: new(1)},
+			{Version: "1.32.2", Nodes: new(3)},
 		}, r.Versions)
 	})
 
 	t.Run("without the build-info metric it's the frontend's version", func(t *testing.T) {
 		t.Parallel()
 
+		// The API can't tell which node runs which version, so the nodes
+		// are unknown rather than every node counted.
 		failing := &fakeProm{respond: func(string) (model.Value, error) {
 			return nil, errors.New("connection refused")
 		}}
@@ -426,12 +438,11 @@ func TestCollectVersions(t *testing.T) {
 			name  string
 			prom  sitedetails.PromQuerier
 			nodes bool
-			want  int
 		}{
-			{name: "no prometheus, on every node", nodes: true, want: 14},
-			{name: "no series, on every node", prom: &fakeProm{}, nodes: true, want: 14},
-			{name: "a failed query, on every node", prom: failing, nodes: true, want: 14},
-			{name: "no node counts, on 0 nodes", prom: &fakeProm{}, want: 0},
+			{name: "no prometheus", nodes: true},
+			{name: "no series", prom: &fakeProm{}, nodes: true},
+			{name: "a failed query", prom: failing, nodes: true},
+			{name: "no node counts", prom: &fakeProm{}},
 		}
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
@@ -444,7 +455,11 @@ func TestCollectVersions(t *testing.T) {
 				}
 				r, err := c.Collect(t.Context())
 				require.NoError(t, err)
-				require.Equal(t, []sitedetails.Version{{Version: "1.29.1", Nodes: tc.want}}, r.Versions)
+				require.Equal(t, []sitedetails.Version{{Version: "1.29.1"}}, r.Versions)
+
+				raw, err := json.Marshal(r.Versions)
+				require.NoError(t, err)
+				require.JSONEq(t, `[{"version":"1.29.1","nodes":null}]`, string(raw))
 			})
 		}
 	})
@@ -509,13 +524,14 @@ func actionResponder(metric string, d promData) func(string) (model.Value, error
 }
 
 // tpCollector builds a collector whose cluster has the named namespaces, each
-// with 42 workflows started in the window and a mean history length of 15.
+// with 42 workflows started in the window and a mean history length of 15,
+// and a retention longer than the window.
 func tpCollector(t *testing.T, names ...string) *sitedetails.Collector {
 	t.Helper()
 
 	var page []*workflowservice.DescribeNamespaceResponse
 	for _, n := range names {
-		page = append(page, describeNS(n, time.Hour))
+		page = append(page, describeNS(n, 720*time.Hour))
 	}
 	return nsCollector(t, &nsFrontend{
 		pages:  [][]*workflowservice.DescribeNamespaceResponse{page},

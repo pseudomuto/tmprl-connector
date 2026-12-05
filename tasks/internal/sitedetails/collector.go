@@ -93,10 +93,12 @@ type (
 		Error  string
 	}
 
-	// Version counts the nodes running one server version.
+	// Version counts the nodes running one server version. Nodes is nil
+	// when unknown: without the build-info metric, the version is the
+	// frontend's, and which nodes run it can't be told.
 	Version struct {
 		Version string `json:"version"`
-		Nodes   int    `json:"nodes"`
+		Nodes   *int   `json:"nodes"`
 	}
 
 	// Throughput is the cluster's total actions per second over the window.
@@ -115,22 +117,34 @@ type (
 	// Namespace describes one namespace and its load. A nil count or rate is
 	// unknown, which is never the same as zero.
 	Namespace struct {
-		Name                   string   `json:"name"`
-		State                  string   `json:"state"`
-		Retention              string   `json:"retention"`
-		Archival               bool     `json:"archival"`
-		Global                 bool     `json:"global"`
-		CustomSearchAttributes int      `json:"customSearchAttributes"`
-		OpenWorkflows          *int64   `json:"openWorkflows"`
-		StartedInWindow        *int64   `json:"startedInWindow"`
-		AvgAps                 *float64 `json:"avgAps"`
-		PeakAps                *float64 `json:"peakAps"`
-		Error                  string   `json:"error"`
+		Name                   string `json:"name"`
+		State                  string `json:"state"`
+		Retention              string `json:"retention"`
+		Archival               bool   `json:"archival"`
+		Global                 bool   `json:"global"`
+		CustomSearchAttributes int    `json:"customSearchAttributes"`
+		OpenWorkflows          *int64 `json:"openWorkflows"`
+		StartedInWindow        *int64 `json:"startedInWindow"`
+		// CountedOver is what StartedInWindow (and the estimate) span when
+		// the namespace's retention is shorter than the window: workflows
+		// that closed before it are gone, so only the retention is counted.
+		// Empty when it's the whole window.
+		CountedOver string   `json:"countedOver,omitempty"`
+		AvgAps      *float64 `json:"avgAps"`
+		PeakAps     *float64 `json:"peakAps"`
+		// ApsSource says where AvgAps came from: "prometheus" or
+		// "estimate". Empty when AvgAps is unknown.
+		ApsSource string `json:"apsSource,omitempty"`
+		Error     string `json:"error"`
 
 		// MeanHistoryLength is the mean event count of a sample of the
 		// workflows that closed in the window, for the APS estimate. Nil
 		// when unknown or the sample was empty. It isn't in the report.
 		MeanHistoryLength *float64 `json:"-"`
+
+		// span is how far back StartedInWindow and the sample reach: the
+		// window, or the retention when that's shorter.
+		span time.Duration
 	}
 )
 
@@ -152,7 +166,7 @@ func (c *Collector) Collect(ctx context.Context) (*Report, error) {
 	r.Nodes = c.nodes(ctx)
 	r.Namespaces, r.NamespacesError = c.namespaces(ctx)
 	r.Throughput = c.throughput(ctx, r.Namespaces)
-	r.Versions = c.versions(ctx, r.Cluster.ServerVersion, r.Nodes)
+	r.Versions = c.versions(ctx, r.Cluster.ServerVersion)
 
 	// The throughput needs every namespace, so the cap comes last.
 	r.Namespaces, r.NamespacesTruncated = finalizeNamespaces(r.Namespaces)

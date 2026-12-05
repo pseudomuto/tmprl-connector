@@ -90,7 +90,10 @@ func (c *Collector) throughput(ctx context.Context, namespaces []Namespace) Thro
 		if avg == nil && peak == nil {
 			estimateNamespace(ns, c.Window)
 		} else {
-			ns.AvgAps, ns.PeakAps = avg, peak
+			ns.AvgAps, ns.PeakAps, ns.ApsSource = avg, peak, ""
+			if avg != nil {
+				ns.ApsSource = "prometheus"
+			}
 		}
 		if m.totalAvg == nil && ns.AvgAps != nil {
 			t.TotalAvgAps = addTo(t.TotalAvgAps, *ns.AvgAps)
@@ -101,10 +104,9 @@ func (c *Collector) throughput(ctx context.Context, namespaces []Namespace) Thro
 
 // versions counts the processes running each server version, from the
 // build-info metric. Without it (no Prometheus, a failed query, or no
-// series), it's the frontend's version alone, on every node when the node
-// counts are known and on 0 when they aren't: the API can't tell which node
-// runs which version.
-func (c *Collector) versions(ctx context.Context, frontend string, nodes Nodes) []Version {
+// series), it's the frontend's version alone with the nodes unknown: the
+// API can't tell which node runs which version.
+func (c *Collector) versions(ctx context.Context, frontend string) []Version {
 	if c.Prometheus != nil {
 		vec, err := c.query(ctx, fmt.Sprintf(
 			"count by (build_version) (count by (build_version, instance) (%s))",
@@ -116,12 +118,7 @@ func (c *Collector) versions(ctx context.Context, frontend string, nodes Nodes) 
 			return out
 		}
 	}
-
-	total := 0
-	for _, n := range nodes.Counts {
-		total += n
-	}
-	return []Version{{Version: frontend, Nodes: total}}
+	return []Version{{Version: frontend}}
 }
 
 // estimate fills each namespace's average APS from its workflows (see
@@ -343,23 +340,28 @@ func versionCounts(vec model.Vector) []Version {
 		}
 		out = append(out, Version{
 			Version: strings.ReplaceAll(v, "_", "."),
-			Nodes:   int(s.Value),
+			Nodes:   new(int(s.Value)),
 		})
 	}
 	slices.SortFunc(out, func(a, b Version) int { return strings.Compare(a.Version, b.Version) })
 	return out
 }
 
-// estimateNamespace sets ns's average APS to the workflows started in the
-// window times their mean history length, spread over the window, and
-// leaves it unknown when either is. No peak can be estimated.
+// estimateNamespace sets ns's average APS to the workflows started in its
+// span (the window, or its retention when shorter) times their mean history
+// length, spread over that span, and leaves it unknown when either is. No
+// peak can be estimated.
 func estimateNamespace(ns *Namespace, window time.Duration) {
-	ns.AvgAps, ns.PeakAps = nil, nil
+	ns.AvgAps, ns.PeakAps, ns.ApsSource = nil, nil, ""
 	if ns.StartedInWindow == nil || ns.MeanHistoryLength == nil {
 		return
 	}
-	aps := float64(*ns.StartedInWindow) * *ns.MeanHistoryLength / window.Seconds()
-	ns.AvgAps = &aps
+	span := ns.span
+	if span <= 0 {
+		span = window
+	}
+	aps := float64(*ns.StartedInWindow) * *ns.MeanHistoryLength / span.Seconds()
+	ns.AvgAps, ns.ApsSource = &aps, "estimate"
 }
 
 // addTo adds v to a total that may not have been started yet.

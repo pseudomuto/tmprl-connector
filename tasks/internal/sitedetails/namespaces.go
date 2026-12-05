@@ -42,13 +42,18 @@ func (c *Collector) namespaces(ctx context.Context) ([]Namespace, string) {
 		return nil, sectionError(err)
 	}
 
-	since := c.Now().Add(-c.Window).UTC().Format(time.RFC3339)
+	now := c.Now()
 	out := make([]Namespace, len(list))
 
 	var g errgroup.Group
 	g.SetLimit(namespaceConcurrency)
 	for i, d := range list {
 		out[i] = describeNamespace(d)
+		out[i].span = countSpan(c.Window, d)
+		if out[i].span < c.Window {
+			out[i].CountedOver = formatRetention(out[i].span)
+		}
+		since := now.Add(-out[i].span).UTC().Format(time.RFC3339)
 		g.Go(func() error {
 			c.fillNamespace(ctx, &out[i], since)
 			return nil
@@ -86,17 +91,21 @@ func (c *Collector) listNamespaces(ctx context.Context) ([]*workflowservice.Desc
 
 // fillNamespace adds the search attribute count and the workflow counts to
 // ns. The first failure sets its Error, and what couldn't be read stays nil.
+// Only a failed count means the visibility store can't count: once the
+// counts worked, a failed sample is any other failure.
 func (c *Collector) fillNamespace(ctx context.Context, ns *Namespace, since string) {
-	fail := func(what string, err error) {
+	fail := func(what string, err error, msg string) {
 		c.Log.WarnContext(ctx, what, "namespace", ns.Name, "error", err)
-		if ns.Error != "" {
-			return
+		if ns.Error == "" {
+			ns.Error = msg
 		}
+	}
+	countFailed := func(what string, err error) {
 		switch status.Code(err) {
 		case codes.InvalidArgument, codes.Unimplemented:
-			ns.Error = noAdvancedVisibility
+			fail(what, err, noAdvancedVisibility)
 		default:
-			ns.Error = sectionError(err)
+			fail(what, err, sectionError(err))
 		}
 	}
 
@@ -104,22 +113,21 @@ func (c *Collector) fillNamespace(ctx context.Context, ns *Namespace, since stri
 		Namespace: ns.Name,
 	})
 	if err != nil {
-		ns.Error = sectionError(err)
-		c.Log.WarnContext(ctx, "listing the search attributes", "namespace", ns.Name, "error", err)
+		fail("listing the search attributes", err, sectionError(err))
 	} else {
 		ns.CustomSearchAttributes = len(attrs.GetCustomAttributes())
 	}
 
 	open, err := c.count(ctx, ns.Name, `ExecutionStatus = "Running"`)
 	if err != nil {
-		fail("counting the open workflows", err)
+		countFailed("counting the open workflows", err)
 		return
 	}
 	ns.OpenWorkflows = &open
 
 	started, err := c.count(ctx, ns.Name, fmt.Sprintf("StartTime > %q", since))
 	if err != nil {
-		fail("counting the started workflows", err)
+		countFailed("counting the started workflows", err)
 		return
 	}
 	ns.StartedInWindow = &started
@@ -130,7 +138,7 @@ func (c *Collector) fillNamespace(ctx context.Context, ns *Namespace, since stri
 		Query:     fmt.Sprintf(`ExecutionStatus != "Running" AND CloseTime > %q`, since),
 	})
 	if err != nil {
-		fail("sampling the closed workflows", err)
+		fail("sampling the closed workflows", err, sectionError(err))
 		return
 	}
 	if execs := resp.GetExecutions(); len(execs) > 0 {
@@ -168,6 +176,17 @@ func describeNamespace(d *workflowservice.DescribeNamespaceResponse) Namespace {
 			cfg.GetVisibilityArchivalState() == enumspb.ARCHIVAL_STATE_ENABLED,
 		Global: d.GetIsGlobalNamespace(),
 	}
+}
+
+// countSpan is how far back a namespace's workflows are counted: the
+// window, or its retention when that's shorter, since workflows that closed
+// before the retention are deleted and counting further back would miss
+// them. An unknown (zero) retention counts the whole window.
+func countSpan(window time.Duration, d *workflowservice.DescribeNamespaceResponse) time.Duration {
+	if r := d.GetConfig().GetWorkflowExecutionRetentionTtl().AsDuration(); r > 0 && r < window {
+		return r
+	}
+	return window
 }
 
 // formatRetention writes whole hours as "72h" and anything else as whole
