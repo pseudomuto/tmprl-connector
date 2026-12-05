@@ -128,7 +128,7 @@ func TestCollectNamespaces(t *testing.T) {
 		require.Equal(t, int64(7), *n.OpenWorkflows)
 		require.Equal(t, int64(42), *n.StartedInWindow)
 		require.Equal(t, 15.0, *n.MeanHistoryLength)
-		require.Nil(t, n.AvgAps)
+		require.InDelta(t, 42.0*15/604800, *n.AvgAps, 1e-12) // the estimate
 
 		raw, err := json.Marshal(n)
 		require.NoError(t, err)
