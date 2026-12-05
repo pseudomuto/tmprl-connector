@@ -15,18 +15,41 @@
 //
 //	action{action_type="grpc_StartWorkflowExecution",namespace="default",operation="StartWorkflowExecution",service_name="frontend"} 5
 //
-// Throughput is sum by (namespace) of its rate. The namespace label is not
-// the namespace's name: the server's default metrics framework (tally)
-// replaces every character outside [A-Za-z0-9_] in label values with "_", so
-// "probe-ns" is namespace="probe_ns", "probe.dot.ns" is
-// namespace="probe_dot_ns", and the system namespace is
-// namespace="temporal_system". Match a namespace by sanitizing its name the
-// same way, and treat two names that sanitize alike as ambiguous. A server
-// configured with the opentelemetry framework instead adds `_total` (unless
-// withoutCounterSuffix is set) and doesn't sanitize, so select both names
-// (`{__name__=~"action|action_total"}`). Prometheus 3 notes that `action`
-// "might not be a counter" in rate queries because of the missing suffix;
-// that's informational and the query still succeeds.
+// Throughput comes from this counter. The report asks for `action` first and,
+// if none of its queries return a series, for `action_total`, which a server
+// configured with the opentelemetry framework emits instead (unless
+// withoutCounterSuffix is set). Per namespace and in total, the average is the
+// window's increase over the coverage (below), and the peak is the highest
+// 5-minute rate in the window. Every duration is whole seconds ("604800s"),
+// since PromQL rejects time.Duration's "168h0m0s". Prometheus 3 notes that
+// `action` "might not be a counter" in rate queries because of the missing
+// suffix; that's informational and the query still succeeds. The totals cover
+// the whole cluster, temporal-system included.
+//
+// Prometheus can hold less than the window (its retention, or a server that
+// started since), so the averages divide by the coverage instead of the
+// window: the time since the counter's oldest sample in the window
+// (`min(min_over_time(timestamp(action)[<window>s:5m]))`), in whole seconds
+// and at most the window. When that's unknown, the coverage is the window.
+// The report's throughput.coverage says which it was.
+//
+// The namespace label is not always the namespace's name: the server's
+// default metrics framework (tally) replaces every character outside
+// [A-Za-z0-9_] in label values with "_", so "probe-ns" is
+// namespace="probe_ns", "probe.dot.ns" is namespace="probe_dot_ns", and the
+// system namespace is namespace="temporal_system". The opentelemetry
+// framework doesn't sanitize. So a name with a character tally would replace
+// matches a series carrying the name itself, which tally can't produce;
+// otherwise it matches its sanitized name, unless another namespace,
+// temporal-system included, sanitizes the same way, in which case they share
+// one series and neither is measured.
+//
+// Every namespace gets an estimate when Prometheus isn't configured, has no
+// series for either name (throughput.error is "metric not found"), or fails a
+// query ("prometheus query failed"), and so does any namespace that isn't
+// measured. The estimate is the workflows started in the window times their
+// mean history length, over the window, and no peak is known. Without
+// measured totals, the total sums the known averages.
 //
 // The build-info metric is `build_information`, a gauge of 1 per service
 // (service_name is frontend, history, matching, or worker), labeled
@@ -38,17 +61,12 @@
 //	build_information{build_date="2026_11_13T16_55_40Z",build_platform="arm64",build_version="1_32_2",git_revision="915a6e982d587c8b40feb3d82c3d8947c8e9e742",go_version="go1_26_11",service_name="frontend"} 1
 //
 // There's one series per service per process (Prometheus adds instance), so
-// count by (build_version) counts services, not processes: the dev server's
-// single process reports 4. Where each pod runs one service, as in most
-// deployments, that's the node count per version. build_age carries the
-// same labels.
+// the report counts the instances per build_version, which is the number of
+// processes running each version. Without the metric, the versions are the
+// frontend's version alone, on every node the admin API counted.
 //
-// Fallbacks, both present per namespace in the same scrape:
-// `service_requests` (counter; namespace, operation, service_name), which
-// counts every RPC including polls and so overstates actions, and
-// `state_transition_count` (histogram; `_sum`, `_count`, `_bucket` with
-// namespace, namespace_state, operation, service_name). Neither is an
-// action count; use them only if `action` is missing, and say so.
+// Neither `service_requests` (every RPC, polls included) nor
+// `state_transition_count` is an action count, so they aren't used.
 //
 // # Admin API
 //

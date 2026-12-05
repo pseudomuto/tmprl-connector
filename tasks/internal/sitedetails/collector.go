@@ -105,7 +105,11 @@ type (
 		Source       string   `json:"source"`
 		TotalAvgAps  *float64 `json:"totalAvgAps"`
 		TotalPeakAps *float64 `json:"totalPeakAps"`
-		Error        string   `json:"error"`
+		// Coverage is how much of the window the measured averages span:
+		// Prometheus can hold less than the window (its retention, or a
+		// server that started since). Set only when measured.
+		Coverage string `json:"coverage,omitempty"`
+		Error    string `json:"error"`
 	}
 
 	// Namespace describes one namespace and its load. A nil count or rate is

@@ -40,6 +40,10 @@ type (
 	// promData is what each throughput query returns.
 	promData struct {
 		nsAvg, nsPeak, totalAvg, totalPeak model.Vector
+
+		// oldest is the coverage query's result, the oldest sample's Unix
+		// time in seconds; nil gives no series.
+		oldest model.Vector
 	}
 )
 
@@ -97,6 +101,7 @@ func TestCollectThroughput(t *testing.T) {
 			Source:       "prometheus",
 			TotalAvgAps:  new(4.0),
 			TotalPeakAps: new(15.0),
+			Coverage:     "168h", // no oldest sample: the whole window
 		}, r.Throughput)
 		byName := namespacesByName(r)
 		require.Equal(t, 2.5, *byName["orders"].AvgAps)
@@ -281,6 +286,91 @@ func TestCollectThroughput(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("coverage shorter than the window divides by the coverage and reports it", func(t *testing.T) {
+		t.Parallel()
+
+		// Prometheus holds 15 days of a 30-day window.
+		d := measured
+		d.oldest = vector(map[string]float64{"": float64(collectedAt.Add(-360 * time.Hour).Unix())})
+		prom := &fakeProm{respond: actionResponder("action", d)}
+		c := tpCollector(t, "orders")
+		c.Window = 720 * time.Hour
+		c.Prometheus = prom
+		r, err := c.Collect(t.Context())
+		require.NoError(t, err)
+
+		require.Contains(t, prom.queries,
+			`min(min_over_time(timestamp(action)[2592000s:5m]))`)
+		require.Contains(t, prom.queries,
+			`sum by (namespace) (increase(action[2592000s])) / 1296000`)
+		require.Contains(t, prom.queries, `sum(increase(action[2592000s])) / 1296000`)
+		require.Equal(t, "prometheus", r.Throughput.Source)
+		require.Equal(t, "360h", r.Throughput.Coverage)
+	})
+
+	t.Run("coverage at least the window uses the window", func(t *testing.T) {
+		t.Parallel()
+
+		for _, age := range []time.Duration{168 * time.Hour, 1000 * time.Hour} {
+			d := measured
+			d.oldest = vector(map[string]float64{"": float64(collectedAt.Add(-age).Unix())})
+			prom := &fakeProm{respond: actionResponder("action", d)}
+			c := tpCollector(t, "orders")
+			c.Prometheus = prom
+			r, err := c.Collect(t.Context())
+			require.NoError(t, err)
+
+			require.Contains(t, prom.queries,
+				`sum by (namespace) (increase(action[604800s])) / 604800`, age)
+			require.Contains(t, prom.queries, `sum(increase(action[604800s])) / 604800`, age)
+			require.Equal(t, "168h", r.Throughput.Coverage, age)
+		}
+	})
+
+	t.Run("coverage that isn't whole hours is whole seconds", func(t *testing.T) {
+		t.Parallel()
+
+		d := measured
+		d.oldest = vector(map[string]float64{"": float64(collectedAt.Unix()) - 5400.7})
+		prom := &fakeProm{respond: actionResponder("action", d)}
+		c := tpCollector(t, "orders")
+		c.Prometheus = prom
+		r, err := c.Collect(t.Context())
+		require.NoError(t, err)
+
+		require.Contains(t, prom.queries, `sum(increase(action[604800s])) / 5400`)
+		require.Equal(t, "5400s", r.Throughput.Coverage)
+	})
+
+	t.Run("an unusable oldest sample uses the window", func(t *testing.T) {
+		t.Parallel()
+
+		future := float64(collectedAt.Add(time.Hour).Unix())
+		for _, oldest := range []float64{math.NaN(), math.Inf(-1), future} {
+			d := measured
+			d.oldest = vector(map[string]float64{"": oldest})
+			prom := &fakeProm{respond: actionResponder("action", d)}
+			c := tpCollector(t, "orders")
+			c.Prometheus = prom
+			r, err := c.Collect(t.Context())
+			require.NoError(t, err)
+
+			require.Contains(t, prom.queries, `sum(increase(action[604800s])) / 604800`, oldest)
+			require.Equal(t, "168h", r.Throughput.Coverage, oldest)
+		}
+	})
+
+	t.Run("no result and no error reports prometheus query failed", func(t *testing.T) {
+		t.Parallel()
+
+		c := tpCollector(t, "orders")
+		c.Prometheus = &fakeProm{respond: func(string) (model.Value, error) { return nil, nil }}
+		r, err := c.Collect(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, "prometheus query failed", r.Throughput.Error)
+		require.Equal(t, []sitedetails.Version{{Version: "1.29.1", Nodes: 14}}, r.Versions)
+	})
+
 	t.Run("every query is evaluated at the collection time", func(t *testing.T) {
 		t.Parallel()
 
@@ -395,11 +485,17 @@ func vector(values map[string]float64) model.Vector {
 // other query with no series.
 func actionResponder(metric string, d promData) func(string) (model.Value, error) {
 	return func(q string) (model.Value, error) {
-		if !strings.Contains(q, metric+"[") && !strings.Contains(q, metric+"{") {
+		if !strings.Contains(q, metric+"[") && !strings.Contains(q, metric+"{") &&
+			!strings.Contains(q, metric+")") {
 			return model.Vector{}, nil
 		}
 		perNamespace := strings.Contains(q, "by (namespace)")
 		switch {
+		case strings.HasPrefix(q, "min("):
+			if d.oldest == nil {
+				return model.Vector{}, nil
+			}
+			return d.oldest, nil
 		case strings.HasPrefix(q, "max_over_time") && perNamespace:
 			return d.nsPeak, nil
 		case strings.HasPrefix(q, "max_over_time"):

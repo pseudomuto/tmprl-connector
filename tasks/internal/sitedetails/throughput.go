@@ -35,6 +35,13 @@ type (
 	measurement struct {
 		nsAvg, nsPeak       map[string]float64
 		totalAvg, totalPeak *float64
+
+		// coverage is what the averages were divided by: the time since
+		// the counter's oldest sample in the window, at most the window.
+		// coverageFound is false when that wasn't known and it's the
+		// window.
+		coverage      time.Duration
+		coverageFound bool
 	}
 )
 
@@ -63,6 +70,11 @@ func (c *Collector) throughput(ctx context.Context, namespaces []Namespace) Thro
 		return c.estimate(namespaces, "metric not found")
 	}
 
+	if !m.coverageFound {
+		c.Log.WarnContext(ctx, "measuring throughput: the oldest sample is unknown, "+
+			"so the averages span the whole window", "selector", c.Selector)
+	}
+
 	// The totals cover the whole cluster, temporal-system's actions
 	// included, while the namespaces leave it out.
 	t := Throughput{Source: "prometheus", TotalAvgAps: m.totalAvg, TotalPeakAps: m.totalPeak}
@@ -70,6 +82,7 @@ func (c *Collector) throughput(ctx context.Context, namespaces []Namespace) Thro
 		// Only per-namespace series came back: total what's known instead.
 		t = Throughput{Source: "estimate"}
 	}
+	t.Coverage = formatRetention(m.coverage)
 	labels := namespaceLabels(namespaces, m)
 	for i := range namespaces {
 		ns := &namespaces[i]
@@ -129,11 +142,14 @@ func (c *Collector) estimate(namespaces []Namespace, reason string) Throughput {
 // measure runs the throughput queries on metric. The per-namespace rates
 // are keyed by the namespace label's value.
 func (c *Collector) measure(ctx context.Context, metric string) (measurement, error) {
-	q := c.queries(metric)
 	var (
 		m   measurement
 		err error
 	)
+	if m.coverage, m.coverageFound, err = c.coverage(ctx, metric); err != nil {
+		return measurement{}, err
+	}
+	q := c.queries(metric, m.coverage)
 	if m.nsAvg, err = c.perNamespace(ctx, q.nsAvg); err != nil {
 		return measurement{}, err
 	}
@@ -147,6 +163,29 @@ func (c *Collector) measure(ctx context.Context, metric string) (measurement, er
 		return measurement{}, err
 	}
 	return m, nil
+}
+
+// coverage is how much of the window Prometheus holds metric for: the time
+// since its oldest sample in the window, in whole seconds and at most the
+// window. Prometheus can hold less than the window (a 15-day retention and a
+// 30-day window, say), and dividing that data's increase by the whole window
+// would understate the rate. It's the window, and not found, when the query
+// returns no usable time.
+func (c *Collector) coverage(ctx context.Context, metric string) (time.Duration, bool, error) {
+	w := c.Window.Truncate(time.Second)
+	vec, err := c.query(ctx, fmt.Sprintf("min(min_over_time(timestamp(%s)[%ds:%s]))",
+		c.selected(metric), int64(w/time.Second), peakStep))
+	if err != nil || len(vec) == 0 || !isFinite(float64(vec[0].Value)) {
+		return w, false, err
+	}
+	now := c.Now()
+	elapsed := float64(now.Unix()) + float64(now.Nanosecond())/1e9 - float64(vec[0].Value)
+	cov := time.Duration(math.Floor(elapsed)) * time.Second
+	if cov <= 0 {
+		// The oldest sample isn't before now: nothing to divide by.
+		return w, false, nil
+	}
+	return min(cov, w), true, nil
 }
 
 // perNamespace runs a query grouped by namespace.
@@ -179,14 +218,17 @@ func (c *Collector) total(ctx context.Context, query string) (*float64, error) {
 
 // queries builds the throughput queries for metric, with the selector and
 // the window in whole seconds (PromQL rejects time.Duration's "168h0m0s").
-func (c *Collector) queries(metric string) throughputQueries {
+// The averages divide the window's increase by coverage, the part of the
+// window Prometheus holds data for.
+func (c *Collector) queries(metric string, coverage time.Duration) throughputQueries {
 	sel := c.selected(metric)
 	w := int64(c.Window / time.Second)
+	cov := int64(coverage / time.Second)
 	return throughputQueries{
-		nsAvg: fmt.Sprintf("sum by (namespace) (increase(%s[%ds])) / %d", sel, w, w),
+		nsAvg: fmt.Sprintf("sum by (namespace) (increase(%s[%ds])) / %d", sel, w, cov),
 		nsPeak: fmt.Sprintf("max_over_time((sum by (namespace) (rate(%s[%s])))[%ds:%s])",
 			sel, peakStep, w, peakStep),
-		totalAvg: fmt.Sprintf("sum(increase(%s[%ds])) / %d", sel, w, w),
+		totalAvg: fmt.Sprintf("sum(increase(%s[%ds])) / %d", sel, w, cov),
 		totalPeak: fmt.Sprintf("max_over_time((sum(rate(%s[%s])))[%ds:%s])",
 			sel, peakStep, w, peakStep),
 	}
@@ -209,6 +251,9 @@ func (c *Collector) query(ctx context.Context, query string) (model.Vector, erro
 	}
 	if len(warnings) > 0 {
 		c.Log.WarnContext(ctx, "prometheus warned", "query", query, "warnings", warnings)
+	}
+	if v == nil {
+		return nil, fmt.Errorf("querying prometheus (%s): no result", query)
 	}
 	vec, ok := v.(model.Vector)
 	if !ok {
