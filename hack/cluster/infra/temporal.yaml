@@ -1,6 +1,7 @@
 # A single-process Temporal dev server (`temporal server start-dev`), exposed on
 # localhost:7233 (frontend) and localhost:8233 (UI) via the kind port mappings.
-# State is in memory, so it resets whenever the pod restarts.
+# Its Prometheus metrics are on port 9233 inside the cluster only, scraped by
+# prometheus.yaml. State is in memory, so it resets whenever the pod restarts.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -20,12 +21,14 @@ spec:
       containers:
         - name: temporal
           image: temporalio/temporal:1.10.1
-          args: [server, start-dev, --ip, 0.0.0.0]
+          args: [server, start-dev, --ip, 0.0.0.0, --metrics-port, "9233"]
           ports:
             - name: frontend
               containerPort: 7233
             - name: ui
               containerPort: 8233
+            - name: metrics
+              containerPort: 9233
           readinessProbe:
             tcpSocket:
               port: frontend
@@ -48,3 +51,6 @@ spec:
       port: 8233
       targetPort: ui
       nodePort: 30833
+    - name: metrics
+      port: 9233
+      targetPort: metrics
