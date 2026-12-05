@@ -6,6 +6,9 @@ deps:
 modules:
   - path: controlplane/api
   - path: dataplane/api
+  # A minimal mirror of the Temporal server's admin API for the
+  # get-site-details task (see tasks/internal/sitedetails/doc.go).
+  - path: tasks/internal/sitedetails/adminpb
 
 lint:
   disallow_comment_ignores: true

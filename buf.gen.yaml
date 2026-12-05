@@ -4,7 +4,7 @@ managed:
   disable:
     - module: buf.build/googleapis/googleapis
 
-# Both planes' modules (see buf.yaml) generate into the repo root, with
+# Every module in buf.yaml generates into the repo root, with
 # module= placing each file in the directory its go_package names. Never set
 # clean: true here: it would delete out, which is the whole repo.
 plugins:

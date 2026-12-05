@@ -52,3 +52,19 @@ func TestDialPrometheusToken(t *testing.T) {
 		require.Zero(t, leaked.Load())
 	})
 }
+
+func TestDialAdmin(t *testing.T) {
+	t.Parallel()
+
+	t.Run("the collector can count nodes", func(t *testing.T) {
+		t.Parallel()
+
+		c, closer, err := sitedetails.Dial(t.Context(), sitedetails.Config{
+			HostPort: "127.0.0.1:1",
+			Window:   time.Hour,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = closer.Close() })
+		require.NotNil(t, c.Admin)
+	})
+}

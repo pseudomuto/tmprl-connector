@@ -1,0 +1,18 @@
+edition = "2024";
+
+package temporal.server.api.adminservice.v1;
+
+import "temporal/server/api/adminservice/v1/describe_cluster.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/tasks/internal/sitedetails/adminpb;adminpb";
+
+// AdminService mirrors the Temporal server's admin API, keeping only the
+// method the get-site-details report calls. The package and names match the
+// server's (go.temporal.io/server/api/adminservice/v1 at v1.32.2), so the
+// gRPC method path is the server's own.
+service AdminService {
+  // DescribeCluster describes the cluster the frontend belongs to. The report
+  // reads only its membership rings' roles and member counts.
+  rpc DescribeCluster(DescribeClusterRequest) returns (DescribeClusterResponse) {}
+}

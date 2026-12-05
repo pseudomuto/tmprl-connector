@@ -1,0 +1,40 @@
+edition = "2024";
+
+package temporal.server.api.adminservice.v1;
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/tasks/internal/sitedetails/adminpb;adminpb";
+
+// DescribeClusterRequest mirrors the server's request. The field numbers are
+// the server's at v1.32.2.
+export message DescribeClusterRequest {
+  // The cluster to describe. Left empty, it's the frontend's own cluster.
+  string cluster_name = 1;
+}
+
+// DescribeClusterResponse mirrors the server's response, keeping only
+// membership_info. Every other field is dropped as unknown on decode.
+export message DescribeClusterResponse {
+  // MembershipInfo mirrors temporal.server.api.cluster.v1.MembershipInfo.
+  // It leaves out current_host = 1 and reachable_members = 2, which hold
+  // member addresses, so they're never decoded into anything the report
+  // could carry. Message names don't travel on the wire, so nesting it here
+  // instead of in the server's cluster.v1 package doesn't change the format.
+  message MembershipInfo {
+    // RingInfo mirrors temporal.server.api.cluster.v1.RingInfo. It leaves out
+    // members = 3, which holds member addresses.
+    message RingInfo {
+      // The ring's role: the service name, such as "frontend" or "history".
+      string role = 1;
+
+      // How many members the ring has.
+      int32 member_count = 2;
+    }
+
+    // One ring per role.
+    repeated RingInfo rings = 3;
+  }
+
+  // The cluster's membership: its rings, one per role.
+  MembershipInfo membership_info = 3;
+}

@@ -38,7 +38,8 @@ type (
 // Dial connects to the frontend and, when cfg.PrometheusURL is set, builds a
 // Prometheus client. The gRPC connection is lazy, so a bad address surfaces
 // on the first call, not here. Closing the returned Closer closes the
-// connection. The Collector logs to slog.Default and its Admin is left nil.
+// connection. The Collector logs to slog.Default, and its Admin calls the
+// server's AdminService over the frontend's connection.
 //
 // Targets come only from cfg, and proxy settings in the environment are
 // ignored for both the gRPC and Prometheus connections.
@@ -83,6 +84,7 @@ func Dial(ctx context.Context, cfg Config) (*Collector, io.Closer, error) {
 	return &Collector{
 		Frontend:   workflowservice.NewWorkflowServiceClient(conn),
 		Operator:   operatorservice.NewOperatorServiceClient(conn),
+		Admin:      NewNodeCounter(conn),
 		Prometheus: prom,
 		Selector:   cfg.PrometheusSelector,
 		Window:     cfg.Window,
