@@ -467,6 +467,17 @@ This release makes Temporal a hard requirement for both planes, including releas
 `temporal.hostPort` (a reachable Temporal frontend) and `temporal.namespace` before `helm upgrade`, or the chart refuses
 to render. The control plane also runs a worker Deployment now, so expect an extra pod once the upgrade finishes.
 
+The release that adds Temporal access for tasks also changes how a heartbeat's tasks cross Temporal (a delivered
+manifest is now bytes). Running site workflows can't replay under the new worker, and an old data plane misreads
+the new worker's replies. Roll out the control plane's worker and the data plane together, then terminate every
+running site workflow; each restarts on its site's next heartbeat:
+
+```sh
+temporal workflow terminate --namespace <temporal.namespace> \
+  --query 'WorkflowType="Site" AND ExecutionStatus="Running"' \
+  --reason "site workflow payload change" --yes
+```
+
 Upgrading from a release that kept identity providers in the control plane's database is a breaking change, and not a
 rolling one: its migration drops the providers' table, which the old release's pods still read. The chart and server
 also refuse the old settings. See "Upgrading to the Dex broker" in `.github/CONTRIBUTING.md` for the whole procedure;

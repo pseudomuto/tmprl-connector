@@ -222,8 +222,8 @@ helm upgrade tmprl-connector charts/tmprl-connector -n tmprl-connector --reuse-v
   --set tasks.namespace=tmprl-tasks
 ```
 
-This gives the operator a Role in `tmprl-tasks` to manage its `Task`s, Jobs, and result Secrets there, and nowhere
-else.
+This gives the operator a Role in `tmprl-tasks` to manage its `Task`s, Jobs, result Secrets, and Temporal credentials
+copies there (with `delete` on Secrets, for those copies only), and nowhere else.
 
 Then turn tasks on for the `Site`, listing every image it may run and the ServiceAccount:
 
@@ -266,7 +266,7 @@ operator's namespace (`tmprl-connector`). The operator copies only these keys:
 | -------------------- | ---------------------------------- |
 | `tls.crt`, `tls.key` | client certificate for Temporal mTLS |
 | `ca.crt`             | CA bundle for the Temporal server  |
-| `token`              | Temporal API key                   |
+| `token`              | bearer token for a custom authorizer |
 | `prometheus-token`   | bearer token for Prometheus        |
 | `prometheus-ca.crt`  | CA bundle for Prometheus           |
 
@@ -276,27 +276,31 @@ Then add `spec.temporal` to the `Site`:
 spec:
   # ...
   temporal:
-    hostPort: my-ns.abc12.tmprl.cloud:7233
-    serverName: my-ns.abc12.tmprl.cloud
+    hostPort: temporal-frontend.temporal.svc:7233
+    serverName: temporal-frontend.temporal.svc
     tls: true
     credentialsSecretName: my-site-temporal
     # Only containers running one of these images get access. Each must also be in tasks.allowedImages.
+    # List only purpose-built task images, never general-purpose or shell images.
     allowedImages:
-      - docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+      - registry.example.com/tmprl/get-site-details@sha256:<digest>
     prometheus:
       url: https://prometheus.example.com
       # Label matchers only (no braces), added to every query the task makes.
       selector: 'cluster="prod"'
 ```
 
-Omit `credentialsSecretName` to share the connection settings as env only, with no credentials. The `selector` limits
-what a task can read from a shared Prometheus.
+Omit `credentialsSecretName` to share the connection settings as env only, with no credentials. The `selector` picks
+this cluster's series out of a Prometheus that scrapes several; it isn't access control.
 
 How it works:
 
 - The gate: a container gets access only if its image is exactly one of `temporal.allowedImages`. A task that asks for
   access when `spec.temporal` is missing, no container's image is listed, or the Secret is missing or empty fails
   without running.
+- A gated container's env, files, and name resolution are the operator's alone. A task fails without running if its
+  manifest sets env, a command, or mounts on a gated container, sets any `TMPRL_` variable on any container, or
+  changes the pod's DNS settings or host aliases.
 - The operator copies the recognized keys into a Secret named `task-<id>-temporal` in the task namespace, mounts it
   read-only in gated containers at `/var/run/tmprl/temporal`, and sets `TMPRL_TEMPORAL_*` and `TMPRL_PROMETHEUS_*` env.
   It deletes the copy when the Job finishes or is deleted. Editing the source Secret doesn't change a running task.
