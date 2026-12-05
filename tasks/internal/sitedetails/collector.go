@@ -59,6 +59,7 @@ type (
 		Versions            []Version   `json:"versions"`
 		Throughput          Throughput  `json:"throughput"`
 		Namespaces          []Namespace `json:"namespaces"`
+		NamespacesError     string      `json:"namespacesError,omitempty"`
 		NamespacesTruncated int         `json:"namespacesTruncated"`
 	}
 
@@ -121,6 +122,11 @@ type (
 		AvgAps                 *float64 `json:"avgAps"`
 		PeakAps                *float64 `json:"peakAps"`
 		Error                  string   `json:"error"`
+
+		// MeanHistoryLength is the mean event count of a sample of the
+		// workflows that closed in the window, for the APS estimate. Nil
+		// when unknown or the sample was empty. It isn't in the report.
+		MeanHistoryLength *float64 `json:"-"`
 	}
 )
 
@@ -140,6 +146,7 @@ func (c *Collector) Collect(ctx context.Context) (*Report, error) {
 	}
 	r.Cluster = cluster
 	r.Nodes = c.nodes(ctx)
+	r.Namespaces, r.NamespacesError = c.namespaces(ctx)
 	return r, nil
 }
 

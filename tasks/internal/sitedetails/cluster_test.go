@@ -236,3 +236,11 @@ func newCollector(t *testing.T) *sitedetails.Collector {
 		Log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 }
+
+func (f fakeFrontend) ListNamespaces(
+	context.Context,
+	*workflowservice.ListNamespacesRequest,
+	...grpc.CallOption,
+) (*workflowservice.ListNamespacesResponse, error) {
+	return &workflowservice.ListNamespacesResponse{}, nil
+}
