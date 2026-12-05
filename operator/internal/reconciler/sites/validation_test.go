@@ -210,6 +210,67 @@ func TestSiteValidation(t *testing.T) {
 			},
 			wantField: "spec.temporal.prometheus.selector",
 		},
+		{
+			name: "the site's own credentials Secret as the Temporal one is rejected",
+			site: &v1alpha1.Site{
+				Name: "temporal-own-creds",
+				Spec: v1alpha1.SiteSpec{
+					CredentialsSecretName: "s",
+					Tasks:                 tasks(digest("a")),
+					Temporal: temporal(func(tmp *v1alpha1.SiteTemporal) {
+						tmp.CredentialsSecretName = "s"
+					}),
+				},
+			},
+			wantField: "spec.temporal.credentialsSecretName can't be the site's own credentials Secret",
+		},
+		{
+			name: "a Prometheus URL with credentials is rejected",
+			site: &v1alpha1.Site{
+				Name: "temporal-prom-userinfo",
+				Spec: v1alpha1.SiteSpec{
+					CredentialsSecretName: "s",
+					Tasks:                 tasks(digest("a")),
+					Temporal: temporal(func(tmp *v1alpha1.SiteTemporal) {
+						tmp.Prometheus = &v1alpha1.SitePrometheus{
+							URL: "https://user:pass@prometheus.monitoring.svc:9090",
+						}
+					}),
+				},
+			},
+			wantField: "prometheus.url can't carry credentials",
+		},
+		{
+			name: "a Prometheus URL with an @ in its path is accepted",
+			site: &v1alpha1.Site{
+				Name: "temporal-prom-at-path",
+				Spec: v1alpha1.SiteSpec{
+					CredentialsSecretName: "s",
+					Tasks:                 tasks(digest("a")),
+					Temporal: temporal(func(tmp *v1alpha1.SiteTemporal) {
+						tmp.Prometheus = &v1alpha1.SitePrometheus{
+							URL: "https://mimir.monitoring.svc/prometheus/@team",
+						}
+					}),
+				},
+			},
+		},
+		{
+			name: "a Prometheus URL over 2048 characters is rejected",
+			site: &v1alpha1.Site{
+				Name: "temporal-prom-long",
+				Spec: v1alpha1.SiteSpec{
+					CredentialsSecretName: "s",
+					Tasks:                 tasks(digest("a")),
+					Temporal: temporal(func(tmp *v1alpha1.SiteTemporal) {
+						tmp.Prometheus = &v1alpha1.SitePrometheus{
+							URL: "https://prometheus.monitoring.svc/" + strings.Repeat("a", 2048),
+						}
+					}),
+				},
+			},
+			wantField: "spec.temporal.prometheus.url",
+		},
 	}
 
 	for _, tt := range tests {
@@ -272,6 +333,25 @@ func TestTaskTemporalAccessIsImmutable(t *testing.T) {
 		var got v1alpha1.Task
 		require.NoError(t, k8sClient.Get(t.Context(), client.ObjectKeyFromObject(task), &got))
 		got.Spec.TemporalAccess = false
+
+		err := k8sClient.Update(t.Context(), &got)
+		require.True(t, apierrors.IsInvalid(err), "expected an Invalid error, got: %v", err)
+		require.ErrorContains(t, err, "temporalAccess is immutable")
+	})
+
+	t.Run("temporalAccess can't be turned on after creation", func(t *testing.T) {
+		t.Parallel()
+
+		off := &v1alpha1.Task{
+			Namespace: taskNamespace, Name: "6a3d2c1b-7e9f-4b58-8a0c-1d2e3f4a5b6c",
+			Spec: v1alpha1.TaskSpec{SiteName: "edge-1", Kind: "noop", Manifest: "{}"},
+		}
+		require.NoError(t, k8sClient.Create(t.Context(), off))
+		t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), off) })
+
+		var got v1alpha1.Task
+		require.NoError(t, k8sClient.Get(t.Context(), client.ObjectKeyFromObject(off), &got))
+		got.Spec.TemporalAccess = true
 
 		err := k8sClient.Update(t.Context(), &got)
 		require.True(t, apierrors.IsInvalid(err), "expected an Invalid error, got: %v", err)

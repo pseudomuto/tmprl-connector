@@ -84,6 +84,7 @@ const (
 type (
 	// SiteSpec defines the desired state of a Site.
 	// +kubebuilder:validation:XValidation:rule="!has(self.temporal) || (has(self.tasks) && has(self.tasks.allowedImages) && self.temporal.allowedImages.all(i, i in self.tasks.allowedImages))",message="spec.temporal.allowedImages must all be in spec.tasks.allowedImages"
+	// +kubebuilder:validation:XValidation:rule="!has(self.temporal) || !has(self.temporal.credentialsSecretName) || self.temporal.credentialsSecretName != self.credentialsSecretName",message="spec.temporal.credentialsSecretName can't be the site's own credentials Secret"
 	SiteSpec struct {
 		// Description is a brief description of this site.
 		// +optional
@@ -139,7 +140,8 @@ type (
 
 		// CredentialsSecretName names an Opaque Secret in the operator's
 		// namespace holding the credentials tasks use. Leave it unset for a
-		// cluster with no auth. Recognized keys, all optional: tls.crt and
+		// cluster with no auth. It can't be the Site's own
+		// spec.credentialsSecretName, whose key is the site's identity. Recognized keys, all optional: tls.crt and
 		// tls.key (client certificate), ca.crt (server CA), token (bearer
 		// token for a custom authorizer), prometheus-token, and
 		// prometheus-ca.crt. Other keys are not copied.
@@ -167,8 +169,12 @@ type (
 
 	// SitePrometheus describes the Prometheus that scrapes the site's Temporal
 	// cluster.
+	// +kubebuilder:validation:XValidation:rule="!self.url.matches('^https?://[^/]*@')",message="prometheus.url can't carry credentials"
 	SitePrometheus struct {
-		// URL is the base URL of the Prometheus (or Thanos or Mimir) API.
+		// URL is the base URL of the Prometheus (or Thanos or Mimir) API. It
+		// can't carry credentials (user:pass@); put a bearer token in the
+		// credentials Secret's prometheus-token instead.
+		// +kubebuilder:validation:MaxLength=2048
 		// +kubebuilder:validation:Pattern=`^https?://`
 		URL string `json:"url"`
 

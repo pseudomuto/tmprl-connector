@@ -137,7 +137,8 @@ spec:
                     description: |-
                       CredentialsSecretName names an Opaque Secret in the operator's
                       namespace holding the credentials tasks use. Leave it unset for a
-                      cluster with no auth. Recognized keys, all optional: tls.crt and
+                      cluster with no auth. It can't be the Site's own
+                      spec.credentialsSecretName, whose key is the site's identity. Recognized keys, all optional: tls.crt and
                       tls.key (client certificate), ca.crt (server CA), token (bearer
                       token for a custom authorizer), prometheus-token, and
                       prometheus-ca.crt. Other keys are not copied.
@@ -166,13 +167,19 @@ spec:
                         pattern: ^[a-zA-Z_][a-zA-Z0-9_]*(=|!=|=~|!~)"[^"\\]*"(,[a-zA-Z_][a-zA-Z0-9_]*(=|!=|=~|!~)"[^"\\]*")*$
                         type: string
                       url:
-                        description: URL is the base URL of the Prometheus (or Thanos
-                          or Mimir) API.
+                        description: |-
+                          URL is the base URL of the Prometheus (or Thanos or Mimir) API. It
+                          can't carry credentials (user:pass@); put a bearer token in the
+                          credentials Secret's prometheus-token instead.
+                        maxLength: 2048
                         pattern: ^https?://
                         type: string
                     required:
                     - url
                     type: object
+                    x-kubernetes-validations:
+                    - message: prometheus.url can't carry credentials
+                      rule: '!self.url.matches(''^https?://[^/]*@'')'
                   serverName:
                     description: |-
                       ServerName is the name to use for TLS SNI and server certificate
@@ -193,6 +200,10 @@ spec:
             - message: spec.temporal.allowedImages must all be in spec.tasks.allowedImages
               rule: '!has(self.temporal) || (has(self.tasks) && has(self.tasks.allowedImages)
                 && self.temporal.allowedImages.all(i, i in self.tasks.allowedImages))'
+            - message: spec.temporal.credentialsSecretName can't be the site's own
+                credentials Secret
+              rule: '!has(self.temporal) || !has(self.temporal.credentialsSecretName)
+                || self.temporal.credentialsSecretName != self.credentialsSecretName'
           status:
             description: Status is the observed state of the Site, written by the
               controller.
