@@ -22,6 +22,16 @@
 //  5. A finished Task is deleted, with its Job and result Secret, once its
 //     retention has passed since it finished.
 //
+// A Task with spec.temporalAccess is refused unless its Site has
+// spec.temporal and some container's image is in its allowedImages. When
+// the Site names a credentials Secret, it must exist in the operator's
+// namespace with at least one recognized key; the operator copies only
+// those keys into an Opaque Secret the Task owns (tasks.TemporalSecretName),
+// which only the gated containers mount. The copy is made once: a retry
+// keeps the Task's own copy, and one the Task doesn't own refuses the task.
+// It's deleted as soon as the Job finishes or is cancelled, before any
+// report, and again on every reconcile of a finished Task.
+//
 // A phase changes only when the data plane acknowledges the report, so a
 // report that fails is worked out again and retried, and a Task is never
 // finished, nor deleted, before its final report is acknowledged. A report

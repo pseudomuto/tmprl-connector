@@ -50,6 +50,11 @@ const (
 	reasonTasksDisabled = "the site doesn't run tasks"
 	reasonEnded         = "the control plane already finished the task"
 	reasonSiteGone      = "site no longer exists"
+	reasonNoTemporal    = "the site doesn't share Temporal access"
+
+	// Reasons naming the Site's Temporal credentials Secret, never its data.
+	reasonFmtTemporalSecretMissing = "Temporal credentials Secret %s/%s doesn't exist"
+	reasonFmtTemporalSecretEmpty   = "Temporal credentials Secret %s/%s holds no recognized keys"
 )
 
 var (
@@ -185,7 +190,9 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 // the Task was deleted, so there's no status to write.
 func (r *Reconciler) step(ctx context.Context, task *v1alpha1.Task) (result ctrl.Result, deleted bool, err error) {
 	if finished(task.Status.Phase) {
-		return r.cleanUp(ctx, task)
+		// A copy whose delete failed when the task finished is retried
+		// here.
+		return r.finish(ctx, task)
 	}
 
 	// Stopping work needs no credentials, so a cancelled task's running Job
@@ -203,7 +210,7 @@ func (r *Reconciler) step(ctx context.Context, task *v1alpha1.Task) (result ctrl
 		if err := r.endWithoutSite(ctx, task); err != nil {
 			return ctrl.Result{}, false, err
 		}
-		return r.cleanUp(ctx, task)
+		return r.finish(ctx, task)
 	case err != nil || creds == nil:
 		return ctrl.Result{RequeueAfter: waitInterval}, false, err
 	}
@@ -222,7 +229,7 @@ func (r *Reconciler) step(ctx context.Context, task *v1alpha1.Task) (result ctrl
 	}
 
 	if err == nil && finished(task.Status.Phase) {
-		return r.cleanUp(ctx, task)
+		return r.finish(ctx, task)
 	}
 	return result, false, err
 }
@@ -267,6 +274,9 @@ func (r *Reconciler) start(ctx context.Context, task *v1alpha1.Task, site *v1alp
 	if site.Spec.Tasks == nil {
 		return ctrl.Result{}, r.refuse(ctx, task, creds, reasonTasksDisabled)
 	}
+	if task.Spec.TemporalAccess && site.Spec.Temporal == nil {
+		return ctrl.Result{}, r.refuse(ctx, task, creds, reasonNoTemporal)
+	}
 
 	sa := site.Spec.Tasks.ServiceAccountName
 	job, err := taskjobs.BuildJob([]byte(task.Spec.Manifest), taskjobs.JobParams{
@@ -276,6 +286,7 @@ func (r *Reconciler) start(ctx context.Context, task *v1alpha1.Task, site *v1alp
 		ServiceAccount: sa,
 		AllowedImages:  site.Spec.Tasks.AllowedImages,
 		Owner:          *metav1.NewControllerRef(task, v1alpha1.GroupVersion.WithKind("Task")),
+		Temporal:       temporalAccess(task, site),
 	})
 	if rejected, ok := errors.AsType[*taskjobs.RejectedError](err); ok {
 		return ctrl.Result{}, r.refuse(ctx, task, creds, rejected.Reason)
@@ -294,7 +305,22 @@ func (r *Reconciler) start(ctx context.Context, task *v1alpha1.Task, site *v1alp
 		}
 	}
 
+	var source *corev1.Secret
+	if task.Spec.TemporalAccess && site.Spec.Temporal.CredentialsSecretName != "" {
+		var reason string
+		source, reason, err = r.temporalSource(ctx, site)
+		switch {
+		case err != nil:
+			return ctrl.Result{}, err
+		case reason != "":
+			return ctrl.Result{}, r.refuse(ctx, task, creds, reason)
+		}
+	}
+
 	err = r.createResultSecret(ctx, task)
+	if err == nil && source != nil {
+		err = r.ensureTemporalSecret(ctx, task, source)
+	}
 	if err == nil {
 		err = r.createJob(ctx, task, job)
 	}
@@ -342,6 +368,12 @@ func (r *Reconciler) watch(ctx context.Context, task *v1alpha1.Task,
 	}
 
 	if done, failed, msg := jobFinished(job); done {
+		// Nothing runs that needs the credentials any more, so they go
+		// before the report, which may fail and be retried for a long time.
+		if err := r.deleteTemporalSecret(ctx, task); err != nil {
+			return ctrl.Result{}, err
+		}
+
 		result, valid, err := r.result(ctx, task)
 		switch {
 		case err != nil:
@@ -481,7 +513,21 @@ func (r *Reconciler) stopCancelled(ctx context.Context, task *v1alpha1.Task) err
 		return nil
 	}
 
-	return r.deleteJob(ctx, task)
+	if err := r.deleteJob(ctx, task); err != nil {
+		return err
+	}
+	return r.deleteTemporalSecret(ctx, task)
+}
+
+// finish deletes a finished task's Temporal credentials copy, then cleans
+// it up. Every path that finishes a task (refuse, cancel, end,
+// endWithoutSite, and a reported outcome) comes through here, so no copy
+// outlives the task's last reconcile.
+func (r *Reconciler) finish(ctx context.Context, task *v1alpha1.Task) (ctrl.Result, bool, error) {
+	if err := r.deleteTemporalSecret(ctx, task); err != nil {
+		return ctrl.Result{}, false, err
+	}
+	return r.cleanUp(ctx, task)
 }
 
 // cleanUp deletes a finished task once its retention has passed since it
@@ -568,6 +614,68 @@ func (r *Reconciler) createResultSecret(ctx context.Context, task *v1alpha1.Task
 	return nil
 }
 
+// temporalSource reads site's Temporal credentials Secret from the
+// operator's namespace, straight from the API server so a Secret created
+// just before the task isn't missed. A non-empty reason means the task
+// must be refused: the Secret is missing or holds none of
+// taskjobs.TemporalCredentialKeys. Reasons name the Secret, never its data.
+func (r *Reconciler) temporalSource(ctx context.Context,
+	site *v1alpha1.Site) (source *corev1.Secret, reason string, err error) {
+	key := types.NamespacedName{Namespace: r.Namespace, Name: site.Spec.Temporal.CredentialsSecretName}
+
+	var secret corev1.Secret
+	if err := r.reader().Get(ctx, key, &secret); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, fmt.Sprintf(reasonFmtTemporalSecretMissing, key.Namespace, key.Name), nil
+		}
+		return nil, "", fmt.Errorf("reading Temporal credentials Secret %s: %w", key, err)
+	}
+
+	if len(temporalCredentials(&secret)) == 0 {
+		return nil, fmt.Sprintf(reasonFmtTemporalSecretEmpty, key.Namespace, key.Name), nil
+	}
+
+	return &secret, "", nil
+}
+
+// ensureTemporalSecret creates task's copy of source, the Site's Temporal
+// credentials, unless the Task already owns one. The copy is an Opaque
+// Secret holding only taskjobs.TemporalCredentialKeys, owned by the Task
+// and nothing taken from source but those keys. An existing copy the Task
+// owns is kept as it is (a retry after a crash), so a source edited since
+// isn't copied again. It returns errNameTaken when something else holds
+// the name: the task's gated containers would mount a Secret the operator
+// didn't make.
+func (r *Reconciler) ensureTemporalSecret(ctx context.Context, task *v1alpha1.Task, source *corev1.Secret) error {
+	secret := &corev1.Secret{
+		Namespace: task.Namespace,
+		Name:      taskjobs.TemporalSecretName(task.Name),
+		Type:      corev1.SecretTypeOpaque,
+		Data:      temporalCredentials(source),
+	}
+	if err := controllerutil.SetControllerReference(task, secret, r.Scheme); err != nil {
+		return fmt.Errorf("owning the Temporal credentials copy for Task %s: %w", task.Name, err)
+	}
+
+	err := r.Create(ctx, secret)
+	if !apierrors.IsAlreadyExists(err) {
+		if err != nil {
+			return fmt.Errorf("creating the Temporal credentials copy for Task %s: %w", task.Name, err)
+		}
+		return nil
+	}
+
+	var existing corev1.Secret
+	if err := r.reader().Get(ctx, client.ObjectKeyFromObject(secret), &existing); err != nil {
+		return fmt.Errorf("reading the Temporal credentials copy for Task %s: %w", task.Name, err)
+	}
+	if !metav1.IsControlledBy(&existing, task) {
+		return fmt.Errorf("temporal credentials copy %s/%s: %w", secret.Namespace, secret.Name, errNameTaken)
+	}
+
+	return nil
+}
+
 // createJob creates task's Job unless the Task already owns one. It
 // returns errNameTaken when something else holds the name.
 func (r *Reconciler) createJob(ctx context.Context, task *v1alpha1.Task, job *batchv1.Job) error {
@@ -620,6 +728,34 @@ func (r *Reconciler) deleteJob(ctx context.Context, task *v1alpha1.Task) error {
 		client.PropagationPolicy(metav1.DeletePropagationBackground))
 	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("deleting Job %s/%s: %w", job.Namespace, job.Name, err)
+	}
+
+	return nil
+}
+
+// deleteTemporalSecret deletes task's copy of the Site's Temporal
+// credentials, if the Task owns one. It's safe to call on every reconcile:
+// no copy is success, and a Secret something else owns is left alone. The
+// delete is conditional on the UID read, so it can't remove a Secret that
+// replaced the copy in between. The Task's owner reference is the backstop
+// if a delete never succeeds.
+func (r *Reconciler) deleteTemporalSecret(ctx context.Context, task *v1alpha1.Task) error {
+	key := types.NamespacedName{Namespace: task.Namespace, Name: taskjobs.TemporalSecretName(task.Name)}
+
+	var secret corev1.Secret
+	if err := r.reader().Get(ctx, key, &secret); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("reading Temporal credentials copy %s: %w", key, err)
+	}
+	if !metav1.IsControlledBy(&secret, task) {
+		return nil
+	}
+
+	err := r.Delete(ctx, &secret, client.Preconditions{UID: &secret.UID})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("deleting Temporal credentials copy %s: %w", key, err)
 	}
 
 	return nil
@@ -692,6 +828,45 @@ func describePermission(p v1alpha1.TaskPermission) string {
 		s += "/" + p.Name
 	}
 	return s
+}
+
+// temporalAccess returns the Temporal access task's gated containers get
+// from site, or nil when the task didn't ask for it. Only a Site with
+// spec.temporal may be passed for a task that asks. The copy is mounted
+// only when the Site names a credentials Secret: a cluster with no auth
+// gets the connection details alone.
+func temporalAccess(task *v1alpha1.Task, site *v1alpha1.Site) *taskjobs.TemporalAccess {
+	if !task.Spec.TemporalAccess {
+		return nil
+	}
+
+	t := site.Spec.Temporal
+	access := &taskjobs.TemporalAccess{
+		HostPort:      t.HostPort,
+		ServerName:    t.ServerName,
+		TLS:           t.TLS,
+		AllowedImages: t.AllowedImages,
+	}
+	if p := t.Prometheus; p != nil {
+		access.PrometheusURL = p.URL
+		access.PrometheusSelector = p.Selector
+	}
+	if t.CredentialsSecretName != "" {
+		access.SecretName = taskjobs.TemporalSecretName(task.Name)
+	}
+	return access
+}
+
+// temporalCredentials returns the recognized keys of source
+// (taskjobs.TemporalCredentialKeys) and their values, and nothing else.
+func temporalCredentials(source *corev1.Secret) map[string][]byte {
+	data := map[string][]byte{}
+	for _, k := range taskjobs.TemporalCredentialKeys {
+		if v, ok := source.Data[k]; ok {
+			data[k] = v
+		}
+	}
+	return data
 }
 
 // finished reports whether phase is final: the task's last report was

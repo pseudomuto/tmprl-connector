@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -32,6 +33,10 @@ import (
 const (
 	// image is the one image the tests' Sites allow.
 	image = "busybox@sha256:" + zeros
+
+	// temporalImage is the image the Temporal tests' Sites gate: the one
+	// image that gets their Temporal access.
+	temporalImage = "tmprl-task@sha256:" + zeros
 
 	// serviceAccount is the tests' Sites' task ServiceAccount.
 	serviceAccount = "runner"
@@ -843,6 +848,264 @@ func TestReconcilerIgnoresTasksOutsideItsNamespace(t *testing.T) {
 	require.Empty(t, getTask(t, directNamespace, task.Name).Status.Phase)
 }
 
+func TestReconcilerSharesTemporalAccess(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a temporal task on a site without spec.temporal is refused", func(t *testing.T) {
+		t.Parallel()
+
+		createSite(t, "no-temporal")
+		task := createTemporalTask(t, taskNamespace, uuid.NewString(), "no-temporal", manifest(image))
+
+		got := waitForPhase(t, taskNamespace, task.Name, v1alpha1.TaskPhaseFailed)
+		require.Equal(t, "the site doesn't share Temporal access", got.Status.Reason)
+		last, _ := fakeDP.last(task.Name)
+		require.Equal(t, "the site doesn't share Temporal access", last.report.Reason)
+		requireNoJob(t, taskNamespace, task.Name)
+		requireNoTemporalSecret(t, taskNamespace, task.Name)
+	})
+
+	t.Run("a temporal task whose images aren't gated is refused", func(t *testing.T) {
+		t.Parallel()
+
+		createTemporalSite(t, "ungated", "ungated-temporal")
+		createTemporalCredentials(t, "ungated-temporal", map[string][]byte{"token": []byte("t")})
+		task := createTemporalTask(t, taskNamespace, uuid.NewString(), "ungated", manifest(image))
+
+		got := waitForPhase(t, taskNamespace, task.Name, v1alpha1.TaskPhaseFailed)
+		require.Equal(t, "no container's image may use the site's Temporal access", got.Status.Reason)
+		requireNoJob(t, taskNamespace, task.Name)
+		requireNoTemporalSecret(t, taskNamespace, task.Name)
+	})
+
+	t.Run("a missing credentials Secret refuses the task", func(t *testing.T) {
+		t.Parallel()
+
+		createTemporalSite(t, "temporal-nosecret", "temporal-nosecret-creds")
+		task := createTemporalTask(t, taskNamespace, uuid.NewString(), "temporal-nosecret", manifest(temporalImage))
+
+		got := waitForPhase(t, taskNamespace, task.Name, v1alpha1.TaskPhaseFailed)
+		require.Equal(t, "Temporal credentials Secret tmprl-system/temporal-nosecret-creds doesn't exist",
+			got.Status.Reason)
+		requireNoJob(t, taskNamespace, task.Name)
+		requireNoTemporalSecret(t, taskNamespace, task.Name)
+	})
+
+	t.Run("a Secret with no recognized keys refuses the task", func(t *testing.T) {
+		t.Parallel()
+
+		createTemporalSite(t, "temporal-emptysecret", "temporal-emptysecret-creds")
+		createTemporalCredentials(t, "temporal-emptysecret-creds", map[string][]byte{"password": []byte("hunter2")})
+		task := createTemporalTask(t, taskNamespace, uuid.NewString(), "temporal-emptysecret",
+			manifest(temporalImage))
+
+		got := waitForPhase(t, taskNamespace, task.Name, v1alpha1.TaskPhaseFailed)
+		require.Equal(t, "Temporal credentials Secret tmprl-system/temporal-emptysecret-creds holds no recognized keys",
+			got.Status.Reason)
+		requireNoJob(t, taskNamespace, task.Name)
+		requireNoTemporalSecret(t, taskNamespace, task.Name)
+	})
+
+	t.Run("the copy holds only recognized keys and is owned by the Task", func(t *testing.T) {
+		t.Parallel()
+
+		createTemporalSite(t, "temporal-copy", "temporal-copy-creds")
+		source := &corev1.Secret{
+			Namespace: namespace, Name: "temporal-copy-creds",
+			Labels:      map[string]string{"source": "label"},
+			Annotations: map[string]string{"source": "annotation"},
+			Type:        corev1.SecretTypeOpaque,
+			Data: map[string][]byte{
+				"tls.crt": []byte("cert"), "token": []byte("tok"), "password": []byte("hunter2"),
+			},
+		}
+		require.NoError(t, k8sClient.Create(t.Context(), source))
+		t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), source) })
+		task := createTemporalTask(t, taskNamespace, uuid.NewString(), "temporal-copy", manifest(temporalImage))
+
+		got := waitForPhase(t, taskNamespace, task.Name, v1alpha1.TaskPhaseRunning)
+		copied := getTemporalSecret(t, taskNamespace, task.Name)
+		require.Equal(t, map[string][]byte{"tls.crt": []byte("cert"), "token": []byte("tok")}, copied.Data)
+		require.Equal(t, corev1.SecretTypeOpaque, copied.Type)
+		require.True(t, metav1.IsControlledBy(copied, got), "the Task owns its copy")
+		require.NotContains(t, copied.Labels, "source")
+		require.NotContains(t, copied.Annotations, "source")
+
+		job := getJob(t, taskNamespace, task.Name)
+		vol := job.Spec.Template.Spec.Volumes[slices.IndexFunc(job.Spec.Template.Spec.Volumes,
+			func(v corev1.Volume) bool { return v.Name == taskjobs.TemporalVolumeName })]
+		require.Equal(t, copied.Name, vol.Secret.SecretName, "the Job mounts the copy")
+	})
+
+	t.Run("the copy is deleted when the Job finishes, even if the report fails", func(t *testing.T) {
+		t.Parallel()
+
+		createTemporalSite(t, "temporal-finish", "temporal-finish-creds")
+		createTemporalCredentials(t, "temporal-finish-creds", map[string][]byte{"token": []byte("tok")})
+		id := uuid.NewString()
+		fakeDP.answer(id, func(r dataplane.Report) error {
+			if r.State == "SUCCEEDED" {
+				return status.Error(codes.Unavailable, "try again later")
+			}
+			return nil
+		})
+		createTemporalTask(t, taskNamespace, id, "temporal-finish", manifest(temporalImage))
+		waitForPhase(t, taskNamespace, id, v1alpha1.TaskPhaseRunning)
+		getTemporalSecret(t, taskNamespace, id)
+
+		finishJob(t, taskNamespace, id, batchv1.JobComplete, "")
+
+		require.Eventually(t, func() bool {
+			err := k8sClient.Get(t.Context(), temporalSecretKey(taskNamespace, id), &corev1.Secret{})
+			return apierrors.IsNotFound(err)
+		}, 10*time.Second, 20*time.Millisecond, "the copy goes as soon as the Job finishes")
+		require.Equal(t, v1alpha1.TaskPhaseRunning, getTask(t, taskNamespace, id).Status.Phase,
+			"the SUCCEEDED report hasn't been acknowledged")
+	})
+
+	t.Run("the copy is deleted when the task is cancelled", func(t *testing.T) {
+		t.Parallel()
+
+		createTemporalSite(t, "temporal-cancel", "temporal-cancel-creds")
+		createTemporalCredentials(t, "temporal-cancel-creds", map[string][]byte{"token": []byte("tok")})
+		id := uuid.NewString()
+		fakeDP.answer(id, func(r dataplane.Report) error {
+			if r.State == "CANCELLED" {
+				return status.Error(codes.Unavailable, "try again later")
+			}
+			return nil
+		})
+		task := createTemporalTask(t, taskNamespace, id, "temporal-cancel", manifest(temporalImage))
+		waitForPhase(t, taskNamespace, id, v1alpha1.TaskPhaseRunning)
+		getTemporalSecret(t, taskNamespace, id)
+
+		patch := client.MergeFrom(task.DeepCopy())
+		task.Spec.Cancel = true
+		require.NoError(t, k8sClient.Patch(t.Context(), task, patch))
+
+		require.Eventually(t, func() bool {
+			err := k8sClient.Get(t.Context(), temporalSecretKey(taskNamespace, id), &corev1.Secret{})
+			return apierrors.IsNotFound(err)
+		}, 10*time.Second, 20*time.Millisecond, "the copy goes with the cancelled Job")
+		requireNoJob(t, taskNamespace, id)
+		require.Equal(t, v1alpha1.TaskPhaseRunning, getTask(t, taskNamespace, id).Status.Phase,
+			"the CANCELLED report hasn't been acknowledged")
+	})
+
+	t.Run("a copy owned by something else refuses the task", func(t *testing.T) {
+		t.Parallel()
+
+		createTemporalSite(t, "temporal-squatted", "temporal-squatted-creds")
+		createTemporalCredentials(t, "temporal-squatted-creds", map[string][]byte{"token": []byte("tok")})
+		id := uuid.NewString()
+		foreign := &corev1.Secret{
+			Namespace: taskNamespace, Name: taskjobs.TemporalSecretName(id),
+			Data: map[string][]byte{"token": []byte("forged")},
+		}
+		require.NoError(t, k8sClient.Create(t.Context(), foreign))
+		t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), foreign) })
+
+		createTemporalTask(t, taskNamespace, id, "temporal-squatted", manifest(temporalImage))
+		got := waitForPhase(t, taskNamespace, id, v1alpha1.TaskPhaseFailed)
+		require.Equal(t, "a Job or Secret not created for the task already has its name", got.Status.Reason)
+		requireNoJob(t, taskNamespace, id)
+
+		require.NoError(t, k8sClient.Get(t.Context(), client.ObjectKeyFromObject(foreign), foreign))
+		require.Nil(t, foreign.GetDeletionTimestamp(), "the foreign Secret is left alone")
+		require.Empty(t, foreign.GetOwnerReferences())
+		require.Equal(t, []byte("forged"), foreign.Data["token"])
+	})
+
+	t.Run("a retry reuses the Task's own copy", func(t *testing.T) {
+		t.Parallel()
+
+		createTemporalSite(t, "temporal-retry", "temporal-retry-creds")
+		createTemporalCredentials(t, "temporal-retry-creds", map[string][]byte{"token": []byte("first")})
+		clock := &fakeClock{now: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)}
+		r := directReconciler(clock)
+		task := createTemporalTask(t, directNamespace, uuid.NewString(), "temporal-retry", manifest(temporalImage))
+		reconcileUntil(t, r, task, v1alpha1.TaskPhaseAccepted)
+
+		// The RUNNING report fails after the copy and Job exist: the same
+		// state a crash before recording Running leaves.
+		var down atomic.Bool
+		down.Store(true)
+		fakeDP.answer(task.Name, func(rep dataplane.Report) error {
+			if down.Load() && rep.State == "RUNNING" {
+				return status.Error(codes.Unavailable, "try again later")
+			}
+			return nil
+		})
+		_, err := r.Reconcile(t.Context(), request(task))
+		require.Error(t, err)
+		before := getTemporalSecret(t, directNamespace, task.Name)
+
+		source := &corev1.Secret{}
+		require.NoError(t, k8sClient.Get(t.Context(),
+			types.NamespacedName{Namespace: namespace, Name: "temporal-retry-creds"}, source))
+		source.Data = map[string][]byte{"token": []byte("second")}
+		require.NoError(t, k8sClient.Update(t.Context(), source))
+
+		down.Store(false)
+		reconcile(t, r, task)
+		require.Equal(t, v1alpha1.TaskPhaseRunning, getTask(t, directNamespace, task.Name).Status.Phase)
+		after := getTemporalSecret(t, directNamespace, task.Name)
+		require.Equal(t, before.UID, after.UID, "the copy from before the crash is kept")
+		require.Equal(t, []byte("first"), after.Data["token"], "an edited source isn't copied again")
+	})
+
+	t.Run("a refused task's copy is deleted in the same reconcile", func(t *testing.T) {
+		t.Parallel()
+
+		createTemporalSite(t, "temporal-refused", "temporal-refused-creds")
+		createTemporalCredentials(t, "temporal-refused-creds", map[string][]byte{"token": []byte("tok")})
+		clock := &fakeClock{now: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)}
+		r := directReconciler(clock)
+		id := uuid.NewString()
+
+		// A Job the Task doesn't own refuses it after its copy is made.
+		foreign := &batchv1.Job{
+			Namespace: directNamespace, Name: taskjobs.JobName(id),
+			Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+				RestartPolicy: corev1.RestartPolicyNever,
+				Containers:    []corev1.Container{{Name: "main", Image: image}},
+			}}},
+		}
+		require.NoError(t, k8sClient.Create(t.Context(), foreign))
+		t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), foreign) })
+
+		task := createTemporalTask(t, directNamespace, id, "temporal-refused", manifest(temporalImage))
+		reconcileUntil(t, r, task, v1alpha1.TaskPhaseAccepted)
+		reconcile(t, r, task)
+
+		got := getTask(t, directNamespace, id)
+		require.Equal(t, v1alpha1.TaskPhaseFailed, got.Status.Phase)
+		require.Equal(t, "a Job or Secret not created for the task already has its name", got.Status.Reason)
+		requireNoTemporalSecret(t, directNamespace, id)
+	})
+
+	t.Run("a task without temporal access gets no copy", func(t *testing.T) {
+		t.Parallel()
+
+		createTemporalSite(t, "temporal-unasked", "temporal-unasked-creds")
+		createTemporalCredentials(t, "temporal-unasked-creds", map[string][]byte{"token": []byte("tok")})
+		task := createTask(t, taskNamespace, uuid.NewString(), "temporal-unasked", manifest(temporalImage))
+
+		waitForPhase(t, taskNamespace, task.Name, v1alpha1.TaskPhaseRunning)
+		requireNoTemporalSecret(t, taskNamespace, task.Name)
+		spec := getJob(t, taskNamespace, task.Name).Spec.Template.Spec
+		for _, v := range spec.Volumes {
+			require.NotEqual(t, taskjobs.TemporalVolumeName, v.Name)
+		}
+		for _, c := range spec.Containers {
+			for _, e := range c.Env {
+				require.False(t, strings.HasPrefix(e.Name, "TMPRL_TEMPORAL_") ||
+					strings.HasPrefix(e.Name, "TMPRL_PROMETHEUS_"), "unexpected env %s", e.Name)
+			}
+		}
+	})
+}
+
 func TestSetupWithManagerRequiresItsDependencies(t *testing.T) {
 	t.Parallel()
 
@@ -901,6 +1164,45 @@ func createSiteObject(t *testing.T, name string) *v1alpha1.Site {
 	return site
 }
 
+// createTemporalSite creates a Site named name, like createSite, that
+// shares its Temporal with tasks running temporalImage, using the
+// credentials Secret secretName ("" for none).
+func createTemporalSite(t *testing.T, name, secretName string) *v1alpha1.Site {
+	t.Helper()
+
+	createSecret(t, name+"-tls", newIssuing(t).IssueSite(t, "acmeco", name))
+	site := &v1alpha1.Site{
+		Name: name,
+		Spec: v1alpha1.SiteSpec{
+			CredentialsSecretName: name + "-tls",
+			Tasks: &v1alpha1.SiteTasks{
+				ServiceAccountName: serviceAccount,
+				AllowedImages:      []string{image, temporalImage},
+			},
+			Temporal: &v1alpha1.SiteTemporal{
+				HostPort:              "temporal-frontend.temporal.svc:7233",
+				TLS:                   true,
+				CredentialsSecretName: secretName,
+				AllowedImages:         []string{temporalImage},
+			},
+		},
+	}
+	require.NoError(t, k8sClient.Create(t.Context(), site))
+	t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), site) })
+	return site
+}
+
+// createTemporalCredentials creates a Temporal credentials Secret named
+// name holding data in the operator's namespace, deleted when the test
+// ends.
+func createTemporalCredentials(t *testing.T, name string, data map[string][]byte) {
+	t.Helper()
+
+	secret := &corev1.Secret{Namespace: namespace, Name: name, Type: corev1.SecretTypeOpaque, Data: data}
+	require.NoError(t, k8sClient.Create(t.Context(), secret))
+	t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), secret) })
+}
+
 // createSecret creates a credentials Secret holding cert in the operator's
 // namespace, deleted when the test ends.
 func createSecret(t *testing.T, name string, cert tls.Certificate) {
@@ -954,6 +1256,42 @@ func createTask(t *testing.T, ns, id, site, manifest string, perms ...v1alpha1.T
 	task := newTaskObject(ns, id, site, manifest, perms...)
 	createTaskObject(t, task)
 	return task
+}
+
+// createTemporalTask creates a Task named id in ns for site that asks for
+// Temporal access, deleted when the test ends.
+func createTemporalTask(t *testing.T, ns, id, site, manifest string) *v1alpha1.Task {
+	t.Helper()
+
+	task := newTaskObject(ns, id, site, manifest)
+	task.Spec.TemporalAccess = true
+	createTaskObject(t, task)
+	return task
+}
+
+// temporalSecretKey is the key of the Temporal credentials copy of the
+// task named id.
+func temporalSecretKey(ns, id string) types.NamespacedName {
+	return types.NamespacedName{Namespace: ns, Name: taskjobs.TemporalSecretName(id)}
+}
+
+// getTemporalSecret returns the Temporal credentials copy of the task
+// named id in ns.
+func getTemporalSecret(t *testing.T, ns, id string) *corev1.Secret {
+	t.Helper()
+
+	var secret corev1.Secret
+	require.NoError(t, k8sClient.Get(t.Context(), temporalSecretKey(ns, id), &secret))
+	return &secret
+}
+
+// requireNoTemporalSecret asserts the task named id in ns has no copy of
+// the Site's Temporal credentials.
+func requireNoTemporalSecret(t *testing.T, ns, id string) {
+	t.Helper()
+
+	err := k8sClient.Get(t.Context(), temporalSecretKey(ns, id), &corev1.Secret{})
+	require.True(t, apierrors.IsNotFound(err), "expected no Temporal Secret, got: %v", err)
 }
 
 // getTask returns the Task named id in ns.

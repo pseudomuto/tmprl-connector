@@ -112,9 +112,13 @@ rules:
   - apiGroups: ["batch"]
     resources: ["jobs"]
     verbs: ["get", "list", "watch", "create", "delete"]
+  # delete is only for each task's copy of its Site's Temporal credentials
+  # (task-<id>-temporal), which the operator deletes as soon as the task's
+  # Job finishes. RBAC can't scope it by name; the operator deletes only a
+  # copy its Task owns.
   - apiGroups: [""]
     resources: ["secrets"]
-    verbs: ["get", "create"]
+    verbs: ["get", "create", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

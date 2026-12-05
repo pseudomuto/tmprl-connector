@@ -159,7 +159,7 @@ tests:
               verbs: ["get", "list", "watch", "create", "delete"]
             - apiGroups: [""]
               resources: ["secrets"]
-              verbs: ["get", "create"]
+              verbs: ["get", "create", "delete"]
 
   - it: binds the task role to the operator's service account
     set:
