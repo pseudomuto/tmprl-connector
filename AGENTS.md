@@ -15,6 +15,18 @@ A Kubernetes operator (`operator/`) plus two multi-tenant gRPC API servers built
 
 Identity and trust live in `internal/identity`.
 
+## Architecture decisions
+
+`docs/adr/` records the big decisions and why we made them ([the README](docs/adr/README.md) has the rules and the
+index). This file states the rules; the ADRs hold the reasoning.
+
+- Before implementing, scan the index and read every accepted ADR whose areas your change touches.
+- If your change would contradict an accepted ADR, stop and flag it to the maintainer. Don't diverge silently; the way
+  forward is a new ADR that supersedes it.
+- If your change makes an architectural choice (the README's "When to write one" lists what counts), draft a
+  `Proposed` ADR from `docs/adr/template.md` in the same change, add it to the index, and say so.
+- Never edit an accepted ADR except its status lines.
+
 ## Verifying a change
 
 Use the `dev` tasks, not ad hoc commands, so you match CI:

@@ -86,6 +86,7 @@ internal/taskresult/   The rules for a task's result, shared by the operator (be
 internal/serde/        Strict YAML config decoding
 internal/build/        Build metadata (version, commit) set at link time
 charts/                Helm charts: tmprl-connector (the operator) and tmprl-connector-api (the API planes)
+docs/adr/              Architecture decision records: what we decided, why, and what we turned down
 hack/devassertion/     Mints site assertions for local dev (`dev curl-sa`)
 hack/cluster/          kind config plus dev-only manifests: infra/ (applied by `dev up`), and app/ and tasks.yaml
                        (the sample Site's task namespace and ServiceAccount), deployed by Tilt
