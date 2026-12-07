@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
@@ -532,7 +534,12 @@ func TestReportTask(t *testing.T) {
 			id := start(t, tt.from)
 
 			_, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1", store.TaskReport{State: tt.to})
-			require.ErrorIs(t, err, store.ErrInvalidTransition)
+			if tt.to == store.TaskPending || tt.to == store.TaskExpired {
+				// A state no site can report is refused before the task is read.
+				require.ErrorIs(t, err, store.ErrInvalidReport)
+			} else {
+				require.ErrorIs(t, err, store.ErrInvalidTransition)
+			}
 
 			read, err := s.GetTask(t.Context(), acme.ID, id)
 			require.NoError(t, err)
@@ -1066,6 +1073,179 @@ func TestListUnfinishedTasks(t *testing.T) {
 
 		_, err := s.ListUnfinishedTasks(t.Context(), nil, 0)
 		require.ErrorContains(t, err, "limit must be from 1")
+	})
+}
+
+func TestTaskStatesMatchTheSchema(t *testing.T) {
+	t.Parallel()
+
+	databaseURL := storetest.NewDatabase(t)
+	s := storetest.OpenStore(t, databaseURL)
+	_, err := s.Migrate(t.Context())
+	require.NoError(t, err)
+	acme, _ := twoAccounts(t, s)
+	ensureSite(t, s, acme.ID, "edge-1")
+
+	for _, state := range taskstate.All() {
+		t.Run(string(state)+" is accepted by the schema", func(t *testing.T) {
+			require.Len(t, insertTasks(t, databaseURL, acme.ID, "edge-1", state, 1), 1)
+		})
+	}
+
+	t.Run("a state taskstate doesn't know is refused by the schema", func(t *testing.T) {
+		conn, err := pgx.Connect(t.Context(), databaseURL)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close(context.Background()) })
+
+		_, err = conn.Exec(t.Context(),
+			`INSERT INTO tasks (account_id, site_id, kind, params, manifest, images, permissions, state, created_by)
+			 VALUES ($1, 'edge-1', 'restart', '{}', '{}', '{}', '[]', 'BOGUS', 'user-1')`, acme.ID)
+
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, err, &pgErr)
+		require.Equal(t, "23514", pgErr.Code)
+	})
+}
+
+func TestListingsFollowPhases(t *testing.T) {
+	t.Parallel()
+
+	databaseURL := storetest.NewDatabase(t)
+	s := storetest.OpenStore(t, databaseURL)
+	_, err := s.Migrate(t.Context())
+	require.NoError(t, err)
+	acme, _ := twoAccounts(t, s)
+	ensureSite(t, s, acme.ID, "edge-1")
+
+	idsByState := map[taskstate.State]string{}
+	for _, state := range taskstate.All() {
+		idsByState[state] = insertTasks(t, databaseURL, acme.ID, "edge-1", state, 1)[0]
+	}
+
+	var unfinished, delivered []string
+	for state, id := range idsByState {
+		if state.Phase() != taskstate.Finished {
+			unfinished = append(unfinished, id)
+		}
+
+		if state.Phase() == taskstate.Delivered {
+			delivered = append(delivered, id)
+		}
+	}
+
+	t.Run("deliveries are exactly the pending task", func(t *testing.T) {
+		tasks, err := s.ListDeliveries(t.Context(), acme.ID, "edge-1", 100)
+		require.NoError(t, err)
+		require.Len(t, tasks, 1)
+		require.Equal(t, idsByState[taskstate.Pending], tasks[0].ID)
+	})
+
+	t.Run("cancellations are exactly the delivered tasks once cancelled", func(t *testing.T) {
+		for _, id := range delivered {
+			_, err := s.CancelTask(t.Context(), acme.ID, id)
+			require.NoError(t, err)
+		}
+
+		ids, err := s.ListCancellations(t.Context(), acme.ID, "edge-1", 100)
+		require.NoError(t, err)
+		require.ElementsMatch(t, delivered, ids)
+	})
+
+	t.Run("unfinished listings are exactly the tasks not in a finished phase", func(t *testing.T) {
+		ids, err := s.ListUnfinishedTaskIDs(t.Context(), acme.ID, "edge-1")
+		require.NoError(t, err)
+		require.ElementsMatch(t, unfinished, ids)
+
+		keys, err := s.ListUnfinishedTasks(t.Context(), nil, 100)
+		require.NoError(t, err)
+
+		var got []string
+		for _, k := range keys {
+			got = append(got, k.ID)
+		}
+
+		require.ElementsMatch(t, unfinished, got)
+	})
+}
+
+func TestReportTaskFollowsAllowed(t *testing.T) {
+	t.Parallel()
+
+	databaseURL := storetest.NewDatabase(t)
+	s := storetest.OpenStore(t, databaseURL)
+	_, err := s.Migrate(t.Context())
+	require.NoError(t, err)
+	acme, _ := twoAccounts(t, s)
+	ensureSite(t, s, acme.ID, "edge-1")
+
+	for _, from := range taskstate.All() {
+		for _, to := range taskstate.All() {
+			for _, requested := range []bool{false, true} {
+				if requested && from.Phase() != taskstate.Delivered {
+					continue
+				}
+
+				name := string(from) + " to " + string(to)
+				if requested {
+					name += " after a cancel request"
+				}
+
+				t.Run(name+" follows taskstate", func(t *testing.T) {
+					id := insertTasks(t, databaseURL, acme.ID, "edge-1", from, 1)[0]
+					if requested {
+						_, err := s.CancelTask(t.Context(), acme.ID, id)
+						require.NoError(t, err)
+					}
+
+					before, err := s.GetTask(t.Context(), acme.ID, id)
+					require.NoError(t, err)
+
+					want := taskstate.Report{State: to}
+					_, wantErr := want.Validate()
+					if wantErr == nil {
+						wantErr = want.Allowed(from, requested)
+					}
+
+					got, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1", store.TaskReport{State: to})
+					after, readErr := s.GetTask(t.Context(), acme.ID, id)
+					require.NoError(t, readErr)
+
+					if wantErr == nil {
+						require.NoError(t, err)
+						require.Equal(t, to, got.State)
+
+						return
+					}
+
+					// Same sentinel as taskstate returns.
+					sentinel := taskstate.ErrInvalidTransition
+					if errors.Is(wantErr, taskstate.ErrInvalidReport) {
+						sentinel = taskstate.ErrInvalidReport
+					}
+
+					require.ErrorIs(t, err, sentinel)
+					require.Equal(t, before, after)
+				})
+			}
+		}
+	}
+
+	t.Run("repeating a final state with another result keeps the first result", func(t *testing.T) {
+		id := insertTasks(t, databaseURL, acme.ID, "edge-1", taskstate.Running, 1)[0]
+		first, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskSucceeded, Result: json.RawMessage(`{"ok":true}`)})
+		require.NoError(t, err)
+
+		time.Sleep(10 * time.Millisecond)
+
+		again, err := s.ReportTask(t.Context(), acme.ID, id, "edge-1",
+			store.TaskReport{State: store.TaskSucceeded, Result: json.RawMessage(`{"ok":false}`)})
+		require.NoError(t, err)
+		require.True(t, again.LastReportedAt.After(*first.LastReportedAt))
+
+		want := *first
+		want.LastReportedAt = again.LastReportedAt
+		require.Equal(t, want, *again)
 	})
 }
 

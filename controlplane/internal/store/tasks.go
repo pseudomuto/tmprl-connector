@@ -7,16 +7,13 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/internal/dbq"
-	"github.com/pseudomuto/tmprl-connector/internal/taskresult"
 	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 )
 
@@ -47,9 +44,6 @@ const (
 
 	// taskTimedOutReason is the reason TimeOutTask records.
 	taskTimedOutReason = "site stopped reporting"
-
-	// maxTaskReasonChars bounds the reason of a site's report.
-	maxTaskReasonChars = 1024
 
 	// foreignKeyViolation is Postgres's SQLSTATE for a foreign key violation.
 	foreignKeyViolation = "23503"
@@ -142,17 +136,11 @@ type (
 		LastReportedAt *time.Time
 	}
 
-	// TaskReport is what a site reports about a task it was delivered.
-	TaskReport struct {
-		// State is the state the site reports: ACCEPTED, RUNNING,
-		// SUCCEEDED, FAILED, or CANCELLED.
-		State  TaskState
-		Reason string
-
-		// Result is optional: a JSON object, allowed only with SUCCEEDED or
-		// FAILED.
-		Result json.RawMessage
-	}
+	// TaskReport is what a site reports about a task it was delivered: a
+	// State of ACCEPTED, RUNNING, SUCCEEDED, FAILED, or CANCELLED, a Reason,
+	// and an optional Result (a JSON object, allowed only with SUCCEEDED or
+	// FAILED).
+	TaskReport = taskstate.Report
 
 	// TaskFilter selects a page of tasks for ListTasks.
 	TaskFilter struct {
@@ -194,12 +182,12 @@ type (
 // has no such task.
 func (s *Store) CancelTask(ctx context.Context, accountID, id string) (*Task, error) {
 	return s.transitionTask(ctx, "cancelling", accountID, id, func(q *dbq.Queries, cur dbq.Task) (dbq.Task, error) {
-		switch state := TaskState(cur.State); {
-		case isWaiting(state):
+		switch TaskState(cur.State).Phase() {
+		case taskstate.Waiting:
 			return q.SetTaskFinished(ctx, dbq.SetTaskFinishedParams{
 				AccountID: accountID, ID: id, State: string(TaskCancelled),
 			})
-		case isDelivered(state):
+		case taskstate.Delivered:
 			if cur.CancelRequestedAt != nil {
 				return cur, nil
 			}
@@ -280,7 +268,7 @@ func (s *Store) CreateTask(ctx context.Context, t NewTask) (*Task, error) {
 // account has no such task.
 func (s *Store) ExpireTask(ctx context.Context, accountID, id string, now time.Time) (*Task, error) {
 	return s.transitionTask(ctx, "expiring", accountID, id, func(q *dbq.Queries, cur dbq.Task) (dbq.Task, error) {
-		if !isWaiting(TaskState(cur.State)) {
+		if TaskState(cur.State).Phase() != taskstate.Waiting {
 			return dbq.Task{}, invalidTransition(cur.State, TaskExpired)
 		}
 
@@ -488,16 +476,16 @@ func (s *Store) ListUnfinishedTasks(ctx context.Context, after *TaskKey, limit i
 // lost succeeds. That also means success doesn't prove the report was used:
 // repeating the state of a finished task is ignored, so a late FAILED with a
 // result after a timeout keeps the first outcome. The result is kept only
-// with SUCCEEDED or FAILED. It returns ErrInvalidReport for a report that's
-// malformed whatever the task's state (a result that isn't a JSON object or
-// holds a NUL, a reason that isn't valid text, or either one too big).
+// with SUCCEEDED or FAILED. It returns ErrInvalidReport, before looking at
+// the task, for a report that's malformed whatever the task's state: a state
+// a site can never report (BLOCKED, PENDING, or EXPIRED), a result that
+// isn't a JSON object or holds a NUL, a reason that isn't valid text, or
+// either one too big.
 func (s *Store) ReportTask(ctx context.Context, accountID, id, siteID string, r TaskReport) (*Task, error) {
-	result, err := validateReport(r)
+	r, err := r.Validate()
 	if err != nil {
 		return nil, fmt.Errorf("reporting task %q: %w", id, err)
 	}
-
-	r.Result = result
 
 	return s.transitionTask(ctx, "reporting", accountID, id, func(q *dbq.Queries, cur dbq.Task) (dbq.Task, error) {
 		if cur.SiteID != siteID {
@@ -505,8 +493,8 @@ func (s *Store) ReportTask(ctx context.Context, accountID, id, siteID string, r 
 		}
 
 		from := TaskState(cur.State)
-		if !reportable(r.State) || !canReport(from, r.State, cur.CancelRequestedAt != nil) {
-			return dbq.Task{}, invalidTransition(cur.State, r.State)
+		if err := r.Allowed(from, cur.CancelRequestedAt != nil); err != nil {
+			return dbq.Task{}, err
 		}
 
 		if from == r.State {
@@ -533,7 +521,7 @@ func (s *Store) ReportTask(ctx context.Context, accountID, id, siteID string, r 
 func (s *Store) SetTaskWaitState(ctx context.Context, accountID, id string, state TaskState,
 	reason string) (*Task, error) {
 	return s.transitionTask(ctx, "updating", accountID, id, func(q *dbq.Queries, cur dbq.Task) (dbq.Task, error) {
-		if !isWaiting(state) || !isWaiting(TaskState(cur.State)) {
+		if state.Phase() != taskstate.Waiting || TaskState(cur.State).Phase() != taskstate.Waiting {
 			return dbq.Task{}, invalidTransition(cur.State, state)
 		}
 
@@ -555,7 +543,7 @@ func (s *Store) SetTaskWaitState(ctx context.Context, accountID, id string, stat
 // task.
 func (s *Store) TimeOutTask(ctx context.Context, accountID, id string, now time.Time) (*Task, error) {
 	return s.transitionTask(ctx, "timing out", accountID, id, func(q *dbq.Queries, cur dbq.Task) (dbq.Task, error) {
-		if !isDelivered(TaskState(cur.State)) {
+		if TaskState(cur.State).Phase() != taskstate.Delivered {
 			return dbq.Task{}, invalidTransition(cur.State, TaskFailed)
 		}
 
@@ -598,73 +586,6 @@ func (s *Store) transitionTask(ctx context.Context, what, accountID, id string,
 	}
 
 	return taskFromRow(row)
-}
-
-// isWaiting reports whether s is BLOCKED or PENDING, the states a task can
-// be cancelled, expired, or moved between by the control plane.
-func isWaiting(s TaskState) bool {
-	return s == TaskBlocked || s == TaskPending
-}
-
-// isDelivered reports whether s is ACCEPTED or RUNNING, the states a task is
-// in while its site has it.
-func isDelivered(s TaskState) bool {
-	return s == TaskAccepted || s == TaskRunning
-}
-
-// reportable reports whether s is a state a site may report.
-func reportable(s TaskState) bool {
-	return isDelivered(s) || s == TaskSucceeded || s == TaskFailed || s == TaskCancelled
-}
-
-// canReport reports whether a site may report to from a task in state from,
-// or the task is already in to. Cancelling needs a request.
-func canReport(from, to TaskState, cancelRequested bool) bool {
-	switch {
-	case from == to:
-		return true
-	case to == TaskAccepted:
-		return isWaiting(from)
-	case to == TaskRunning:
-		return from == TaskAccepted
-	case to == TaskSucceeded || to == TaskFailed:
-		return isDelivered(from)
-	case to == TaskCancelled:
-		return isDelivered(from) && cancelRequested
-	default:
-		return false
-	}
-}
-
-// validateReport checks what ReportTask can check without the task. It
-// returns the result to store: nil for none, otherwise the decoded result
-// encoded again. Go turns a lone UTF-16 surrogate escape into U+FFFD, which
-// jsonb accepts; the raw escape it rejects, as a retryable internal error.
-func validateReport(r TaskReport) (json.RawMessage, error) {
-	if utf8.RuneCountInString(r.Reason) > maxTaskReasonChars {
-		return nil, fmt.Errorf("%w: reason is over %d characters", ErrInvalidReport, maxTaskReasonChars)
-	}
-
-	// Postgres's text type rejects NUL and invalid UTF-8.
-	if strings.ContainsRune(r.Reason, 0) || !utf8.ValidString(r.Reason) {
-		return nil, fmt.Errorf("%w: reason isn't valid text", ErrInvalidReport)
-	}
-
-	// An empty result is no result; Postgres rejects empty bytes as JSON.
-	if len(r.Result) == 0 {
-		return nil, nil
-	}
-
-	if r.State != TaskSucceeded && r.State != TaskFailed {
-		return nil, fmt.Errorf("%w: a %s report can't have a result", ErrInvalidReport, r.State)
-	}
-
-	result, err := taskresult.Normalize(r.Result)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidReport, err)
-	}
-
-	return result, nil
 }
 
 // invalidTransition returns an ErrInvalidTransition naming both states.
