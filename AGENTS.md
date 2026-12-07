@@ -32,14 +32,14 @@ index). This file states the rules; the ADRs hold the reasoning.
 
 Use the `dev` tasks, not ad hoc commands, so you match CI:
 
-| Step           | Command                                       | Notes                                                                 |
-| -------------- | --------------------------------------------- | --------------------------------------------------------------------- |
-| Format         | `dev fmt`                                     | runs `go fix`, `golangci-lint fmt`, and `markdownlint-cli2 --fix`     |
-| Lint           | `dev lint`                                    |                                                                       |
-| Lint Markdown  | `dev lint:md`                                 | every `.md` git tracks or would track; wrap at 120 columns            |
-| Test           | `dev test` or `dev test ./internal/identity/` | runs with `-race`; sets up envtest                                    |
-| Generated code | `dev generate`                                | needed after changing protos, `api/` types, or `+kubebuilder` markers |
-| Migrations     | `dev migrate:diff`, `dev migrate:check`       | needed after changing `controlplane/db/schema.sql`                    |
+| Step           | Command                                       | Notes                                                                                 |
+| -------------- | --------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Format         | `dev fmt`                                     | runs `go fix`, `golangci-lint fmt`, `prettier --write`, and `markdownlint-cli2 --fix` |
+| Lint           | `dev lint`                                    |                                                                                       |
+| Lint Markdown  | `dev lint:md`                                 | `prettier --check` (paragraphs filled to 120 columns) and `markdownlint-cli2`         |
+| Test           | `dev test` or `dev test ./internal/identity/` | runs with `-race`; sets up envtest                                                    |
+| Generated code | `dev generate`                                | needed after changing protos, `api/` types, or `+kubebuilder` markers                 |
+| Migrations     | `dev migrate:diff`, `dev migrate:check`       | needed after changing `controlplane/db/schema.sql`                                    |
 
 - The control plane's tests need Docker: they run against Postgres in a container (`storetest`).
 - Plain `go test` works for every package. The `operator/internal/reconciler` packages find the envtest binaries
