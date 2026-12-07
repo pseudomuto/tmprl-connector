@@ -143,7 +143,7 @@ func (f *fakeDataPlane) acked(taskID string) []string {
 	var states []string
 	for _, c := range f.calls(taskID) {
 		if c.err == nil {
-			states = append(states, c.report.State)
+			states = append(states, string(c.report.State))
 		}
 	}
 	return slices.Compact(states)

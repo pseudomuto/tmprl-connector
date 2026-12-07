@@ -27,6 +27,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 	"github.com/pseudomuto/tmprl-connector/internal/server"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
+	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/dataplane"
 )
 
@@ -289,7 +290,7 @@ func TestClientReports(t *testing.T) {
 				client := newClient(t, srv)
 
 				err := client.Report(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"),
-					dataplane.Report{TaskID: taskID, State: state, Reason: "because"})
+					dataplane.Report{TaskID: taskID, State: taskstate.State(state), Reason: "because"})
 				require.NoError(t, err)
 
 				got := srv.reports.only(t)
@@ -297,6 +298,31 @@ func TestClientReports(t *testing.T) {
 				require.Equal(t, enum, got.GetState())
 				require.Equal(t, "because", got.GetReason())
 				require.Empty(t, got.GetResult())
+			})
+		}
+	})
+
+	t.Run("every reportable state is sent", func(t *testing.T) {
+		t.Parallel()
+
+		for _, s := range taskstate.All() {
+			t.Run(string(s), func(t *testing.T) {
+				t.Parallel()
+
+				srv := startServer(t, "")
+				client := newClient(t, srv)
+
+				_, verr := taskstate.Report{State: s}.Validate()
+				err := client.Report(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"),
+					dataplane.Report{TaskID: taskID, State: s})
+				if verr != nil {
+					require.ErrorContains(t, err, "unknown state")
+					require.Empty(t, srv.reports.seen())
+					return
+				}
+
+				require.NoError(t, err)
+				require.NotEqual(t, taskreportsv1.ReportState_REPORT_STATE_UNSPECIFIED, srv.reports.only(t).GetState())
 			})
 		}
 	})

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"google.golang.org/grpc/status"
@@ -21,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/pseudomuto/tmprl-connector/internal/taskresult"
+	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/dataplane"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/sitecreds"
@@ -35,9 +35,6 @@ const (
 	// waitInterval is how long a Task waits to try again when its Site's
 	// credentials can't be used.
 	waitInterval = 30 * time.Second
-
-	// maxReasonChars is the data plane's limit on a report's reason.
-	maxReasonChars = 1024
 
 	// resultKey is the key in the result Secret a task writes its result to.
 	resultKey = "result.json"
@@ -67,12 +64,12 @@ var (
 
 	// states maps each phase reported to the data plane to its report
 	// state. Ended is never reported.
-	states = map[string]string{
-		v1alpha1.TaskPhaseAccepted:  "ACCEPTED",
-		v1alpha1.TaskPhaseRunning:   "RUNNING",
-		v1alpha1.TaskPhaseSucceeded: "SUCCEEDED",
-		v1alpha1.TaskPhaseFailed:    "FAILED",
-		v1alpha1.TaskPhaseCancelled: "CANCELLED",
+	states = map[string]taskstate.State{
+		v1alpha1.TaskPhaseAccepted:  taskstate.Accepted,
+		v1alpha1.TaskPhaseRunning:   taskstate.Running,
+		v1alpha1.TaskPhaseSucceeded: taskstate.Succeeded,
+		v1alpha1.TaskPhaseFailed:    taskstate.Failed,
+		v1alpha1.TaskPhaseCancelled: taskstate.Cancelled,
 	}
 )
 
@@ -450,7 +447,7 @@ func (r *Reconciler) cancel(ctx context.Context, task *v1alpha1.Task, creds *dat
 func (r *Reconciler) report(ctx context.Context, task *v1alpha1.Task, creds *dataplane.Credentials,
 	phase, reason string, result []byte) error {
 	state := states[phase]
-	reason = capReason(reason)
+	reason = taskstate.CapReason(reason)
 
 	err := r.DataPlane.Report(ctx, task.Spec.SiteName, creds, dataplane.Report{
 		TaskID: task.Name,
@@ -479,7 +476,7 @@ func (r *Reconciler) report(ctx context.Context, task *v1alpha1.Task, creds *dat
 	if finished(phase) {
 		task.Status.FinishedAt = &now
 	}
-	setReported(task, metav1.ConditionTrue, v1alpha1.ReasonReported, "the data plane acknowledged "+state)
+	setReported(task, metav1.ConditionTrue, v1alpha1.ReasonReported, "the data plane acknowledged "+string(state))
 
 	return nil
 }
@@ -850,16 +847,6 @@ func (r *Reconciler) reader() client.Reader {
 		return r.APIReader
 	}
 	return r.Client
-}
-
-// capReason makes reason safe to report: valid UTF-8 with no NULs, at most
-// maxReasonChars characters.
-func capReason(reason string) string {
-	reason = strings.ReplaceAll(strings.ToValidUTF8(reason, "�"), "\x00", "")
-	if runes := []rune(reason); len(runes) > maxReasonChars {
-		reason = string(runes[:maxReasonChars])
-	}
-	return reason
 }
 
 // describePermission renders p as group/resource[/name], or

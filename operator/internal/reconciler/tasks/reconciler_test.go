@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
+	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/dataplane"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/tasks"
@@ -187,7 +188,7 @@ func TestReconcilerRefusesInvalidResults(t *testing.T) {
 			require.Equal(t, "invalid result", got.Status.Reason)
 
 			last, _ := fakeDP.last(task.Name)
-			require.Equal(t, "FAILED", last.report.State)
+			require.Equal(t, taskstate.Failed, last.report.State)
 			require.Equal(t, "invalid result", last.report.Reason)
 			require.Nil(t, last.report.Result)
 		})
@@ -209,7 +210,7 @@ func TestReconcilerKeepsTheJobFailureWhenTheResultIsInvalid(t *testing.T) {
 	require.Equal(t, "pod crashed; invalid result", got.Status.Reason)
 
 	last, _ := fakeDP.last(task.Name)
-	require.Equal(t, "FAILED", last.report.State)
+	require.Equal(t, taskstate.Failed, last.report.State)
 	require.Equal(t, "pod crashed; invalid result", last.report.Reason)
 	require.Nil(t, last.report.Result)
 }
@@ -242,7 +243,7 @@ func TestReconcilerAcceptsResultsAtTheLimits(t *testing.T) {
 
 			waitForPhase(t, taskNamespace, task.Name, v1alpha1.TaskPhaseSucceeded)
 			last, _ := fakeDP.last(task.Name)
-			require.Equal(t, "SUCCEEDED", last.report.State)
+			require.Equal(t, taskstate.Succeeded, last.report.State)
 			require.Equal(t, tt.result, last.report.Result)
 		})
 	}
@@ -259,7 +260,7 @@ func TestReconcilerReportsNoResult(t *testing.T) {
 
 	waitForPhase(t, taskNamespace, task.Name, v1alpha1.TaskPhaseSucceeded)
 	last, _ := fakeDP.last(task.Name)
-	require.Equal(t, "SUCCEEDED", last.report.State)
+	require.Equal(t, taskstate.Succeeded, last.report.State)
 	require.Nil(t, last.report.Result, "an empty result Secret is no result")
 }
 
@@ -510,7 +511,7 @@ func TestReconcilerEndsRunningTasksTheControlPlaneFinished(t *testing.T) {
 
 	gone := func(state string) func(dataplane.Report) error {
 		return func(r dataplane.Report) error {
-			if r.State == state {
+			if string(r.State) == state {
 				return fmt.Errorf("reporting: %w", dataplane.ErrTaskGone)
 			}
 			return nil
@@ -632,12 +633,12 @@ func TestReconcilerReportsFinishedJobsDespiteCancel(t *testing.T) {
 		name      string
 		condType  batchv1.JobConditionType
 		wantPhase string
-		wantState string
+		wantState taskstate.State
 	}{
 		{name: "a completed Job", condType: batchv1.JobComplete,
-			wantPhase: v1alpha1.TaskPhaseSucceeded, wantState: "SUCCEEDED"},
+			wantPhase: v1alpha1.TaskPhaseSucceeded, wantState: taskstate.Succeeded},
 		{name: "a failed Job", condType: batchv1.JobFailed,
-			wantPhase: v1alpha1.TaskPhaseFailed, wantState: "FAILED"},
+			wantPhase: v1alpha1.TaskPhaseFailed, wantState: taskstate.Failed},
 	}
 
 	for _, tt := range tests {
@@ -741,7 +742,7 @@ func TestReconcilerReReportsRunningTasks(t *testing.T) {
 	require.Equal(t, time.Hour, res.RequeueAfter)
 	calls := fakeDP.calls(task.Name)
 	require.Len(t, calls, sent+1)
-	require.Equal(t, "RUNNING", calls[sent].report.State)
+	require.Equal(t, taskstate.Running, calls[sent].report.State)
 	require.True(t, clock.Now().Equal(getTask(t, directNamespace, task.Name).Status.LastReportedAt.Time))
 }
 
@@ -876,7 +877,7 @@ func TestReconcilerReportsJobsThatFinishedWhileStopped(t *testing.T) {
 	reconcile(t, r, task)
 	require.Equal(t, v1alpha1.TaskPhaseSucceeded, getTask(t, directNamespace, task.Name).Status.Phase)
 	last, _ := fakeDP.last(task.Name)
-	require.Equal(t, "SUCCEEDED", last.report.State)
+	require.Equal(t, taskstate.Succeeded, last.report.State)
 	require.JSONEq(t, `{"n":1}`, string(last.report.Result))
 }
 
@@ -1449,7 +1450,7 @@ func createForeignJob(t *testing.T, ns, id string) {
 // task named id, as if it were down.
 func failReports(id, state string) {
 	fakeDP.answer(id, func(r dataplane.Report) error {
-		if r.State == state {
+		if string(r.State) == state {
 			return status.Error(codes.Unavailable, "try again later")
 		}
 		return nil

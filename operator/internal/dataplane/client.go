@@ -22,6 +22,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1"
 	statusv1 "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
 	"github.com/pseudomuto/tmprl-connector/dataplane/api/taskreports/v1"
+	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 )
 
 // DefaultCallTimeout is how long a call to the data plane may take.
@@ -34,12 +35,12 @@ var (
 	ErrTaskGone = errors.New("the control plane already finished the task")
 
 	// reportStates maps Report.State to the data plane's enum.
-	reportStates = map[string]taskreports.ReportState{
-		"ACCEPTED":  taskreports.ReportState_REPORT_STATE_ACCEPTED,
-		"RUNNING":   taskreports.ReportState_REPORT_STATE_RUNNING,
-		"SUCCEEDED": taskreports.ReportState_REPORT_STATE_SUCCEEDED,
-		"FAILED":    taskreports.ReportState_REPORT_STATE_FAILED,
-		"CANCELLED": taskreports.ReportState_REPORT_STATE_CANCELLED,
+	reportStates = map[taskstate.State]taskreports.ReportState{
+		taskstate.Accepted:  taskreports.ReportState_REPORT_STATE_ACCEPTED,
+		taskstate.Running:   taskreports.ReportState_REPORT_STATE_RUNNING,
+		taskstate.Succeeded: taskreports.ReportState_REPORT_STATE_SUCCEEDED,
+		taskstate.Failed:    taskreports.ReportState_REPORT_STATE_FAILED,
+		taskstate.Cancelled: taskreports.ReportState_REPORT_STATE_CANCELLED,
 	}
 )
 
@@ -107,8 +108,8 @@ type (
 	Report struct {
 		TaskID string
 
-		// State is ACCEPTED, RUNNING, SUCCEEDED, FAILED, or CANCELLED.
-		State string
+		// State must be a reportable state (see taskstate.Report.Validate).
+		State taskstate.State
 
 		// Reason says why the task is in State, such as why it failed.
 		Reason string

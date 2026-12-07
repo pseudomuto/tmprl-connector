@@ -14,6 +14,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/dataplane/api/taskreports/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
+	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/taskwf"
 )
 
@@ -146,6 +147,129 @@ func TestReportGoesToTheTaskWorkflow(t *testing.T) {
 			require.LessOrEqual(t, time.Until(fake.deadline), 5*time.Second)
 		})
 	}
+}
+
+// reportClient starts a data plane with fake as its report sink and returns a
+// client authenticated as a site.
+func reportClient(t *testing.T, fake *fakeReports) taskreports.TaskReportsServiceClient {
+	t.Helper()
+
+	env := servertest.NewEnv(t)
+	cfg := config(t, env)
+	cfg.Reports = fake
+	addr := startServer(t, cfg)
+	site := env.Issuing.IssueSite(t, "acmeco", "gcp-1")
+
+	return taskreports.NewTaskReportsServiceClient(servertest.Dial(t, addr, env.ClientTLS(&site)))
+}
+
+func TestReportSendsEveryReportState(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeReports{}
+	client := reportClient(t, fake)
+
+	got := map[taskstate.State]bool{}
+	for value, name := range taskreports.ReportState_name {
+		if name == "REPORT_STATE_UNSPECIFIED" {
+			continue
+		}
+
+		_, err := client.Report(t.Context(), taskreports.ReportRequest_builder{
+			TaskId: new(testTaskID),
+			State:  taskreports.ReportState(value).Enum(),
+		}.Build())
+		require.NoError(t, err, name)
+
+		fake.mu.Lock()
+		state := fake.report.State
+		fake.mu.Unlock()
+
+		_, verr := taskstate.Report{State: state}.Validate()
+		require.NoError(t, verr, "%s maps to %q, which taskstate refuses to report", name, state)
+		got[state] = true
+	}
+
+	want := map[taskstate.State]bool{}
+	for _, s := range taskstate.All() {
+		if _, err := (taskstate.Report{State: s}).Validate(); err == nil {
+			want[s] = true
+		}
+	}
+	require.Equal(t, want, got)
+}
+
+func TestReportRefusesWhatTaskstateRefuses(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		req  *taskreports.ReportRequest
+	}{
+		{
+			name: "a reason one character over the limit",
+			req: taskreports.ReportRequest_builder{
+				TaskId: new(testTaskID),
+				State:  taskreports.ReportState_REPORT_STATE_FAILED.Enum(),
+				Reason: new(strings.Repeat("a", taskstate.MaxReasonChars+1)),
+			}.Build(),
+		},
+		{
+			name: "a result with an accepted report",
+			req: taskreports.ReportRequest_builder{
+				TaskId: new(testTaskID),
+				State:  taskreports.ReportState_REPORT_STATE_ACCEPTED.Enum(),
+				Result: []byte(`{"a":1}`),
+			}.Build(),
+		},
+		{
+			name: "a result with a running report",
+			req: taskreports.ReportRequest_builder{
+				TaskId: new(testTaskID),
+				State:  taskreports.ReportState_REPORT_STATE_RUNNING.Enum(),
+				Result: []byte(`{"a":1}`),
+			}.Build(),
+		},
+		{
+			name: "a result with a cancelled report",
+			req: taskreports.ReportRequest_builder{
+				TaskId: new(testTaskID),
+				State:  taskreports.ReportState_REPORT_STATE_CANCELLED.Enum(),
+				Result: []byte(`{"a":1}`),
+			}.Build(),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			fake := &fakeReports{}
+			_, err := reportClient(t, fake).Report(t.Context(), tt.req)
+
+			require.Equal(t, codes.InvalidArgument, status.Code(err), "%v", err)
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			require.Zero(t, fake.calls)
+		})
+	}
+
+	t.Run("a reason of exactly the limit with a result is accepted", func(t *testing.T) {
+		t.Parallel()
+
+		fake := &fakeReports{}
+		_, err := reportClient(t, fake).Report(t.Context(), taskreports.ReportRequest_builder{
+			TaskId: new(testTaskID),
+			State:  taskreports.ReportState_REPORT_STATE_SUCCEEDED.Enum(),
+			Reason: new(strings.Repeat("a", taskstate.MaxReasonChars)),
+			Result: []byte(`{"a":1}`),
+		}.Build())
+		require.NoError(t, err)
+
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		require.Equal(t, 1, fake.calls)
+	})
 }
 
 func TestReportMapsWorkflowErrors(t *testing.T) {
