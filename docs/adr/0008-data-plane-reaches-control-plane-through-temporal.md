@@ -1,0 +1,37 @@
+# 8. The data plane reaches control plane state only through Temporal
+
+- Status: Accepted
+- Date: 2026-12-02
+
+Recorded after the fact from the site tasks design of 2026-12-02.
+
+## Context
+
+Only the control plane talks to Postgres. Before site tasks, the data plane only logged heartbeats; with tasks, a
+heartbeat needs to record site status and return the site's tasks, and a report needs to update a task, all of which
+is control plane state.
+
+## Decision
+
+- The data plane is a Temporal client of the control plane's namespace, and that's its only link to control plane
+  state. A heartbeat is an update-with-start on the site's workflow; a report is an update on the task's workflow. It
+  never connects to Postgres.
+- Every workflow ID the data plane uses (`sitewf.WorkflowID`, `taskwf.WorkflowID`) is built from the caller's verified
+  tenant, never from the request, so a site can only reach its own workflows.
+- Only `controlplane worker` executes workflows and activities; the servers and the data plane are only clients. All
+  Temporal client and workflow ID construction lives in `internal/temporal`.
+- Temporal is the deployer's choice (self-hosted or Temporal Cloud), through config.
+
+## Alternatives considered
+
+- **A new internal control plane API the data plane calls.** Another authenticated surface to build and secure.
+- **The data plane connects to Postgres.** Forbidden: only the control plane talks to the database.
+
+## Consequences
+
+- No new service, and workflow histories give each site and task a timeline.
+- Temporal is on the heartbeat's path: if it's unreachable, heartbeats fail with `Unavailable`.
+- The data plane holds credentials for the control plane's Temporal namespace, and so can schedule activities. That
+  is why activities trust only Postgres ([ADR-0009](0009-postgres-is-every-activitys-authority.md)).
+- Workflow and message shapes are a contract between separately deployed processes (see
+  [ADR-0010](0010-workflows-are-not-versioned.md)).
