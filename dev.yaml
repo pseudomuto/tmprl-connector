@@ -19,6 +19,10 @@ deps:
   atlas-community: "1.3.0"
   # Generates the control plane store's query code (sqlc.yaml).
   sqlc: "1.31.1"
+  # Lints Markdown (`dev lint:md`, .markdownlint-cli2.yaml). mise installs
+  # the npm package but no runtime, so it needs node.
+  node: "24"
+  markdownlint-cli2: "0.23"
 
   # The local kind cluster and its static infrastructure (cert-manager, the PKI,
   # Temporal). Tilt deploys our services on top: `dev tilt`. Skipped in CI.
@@ -176,14 +180,22 @@ commands:
     run: atlas migrate hash --env local "$@"
 
   fmt:
-    desc: Format Go code
+    desc: Format Go code and Markdown (fails on Markdown issues it can't fix)
     run: |
+      set -eu
       go fix ./...
       golangci-lint fmt
+      git ls-files -z --cached --others --exclude-standard '*.md' | xargs -0 markdownlint-cli2 --fix
 
   lint:
     desc: Lint Go code
     run: golangci-lint run ./... "$@"
+
+  lint:md:
+    desc: Lint the Markdown files git tracks or would track (not ignored or excluded)
+    # Listing files through git honors .git/info/exclude, which the config's
+    # gitignore option doesn't.
+    run: git ls-files -z --cached --others --exclude-standard '*.md' | xargs -0 markdownlint-cli2 "$@"
 
   lint:actions:
     desc: Lint the GitHub Actions workflows
