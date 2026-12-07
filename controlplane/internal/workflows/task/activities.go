@@ -15,20 +15,17 @@ import (
 type (
 	// Snapshot is what the workflow needs to know about its task to decide
 	// whether to keep going, whether the task is still the control plane's
-	// to evaluate and expire or is with its site, and when its delivery
-	// deadline or silence timeout is.
+	// to evaluate and expire or is with its site (from State's phase), and
+	// when its delivery deadline or silence timeout is.
 	Snapshot struct {
 		// Found is false when the account has no such task.
 		Found bool
-		// Finished is whether the task is in a final state.
-		Finished bool
-		// Waiting is whether the task is BLOCKED or PENDING: not yet
-		// delivered to its site, so it's evaluated against the site and
-		// expires at its delivery deadline.
-		Waiting bool
-		// Delivered is whether the task is ACCEPTED or RUNNING: with its
-		// site, which must keep reporting on it or the task times out.
-		Delivered bool
+		// State is the task's state. Its Phase says whether the task is
+		// waiting for delivery (evaluated against its site and expired at
+		// its delivery deadline), delivered (with its site, which must keep
+		// reporting on it or the task times out), or finished. It's empty
+		// when the task wasn't found.
+		State taskstate.State
 		// CreatedAt is when the task was created.
 		CreatedAt time.Time
 		// LastReportedAt is when the site last reported on the task, or zero
@@ -69,9 +66,7 @@ func (a *Activities) LoadTask(ctx context.Context, accountID, taskID string) (Sn
 
 	snap := Snapshot{
 		Found:     true,
-		Finished:  t.State.Phase() == taskstate.Finished,
-		Waiting:   t.State == store.TaskBlocked || t.State == store.TaskPending,
-		Delivered: t.State == store.TaskAccepted || t.State == store.TaskRunning,
+		State:     t.State,
 		CreatedAt: t.CreatedAt,
 		SiteID:    t.SiteID,
 	}

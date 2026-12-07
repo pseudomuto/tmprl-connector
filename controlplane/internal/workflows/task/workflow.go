@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"time"
 
-	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
+	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/taskwf"
 )
 
@@ -45,10 +45,11 @@ var activityOptions = workflow.ActivityOptions{StartToCloseTimeout: activityTime
 // recording the site's report (see recordReport), and once it has read the
 // task, rejects reports from other sites up front (see validateReport). It
 // loops: re-read the task, end if there's no row or the task has finished,
-// otherwise, while the task waits for delivery (BLOCKED or PENDING),
-// evaluate it against its site, then wait for a nudge, a recorded report, a
-// suggestion to continue as new, or the delivery deadline, which expires it.
-// A task its site has taken (ACCEPTED or RUNNING) is neither evaluated nor
+// fail if its state has no phase, otherwise, while the task waits for
+// delivery (its state's Waiting phase), evaluate it against its site, then
+// wait for a nudge, a recorded report, a suggestion to continue as new, or
+// the delivery deadline, which expires it.
+// A task its site has taken (the Delivered phase) is neither evaluated nor
 // expired; instead it times out once its site has sent no report on it for
 // store.TaskReportTimeout. Every way the workflow ends, or continues as new,
 // first waits for the report handlers in flight to finish. It fails if its
@@ -106,21 +107,24 @@ func Workflow(ctx workflow.Context) error {
 
 		loaded = &snap
 
-		if !snap.Found || snap.Finished {
+		if !snap.Found {
 			return awaitHandlers(ctx)
 		}
 
 		// Only a waiting task is the control plane's to evaluate and expire,
 		// and only a delivered one can time out; the store would refuse
-		// either for any other.
+		// either for any other. A state with no phase fails the workflow
+		// rather than waiting on a timer that would never be set.
 		var (
 			after time.Duration
 			act   func(context.Context, string, string) error
 			what  string
 		)
 
-		switch {
-		case snap.Waiting:
+		switch snap.State.Phase() {
+		case taskstate.Finished:
+			return awaitHandlers(ctx)
+		case taskstate.Waiting:
 			if err := workflow.ExecuteActivity(ctx, a.EvaluateTask, accountID, taskID).Get(ctx, nil); err != nil {
 				return finish(ctx, fmt.Errorf("evaluating task: %w", err))
 			}
@@ -128,10 +132,12 @@ func Workflow(ctx workflow.Context) error {
 			due := snap.CreatedAt.Add(store.TaskDeliveryDeadline + expiryGrace)
 			after = max(due.Sub(workflow.Now(ctx)), expiryGrace)
 			act, what = a.ExpireTask, "expiring task"
-		case snap.Delivered:
+		case taskstate.Delivered:
 			due := snap.LastReportedAt.Add(store.TaskReportTimeout + timeoutGrace)
 			after = max(due.Sub(workflow.Now(ctx)), timeoutGrace)
 			act, what = a.TimeOutTask, "timing out task"
+		default:
+			return finish(ctx, fmt.Errorf("task in unknown state %q", snap.State))
 		}
 
 		fired, err := wait(ctx, nudges, reported, after)
@@ -201,9 +207,7 @@ func recordReport(ctx workflow.Context, accountID, taskID string, r taskwf.Repor
 // every report: the store checks the site owns the task anyway.
 func validateReport(loaded *Snapshot, r taskwf.Report) error {
 	if loaded != nil && r.SiteID != loaded.SiteID {
-		return temporal.NewNonRetryableApplicationError(
-			taskwf.ErrUnknownTask.Error(), taskwf.ErrTypeUnknownTask, nil,
-		)
+		return taskwf.Reject(taskwf.ErrUnknownTask)
 	}
 
 	return nil

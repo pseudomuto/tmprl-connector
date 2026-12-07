@@ -16,6 +16,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/workflows/task"
+	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/taskwf"
 )
 
@@ -91,7 +92,7 @@ func TestWorkflow(t *testing.T) {
 
 		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
 		h.load = func(_ int, now time.Time, _ int) task.Snapshot {
-			return task.Snapshot{Found: true, Finished: true, CreatedAt: now}
+			return task.Snapshot{Found: true, State: taskstate.Succeeded, CreatedAt: now}
 		}
 		h.run()
 
@@ -100,6 +101,23 @@ func TestWorkflow(t *testing.T) {
 		require.Len(t, h.loads, 1)
 		require.Empty(t, h.evaluates)
 		require.Empty(t, h.expires)
+	})
+
+	t.Run("a task in an unknown state fails the workflow", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
+		h.load = func(_ int, now time.Time, _ int) task.Snapshot {
+			return task.Snapshot{Found: true, CreatedAt: now}
+		}
+		h.run()
+
+		require.True(t, h.env.IsWorkflowCompleted())
+		require.ErrorContains(t, h.env.GetWorkflowError(), "unknown state")
+		require.Len(t, h.loads, 1)
+		require.Empty(t, h.evaluates)
+		require.Empty(t, h.expires)
+		require.Empty(t, h.timeouts)
 	})
 
 	t.Run("each nudge re-evaluates", func(t *testing.T) {
@@ -112,7 +130,12 @@ func TestWorkflow(t *testing.T) {
 				created = now
 			}
 
-			return task.Snapshot{Found: true, Finished: n > 3, Waiting: n <= 3, CreatedAt: created}
+			state := taskstate.Pending
+			if n > 3 {
+				state = taskstate.Succeeded
+			}
+
+			return task.Snapshot{Found: true, State: state, CreatedAt: created}
 		}
 		h.nudge(time.Minute)
 		h.nudge(2 * time.Minute)
@@ -140,7 +163,12 @@ func TestWorkflow(t *testing.T) {
 				created = now
 			}
 
-			return task.Snapshot{Found: true, Finished: n > 2, Waiting: n <= 2, CreatedAt: created}
+			state := taskstate.Pending
+			if n > 2 {
+				state = taskstate.Succeeded
+			}
+
+			return task.Snapshot{Found: true, State: state, CreatedAt: created}
 		}
 		h.env.RegisterDelayedCallback(func() {
 			// Buffer two nudges, then deliver all three in one workflow task.
@@ -168,7 +196,12 @@ func TestWorkflow(t *testing.T) {
 				created = now
 			}
 
-			return task.Snapshot{Found: true, Finished: expires > 0, Waiting: expires == 0, CreatedAt: created}
+			state := taskstate.Pending
+			if expires > 0 {
+				state = taskstate.Succeeded
+			}
+
+			return task.Snapshot{Found: true, State: state, CreatedAt: created}
 		}
 		h.run()
 
@@ -194,7 +227,12 @@ func TestWorkflow(t *testing.T) {
 
 			// The first expiry finds the task not yet due; the second
 			// expires it.
-			return task.Snapshot{Found: true, Finished: expires > 1, Waiting: expires <= 1, CreatedAt: created}
+			state := taskstate.Pending
+			if expires > 1 {
+				state = taskstate.Succeeded
+			}
+
+			return task.Snapshot{Found: true, State: state, CreatedAt: created}
 		}
 		h.run()
 
@@ -216,12 +254,16 @@ func TestWorkflow(t *testing.T) {
 				start = now
 			}
 
+			state := taskstate.Running
+			if n > 2 {
+				state = taskstate.Succeeded
+			}
+
 			// Accepted by the site, past its delivery deadline, and reported
 			// on just now, until it finishes on the third load.
 			return task.Snapshot{
 				Found:          true,
-				Finished:       n > 2,
-				Delivered:      n <= 2,
+				State:          state,
 				CreatedAt:      start.Add(-8 * 24 * time.Hour),
 				LastReportedAt: now,
 			}
@@ -251,8 +293,13 @@ func TestWorkflow(t *testing.T) {
 				start = now
 			}
 
+			state := taskstate.Running
+			if n > 1 {
+				state = taskstate.Succeeded
+			}
+
 			return task.Snapshot{
-				Found: true, Finished: n > 1, Delivered: n == 1, CreatedAt: start, LastReportedAt: start,
+				Found: true, State: state, CreatedAt: start, LastReportedAt: start,
 				SiteID: "gcp-1",
 			}
 		}
@@ -289,8 +336,13 @@ func TestWorkflow(t *testing.T) {
 				start = now
 			}
 
+			state := taskstate.Running
+			if n > 1 {
+				state = taskstate.Succeeded
+			}
+
 			return task.Snapshot{
-				Found: true, Finished: n > 1, Delivered: n == 1, CreatedAt: start, LastReportedAt: start,
+				Found: true, State: state, CreatedAt: start, LastReportedAt: start,
 				SiteID: "gcp-1",
 			}
 		}
@@ -326,8 +378,13 @@ func TestWorkflow(t *testing.T) {
 				start = now
 			}
 
+			state := taskstate.Running
+			if n > 1 {
+				state = taskstate.Succeeded
+			}
+
 			return task.Snapshot{
-				Found: true, Finished: n > 1, Delivered: n == 1, CreatedAt: start, LastReportedAt: start,
+				Found: true, State: state, CreatedAt: start, LastReportedAt: start,
 				SiteID: "gcp-1",
 			}
 		}
@@ -356,7 +413,7 @@ func TestWorkflow(t *testing.T) {
 
 		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
 		h.load = func(_ int, now time.Time, _ int) task.Snapshot {
-			return task.Snapshot{Found: true, Finished: true, CreatedAt: now, SiteID: "gcp-1"}
+			return task.Snapshot{Found: true, State: taskstate.Succeeded, CreatedAt: now, SiteID: "gcp-1"}
 		}
 		// As update-with-start delivers it: with the workflow's start.
 		r := taskwf.Report{SiteID: "gcp-1", State: store.TaskSucceeded}
@@ -382,8 +439,13 @@ func TestWorkflow(t *testing.T) {
 				start = now
 			}
 
+			state := taskstate.Running
+			if n > 1 {
+				state = taskstate.Succeeded
+			}
+
 			return task.Snapshot{
-				Found: true, Finished: n > 1, Delivered: n == 1, CreatedAt: start, LastReportedAt: start,
+				Found: true, State: state, CreatedAt: start, LastReportedAt: start,
 				SiteID: "gcp-1",
 			}
 		}
@@ -413,7 +475,7 @@ func TestWorkflow(t *testing.T) {
 			"store said no", taskwf.ErrTypeUnknownTask, nil,
 		)
 		h.load = func(_ int, now time.Time, _ int) task.Snapshot {
-			return task.Snapshot{Found: true, Finished: true, CreatedAt: now, SiteID: "gcp-1"}
+			return task.Snapshot{Found: true, State: taskstate.Succeeded, CreatedAt: now, SiteID: "gcp-1"}
 		}
 		// As update-with-start delivers it: before the workflow knows its
 		// task's site.
@@ -443,8 +505,13 @@ func TestWorkflow(t *testing.T) {
 
 			timedOut := len(h.timeouts) > 0
 
+			state := taskstate.Running
+			if timedOut {
+				state = taskstate.Failed
+			}
+
 			return task.Snapshot{
-				Found: true, Finished: timedOut, Delivered: !timedOut, CreatedAt: start, LastReportedAt: start,
+				Found: true, State: state, CreatedAt: start, LastReportedAt: start,
 			}
 		}
 		h.run()
@@ -478,8 +545,13 @@ func TestWorkflow(t *testing.T) {
 
 			timedOut := len(h.timeouts) > 0
 
+			state := taskstate.Running
+			if timedOut {
+				state = taskstate.Failed
+			}
+
 			return task.Snapshot{
-				Found: true, Finished: timedOut, Delivered: !timedOut, CreatedAt: start, LastReportedAt: reported,
+				Found: true, State: state, CreatedAt: start, LastReportedAt: reported,
 				SiteID: "gcp-1",
 			}
 		}
@@ -500,8 +572,10 @@ func TestWorkflow(t *testing.T) {
 
 		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
 		h.load = func(_ int, now time.Time, _ int) task.Snapshot {
-			return task.Snapshot{Found: true, CreatedAt: now}
+			return task.Snapshot{Found: true, State: taskstate.Running, CreatedAt: now, LastReportedAt: now}
 		}
+		// Cancel while the silence timer is still running.
+		h.env.RegisterDelayedCallback(h.env.CancelWorkflow, time.Hour)
 		h.run()
 
 		require.True(t, h.env.IsWorkflowCompleted())
@@ -515,7 +589,7 @@ func TestWorkflow(t *testing.T) {
 
 		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
 		h.load = func(_ int, now time.Time, _ int) task.Snapshot {
-			return task.Snapshot{Found: true, Waiting: true, CreatedAt: now}
+			return task.Snapshot{Found: true, State: taskstate.Pending, CreatedAt: now}
 		}
 		h.env.RegisterDelayedCallback(func() {
 			h.env.SetContinueAsNewSuggested(true)
@@ -537,7 +611,7 @@ func TestWorkflow(t *testing.T) {
 
 		h := newHarness(t, taskwf.WorkflowID("acmeco", testTaskID))
 		h.load = func(_ int, now time.Time, _ int) task.Snapshot {
-			return task.Snapshot{Found: true, Waiting: true, CreatedAt: now, SiteID: "gcp-1"}
+			return task.Snapshot{Found: true, State: taskstate.Pending, CreatedAt: now, SiteID: "gcp-1"}
 		}
 		// Rejected reports, which nothing else wakes the loop for, are
 		// what could otherwise grow the history while it waits.

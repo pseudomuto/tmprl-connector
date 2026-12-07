@@ -18,6 +18,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/storetest"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/workflows/task"
 	"github.com/pseudomuto/tmprl-connector/internal/taskresult"
+	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/taskwf"
 )
 
@@ -42,7 +43,9 @@ func TestLoadTask(t *testing.T) {
 
 		got, err := a.LoadTask(t.Context(), acct.ID, tk.ID)
 		require.NoError(t, err)
-		require.Equal(t, task.Snapshot{Found: true, Waiting: true, CreatedAt: tk.CreatedAt, SiteID: tk.SiteID}, got)
+		require.Equal(t, task.Snapshot{
+			Found: true, State: taskstate.Blocked, CreatedAt: tk.CreatedAt, SiteID: tk.SiteID,
+		}, got)
 	})
 
 	t.Run("a missing task isn't found", func(t *testing.T) {
@@ -74,7 +77,7 @@ func TestLoadTaskFinished(t *testing.T) {
 
 	got, err := (&task.Activities{Store: s}).LoadTask(t.Context(), acct.ID, tk.ID)
 	require.NoError(t, err)
-	require.Equal(t, task.Snapshot{Found: true, Finished: true, CreatedAt: tk.CreatedAt, SiteID: tk.SiteID}, got)
+	require.Equal(t, task.Snapshot{Found: true, State: taskstate.Cancelled, CreatedAt: tk.CreatedAt, SiteID: tk.SiteID}, got)
 }
 
 func TestLoadTaskDelivered(t *testing.T) {
@@ -90,7 +93,7 @@ func TestLoadTaskDelivered(t *testing.T) {
 	got, err := (&task.Activities{Store: s}).LoadTask(t.Context(), acct.ID, tk.ID)
 	require.NoError(t, err)
 	require.Equal(t, task.Snapshot{
-		Found: true, Delivered: true, CreatedAt: tk.CreatedAt, LastReportedAt: reportedAt, SiteID: tk.SiteID,
+		Found: true, State: taskstate.Accepted, CreatedAt: tk.CreatedAt, LastReportedAt: reportedAt, SiteID: tk.SiteID,
 	}, got)
 }
 
@@ -108,7 +111,7 @@ func TestLoadTaskReported(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, task.Snapshot{
 		Found:          true,
-		Delivered:      true,
+		State:          taskstate.Accepted,
 		CreatedAt:      tk.CreatedAt,
 		LastReportedAt: *reported.LastReportedAt,
 		SiteID:         "gcp-1",
