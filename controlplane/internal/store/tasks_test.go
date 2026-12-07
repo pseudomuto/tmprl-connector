@@ -1104,6 +1104,7 @@ func TestTaskStatesMatchTheSchema(t *testing.T) {
 		var pgErr *pgconn.PgError
 		require.ErrorAs(t, err, &pgErr)
 		require.Equal(t, "23514", pgErr.Code)
+		require.Equal(t, "tasks_state_check", pgErr.ConstraintName)
 	})
 }
 
@@ -1141,10 +1142,15 @@ func TestListingsFollowPhases(t *testing.T) {
 	})
 
 	t.Run("cancellations are exactly the delivered tasks once cancelled", func(t *testing.T) {
-		for _, id := range delivered {
-			_, err := s.CancelTask(t.Context(), acme.ID, id)
-			require.NoError(t, err)
-		}
+		// Mark every task of the site as cancel-requested, so only the
+		// query's state filter can narrow the listing to delivered tasks.
+		conn, err := pgx.Connect(t.Context(), databaseURL)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close(context.Background()) })
+
+		_, err = conn.Exec(t.Context(),
+			`UPDATE tasks SET cancel_requested_at = now() WHERE account_id = $1 AND site_id = 'edge-1'`, acme.ID)
+		require.NoError(t, err)
 
 		ids, err := s.ListCancellations(t.Context(), acme.ID, "edge-1", 100)
 		require.NoError(t, err)

@@ -41,7 +41,8 @@ result's shape.
 - Every plane that handles a task state depends on one more internal package, the same way they already depend on
   `taskresult`.
 - The store's `TaskState` and its sentinels become aliases of the `taskstate` ones, so existing callers keep compiling.
-- Moving `taskwf`'s state to the shared type changes the task workflow's input and snapshot types, which breaks replay.
-  Under ADR-0010, running task workflows are terminated on deploy and the sweeper restarts them.
+- Replacing the task workflow's snapshot bools with a state breaks replay of running task workflows;
+  `taskwf.Report.State` stays a string on the wire. Under ADR-0010, running task workflows are terminated on deploy and
+  the sweeper restarts them.
 - Deadlines (`TaskDeliveryDeadline`, `TaskReportTimeout`) stay in the store: they are control plane policy, not shared
   rules. We would revisit this if a second plane needed them.

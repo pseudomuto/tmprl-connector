@@ -111,9 +111,9 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 - `internal/taskstate` owns the task state rules: the states (`State`), their phases (`Phase`: waiting, delivered,
   finished), which states a site may report, the allowed report moves (`Report.Allowed`), and every report rule
   (`Report.Validate`, `MaxReasonChars`, `CapReason`, with the result's shape through `taskresult`). It's pure (no
-  Temporal, gRPC, or database imports), and nothing else compares state literals or groups states itself. The store
-  applies the rules under the task's row lock and still decides what happens (ownership, which write, deadlines).
-  Encodings that can't import it (SQL, the schema, protos, each plane's enum map) are pinned to it by tests.
+  Temporal, gRPC, or database imports), and nothing on the report path compares state literals or groups states itself.
+  The store applies the rules under the task's row lock and still decides what happens (ownership, which write,
+  deadlines). Encodings that can't import it (SQL, the schema, protos, each plane's enum map) are pinned to it by tests.
   ([ADR-0014](docs/adr/0014-task-state-rules-live-in-one-shared-package.md))
 - `internal/identity/identitytest` builds throwaway X.509 hierarchies and OIDC issuers for tests. Use it instead of
   hand-rolling certs or tokens.
@@ -280,13 +280,15 @@ maintainer, not a drive-by fix.
   also takes the report (site, state, reason, result). `store.ReportTask` still decides: a task another site owns is
   `ErrNotFound`, and a move other than `BLOCKED`/`PENDING` to `ACCEPTED`, `ACCEPTED` to `RUNNING`, `SUCCEEDED`, or
   `FAILED`, `RUNNING` to `SUCCEEDED` or `FAILED`, or `ACCEPTED`/`RUNNING` to `CANCELLED` once a cancellation was
-  requested is `ErrInvalidTransition`. Repeating the current state changes nothing but the task's `last_reported_at`. A
-  result is allowed only with `SUCCEEDED` or `FAILED` (rejected with any other state), and must be a JSON object whose
-  numbers fit a float64 (none past its range, none that underflow to zero unless written as zero, none with a scale past
-  16383 digits or an exponent past 1073741823, which Postgres rejects) and that nests at most 64 levels (objects and
-  arrays both count). The result crosses Temporal as `[]byte` (`taskwf.Report.Result`), never `json.RawMessage`, which
-  Temporal's JSON converter re-encodes with HTML escaping, so a result the operator accepted could arrive too big. An
-  `ACCEPTED` or `RUNNING` task whose site sends no report on it for `store.TaskReportTimeout` fails.
+  requested is `ErrInvalidTransition`. A state a site can never report (`BLOCKED`, `PENDING`, `EXPIRED`) is
+  `ErrInvalidReport`, refused before the task is read. Repeating the current state changes nothing but the task's
+  `last_reported_at`. A result is allowed only with `SUCCEEDED` or `FAILED` (rejected with any other state), and must be
+  a JSON object whose numbers fit a float64 (none past its range, none that underflow to zero unless written as zero,
+  none with a scale past 16383 digits or an exponent past 1073741823, which Postgres rejects) and that nests at most 64
+  levels (objects and arrays both count). The result crosses Temporal as `[]byte` (`taskwf.Report.Result`), never
+  `json.RawMessage`, which Temporal's JSON converter re-encodes with HTML escaping, so a result the operator accepted
+  could arrive too big. An `ACCEPTED` or `RUNNING` task whose site sends no report on it for `store.TaskReportTimeout`
+  fails.
 - Task results never carry secrets. A result is reported to the control plane, stored in Postgres, and returned to every
   user of the account, so a kind whose output is secret (a private key, say) keeps it in the site's cluster and returns
   only what's safe to share.

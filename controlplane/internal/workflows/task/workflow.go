@@ -48,12 +48,12 @@ var activityOptions = workflow.ActivityOptions{StartToCloseTimeout: activityTime
 // fail if its state has no phase, otherwise, while the task waits for
 // delivery (its state's Waiting phase), evaluate it against its site, then
 // wait for a nudge, a recorded report, a suggestion to continue as new, or
-// the delivery deadline, which expires it.
-// A task its site has taken (the Delivered phase) is neither evaluated nor
-// expired; instead it times out once its site has sent no report on it for
-// store.TaskReportTimeout. Every way the workflow ends, or continues as new,
-// first waits for the report handlers in flight to finish. It fails if its
-// workflow ID isn't a valid task workflow ID.
+// the delivery deadline, which expires it. A task its site has taken (the
+// Delivered phase) is neither evaluated nor expired; instead it times out
+// once its site has sent no report on it for store.TaskReportTimeout. Every
+// way the workflow ends, or continues as new, first waits for the report
+// handlers in flight to finish. It fails if its workflow ID isn't a valid
+// task workflow ID.
 func Workflow(ctx workflow.Context) error {
 	// The workflow ID is the only source of the task's identity.
 	accountID, taskID, err := taskwf.ParseWorkflowID(workflow.GetInfo(ctx).WorkflowExecution.ID)
@@ -185,8 +185,8 @@ func recordReport(ctx workflow.Context, accountID, taskID string, r taskwf.Repor
 	opts.ScheduleToCloseTimeout = reportTimeout
 	ctx = workflow.WithActivityOptions(ctx, opts)
 	err := workflow.ExecuteActivity(ctx, a.RecordReport, accountID, taskID, r).Get(ctx, nil)
-	if r := taskwf.Rejection(err); r != nil {
-		return taskwf.Reject(r)
+	if rejected := taskwf.Rejection(err); rejected != nil {
+		return taskwf.Reject(rejected)
 	}
 
 	if err != nil {

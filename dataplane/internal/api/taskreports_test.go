@@ -261,7 +261,7 @@ func TestReportRefusesWhatTaskstateRefuses(t *testing.T) {
 		_, err := reportClient(t, fake).Report(t.Context(), taskreports.ReportRequest_builder{
 			TaskId: new(testTaskID),
 			State:  taskreports.ReportState_REPORT_STATE_SUCCEEDED.Enum(),
-			Reason: new(strings.Repeat("a", taskstate.MaxReasonChars)),
+			Reason: new(strings.Repeat("é", taskstate.MaxReasonChars)),
 			Result: []byte(`{"a":1}`),
 		}.Build())
 		require.NoError(t, err)

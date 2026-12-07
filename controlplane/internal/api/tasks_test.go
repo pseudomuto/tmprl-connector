@@ -883,6 +883,7 @@ func TestTaskStatesCoverEveryState(t *testing.T) {
 		v, ok := api.TaskStates[s]
 		require.True(t, ok, "taskstate %q has no API state", s)
 		require.NotEqual(t, tasksv1.State_STATE_UNSPECIFIED, v, "taskstate %q maps to unspecified", s)
+		require.Equal(t, "STATE_"+string(s), v.String())
 
 		other, dup := seen[v]
 		require.False(t, dup, "taskstate %q and %q map to the same API state %s", s, other, v)
