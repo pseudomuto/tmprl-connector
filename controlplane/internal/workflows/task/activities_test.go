@@ -242,7 +242,7 @@ func TestRecordReport(t *testing.T) {
 		a := &task.Activities{Store: s}
 
 		require.NoError(t, a.RecordReport(t.Context(), acct.ID, tk.ID, taskwf.Report{
-			SiteID: "gcp-1", State: string(store.TaskAccepted), Reason: "on it",
+			SiteID: "gcp-1", State: store.TaskAccepted, Reason: "on it",
 		}))
 		requireState(t, s, acct.ID, tk.ID, store.TaskAccepted, "on it")
 	})
@@ -256,23 +256,23 @@ func TestRecordReport(t *testing.T) {
 		{
 			name:    "a missing task is UnknownTask",
 			taskID:  testTaskID,
-			report:  taskwf.Report{SiteID: "gcp-1", State: string(store.TaskAccepted)},
+			report:  taskwf.Report{SiteID: "gcp-1", State: store.TaskAccepted},
 			errType: taskwf.ErrTypeUnknownTask,
 		},
 		{
 			name:    "another site's task is UnknownTask",
-			report:  taskwf.Report{SiteID: "gcp-2", State: string(store.TaskAccepted)},
+			report:  taskwf.Report{SiteID: "gcp-2", State: store.TaskAccepted},
 			errType: taskwf.ErrTypeUnknownTask,
 		},
 		{
 			name:    "an illegal move is InvalidTransition",
-			report:  taskwf.Report{SiteID: "gcp-1", State: string(store.TaskSucceeded)},
+			report:  taskwf.Report{SiteID: "gcp-1", State: store.TaskSucceeded},
 			errType: taskwf.ErrTypeInvalidTransition,
 		},
 		{
 			name: "a result that isn't an object is InvalidReport",
 			report: taskwf.Report{
-				SiteID: "gcp-1", State: string(store.TaskSucceeded), Result: []byte(`[1]`),
+				SiteID: "gcp-1", State: store.TaskSucceeded, Result: []byte(`[1]`),
 			},
 			errType: taskwf.ErrTypeInvalidReport,
 		},
@@ -326,13 +326,13 @@ func TestRecordReportThroughTemporal(t *testing.T) {
 	a := &task.Activities{Store: s}
 
 	require.NoError(t, a.RecordReport(t.Context(), acct.ID, tk.ID, taskwf.Report{
-		SiteID: "gcp-1", State: string(store.TaskAccepted),
+		SiteID: "gcp-1", State: store.TaskAccepted,
 	}))
 
 	dc := converter.GetDefaultDataConverter()
 
 	// The update's one argument is the report.
-	payloads, err := dc.ToPayloads(taskwf.Report{SiteID: "gcp-1", State: string(store.TaskSucceeded), Result: raw})
+	payloads, err := dc.ToPayloads(taskwf.Report{SiteID: "gcp-1", State: store.TaskSucceeded, Result: raw})
 	require.NoError(t, err)
 
 	var update taskwf.Report

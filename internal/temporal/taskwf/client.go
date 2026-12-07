@@ -8,7 +8,6 @@ import (
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
-	sdktemporal "go.temporal.io/sdk/temporal"
 
 	"github.com/pseudomuto/tmprl-connector/internal/temporal"
 )
@@ -91,18 +90,11 @@ func (c *Client) Report(ctx context.Context, accountID, taskID string, r Report)
 	return nil
 }
 
-// reportError maps a failed report to the sentinel for the application
-// error type the workflow rejected it with, and wraps anything else.
+// reportError maps a failed report to the sentinel the workflow rejected it
+// with, and wraps anything else.
 func reportError(id string, err error) error {
-	if appErr, ok := errors.AsType[*sdktemporal.ApplicationError](err); ok {
-		switch appErr.Type() {
-		case ErrTypeUnknownTask:
-			return ErrUnknownTask
-		case ErrTypeInvalidTransition:
-			return ErrInvalidTransition
-		case ErrTypeInvalidReport:
-			return ErrInvalidReport
-		}
+	if r := Rejection(err); r != nil {
+		return r
 	}
 
 	return fmt.Errorf("sending report to workflow %s: %w", id, err)

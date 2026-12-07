@@ -1,10 +1,13 @@
 package taskwf_test
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/converter"
+	sdktemporal "go.temporal.io/sdk/temporal"
 
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/taskwf"
 )
@@ -92,4 +95,51 @@ func TestReportPayload(t *testing.T) {
 			require.Equal(t, tt.report, got)
 		})
 	}
+}
+
+func TestRejectRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		sentinel error
+		wantType string
+	}{
+		{name: "an unknown task round trips", sentinel: taskwf.ErrUnknownTask, wantType: taskwf.ErrTypeUnknownTask},
+		{
+			name:     "an invalid transition round trips",
+			sentinel: taskwf.ErrInvalidTransition,
+			wantType: taskwf.ErrTypeInvalidTransition,
+		},
+		{name: "an invalid report round trips", sentinel: taskwf.ErrInvalidReport, wantType: taskwf.ErrTypeInvalidReport},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			rejected := taskwf.Reject(fmt.Errorf("store: %w", tt.sentinel))
+
+			appErr, ok := errors.AsType[*sdktemporal.ApplicationError](rejected)
+			require.True(t, ok)
+			require.Equal(t, tt.wantType, appErr.Type())
+			require.True(t, appErr.NonRetryable())
+
+			require.Equal(t, tt.sentinel, taskwf.Rejection(rejected))
+			require.Equal(t, tt.sentinel, taskwf.Rejection(fmt.Errorf("activity: %w", rejected)))
+		})
+	}
+
+	t.Run("an error that isn't a refusal is left alone", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, taskwf.Reject(errors.New("boom")))
+		require.NoError(t, taskwf.Rejection(errors.New("boom")))
+	})
+
+	t.Run("an application error of another type isn't a refusal", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, taskwf.Rejection(sdktemporal.NewApplicationError("nope", "Other")))
+	})
 }

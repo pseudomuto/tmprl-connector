@@ -11,6 +11,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/dataplane/api/taskreports/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
+	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/taskwf"
 )
 
@@ -19,13 +20,13 @@ import (
 const msgReportUnavailable = "couldn't record the report, try again later"
 
 // reportStates maps each state a site may report to the task state the
-// task workflow records (a store.TaskState value).
-var reportStates = map[taskreports.ReportState]string{
-	taskreports.ReportState_REPORT_STATE_ACCEPTED:  "ACCEPTED",
-	taskreports.ReportState_REPORT_STATE_RUNNING:   "RUNNING",
-	taskreports.ReportState_REPORT_STATE_SUCCEEDED: "SUCCEEDED",
-	taskreports.ReportState_REPORT_STATE_FAILED:    "FAILED",
-	taskreports.ReportState_REPORT_STATE_CANCELLED: "CANCELLED",
+// task workflow records.
+var reportStates = map[taskreports.ReportState]taskstate.State{
+	taskreports.ReportState_REPORT_STATE_ACCEPTED:  taskstate.Accepted,
+	taskreports.ReportState_REPORT_STATE_RUNNING:   taskstate.Running,
+	taskreports.ReportState_REPORT_STATE_SUCCEEDED: taskstate.Succeeded,
+	taskreports.ReportState_REPORT_STATE_FAILED:    taskstate.Failed,
+	taskreports.ReportState_REPORT_STATE_CANCELLED: taskstate.Cancelled,
 }
 
 // TaskReportsService implements the taskreports.v1.TaskReportsService gRPC

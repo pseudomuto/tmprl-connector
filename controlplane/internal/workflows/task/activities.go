@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"go.temporal.io/sdk/temporal"
-
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/tasks"
 	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
@@ -135,23 +133,24 @@ func (a *Activities) ExpireTask(ctx context.Context, accountID, taskID string) e
 // only be refused again.
 func (a *Activities) RecordReport(ctx context.Context, accountID, taskID string, r taskwf.Report) error {
 	_, err := a.Store.ReportTask(ctx, accountID, taskID, r.SiteID, store.TaskReport{
-		State:  store.TaskState(r.State),
+		State:  r.State,
 		Reason: r.Reason,
 		Result: r.Result,
 	})
 
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, store.ErrNotFound):
-		return temporal.NewNonRetryableApplicationError(err.Error(), taskwf.ErrTypeUnknownTask, err)
-	case errors.Is(err, store.ErrInvalidTransition):
-		return temporal.NewNonRetryableApplicationError(err.Error(), taskwf.ErrTypeInvalidTransition, err)
-	case errors.Is(err, store.ErrInvalidReport):
-		return temporal.NewNonRetryableApplicationError(err.Error(), taskwf.ErrTypeInvalidReport, err)
-	default:
+	if errors.Is(err, store.ErrNotFound) {
+		err = taskwf.ErrUnknownTask
+	}
+
+	if rejected := taskwf.Reject(err); rejected != nil {
+		return rejected
+	}
+
+	if err != nil {
 		return fmt.Errorf("recording report on task %q: %w", taskID, err)
 	}
+
+	return nil
 }
 
 // TimeOutTask fails accountID's task taskID with store.TimeOutTask once its

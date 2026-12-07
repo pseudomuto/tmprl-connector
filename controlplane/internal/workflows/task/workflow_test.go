@@ -257,7 +257,7 @@ func TestWorkflow(t *testing.T) {
 			}
 		}
 		r := taskwf.Report{
-			SiteID: "gcp-1", State: string(store.TaskSucceeded), Result: []byte(`{"restarted":3}`),
+			SiteID: "gcp-1", State: store.TaskSucceeded, Result: []byte(`{"restarted":3}`),
 		}
 		sent := h.report(time.Hour, r)
 		h.run()
@@ -294,7 +294,7 @@ func TestWorkflow(t *testing.T) {
 				SiteID: "gcp-1",
 			}
 		}
-		sent := h.report(time.Hour, taskwf.Report{SiteID: "gcp-1", State: string(store.TaskSucceeded)})
+		sent := h.report(time.Hour, taskwf.Report{SiteID: "gcp-1", State: store.TaskSucceeded})
 		h.nudge(2 * time.Hour)
 		h.run()
 
@@ -331,7 +331,7 @@ func TestWorkflow(t *testing.T) {
 				SiteID: "gcp-1",
 			}
 		}
-		sent := h.report(time.Hour, taskwf.Report{SiteID: "gcp-1", State: string(store.TaskRunning)})
+		sent := h.report(time.Hour, taskwf.Report{SiteID: "gcp-1", State: store.TaskRunning})
 		h.nudge(2 * time.Hour)
 		h.run()
 
@@ -359,7 +359,7 @@ func TestWorkflow(t *testing.T) {
 			return task.Snapshot{Found: true, Finished: true, CreatedAt: now, SiteID: "gcp-1"}
 		}
 		// As update-with-start delivers it: with the workflow's start.
-		r := taskwf.Report{SiteID: "gcp-1", State: string(store.TaskSucceeded)}
+		r := taskwf.Report{SiteID: "gcp-1", State: store.TaskSucceeded}
 		sent := h.report(0, r)
 		h.run()
 
@@ -387,7 +387,7 @@ func TestWorkflow(t *testing.T) {
 				SiteID: "gcp-1",
 			}
 		}
-		sent := h.report(time.Hour, taskwf.Report{SiteID: "gcp-2", State: string(store.TaskSucceeded)})
+		sent := h.report(time.Hour, taskwf.Report{SiteID: "gcp-2", State: store.TaskSucceeded})
 		h.nudge(2 * time.Hour)
 		h.run()
 
@@ -417,7 +417,7 @@ func TestWorkflow(t *testing.T) {
 		}
 		// As update-with-start delivers it: before the workflow knows its
 		// task's site.
-		r := taskwf.Report{SiteID: "gcp-2", State: string(store.TaskSucceeded)}
+		r := taskwf.Report{SiteID: "gcp-2", State: store.TaskSucceeded}
 		sent := h.report(0, r)
 		h.run()
 
@@ -483,7 +483,7 @@ func TestWorkflow(t *testing.T) {
 				SiteID: "gcp-1",
 			}
 		}
-		sent := h.report(12*time.Hour, taskwf.Report{SiteID: "gcp-1", State: string(store.TaskRunning)})
+		sent := h.report(12*time.Hour, taskwf.Report{SiteID: "gcp-1", State: store.TaskRunning})
 		h.run()
 
 		require.True(t, h.env.IsWorkflowCompleted())
@@ -541,7 +541,7 @@ func TestWorkflow(t *testing.T) {
 		}
 		// Rejected reports, which nothing else wakes the loop for, are
 		// what could otherwise grow the history while it waits.
-		h.report(30*time.Second, taskwf.Report{SiteID: "gcp-2", State: string(store.TaskRunning)})
+		h.report(30*time.Second, taskwf.Report{SiteID: "gcp-2", State: store.TaskRunning})
 		h.env.RegisterDelayedCallback(func() {
 			h.env.SetContinueAsNewSuggested(true)
 		}, time.Minute)

@@ -6,8 +6,10 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	sdktemporal "go.temporal.io/sdk/temporal"
 
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
+	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 )
 
 const (
@@ -41,12 +43,25 @@ var (
 	ErrUnknownTask = errors.New("task not found")
 
 	// ErrInvalidTransition is returned by Client.Report when the task can't
-	// move from its current state to the reported one.
-	ErrInvalidTransition = errors.New("task can't move to that state")
+	// move from its current state to the reported one. It's the sentinel
+	// the store refuses with.
+	ErrInvalidTransition = taskstate.ErrInvalidTransition
 
 	// ErrInvalidReport is returned by Client.Report when the report is
-	// malformed whatever the task's state.
-	ErrInvalidReport = errors.New("invalid task report")
+	// malformed whatever the task's state. It's the sentinel the store
+	// refuses with.
+	ErrInvalidReport = taskstate.ErrInvalidReport
+
+	// rejections is the one table pairing each refusal's application error
+	// type with its sentinel. Reject and Rejection both read it.
+	rejections = []struct {
+		typ string
+		err error
+	}{
+		{ErrTypeUnknownTask, ErrUnknownTask},
+		{ErrTypeInvalidTransition, ErrInvalidTransition},
+		{ErrTypeInvalidReport, ErrInvalidReport},
+	}
 )
 
 // Report is what a site reports about a task it was delivered. It carries
@@ -54,9 +69,9 @@ var (
 // identity, never from the request; the task workflow's ID names the task.
 type Report struct {
 	SiteID string
-	// State is a store.TaskState value: ACCEPTED, RUNNING, SUCCEEDED,
-	// FAILED, or CANCELLED.
-	State  string
+	// State is the state the site reports: Accepted, Running, Succeeded,
+	// Failed, or Cancelled.
+	State  taskstate.State
 	Reason string
 	// Result is a JSON object, allowed only with SUCCEEDED or FAILED. It's
 	// []byte rather than json.RawMessage so a payload carries its exact
@@ -65,6 +80,38 @@ type Report struct {
 	// six bytes, so a result the operator accepted could arrive over the
 	// store's size limit. It's left out of the payload when empty.
 	Result []byte `json:",omitempty"`
+}
+
+// Reject returns a non-retryable temporal.ApplicationError of the type for
+// the refusal err wraps (ErrTypeUnknownTask, ErrTypeInvalidTransition, or
+// ErrTypeInvalidReport), since retrying a refused report would only be
+// refused again. It returns nil when err isn't one of those refusals.
+func Reject(err error) error {
+	for _, r := range rejections {
+		if errors.Is(err, r.err) {
+			return sdktemporal.NewNonRetryableApplicationError(err.Error(), r.typ, err)
+		}
+	}
+
+	return nil
+}
+
+// Rejection returns the sentinel (ErrUnknownTask, ErrInvalidTransition, or
+// ErrInvalidReport) for the refusal err holds, as an application error
+// Reject made, and nil when it holds none.
+func Rejection(err error) error {
+	appErr, ok := errors.AsType[*sdktemporal.ApplicationError](err)
+	if !ok {
+		return nil
+	}
+
+	for _, r := range rejections {
+		if appErr.Type() == r.typ {
+			return r.err
+		}
+	}
+
+	return nil
 }
 
 // WorkflowID returns the ID of the task workflow for accountID's task taskID:

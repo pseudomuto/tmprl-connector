@@ -2,7 +2,6 @@ package task
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -180,10 +179,8 @@ func recordReport(ctx workflow.Context, accountID, taskID string, r taskwf.Repor
 	opts.ScheduleToCloseTimeout = reportTimeout
 	ctx = workflow.WithActivityOptions(ctx, opts)
 	err := workflow.ExecuteActivity(ctx, a.RecordReport, accountID, taskID, r).Get(ctx, nil)
-	if appErr, ok := errors.AsType[*temporal.ApplicationError](err); ok {
-		if rejected := reportRejection(appErr.Type()); rejected != nil {
-			return temporal.NewNonRetryableApplicationError(rejected.Error(), appErr.Type(), nil)
-		}
+	if r := taskwf.Rejection(err); r != nil {
+		return taskwf.Reject(r)
 	}
 
 	if err != nil {
@@ -285,20 +282,4 @@ func finish(ctx workflow.Context, err error) error {
 	_ = awaitHandlers(ctx)
 
 	return err
-}
-
-// reportRejection returns the taskwf sentinel for errType when it's one of
-// the application error types a refused report fails with, and nil
-// otherwise.
-func reportRejection(errType string) error {
-	switch errType {
-	case taskwf.ErrTypeUnknownTask:
-		return taskwf.ErrUnknownTask
-	case taskwf.ErrTypeInvalidTransition:
-		return taskwf.ErrInvalidTransition
-	case taskwf.ErrTypeInvalidReport:
-		return taskwf.ErrInvalidReport
-	default:
-		return nil
-	}
 }
