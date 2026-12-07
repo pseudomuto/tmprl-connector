@@ -182,6 +182,24 @@ Job before the control plane. Concurrent runs are safe, since migrating holds a 
 3. Add the new CRD file to `operator/config/crd/kustomization.yaml`.
 4. Run `dev generate` and add an envtest test for the reconciler.
 
+### Importing a package from another directory
+
+Each image builds from part of the repo, not all of it. A binary's build stage in `Dockerfile` copies `go.mod`,
+`go.sum`, `internal/`, and the binary's own directory (the operator's stage also copies `dataplane/api/`). `dev test`,
+`dev lint`, and `go build ./...` all build from the full checkout, so none of them notice when a binary starts
+importing a directory its stage doesn't copy. The image build is the first thing to fail.
+
+When a binary starts importing from outside its own directory and `internal/`:
+
+1. Add a `COPY` for the directory to the binary's build stage in `Dockerfile`.
+2. Add it to the binary's `image()` deps in `Tiltfile`, whose `only` limits what Tilt sends to Docker.
+3. For a new top-level directory, add a `!dir/` line to `.dockerignore`. It's an allowlist, so without the line `COPY`
+   fails with "not found".
+4. Build the image with `dev image --target <stage>` (`operator`, `controlplane`, `dataplane`, or
+   `task-get-site-details`). A plain `docker build` fails, since the Dockerfile requires the `VERSION`, `COMMIT`, and
+   `BUILD_TIME` build args that `dev image` fills in. `dev image` always tags its result `tmprl-connector:latest`, so
+   building another target replaces your local operator image; run `dev image` again afterwards if you need it.
+
 ## Testing
 
 The control plane's tests run against a real Postgres in a container
