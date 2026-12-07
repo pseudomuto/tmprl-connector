@@ -84,11 +84,14 @@ func TestLoadTaskDelivered(t *testing.T) {
 	acct, err := s.CreateAccount(t.Context(), "Acme")
 	require.NoError(t, err)
 	tk := createTask(t, s, acct.ID, "gcp-1")
-	execSQL(t, databaseURL, `UPDATE tasks SET state = 'ACCEPTED' WHERE id = $1`, tk.ID)
+	reportedAt := time.Date(2026, time.March, 1, 12, 0, 0, 0, time.Local)
+	execSQL(t, databaseURL, `UPDATE tasks SET state = 'ACCEPTED', last_reported_at = $2 WHERE id = $1`, tk.ID, reportedAt)
 
 	got, err := (&task.Activities{Store: s}).LoadTask(t.Context(), acct.ID, tk.ID)
 	require.NoError(t, err)
-	require.Equal(t, task.Snapshot{Found: true, Delivered: true, CreatedAt: tk.CreatedAt, SiteID: tk.SiteID}, got)
+	require.Equal(t, task.Snapshot{
+		Found: true, Delivered: true, CreatedAt: tk.CreatedAt, LastReportedAt: reportedAt, SiteID: tk.SiteID,
+	}, got)
 }
 
 func TestLoadTaskReported(t *testing.T) {

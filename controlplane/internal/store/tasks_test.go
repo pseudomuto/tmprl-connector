@@ -1286,6 +1286,56 @@ func createTask(t *testing.T, s *store.Store, accountID, siteID string) *store.T
 	return task
 }
 
+func TestDeliveredTasksNeedAReportTime(t *testing.T) {
+	t.Parallel()
+
+	databaseURL := storetest.NewDatabase(t)
+	s := storetest.OpenStore(t, databaseURL)
+	_, err := s.Migrate(t.Context())
+	require.NoError(t, err)
+	acme, _ := twoAccounts(t, s)
+	ensureSite(t, s, acme.ID, "edge-1")
+
+	// insert adds a task in state with no report time, using its own
+	// connection so the subtests can run in parallel.
+	insert := func(t *testing.T, state store.TaskState) error {
+		t.Helper()
+
+		conn, err := pgx.Connect(t.Context(), databaseURL)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close(context.Background()) })
+
+		_, err = conn.Exec(t.Context(),
+			`INSERT INTO tasks (account_id, site_id, kind, params, manifest, images, permissions, state, created_by,
+			                    last_reported_at)
+			 VALUES ($1, $2, 'restart', '{}', '{}', '{}', '[]', $3, 'user-1', NULL)`,
+			acme.ID, "edge-1", string(state))
+
+		return err
+	}
+
+	for _, state := range []store.TaskState{store.TaskAccepted, store.TaskRunning} {
+		t.Run("a "+strings.ToLower(string(state))+" task with no report time is refused", func(t *testing.T) {
+			t.Parallel()
+
+			var pgErr *pgconn.PgError
+			require.ErrorAs(t, insert(t, state), &pgErr)
+			require.Equal(t, "23514", pgErr.Code)
+			require.Equal(t, "tasks_delivered_have_report_time", pgErr.ConstraintName)
+		})
+	}
+
+	for _, state := range []store.TaskState{
+		store.TaskBlocked, store.TaskPending, store.TaskSucceeded, store.TaskFailed, store.TaskCancelled, store.TaskExpired,
+	} {
+		t.Run("a "+strings.ToLower(string(state))+" task with no report time is allowed", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, insert(t, state))
+		})
+	}
+}
+
 // insertTasks inserts n tasks in the given state in a single transaction, so
 // they share a created_at, and returns their IDs. The store has no such
 // operation (and can't create ACCEPTED or RUNNING tasks), so this goes around

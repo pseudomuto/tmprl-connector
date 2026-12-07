@@ -51,7 +51,8 @@ CREATE TABLE sites (
 -- FAILED state; cancel_requested_at is when an admin asked for a delivered
 -- task to stop (the site then reports CANCELLED); last_reported_at is when
 -- the site last sent an accepted report for it, repeats included, which is
--- what the silent-site timeout counts from (always set on a delivered task).
+-- what the silent-site timeout counts from (the CHECK makes it always set on
+-- a delivered task, so the timeout never meets a NULL).
 CREATE TABLE tasks (
   account_id       text NOT NULL,
   site_id          text NOT NULL,
@@ -73,6 +74,7 @@ CREATE TABLE tasks (
   result           jsonb,
   cancel_requested_at timestamptz,
   last_reported_at timestamptz,
+  CONSTRAINT tasks_delivered_have_report_time CHECK (state NOT IN ('ACCEPTED', 'RUNNING') OR last_reported_at IS NOT NULL),
   PRIMARY KEY (account_id, id),
   FOREIGN KEY (account_id, site_id) REFERENCES sites (account_id, id) ON DELETE CASCADE
 );
