@@ -36,8 +36,8 @@ authenticating fit within a plane's principal kind; they don't add a second one.
 ## Consequences
 
 - Each plane's attack surface is one authenticator and one TLS mode, and the control plane can sit behind any proxy.
-- Both planes mint site certificates (`server.CertificateSigner`), so both hold the issuing CA key, and the control
-  plane loads the denylist on its own (`identity.Denylist`) to refuse revoked identities.
+- Both planes can mint site certificates (`server.CertificateSigner`), so both can be given the issuing CA key, and
+  the control plane loads the denylist on its own (`identity.Denylist`) to refuse revoked identities.
 - Two binaries, images, and ports to deploy.
 - Anything that wants both kinds of caller (a user acting on a site's behalf, say) has to be designed around this,
   not bolted on.

@@ -45,7 +45,7 @@ one site or a whole account, and get a site its first certificate without ever h
 
 ## Consequences
 
-- Both planes hold the one issuing CA key that signs every site's certificate.
+- One issuing CA key signs every site's certificate, and each plane that serves a minting service holds it.
 - Revoking an account or a site is a denylist entry, and identity entries also block renewal.
 - The admin handles the site's private key once, on their own machine.
 - Assertions make client certificates optional at the handshake when enabled, so every RPC must authenticate one way

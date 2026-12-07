@@ -63,7 +63,8 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   `NewServer` (which builds its `server.Plane`), `policy`, and service implementations. They consume `identity` and
   `server` through their exported APIs and shouldn't reimplement any trust logic.
 - `controlplane/internal/store` owns the control plane's records (accounts and their sites) in Postgres. Only the
-  control plane talks to the database; the data plane gets control plane data through an API, never a connection. Store
+  control plane talks to the database; the data plane gets control plane data only through Temporal
+  ([ADR-0008](docs/adr/0008-data-plane-reaches-control-plane-through-temporal.md)), never a connection. Store
   methods return sentinel errors (`store.ErrNotFound`, ...) that handlers map to status codes; any other error is logged
   and returned as `Internal`, so database errors never reach callers. A single-statement change needs no transaction. A
   change that reads before it writes, or touches more than one row or table, runs in `Store.inTx`, and one that depends
@@ -150,7 +151,8 @@ maintainer, not a drive-by fix.
   caller's account) and `certificates.v1.CertificatesService.Renew` (data plane, the calling site, keeping its
   identity) mint site certificates. Both go through `server.CertificateSigner` and `identity.CertificateIssuer`, which
   sets every identity field itself (a CSR only contributes its public key). Neither takes an account ID from the
-  request, and both refuse identities the denylist blocks. Both planes hold the issuing CA key.
+  request, and both refuse identities the denylist blocks. Each plane serves its minting service only when it's
+  given the issuing CA key (`issuingCA` on the control plane, `--site-issuing-ca-*` on the data plane).
 - Each plane's access rules are its `policy` (an `server.Policy`) in `controlplane/internal/api/server.go` and
   `dataplane/internal/api/server.go`. `Tenant` applies to every tenant-scoped service (`identity.RequireAccount` on the
   control plane, `identity.RequireSite` on the data plane), and `MethodRules` add per-method rules on top. A
