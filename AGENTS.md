@@ -74,10 +74,10 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   function under the account's row lock.
 - `controlplane/internal/dex` owns accounts' identity providers, which live in Dex as connectors plus one client per
   account. Only it talks to Dex's gRPC API. Dex has no compare-and-swap, so callers hold the account's lock
-  (`store.WithAccount`) around every write.
+  (`store.WithAccount`) around every write. ([ADR-0003](docs/adr/0003-dex-is-the-identity-broker.md))
 - `controlplane/internal/authhttp` owns the control plane's auth listener handler: the login discovery document and a
   reverse proxy to Dex for only the allowlisted login paths. It makes no trust decisions and talks to nothing but Dex's
-  web endpoint (`dex.webUrl`).
+  web endpoint (`dex.webUrl`). ([ADR-0013](docs/adr/0013-login-through-the-control-plane.md))
 - `internal/temporal` owns the Temporal client configuration (`Config`, the control plane's `temporal:` config key and
   the data plane's `--temporal-*` flags), the lazy `NewClient` every process builds its client with, and the task queue
   (`TaskQueue`). Its `sitewf` package is the contract for each site's workflow (`WorkflowID`, the heartbeat update, and
@@ -95,6 +95,7 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   workflow per namespace) restarts every unfinished task's workflow, so a task is recovered within about 5 minutes plus
   one sweep's length; it also recovers a task whose start failed in `CreateTask`. Terminating the sweeper itself is safe
   too: every worker starts it at startup and again every 5 minutes (`sweeper.Client.Run`), a no-op while it runs.
+  ([ADR-0010](docs/adr/0010-workflows-are-not-versioned.md))
 - `controlplane/internal/tasks` owns the task kinds (`Kind`, and the `Registry` of those with an image configured under
   `tasks.images`) and the evaluation rule (`Evaluate`) that decides whether a waiting task is `BLOCKED` or `PENDING`.
   It generates the manifests the operator runs (`Registry.Prepare`) and never talks to Temporal. A kind's Job must
@@ -123,6 +124,7 @@ maintainer, not a drive-by fix.
   sites: it authenticates with `identity.NewSiteAuthenticator`, never loads a `BrokerVerifier`, and its TLS config is
   `RequireAndVerifyClientCert`, or `VerifyClientCertIfGiven` when `--site-assertion-audience` enables assertions.
   `server.New` rejects any other `ClientAuth` and requires a `TrustStore` exactly when client certificates are verified.
+  ([ADR-0002](docs/adr/0002-one-principal-kind-per-plane.md))
 - The auth method fixes the principal kind. A site authenticates with its client certificate, either over mTLS or as a
   site assertion: a bearer JWT with `typ` `tmprl-site+jwt`, signed by the leaf's key, carrying
   `[leaf, issuing CA]` in `x5c`. Every other bearer token is a user. Only the `typ` header decides which kind a bearer
@@ -133,10 +135,11 @@ maintainer, not a drive-by fix.
   only after the chain verifies, with `alg` bound to the leaf's key type. Its `aud` must be the server's configured
   audience, it lives at most 5 minutes, and its claims never carry identity.
 - A client chain (mTLS or an assertion's `x5c`) must be exactly leaf -> issuing CA -> root. Leaves issued by the root
-  are rejected. We hold every CA key.
+  are rejected. We hold every CA key. ([ADR-0006](docs/adr/0006-site-identity-lives-in-the-leaf-certificate.md))
 - For sites, the identity comes only from the leaf: exactly one `tmprl://accounts/<account-id>` URI SAN and exactly one
   `tmprl://sites/<id>` URI SAN (which must pass `identity.ValidateSiteID`). Any other `tmprl://` URI on a leaf is
   rejected, including the retired `tmprl://service-accounts/<name>`.
+  ([ADR-0006](docs/adr/0006-site-identity-lives-in-the-leaf-certificate.md))
 - Intermediates carry no identity. One with any `tmprl://` URI SAN is rejected, and certificates never grant roles.
 - The denylist revokes by certificate fingerprint (leaf or issuing CA), `account <account-id>`, or
   `site <account-id>/<id>`. Identity entries are what stop a revoked site from renewing. It's
@@ -159,6 +162,7 @@ maintainer, not a drive-by fix.
   connector that client allows and its account owns (connector IDs are `<account-id>.<suffix>`), and only that
   connector's role claims apply. Dex only sets `federated_claims` when the client requests the `federated:id` scope, so
   clients must ask for `openid federated:id` (plus `groups` or `email` for role claims); a token without it is rejected.
+  ([ADR-0003](docs/adr/0003-dex-is-the-identity-broker.md))
 - Dex's storage is trust data: it decides which account a token belongs to and which roles it grants. Only the control
   plane writes it, through Dex's gRPC API over mTLS with a client CA dedicated to that API. Dex checks the chain but not
   the name, so any certificate that CA signs can manage every account's identity providers. Limiting the API port to
@@ -177,6 +181,7 @@ maintainer, not a drive-by fix.
 - Account admin comes only from the role claims the account's provider names. Global admin comes only from an admin role
   on the platform account's providers (`identity.PlatformAccountID`); no other account's provider or claim can grant it.
   The platform account can't be deleted and its ID is reserved.
+  ([ADR-0004](docs/adr/0004-global-admin-only-from-the-platform-account.md))
 - Every identity provider write (`dex.Client`'s `CreateConnector`, `PutConnector`, `UpdateConnector`) validates the
   spec before it reaches Dex, and the connector config is built from `dex.ConnectorSpec`, never passed through. Loads
   (`dex.Client.Registrations`, then `BrokerVerifier`'s own checks) are all or nothing, so one client or connector it
@@ -216,7 +221,7 @@ maintainer, not a drive-by fix.
   in sync with it, and `(buf.validate.field).required = true`, without which an unset account ID skips the rule.
 - Every verified chain must agree on the account.
 - A reload failure keeps the last good roots, denylist, or broker registrations. Never fall back to "trust nothing" or
-  "deny nothing".
+  "deny nothing". ([ADR-0005](docs/adr/0005-trust-data-polls-and-keeps-last-good.md))
 - The health port (`server.Server.HealthHandler`; `health.addr` in the control plane's config file,
   `--health-bind-address` on the data plane) is unauthenticated plain HTTP for load balancers and kubelet probes. It
   only reports liveness and readiness; never add routes that reveal tenant, trust, or request data, and never serve it
@@ -247,6 +252,7 @@ maintainer, not a drive-by fix.
 - A heartbeat's response (the site's `PENDING` tasks and the delivered ones it should cancel) comes only from Postgres:
   the site workflow's `Deliveries` activity reads the calling site's tasks from the store. The heartbeat's tasks flag
   only narrows that read (no tasks without it; cancellations always), and never changes what anything writes.
+  ([ADR-0007](docs/adr/0007-unary-heartbeats-carry-task-delivery.md))
 - The data plane serves `taskreports.v1.TaskReportsService`, tenant-scoped to the calling site (`identity.RequireSite`,
   no `MethodRules` entry). `Report` takes the account and the reporting site from the verified site identity, never the
   request, and sends the report to `taskwf.WorkflowID` built from the tenant's account and the requested task. A task
@@ -259,6 +265,7 @@ maintainer, not a drive-by fix.
   state only through the store's guarded transitions (`SetTaskWaitState`, `ExpireTask`, ...), which lock the row and
   refuse any move its current state doesn't allow, since anything holding the namespace's credentials can schedule them.
   Signals carry no data: `taskwf.NudgeSignal` only tells the workflow to re-read its task.
+  ([ADR-0009](docs/adr/0009-postgres-is-every-activitys-authority.md))
 - A site's report (`taskwf.ReportUpdate`) is the one exception: its authority is the reporting site, so `RecordReport`
   also takes the report (site, state, reason, result). `store.ReportTask` still decides: a task another site owns is
   `ErrNotFound`, and a move other than `BLOCKED`/`PENDING` to `ACCEPTED`, `ACCEPTED` to `RUNNING`, `SUCCEEDED`, or
@@ -277,12 +284,14 @@ maintainer, not a drive-by fix.
   clients. The worker's config file (`config.Worker`) holds only `databaseUrl`, `health`, and `temporal`, and refuses
   any other key, and the chart's worker Deployment mounts only its config and the Temporal Secrets, so the worker is
   never given the issuing CA, Dex's API client certificate, or serving TLS material.
+  ([ADR-0008](docs/adr/0008-data-plane-reaches-control-plane-through-temporal.md))
 - The operator runs tasks only in its task namespace (`--task-namespace`, the chart's `tasks.namespace`), which is
   never its own namespace, where the site credentials live: the operator refuses to start and the chart fails to
   render when they're equal. Jobs, result Secrets, Temporal access copies, and `Task`s exist only there, and the
   operator's access to them is a Role the chart creates there, never a ClusterRole. Its only cluster-wide permission
   for tasks is `create` on `subjectaccessreviews`, so no kubebuilder RBAC marker may grant `jobs`, `secrets`, `pods`,
   or `tasks`. It never `update`s a result Secret: the task writes it as the task ServiceAccount.
+  ([ADR-0011](docs/adr/0011-tasks-are-operator-gated-jobs.md))
 - A task manifest comes from the control plane, which a site's cluster doesn't fully trust. The operator runs it only
   through `tasks.BuildJob`, which refuses any image outside the Site's `spec.tasks.allowedImages`, host namespaces
   and ports, node-level and credential-bearing volumes (`hostPath`, Secret, ConfigMap, ...), privileged containers,
@@ -291,6 +300,7 @@ maintainer, not a drive-by fix.
   manifest says, and turns privilege escalation off. A task's permissions are checked against that ServiceAccount
   with a `SubjectAccessReview` before its Job is created, and the operator never grants them itself. Pod Security
   `restricted` on the task namespace is a second layer, not a substitute.
+  ([ADR-0011](docs/adr/0011-tasks-are-operator-gated-jobs.md))
 - Deliveries are at least once, so a delivered task whose `Task` already exists is left alone. The operator reports a
   task only with its own Site's credentials, and a `FailedPrecondition` or `NotFound` answer to a report is terminal:
   it deletes the Job, stops reporting, and marks the `Task` `Ended`.
@@ -300,6 +310,7 @@ maintainer, not a drive-by fix.
   image is exactly in `spec.temporal.allowedImages`) gets the `TMPRL_TEMPORAL_*` and `TMPRL_PROMETHEUS_*` env and the
   credentials mount. A task with `temporalAccess` is refused before anything is created when the Site has no
   `spec.temporal`, no container is gated, or the credentials Secret is missing or empty.
+  ([ADR-0012](docs/adr/0012-task-temporal-access-needs-both-sides.md))
 - A gated container's environment, files, and name resolution are the operator's alone, so the manifest can't
   redirect or intercept where the credentials go (`SSL_CERT_FILE`, proxies, a `TMPRL_` setting the Site left unset).
   `tasks.BuildJob` refuses, in every container, any env var starting with `TMPRL_` (the operator owns the prefix); in
