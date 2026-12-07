@@ -43,6 +43,10 @@ it.
 
 ## Index
 
-| #    | Title                                                                  | Status   | Areas                    |
-| ---- | ---------------------------------------------------------------------- | -------- | ------------------------ |
-| 0001 | [Record architecture decisions](0001-record-architecture-decisions.md) | Accepted | `docs/adr/`, `AGENTS.md` |
+| #    | Title                                                                                                       | Status   | Areas                                                                                         |
+| ---- | ----------------------------------------------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------- |
+| 0001 | [Record architecture decisions](0001-record-architecture-decisions.md)                                      | Accepted | `docs/adr/`, `AGENTS.md`                                                                      |
+| 0002 | [One principal kind per plane](0002-one-principal-kind-per-plane.md)                                        | Accepted | `internal/identity`, `internal/server`, `controlplane/internal/api`, `dataplane/internal/api` |
+| 0003 | [Dex is the identity broker and the only identity provider store](0003-dex-is-the-identity-broker.md)       | Accepted | `controlplane/internal/dex`, `internal/identity`, `controlplane/internal/authhttp`            |
+| 0004 | [Global admin comes only from the platform account](0004-global-admin-only-from-the-platform-account.md)    | Accepted | `internal/identity`, `controlplane/internal/api`                                              |
+| 0005 | [Trust data reloads by polling and keeps the last good state](0005-trust-data-polls-and-keeps-last-good.md) | Accepted | `internal/identity`, `controlplane/internal/dex`                                              |
