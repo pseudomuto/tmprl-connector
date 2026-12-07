@@ -20,7 +20,8 @@ Identity and trust live in `internal/identity`.
 `docs/adr/` records the big decisions and why we made them ([the README](docs/adr/README.md) has the rules and the
 index). This file states the rules; the ADRs hold the reasoning.
 
-- Before implementing, scan the index and read every accepted ADR whose areas your change touches.
+- Before implementing, scan the index and read every accepted ADR whose areas your change touches, and any whose
+  decision your change affects even outside those areas (a new link between the planes, say).
 - If your change would contradict an accepted ADR, stop and flag it to the maintainer. Don't diverge silently; the way
   forward is a new ADR that supersedes it.
 - If your change makes an architectural choice (the README's "When to write one" lists what counts), draft a

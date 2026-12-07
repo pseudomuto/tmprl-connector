@@ -28,7 +28,7 @@ so nothing a customer's provider can mint may grant that.
 - **A `tmprl://roles/admin` URI SAN on an account's intermediate certificate** (until 2026-11-24). Replaced because
   certificates exist for workloads (the operator in a customer's cluster), so a certificate is never an admin.
 - **A separate platform issuer registration with no account** (2026-11-24). Replaced by the platform account so
-  platform users are ordinary tenants, with roles inside it, and fail-closed on an empty account still holds.
+  platform users are ordinary tenants and roles within the platform account become possible.
 - **Admin from a claim on any account's tokens.** Rejected: a customer controls its own provider's claims.
 
 ## Consequences

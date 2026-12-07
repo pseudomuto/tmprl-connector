@@ -47,6 +47,8 @@ take over the cluster.
 - New kinds ship as new images; the customer controls the blast radius with the allowlist and the task
   ServiceAccount's RBAC.
 - Customers have to create the task namespace, ServiceAccount, and RBAC, and allow each image by digest.
-- Every task shares one ServiceAccount, so granting it broad Secret access would let concurrent tasks read each
-  other's Secrets. The playbook says not to.
+- A task's ServiceAccount (the Site's `spec.tasks.serviceAccountName`) needs `update` on Secrets in the task
+  namespace to write its result, and every `Site` in the cluster shares that namespace, so tasks of different Sites
+  can affect each other's results. It must never get `get` or `list` on Secrets, which would read the Temporal
+  credentials copies.
 - Pod Security `restricted` on the task namespace is a second layer, not a substitute for the gate.

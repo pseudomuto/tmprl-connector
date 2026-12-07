@@ -32,8 +32,9 @@ Those credentials are the customer's, the control plane isn't fully trusted (see
 
 - **Kinds' access decided by the control plane alone.** A compromised or buggy control plane could hand the
   credentials to any image, such as `noop`'s or an extra container's.
-- **The task reads the Secret through the API.** Its ServiceAccount would need Secret read access, which would expose
-  other tasks' Secrets too.
+- **The task reads the Secret through the API.** Its ServiceAccount would need Secret read access; with an
+  operator-made copy the operator mounts itself, it needs none, and no other task can mount the copy, since manifests
+  can't declare Secret volumes.
 
 ## Consequences
 
