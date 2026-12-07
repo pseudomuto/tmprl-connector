@@ -24,8 +24,8 @@ index). This file states the rules; the ADRs hold the reasoning.
   decision your change affects even outside those areas (a new link between the planes, say).
 - If your change would contradict an accepted ADR, stop and flag it to the maintainer. Don't diverge silently; the way
   forward is a new ADR that supersedes it.
-- If your change makes an architectural choice (the README's "When to write one" lists what counts), draft a
-  `Proposed` ADR from `docs/adr/template.md` in the same change, add it to the index, and say so.
+- If your change makes an architectural choice (the README's "When to write one" lists what counts), draft a `Proposed`
+  ADR from `docs/adr/template.md` in the same change, add it to the index, and say so.
 - Never edit an accepted ADR except its status lines.
 
 ## Verifying a change
@@ -57,17 +57,17 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   `dex.NewSource`), reloading all three, and deriving the `Tenant` from a verified chain or bearer token. Its `doc.go`
   describes the model and how each plane wires it up.
 - `internal/server` owns the gRPC server plumbing every API server shares: TLS, connection limits, the interceptor
-  chain, `Policy` authorization, health and reflection, and the site `CertificateSigner`. It hosts no
-  services and makes no trust decisions; a `Plane` supplies those. `servertest` has its test helpers.
+  chain, `Policy` authorization, health and reflection, and the site `CertificateSigner`. It hosts no services and makes
+  no trust decisions; a `Plane` supplies those. `servertest` has its test helpers.
 - Each plane's directory is self-contained: `api/` holds its protos and generated code, `cmd/server` its binary, and
   `internal/api` its server. `controlplane/internal/api` and `dataplane/internal/api` each own their server's `Config`,
   `NewServer` (which builds its `server.Plane`), `policy`, and service implementations. They consume `identity` and
   `server` through their exported APIs and shouldn't reimplement any trust logic.
 - `controlplane/internal/store` owns the control plane's records (accounts and their sites) in Postgres. Only the
   control plane talks to the database; the data plane gets control plane data only through Temporal
-  ([ADR-0008](docs/adr/0008-data-plane-reaches-control-plane-through-temporal.md)), never a connection. Store
-  methods return sentinel errors (`store.ErrNotFound`, ...) that handlers map to status codes; any other error is logged
-  and returned as `Internal`, so database errors never reach callers. A single-statement change needs no transaction. A
+  ([ADR-0008](docs/adr/0008-data-plane-reaches-control-plane-through-temporal.md)), never a connection. Store methods
+  return sentinel errors (`store.ErrNotFound`, ...) that handlers map to status codes; any other error is logged and
+  returned as `Internal`, so database errors never reach callers. A single-statement change needs no transaction. A
   change that reads before it writes, or touches more than one row or table, runs in `Store.inTx`, and one that depends
   on a row's current state locks it first (`GetAccountForUpdate`, i.e. `SELECT ... FOR UPDATE`): under Postgres's
   default READ COMMITTED, anything else can act on a stale read. The schema and the store's SQL live in
@@ -91,8 +91,8 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 - `controlplane/internal/workflows` holds the workflows and activities the control plane worker runs, one package per
   workflow (`site`, `task`, `sweeper`). Only `controlplane worker` registers them; the servers only start, update,
   signal, and end workflows through `sitewf.Client` and `taskwf.Client`. Activities reach Postgres through `store`, like
-  the rest of the control plane. Workflows aren't versioned (no `workflow.GetVersion` shims; there are no users). When
-  a change to a workflow's code can't replay old histories, terminate its running workflows on upgrade: site workflows
+  the rest of the control plane. Workflows aren't versioned (no `workflow.GetVersion` shims; there are no users). When a
+  change to a workflow's code can't replay old histories, terminate its running workflows on upgrade: site workflows
   restart on the next heartbeat through update-with-start, and task workflows restart from their rows via
   `taskwf.Client.Start`. Terminating task workflows on deploy is safe because the sweeper (`sweeper`, one `task-sweeper`
   workflow per namespace) restarts every unfinished task's workflow, so a task is recovered within about 5 minutes plus
@@ -100,21 +100,21 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   too: every worker starts it at startup and again every 5 minutes (`sweeper.Client.Run`), a no-op while it runs.
   ([ADR-0010](docs/adr/0010-workflows-are-not-versioned.md))
 - `controlplane/internal/tasks` owns the task kinds (`Kind`, and the `Registry` of those with an image configured under
-  `tasks.images`) and the evaluation rule (`Evaluate`) that decides whether a waiting task is `BLOCKED` or `PENDING`.
-  It generates the manifests the operator runs (`Registry.Prepare`) and never talks to Temporal. A kind's Job must
-  pass Pod Security `restricted` on its own (non-root, `RuntimeDefault` seccomp, every capability dropped), since
-  sites run tasks in a namespace that enforces it.
+  `tasks.images`) and the evaluation rule (`Evaluate`) that decides whether a waiting task is `BLOCKED` or `PENDING`. It
+  generates the manifests the operator runs (`Registry.Prepare`) and never talks to Temporal. A kind's Job must pass Pod
+  Security `restricted` on its own (non-root, `RuntimeDefault` seccomp, every capability dropped), since sites run tasks
+  in a namespace that enforces it.
 - `internal/taskresult` owns the result rules (`Normalize`): what a task's result may be and the form it's stored in.
-  The operator checks a result with it before reporting it, and the control plane's store checks it again before
-  storing it, so the two can't drift apart. Change the rules only there.
+  The operator checks a result with it before reporting it, and the control plane's store checks it again before storing
+  it, so the two can't drift apart. Change the rules only there.
 - `internal/identity/identitytest` builds throwaway X.509 hierarchies and OIDC issuers for tests. Use it instead of
   hand-rolling certs or tokens.
 - `operator/internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls
   `reconcilertest.Run` to get envtest and a manager, and registers its reconcilers in the setup callback.
 - `operator/internal/tasks` owns the check every task manifest passes before it reaches the API server (`BuildJob`) and
   the names and labels of a task's Job and result Secret. `operator/internal/reconciler/sites` delivers tasks (creates
-  `Task`s, sets `spec.cancel`) from heartbeat responses, `operator/internal/reconciler/tasks` runs and reports them,
-  and `operator/internal/reconciler/sitecreds` loads a Site's credentials for both.
+  `Task`s, sets `spec.cancel`) from heartbeat responses, `operator/internal/reconciler/tasks` runs and reports them, and
+  `operator/internal/reconciler/sitecreds` loads a Site's credentials for both.
 
 ## Security invariants
 
@@ -129,10 +129,10 @@ maintainer, not a drive-by fix.
   `server.New` rejects any other `ClientAuth` and requires a `TrustStore` exactly when client certificates are verified.
   ([ADR-0002](docs/adr/0002-one-principal-kind-per-plane.md))
 - The auth method fixes the principal kind. A site authenticates with its client certificate, either over mTLS or as a
-  site assertion: a bearer JWT with `typ` `tmprl-site+jwt`, signed by the leaf's key, carrying
-  `[leaf, issuing CA]` in `x5c`. Every other bearer token is a user. Only the `typ` header decides which kind a bearer
-  token is, and the token must then pass that kind's verifier in full. On the data plane, a request with a client
-  certificate and any bearer token, or with neither, is rejected.
+  site assertion: a bearer JWT with `typ` `tmprl-site+jwt`, signed by the leaf's key, carrying `[leaf, issuing CA]` in
+  `x5c`. Every other bearer token is a user. Only the `typ` header decides which kind a bearer token is, and the token
+  must then pass that kind's verifier in full. On the data plane, a request with a client certificate and any bearer
+  token, or with neither, is rejected.
 - An assertion's chain gets exactly the checks a TLS client chain gets: verification against the current roots for
   client auth, the chain shape and identity rules below, and the denylist. The signature is checked with the leaf's key
   only after the chain verifies, with `alg` bound to the leaf's key type. Its `aud` must be the server's configured
@@ -145,22 +145,22 @@ maintainer, not a drive-by fix.
   ([ADR-0006](docs/adr/0006-site-identity-lives-in-the-leaf-certificate.md))
 - Intermediates carry no identity. One with any `tmprl://` URI SAN is rejected, and certificates never grant roles.
 - The denylist revokes by certificate fingerprint (leaf or issuing CA), `account <account-id>`, or
-  `site <account-id>/<id>`. Identity entries are what stop a revoked site from renewing. It's
-  checked at every data plane TLS handshake, on every RPC authenticated by an assertion, and before either plane signs a
-  certificate. The control plane loads it on its own (`identity.Denylist`), with no root bundle.
+  `site <account-id>/<id>`. Identity entries are what stop a revoked site from renewing. It's checked at every data
+  plane TLS handshake, on every RPC authenticated by an assertion, and before either plane signs a certificate. The
+  control plane loads it on its own (`identity.Denylist`), with no root bundle.
 - Only `sites.v1.SitesService.IssueCertificate` (control plane, account admins, and only for a site that exists in the
-  caller's account) and `certificates.v1.CertificatesService.Renew` (data plane, the calling site, keeping its
-  identity) mint site certificates. Both go through `server.CertificateSigner` and `identity.CertificateIssuer`, which
-  sets every identity field itself (a CSR only contributes its public key). Neither takes an account ID from the
-  request, and both refuse identities the denylist blocks. Each plane serves its minting service only when it's
-  given the issuing CA key (`issuingCA` on the control plane, `--site-issuing-ca-*` on the data plane).
+  caller's account) and `certificates.v1.CertificatesService.Renew` (data plane, the calling site, keeping its identity)
+  mint site certificates. Both go through `server.CertificateSigner` and `identity.CertificateIssuer`, which sets every
+  identity field itself (a CSR only contributes its public key). Neither takes an account ID from the request, and both
+  refuse identities the denylist blocks. Each plane serves its minting service only when it's given the issuing CA key
+  (`issuingCA` on the control plane, `--site-issuing-ca-*` on the data plane).
 - Each plane's access rules are its `policy` (an `server.Policy`) in `controlplane/internal/api/server.go` and
   `dataplane/internal/api/server.go`. `Tenant` applies to every tenant-scoped service (`identity.RequireAccount` on the
-  control plane, `identity.RequireSite` on the data plane), and `MethodRules` add per-method rules on top. A
-  service listed in `MethodRules` denies any method without a rule.
+  control plane, `identity.RequireSite` on the data plane), and `MethodRules` add per-method rules on top. A service
+  listed in `MethodRules` denies any method without a rule.
 - A service is served by exactly one plane, and its protos live under that plane's directory (`controlplane/`,
-  `dataplane/`). Don't serve user-facing APIs on the data plane or site-facing ones on the control plane, and
-  don't import the other plane's messages.
+  `dataplane/`). Don't serve user-facing APIs on the data plane or site-facing ones on the control plane, and don't
+  import the other plane's messages.
 - For users, `iss` must be the configured Dex issuer, and the account comes only from the Dex client named by the
   token's single `aud` (`acct-<account-id>`), never from a claim. The token's `federated_claims.connector_id` must be a
   connector that client allows and its account owns (connector IDs are `<account-id>.<suffix>`), and only that
@@ -169,8 +169,8 @@ maintainer, not a drive-by fix.
   ([ADR-0003](docs/adr/0003-dex-is-the-identity-broker.md))
 - Dex's storage is trust data: it decides which account a token belongs to and which roles it grants. Only the control
   plane writes it, through Dex's gRPC API over mTLS with a client CA dedicated to that API. Dex checks the chain but not
-  the name, so any certificate that CA signs can manage every account's identity providers. Limiting the API port to
-  the control plane's pods is a NetworkPolicy that belongs to Dex's deployment, not our chart.
+  the name, so any certificate that CA signs can manage every account's identity providers. Limiting the API port to the
+  control plane's pods is a NetworkPolicy that belongs to Dex's deployment, not our chart.
 - A Dex client never exists with an empty `allowedConnectors`, which Dex reads as "every connector". `dex.Client`
   creates a connector before the client allows it, removes it from the client before deleting it, and deletes the client
   along with the account's last connector. The verifier checks the connector against the client and its account anyway,
@@ -186,8 +186,8 @@ maintainer, not a drive-by fix.
   on the platform account's providers (`identity.PlatformAccountID`); no other account's provider or claim can grant it.
   The platform account can't be deleted and its ID is reserved.
   ([ADR-0004](docs/adr/0004-global-admin-only-from-the-platform-account.md))
-- Every identity provider write (`dex.Client`'s `CreateConnector`, `PutConnector`, `UpdateConnector`) validates the
-  spec before it reaches Dex, and the connector config is built from `dex.ConnectorSpec`, never passed through. Loads
+- Every identity provider write (`dex.Client`'s `CreateConnector`, `PutConnector`, `UpdateConnector`) validates the spec
+  before it reaches Dex, and the connector config is built from `dex.ConnectorSpec`, never passed through. Loads
   (`dex.Client.Registrations`, then `BrokerVerifier`'s own checks) are all or nothing, so one client or connector it
   can't load, including anything edited in Dex out of band, stops every account's providers from reloading.
 - Role claims grant only `RoleMember` or `RoleAdmin`, one each. Nothing stored can grant `RoleGlobalAdmin`.
@@ -197,23 +197,21 @@ maintainer, not a drive-by fix.
   (`errLastPlatformAdmin` in `controlplane/internal/api/identity.go`, checked under the platform account's lock against
   Dex's state), so someone can always become a global admin. The server refuses to start if Dex has no client for the
   platform account.
-- The control plane's `identity.NewOIDCHTTPClient` only fetches Dex's discovery document and keys: https only
-  (redirects and `jwks_uri` included), always dialed directly (environment proxies such as `HTTPS_PROXY` are ignored,
-  since through a proxy the guard would only check the proxy), and never to loopback, private, link-local, or CGNAT
-  addresses unless the host is in `oidc.allowedPrivateHosts` or is the keys URL's (`dex.webUrl`'s) host. That host is
-  added only to the broker verifier's client (`api.Config.BrokerKeysURL`), for its key fetch, never to
-  `dex.Config.AllowedPrivateHosts`, so it doesn't widen which issuers connectors may name.
-  `Authenticator.Authenticate` returns a fixed message per kind of failure and only logs the cause, so a token error
-  never echoes the broker's response to the caller.
+- The control plane's `identity.NewOIDCHTTPClient` only fetches Dex's discovery document and keys: https only (redirects
+  and `jwks_uri` included), always dialed directly (environment proxies such as `HTTPS_PROXY` are ignored, since through
+  a proxy the guard would only check the proxy), and never to loopback, private, link-local, or CGNAT addresses unless
+  the host is in `oidc.allowedPrivateHosts` or is the keys URL's (`dex.webUrl`'s) host. That host is added only to the
+  broker verifier's client (`api.Config.BrokerKeysURL`), for its key fetch, never to `dex.Config.AllowedPrivateHosts`,
+  so it doesn't widen which issuers connectors may name. `Authenticator.Authenticate` returns a fixed message per kind
+  of failure and only logs the cause, so a token error never echoes the broker's response to the caller.
 - Dex fetches the upstream issuers accounts register and has no address guard, so `dex.Client` checks every connector's
   issuer before writing it: an https URL (`identity.ValidateIssuerURL`) whose host resolves only to public addresses,
-  unless it's in `oidc.allowedPrivateHosts`. Every identity provider write (create, put, update) also refuses an
-  issuer on the broker's own hosts (`dex.Config.Issuer`'s or `dex.Config.WebURL`'s, ignoring case, port, and a trailing
-  dot), even one in `oidc.allowedPrivateHosts`, so a write never federates Dex to itself; `dex.Dial` requires both.
-  Loads don't re-check it: they're all or nothing, so refusing there would stop every account's providers from
-  reloading. A refused issuer gets a fixed message and the cause is only logged, so internal DNS results never reach
-  the caller. The check can't stop DNS rebinding, so Dex's deployment must also block its egress to those ranges with
-  a NetworkPolicy.
+  unless it's in `oidc.allowedPrivateHosts`. Every identity provider write (create, put, update) also refuses an issuer
+  on the broker's own hosts (`dex.Config.Issuer`'s or `dex.Config.WebURL`'s, ignoring case, port, and a trailing dot),
+  even one in `oidc.allowedPrivateHosts`, so a write never federates Dex to itself; `dex.Dial` requires both. Loads
+  don't re-check it: they're all or nothing, so refusing there would stop every account's providers from reloading. A
+  refused issuer gets a fixed message and the cause is only logged, so internal DNS results never reach the caller. The
+  check can't stop DNS rebinding, so Dex's deployment must also block its egress to those ranges with a NetworkPolicy.
 - The chart owns the bootstrap connector: every `helm install` and `helm upgrade` runs `controlplane bootstrap`, which
   replaces the platform account's `platform.bootstrap` connector in Dex with its flags, role claims and
   `requireRoleClaim` included. Manage any other platform provider through the API.
@@ -249,8 +247,8 @@ maintainer, not a drive-by fix.
   global admin for every RPC on them (`policy.GlobalAdminOnly`). Global-admin-only services exist only on the control
   plane.
 - Every site workflow ID (`sitewf.WorkflowID`, `site/<account-id>/<site-id>`) comes from the caller's tenant: on the
-  data plane, `status.v1.StatusService.Heartbeat` takes the account and site from the verified site identity (mTLS
-  or an assertion), never from the request; on the control plane, `DeleteSite` takes the account from
+  data plane, `status.v1.StatusService.Heartbeat` takes the account and site from the verified site identity (mTLS or an
+  assertion), never from the request; on the control plane, `DeleteSite` takes the account from
   `identity.TenantFromContext`. The site workflow takes its account and site only from its own ID, never from its input
   or an update's arguments, so a caller can only reach its own site's workflow.
 - A heartbeat's response (the site's `PENDING` tasks and the delivered ones it should cancel) comes only from Postgres:
@@ -281,46 +279,46 @@ maintainer, not a drive-by fix.
   arrays both count). The result crosses Temporal as `[]byte` (`taskwf.Report.Result`), never `json.RawMessage`, which
   Temporal's JSON converter re-encodes with HTML escaping, so a result the operator accepted could arrive too big. An
   `ACCEPTED` or `RUNNING` task whose site sends no report on it for `store.TaskReportTimeout` fails.
-- Task results never carry secrets. A result is reported to the control plane, stored in Postgres, and returned to
-  every user of the account, so a kind whose output is secret (a private key, say) keeps it in the site's cluster and
-  returns only what's safe to share.
+- Task results never carry secrets. A result is reported to the control plane, stored in Postgres, and returned to every
+  user of the account, so a kind whose output is secret (a private key, say) keeps it in the site's cluster and returns
+  only what's safe to share.
 - Only `controlplane worker` executes workflows and activities. The servers and the data plane are only Temporal
   clients. The worker's config file (`config.Worker`) holds only `databaseUrl`, `health`, and `temporal`, and refuses
   any other key, and the chart's worker Deployment mounts only its config and the Temporal Secrets, so the worker is
   never given the issuing CA, Dex's API client certificate, or serving TLS material.
   ([ADR-0008](docs/adr/0008-data-plane-reaches-control-plane-through-temporal.md))
-- The operator runs tasks only in its task namespace (`--task-namespace`, the chart's `tasks.namespace`), which is
-  never its own namespace, where the site credentials live: the operator refuses to start and the chart fails to
-  render when they're equal. Jobs, result Secrets, Temporal access copies, and `Task`s exist only there, and the
-  operator's access to them is a Role the chart creates there, never a ClusterRole. Its only cluster-wide permission
-  for tasks is `create` on `subjectaccessreviews`, so no kubebuilder RBAC marker may grant `jobs`, `secrets`, `pods`,
-  or `tasks`. It never `update`s a result Secret: the task writes it as the task ServiceAccount.
+- The operator runs tasks only in its task namespace (`--task-namespace`, the chart's `tasks.namespace`), which is never
+  its own namespace, where the site credentials live: the operator refuses to start and the chart fails to render when
+  they're equal. Jobs, result Secrets, Temporal access copies, and `Task`s exist only there, and the operator's access
+  to them is a Role the chart creates there, never a ClusterRole. Its only cluster-wide permission for tasks is `create`
+  on `subjectaccessreviews`, so no kubebuilder RBAC marker may grant `jobs`, `secrets`, `pods`, or `tasks`. It never
+  `update`s a result Secret: the task writes it as the task ServiceAccount.
   ([ADR-0011](docs/adr/0011-tasks-are-operator-gated-jobs.md))
 - A task manifest comes from the control plane, which a site's cluster doesn't fully trust. The operator runs it only
-  through `tasks.BuildJob`, which refuses any image outside the Site's `spec.tasks.allowedImages`, host namespaces
-  and ports, node-level and credential-bearing volumes (`hostPath`, Secret, ConfigMap, ...), privileged containers,
+  through `tasks.BuildJob`, which refuses any image outside the Site's `spec.tasks.allowedImages`, host namespaces and
+  ports, node-level and credential-bearing volumes (`hostPath`, Secret, ConfigMap, ...), privileged containers,
   privilege escalation, added capabilities, and unconfined seccomp, AppArmor, or SELinux. It overrides the Job's
-  namespace, name, labels, owner, and ServiceAccount (the Site's `spec.tasks.serviceAccountName`) whatever the
-  manifest says, and turns privilege escalation off. A task's permissions are checked against that ServiceAccount
-  with a `SubjectAccessReview` before its Job is created, and the operator never grants them itself. Pod Security
-  `restricted` on the task namespace is a second layer, not a substitute.
+  namespace, name, labels, owner, and ServiceAccount (the Site's `spec.tasks.serviceAccountName`) whatever the manifest
+  says, and turns privilege escalation off. A task's permissions are checked against that ServiceAccount with a
+  `SubjectAccessReview` before its Job is created, and the operator never grants them itself. Pod Security `restricted`
+  on the task namespace is a second layer, not a substitute.
   ([ADR-0011](docs/adr/0011-tasks-are-operator-gated-jobs.md))
 - Deliveries are at least once, so a delivered task whose `Task` already exists is left alone. The operator reports a
-  task only with its own Site's credentials, and a `FailedPrecondition` or `NotFound` answer to a report is terminal:
-  it deletes the Job, stops reporting, and marks the `Task` `Ended`.
+  task only with its own Site's credentials, and a `FailedPrecondition` or `NotFound` answer to a report is terminal: it
+  deletes the Job, stops reporting, and marks the `Task` `Ended`.
 - A task gets Temporal access only when both sides agree, so the control plane alone can't grant it. The kind asks
   (`TemporalAccess()`, delivered as `Task` `spec.temporalAccess`), and the Site shares it (`spec.temporal`, with
-  `allowedImages` within `spec.tasks.allowedImages`). Only a gated container (a container or init container whose
-  image is exactly in `spec.temporal.allowedImages`) gets the `TMPRL_TEMPORAL_*` and `TMPRL_PROMETHEUS_*` env and the
+  `allowedImages` within `spec.tasks.allowedImages`). Only a gated container (a container or init container whose image
+  is exactly in `spec.temporal.allowedImages`) gets the `TMPRL_TEMPORAL_*` and `TMPRL_PROMETHEUS_*` env and the
   credentials mount. A task with `temporalAccess` is refused before anything is created when the Site has no
   `spec.temporal`, no container is gated, or the credentials Secret is missing or empty.
   ([ADR-0012](docs/adr/0012-task-temporal-access-needs-both-sides.md))
-- A gated container's environment, files, and name resolution are the operator's alone, so the manifest can't
-  redirect or intercept where the credentials go (`SSL_CERT_FILE`, proxies, a `TMPRL_` setting the Site left unset).
-  `tasks.BuildJob` refuses, in every container, any env var starting with `TMPRL_` (the operator owns the prefix); in
-  a gated container, any `env`, `envFrom`, `command`, `volumeMounts`, or `volumeDevices` (`args` and `workingDir`
-  stay allowed: kinds pass their parameters as args) and any exec probe or lifecycle hook (which would run any binary
-  in the image with that env and mount); and, when the task has Temporal access, pod `hostAliases`, `dnsConfig`, any
+- A gated container's environment, files, and name resolution are the operator's alone, so the manifest can't redirect
+  or intercept where the credentials go (`SSL_CERT_FILE`, proxies, a `TMPRL_` setting the Site left unset).
+  `tasks.BuildJob` refuses, in every container, any env var starting with `TMPRL_` (the operator owns the prefix); in a
+  gated container, any `env`, `envFrom`, `command`, `volumeMounts`, or `volumeDevices` (`args` and `workingDir` stay
+  allowed: kinds pass their parameters as args) and any exec probe or lifecycle hook (which would run any binary in the
+  image with that env and mount); and, when the task has Temporal access, pod `hostAliases`, `dnsConfig`, any
   `dnsPolicy` but `ClusterFirst` or `Default`, `hostname`, `subdomain` (the kubelet writes both into `/etc/hosts`), and
   `shareProcessNamespace: true` (another container could read a gated process's `/proc`), and a Job `parallelism` or
   `completions` above 1 (the credentials go to one pod at a time, which writes the one result). A task binary that uses
@@ -333,12 +331,12 @@ maintainer, not a drive-by fix.
   credentials it started with. Credentials never appear in a result, log line, Job or Pod spec, condition, event, or
   refusal reason.
 - The volume name `tmprl-temporal`, every path under `/var/run/tmprl`, and every env var starting with `TMPRL_` are
-  reserved: `tasks.BuildJob` refuses a manifest that uses them (as a volume, `volumeMount`, `volumeDevice`, or env
-  var), whether or not the task has Temporal access.
+  reserved: `tasks.BuildJob` refuses a manifest that uses them (as a volume, `volumeMount`, `volumeDevice`, or env var),
+  whether or not the task has Temporal access.
 - The operator's task-namespace Role has `delete` on Secrets for the Temporal copy only. Tasks write results with
   `update` only, through `tasks/internal/result.Write`, which keeps the `Task` as the Secret's controller (every task
-  container gets `TMPRL_TASK_UID` for it). Never grant a task ServiceAccount `get` or `list` on Secrets: it would
-  read the Temporal credentials.
+  container gets `TMPRL_TASK_UID` for it). Never grant a task ServiceAccount `get` or `list` on Secrets: it would read
+  the Temporal credentials.
 
 ## Code conventions
 
@@ -371,8 +369,8 @@ maintainer, not a drive-by fix.
 - An RPC's request and response share one file named for the RPC (`create_provider.proto` holds `CreateProviderRequest`
   and `CreateProviderResponse`). A message used by more than one RPC gets its own file.
 - Each package's service lives in `service.proto`, and its predefined validation rules (extensions) in `validate.proto`.
-- Nest a message inside the one message that uses it rather than giving it a file, as long as no other file needs it.
-  A type other files use must be top-level (`ProviderSpec`, which the create and update requests share).
+- Nest a message inside the one message that uses it rather than giving it a file, as long as no other file needs it. A
+  type other files use must be top-level (`ProviderSpec`, which the create and update requests share).
 - It's a guideline: when types are tightly coupled enough to read better together, or splitting would create an import
   cycle, keep them in one file and say why in a comment.
 

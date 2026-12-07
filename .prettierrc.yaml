@@ -1,0 +1,8 @@
+# Markdown fills each paragraph to 120 columns, so every editor and `dev fmt`
+# wrap it the same way (markdownlint only caps line length). Only Markdown:
+# other files keep whatever formatting they have today.
+overrides:
+  - files: "*.md"
+    options:
+      proseWrap: always
+      printWidth: 120

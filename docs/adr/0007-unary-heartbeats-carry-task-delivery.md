@@ -13,8 +13,8 @@ must stop being served promptly.
 
 ## Decision
 
-- The operator's `Site` reconciler sends one unary `status.v1.StatusService.Heartbeat` per reconcile and requeues
-  itself after `spec.heartbeatInterval`.
+- The operator's `Site` reconciler sends one unary `status.v1.StatusService.Heartbeat` per reconcile and requeues itself
+  after `spec.heartbeatInterval`.
 - Tasks are pulled: the heartbeat's response carries the site's pending tasks and the cancellations it should act on.
   The heartbeat can narrow what's returned, but the response comes only from Postgres (see
   [ADR-0009](0009-postgres-is-every-activitys-authority.md)).
@@ -36,6 +36,6 @@ must stop being served promptly.
 - The operator authenticates with mTLS only, so it needs end-to-end TLS to the data plane and doesn't work through a
   TLS-terminating proxy, even though the data plane accepts assertions
   ([ADR-0006](0006-site-identity-lives-in-the-leaf-certificate.md)).
-- A task waits up to one heartbeat interval before delivery, and deliveries are at least once, so the operator
-  ignores a task it already has.
+- A task waits up to one heartbeat interval before delivery, and deliveries are at least once, so the operator ignores a
+  task it already has.
 - At most a fixed number of tasks ride on one heartbeat; a backlog drains over several.

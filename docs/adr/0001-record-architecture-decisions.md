@@ -6,9 +6,9 @@
 ## Context
 
 `AGENTS.md` lists the rules the code must follow, especially its security invariants, but mostly not why. The reasons
-lived in design documents that aren't committed and in one maintainer's local agent memory. Nobody else could read
-them, and an agent starting fresh couldn't tell a deliberate choice from an accident, so new work could quietly
-contradict an earlier decision.
+lived in design documents that aren't committed and in one maintainer's local agent memory. Nobody else could read them,
+and an agent starting fresh couldn't tell a deliberate choice from an accident, so new work could quietly contradict an
+earlier decision.
 
 ## Decision
 
@@ -20,21 +20,20 @@ each ADR governs.
 to it. `AGENTS.md` tells agents to read the ADRs for the areas they touch, to stop and flag a change that would
 contradict an accepted one, and to draft a `Proposed` ADR when they make an architectural choice.
 
-An accepted ADR changes only in its status lines; changing a decision takes a new ADR that supersedes it. That keeps
-the history readable and makes a reversal a visible act instead of an edit.
+An accepted ADR changes only in its status lines; changing a decision takes a new ADR that supersedes it. That keeps the
+history readable and makes a reversal a visible act instead of an edit.
 
 We backfilled the big decisions made before this one, from the design documents they came from.
 
 ## Alternatives considered
 
-- **Only new decisions, no backfill.** Cheapest, but the decisions most likely to be contradicted are the existing
-  ones.
+- **Only new decisions, no backfill.** Cheapest, but the decisions most likely to be contradicted are the existing ones.
 - **An ADR behind every `AGENTS.md` invariant.** Thorough, but many small near-duplicates, and a lot to review.
-- **Front matter on each ADR and a `dev` task that lists the ADRs for changed files.** More precise than an index,
-  but tooling to maintain for a dozen files. Worth revisiting if the index gets hard to keep current.
+- **Front matter on each ADR and a `dev` task that lists the ADRs for changed files.** More precise than an index, but
+  tooling to maintain for a dozen files. Worth revisiting if the index gets hard to keep current.
 - **`// See ADR-N` comments in code.** Hard to miss while editing, but scattered, and they go stale silently.
-- **Moving the invariants into ADRs.** Shrinks `AGENTS.md`, but an agent would have to open many files to learn the
-  hard rules, which works against not contradicting them.
+- **Moving the invariants into ADRs.** Shrinks `AGENTS.md`, but an agent would have to open many files to learn the hard
+  rules, which works against not contradicting them.
 
 ## Consequences
 

@@ -1,8 +1,7 @@
 # Initial deployment
 
-**Who:** a platform operator with access to the target Kubernetes cluster.
-**Result:** a running Dex broker, control plane, and data plane, with the platform account bootstrapped so global admins
-can sign in.
+**Who:** a platform operator with access to the target Kubernetes cluster. **Result:** a running Dex broker, control
+plane, and data plane, with the platform account bootstrapped so global admins can sign in.
 
 Users never sign in to the control plane directly. They sign in through [Dex](https://dexidp.io), a broker that fronts
 every account's upstream identity provider, and the control plane trusts only the tokens Dex issues. Dex also stores
@@ -34,16 +33,16 @@ You need:
    calls the gRPC API at (e.g. `cp.example.com:443`).
 6. **The platform's upstream identity provider**: an OIDC issuer your operators sign in with, and an OAuth client there
    for Dex:
-   - its redirect URI is Dex's callback, `<auth publicUrl>/auth/callback` (e.g.
-     `https://cp.example.com/auth/callback`);
+   - its redirect URI is Dex's callback, `<auth publicUrl>/auth/callback` (e.g. `https://cp.example.com/auth/callback`);
    - its client ID and client secret;
    - a claim that marks global admins: `groups`, `email`, or `email_verified`, e.g. `groups` containing
      `tmprl-platform-admins`. Those are the only claims Dex passes through.
 
    Bootstrap has Dex request the scopes `openid profile email groups` from it. Dex's OIDC connector rejects a sign-in
-   whose upstream ID token has no `name` claim, which most providers only send for `profile`, so the upstream must
-   allow those scopes. Its issuer must resolve to a public address unless you list its host in
+   whose upstream ID token has no `name` claim, which most providers only send for `profile`, so the upstream must allow
+   those scopes. Its issuer must resolve to a public address unless you list its host in
    `controlplane.oidc.allowedPrivateHosts`.
+
 7. **A Temporal frontend** both planes can reach (self-hosted or Temporal Cloud), and a namespace in it. The data plane
    sends each site's heartbeats to a workflow there, and the control plane's worker runs those workflows. For TLS, a
    Secret with `ca.crt` (to replace the system roots) and/or `tls.crt` and `tls.key` (mTLS); for Temporal Cloud's API
@@ -53,15 +52,14 @@ You need:
 
 Install Dex from its own chart (`dex/dex`, from [dexidp/helm-charts](https://github.com/dexidp/helm-charts)) as a
 separate release, in any namespace or cluster the control plane can reach. Dex gets no ingress: only the control plane
-reaches its web port, through its auth listener.
-[`dex-values.example.yaml`](dex-values.example.yaml) is a starting point; it's the kind cluster's values without the
-dev-only parts. What it sets, and why:
+reaches its web port, through its auth listener. [`dex-values.example.yaml`](dex-values.example.yaml) is a starting
+point; it's the kind cluster's values without the dev-only parts. What it sets, and why:
 
 - **Dex v2.46.1 or later** (`image.tag`). Earlier versions let token exchange bypass a client's `allowedConnectors`, and
   the control plane refuses to start against them.
 - **The issuer** (`config.issuer`), the control plane's `auth.publicUrl` plus `/auth`.
-- **Refresh tokens**, which Dex issues for `offline_access` by default. `ctl` logins refresh with them, so don't
-  disable them.
+- **Refresh tokens**, which Dex issues for `offline_access` by default. `ctl` logins refresh with them, so don't disable
+  them.
 - **Postgres storage**, in Dex's own database. All replicas share it, so a connector change reaches every replica.
 - **`DEX_API_CONNECTORS_CRUD=true`**, which lets the control plane manage connectors through the gRPC API.
 - **The gRPC API over mTLS** (`config.grpc`), requiring a client certificate from the CA dedicated to it.
@@ -72,12 +70,12 @@ dev-only parts. What it sets, and why:
 
 Create its Secrets in Dex's namespace:
 
-| Secret | Keys | Used for |
-| --- | --- | --- |
-| `dex-tls` | `tls.crt`, `tls.key` | The web endpoint, for the host in `controlplane.dex.webUrl`; only the control plane connects, so it needs to trust it (see `controlplane.oidc.ca`), not browsers |
-| `dex-api-tls` | `tls.crt`, `tls.key` | The gRPC API, from the dedicated CA, for the host in `controlplane.dex.grpcAddr` |
-| `dex-api-ca-tls` | `tls.crt` | The dedicated CA's certificate, which API clients must chain to |
-| `dex-database` | `password` | Dex's database role |
+| Secret           | Keys                 | Used for                                                                                                                                                         |
+| ---------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dex-tls`        | `tls.crt`, `tls.key` | The web endpoint, for the host in `controlplane.dex.webUrl`; only the control plane connects, so it needs to trust it (see `controlplane.oidc.ca`), not browsers |
+| `dex-api-tls`    | `tls.crt`, `tls.key` | The gRPC API, from the dedicated CA, for the host in `controlplane.dex.grpcAddr`                                                                                 |
+| `dex-api-ca-tls` | `tls.crt`            | The dedicated CA's certificate, which API clients must chain to                                                                                                  |
+| `dex-database`   | `password`           | Dex's database role                                                                                                                                              |
 
 Then install it. Don't expose it: the control plane reaches its https port (5554) in the cluster, at
 `controlplane.dex.webUrl` (e.g. `https://dex.dex.svc:5554/auth`):
@@ -118,24 +116,23 @@ document names, which nothing else checks. The egress rule is the only complete 
 
 In the API release's namespace:
 
-| Secret | Keys | Chart value |
-| --- | --- | --- |
-| Control plane serving certificate | `tls.crt`, `tls.key` | `controlplane.tls.secretName` |
-| Auth listener certificate, publicly trusted for the auth URL (optional; unset means the serving certificate) | `tls.crt`, `tls.key` | `controlplane.auth.tls.secretName` |
-| Data plane serving certificate | `tls.crt`, `tls.key` | `dataplane.tls.secretName` |
-| Issuing CA | `tls.crt`, `tls.key` | `issuingCA.secretName` |
-| Root CA bundle clients must chain to | any, e.g. `tls.crt` or `ca.crt` | `dataplane.clientCA.secretName` and `.key` |
-| Database URL | `url` | `controlplane.database.secretName` (and `.key`) |
-| Dex API client certificate, from the dedicated CA; `ca.crt` holds the roots that sign Dex's gRPC serving certificate | `tls.crt`, `tls.key`, `ca.crt` | `controlplane.dex.apiClient.secretName` |
-| The platform upstream's OAuth client secret | `client-secret` | `controlplane.bootstrap.platform.clientSecret.secretName` (and `.key`) |
-| Extra CAs for Dex's web endpoint, if its certificate isn't publicly trusted (optional) | `ca.crt` | `controlplane.oidc.ca.secretName` (and `.key`) |
+| Secret                                                                                                               | Keys                            | Chart value                                                            |
+| -------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------------- |
+| Control plane serving certificate                                                                                    | `tls.crt`, `tls.key`            | `controlplane.tls.secretName`                                          |
+| Auth listener certificate, publicly trusted for the auth URL (optional; unset means the serving certificate)         | `tls.crt`, `tls.key`            | `controlplane.auth.tls.secretName`                                     |
+| Data plane serving certificate                                                                                       | `tls.crt`, `tls.key`            | `dataplane.tls.secretName`                                             |
+| Issuing CA                                                                                                           | `tls.crt`, `tls.key`            | `issuingCA.secretName`                                                 |
+| Root CA bundle clients must chain to                                                                                 | any, e.g. `tls.crt` or `ca.crt` | `dataplane.clientCA.secretName` and `.key`                             |
+| Database URL                                                                                                         | `url`                           | `controlplane.database.secretName` (and `.key`)                        |
+| Dex API client certificate, from the dedicated CA; `ca.crt` holds the roots that sign Dex's gRPC serving certificate | `tls.crt`, `tls.key`, `ca.crt`  | `controlplane.dex.apiClient.secretName`                                |
+| The platform upstream's OAuth client secret                                                                          | `client-secret`                 | `controlplane.bootstrap.platform.clientSecret.secretName` (and `.key`) |
+| Extra CAs for Dex's web endpoint, if its certificate isn't publicly trusted (optional)                               | `ca.crt`                        | `controlplane.oidc.ca.secretName` (and `.key`)                         |
 
 cert-manager or external-secrets can create all of these.
 
-> [!TIP]
-> **With cert-manager**, these resources create the PKI and both serving certificates in the release's namespace. They
-> follow the same layout as the dev cluster (`hack/cluster/infra/pki.yaml`). Replace the `dnsNames` with the hostnames
-> clients use.
+> [!TIP] **With cert-manager**, these resources create the PKI and both serving certificates in the release's namespace.
+> They follow the same layout as the dev cluster (`hack/cluster/infra/pki.yaml`). Replace the `dnsNames` with the
+> hostnames clients use.
 >
 > ```yaml
 > apiVersion: cert-manager.io/v1
@@ -230,12 +227,12 @@ cert-manager or external-secrets can create all of these.
 >
 > Then point the chart at the Secrets cert-manager writes:
 >
-> | Chart value | Secret | Key |
-> | --- | --- | --- |
-> | `issuingCA.secretName` | `tmprl-issuing-ca` | `tls.crt`, `tls.key` |
-> | `dataplane.clientCA` | `tmprl-root-ca` | `tls.crt` (the root itself) |
-> | `controlplane.tls.secretName` | `tmprl-controlplane-tls` | |
-> | `dataplane.tls.secretName` | `tmprl-dataplane-tls` | |
+> | Chart value                   | Secret                   | Key                         |
+> | ----------------------------- | ------------------------ | --------------------------- |
+> | `issuingCA.secretName`        | `tmprl-issuing-ca`       | `tls.crt`, `tls.key`        |
+> | `dataplane.clientCA`          | `tmprl-root-ca`          | `tls.crt` (the root itself) |
+> | `controlplane.tls.secretName` | `tmprl-controlplane-tls` |                             |
+> | `dataplane.tls.secretName`    | `tmprl-dataplane-tls`    |                             |
 >
 > `tmprl-issuing-ca`'s `ca.crt` also holds the root, so `secretName: tmprl-issuing-ca` with `key: ca.crt` works for
 > `dataplane.clientCA` too.
@@ -243,20 +240,17 @@ cert-manager or external-secrets can create all of these.
 > The serving certificates don't have to come from this root: any issuer clients trust works, including a public ACME
 > one. Only client chains have to end at `tmprl-root`.
 
-> [!WARNING]
-> **Don't create a cert-manager `Issuer` from `tmprl-issuing-ca` outside local dev.** It would let anyone who can
-> create a `Certificate` in the namespace mint a site certificate for any account. Site
-> certificates come only from the API (`IssueCertificate`, then `Renew`), which sets the identity itself and checks the
-> denylist. And never issue client certificates straight from `tmprl-root`: the data plane rejects leaves signed by the
-> root.
+> [!WARNING] **Don't create a cert-manager `Issuer` from `tmprl-issuing-ca` outside local dev.** It would let anyone who
+> can create a `Certificate` in the namespace mint a site certificate for any account. Site certificates come only from
+> the API (`IssueCertificate`, then `Renew`), which sets the identity itself and checks the denylist. And never issue
+> client certificates straight from `tmprl-root`: the data plane rejects leaves signed by the root.
 >
 > The root's key sits in the cluster with this setup. For production, consider keeping the root offline: sign the
 > issuing CA elsewhere, then load it into `tmprl-issuing-ca` with external-secrets and give the data plane only the
 > root's certificate.
 
-> [!TIP]
-> **The Dex API CA with cert-manager** follows the same pattern, from its own self-signed root. These match the dev
-> cluster's (`hack/cluster/infra/pki.yaml`). Replace the `dnsNames` with the host in `controlplane.dex.grpcAddr`.
+> [!TIP] **The Dex API CA with cert-manager** follows the same pattern, from its own self-signed root. These match the
+> dev cluster's (`hack/cluster/infra/pki.yaml`). Replace the `dnsNames` with the host in `controlplane.dex.grpcAddr`.
 >
 > ```yaml
 > apiVersion: cert-manager.io/v1
@@ -320,8 +314,8 @@ cert-manager or external-secrets can create all of these.
 > ```
 >
 > `dex-api-client-tls`'s `ca.crt` is the Dex API CA, which also signs Dex's gRPC serving certificate, so it works as
-> `controlplane.dex.apiClient.secretName` as is. An `Issuer` only signs `Certificate`s in its own namespace, so when
-> Dex runs in another namespace, `dex-api` and `dex-api-tls` belong there and the client certificate here; use a
+> `controlplane.dex.apiClient.secretName` as is. An `Issuer` only signs `Certificate`s in its own namespace, so when Dex
+> runs in another namespace, `dex-api` and `dex-api-tls` belong there and the client certificate here; use a
 > `ClusterIssuer` for `dex-api` in that case. Never sign anything else with this CA.
 
 ## 3. Write the values
@@ -414,8 +408,9 @@ types, `trustReloadInterval`, the denylist).
 The data plane limits how fast each site may call it, with `dataplane.rateLimit` (2 requests a second and a burst of 20
 by default; `perSecond: 0` turns it off). The limit is per data plane replica, in memory, so each replica a site's calls
 reach allows it that much again. A site over the limit gets `ResourceExhausted`: its `Site`'s `Heartbeating` condition
-(and `Ready`) goes `False` with reason `HeartbeatFailed` and the message `heartbeat failed: ResourceExhausted: too many
-requests, slow down`. It recovers on its own once the site's calls slow down, with no action needed.
+(and `Ready`) goes `False` with reason `HeartbeatFailed` and the message
+`heartbeat failed: ResourceExhausted: too many requests, slow down`. It recovers on its own once the site's calls slow
+down, with no action needed.
 
 ## 4. Install
 
@@ -437,8 +432,8 @@ The control plane refuses to start until both have run, and refuses a Dex older 
 
 ## 5. Check it worked
 
-1. Both Jobs completed: `kubectl -n tmprl-system get jobs`. A failed Job's logs say why, e.g. an unreachable database
-   or Dex, or an invalid issuer.
+1. Both Jobs completed: `kubectl -n tmprl-system get jobs`. A failed Job's logs say why, e.g. an unreachable database or
+   Dex, or an invalid issuer.
 2. Both servers and the control plane's worker are ready. Their health ports serve `/readyz` (8081 for the control
    plane, 8082 for its worker, 9081 for the data plane); the Pods' readiness probes use them. The worker is only ready
    once it reaches Temporal.
@@ -452,9 +447,9 @@ The control plane refuses to start until both have run, and refuses a Dex older 
    ```
 
    `whoami` should list `GLOBAL_ADMIN`, and the list should include `platform.bootstrap`. `ctl login` checks your roles
-   as its last step, so `Unauthenticated` shows up there rather than at `admin providers list`. It means the
-   token's `iss` isn't `controlplane.dex.issuer`, it wasn't issued to `acct-platform`, or its user matches none of the
-   admin claims (the platform connector requires one).
+   as its last step, so `Unauthenticated` shows up there rather than at `admin providers list`. It means the token's
+   `iss` isn't `controlplane.dex.issuer`, it wasn't issued to `acct-platform`, or its user matches none of the admin
+   claims (the platform connector requires one).
 
 Next: [adding a new customer](adding-a-customer.md).
 
@@ -469,9 +464,9 @@ This release makes Temporal a hard requirement for both planes, including releas
 to render. The control plane also runs a worker Deployment now, so expect an extra pod once the upgrade finishes.
 
 The release that adds Temporal access for tasks also changes how a heartbeat's tasks cross Temporal (a delivered
-manifest is now bytes). Running site workflows can't replay under the new worker, and an old data plane misreads
-the new worker's replies. Roll out the control plane's worker and the data plane together, then terminate every
-running site workflow; each restarts on its site's next heartbeat:
+manifest is now bytes). Running site workflows can't replay under the new worker, and an old data plane misreads the new
+worker's replies. Roll out the control plane's worker and the data plane together, then terminate every running site
+workflow; each restarts on its site's next heartbeat:
 
 ```sh
 temporal workflow terminate --namespace <temporal.namespace> \
@@ -481,8 +476,8 @@ temporal workflow terminate --namespace <temporal.namespace> \
 
 Upgrading from a release that kept identity providers in the control plane's database is a breaking change, and not a
 rolling one: its migration drops the providers' table, which the old release's pods still read. The chart and server
-also refuse the old settings. See "Upgrading to the Dex broker" in `.github/CONTRIBUTING.md` for the whole procedure;
-in short:
+also refuse the old settings. See "Upgrading to the Dex broker" in `.github/CONTRIBUTING.md` for the whole procedure; in
+short:
 
 1. Deploy Dex (step 1) and create the new Secrets (step 2).
 2. Scale the control plane to zero:
@@ -504,19 +499,18 @@ in short:
 ## Certificate rotation
 
 The servers pick up renewed Secrets without a restart: the serving certificates and the issuing CA when their files
-change, and the client root bundle every `trustReloadInterval`. Kubernetes updates a mounted Secret's files within
-about a minute of the Secret changing.
+change, and the client root bundle every `trustReloadInterval`. Kubernetes updates a mounted Secret's files within about
+a minute of the Secret changing.
 
-> [!TIP]
-> **With cert-manager**, renewals happen on their own. What each one affects:
+> [!TIP] **With cert-manager**, renewals happen on their own. What each one affects:
 >
 > - **Serving certificates**: nothing for clients, as long as they trust the issuer.
 > - **Issuing CA**: certificates it already signed keep working, since they chain to the same root. New ones come from
 >   the renewed CA.
 > - **Root**: if the renewed root has a new key, every existing client chain stops verifying, because the data plane
 >   trusts only the bundle in `dataplane.clientCA`. Give the root a long `duration` and plan its rotation: put the old
->   and new roots in one bundle Secret, re-issue the issuing CA from the new root, let sites renew, then
->   drop the old root.
+>   and new roots in one bundle Secret, re-issue the issuing CA from the new root, let sites renew, then drop the old
+>   root.
 
 ## Separate Temporal credentials per plane
 
@@ -525,12 +519,12 @@ each plane its own, set `controlplane.temporal` (used by the control plane serve
 `dataplane.temporal` (used by the data plane). Each has the same shape as `temporal`:
 
 ```yaml
-temporal:                # used by any plane with no block of its own
+temporal: # used by any plane with no block of its own
   hostPort: temporal-frontend.temporal.svc:7233
   namespace: tmprl
 
 dataplane:
-  temporal:              # replaces the block above for the data plane
+  temporal: # replaces the block above for the data plane
     hostPort: temporal-frontend.temporal.svc:7233
     namespace: tmprl
     tls:
@@ -540,8 +534,8 @@ dataplane:
       clientCert: true
 ```
 
-- A plane's block replaces the top-level one wholesale. Nothing is merged field by field, so it needs its own
-  `hostPort` and `namespace`, and one plane's certificate is never paired with another's key.
+- A plane's block replaces the top-level one wholesale. Nothing is merged field by field, so it needs its own `hostPort`
+  and `namespace`, and one plane's certificate is never paired with another's key.
 - A plane with no block of its own renders exactly what it did before.
 - A pod mounts only the Secrets of the block it uses. The data plane never mounts the control plane's, and the control
   plane never mounts the data plane's.
@@ -560,8 +554,8 @@ don't stop the data plane from polling.
 
 ### The self-hosted authorizer recipe
 
-Give the data plane its own identity (a client certificate with its own subject, say), and have the server's
-authorizer allow it only these WorkflowService calls in the tmprl namespace:
+Give the data plane its own identity (a client certificate with its own subject, say), and have the server's authorizer
+allow it only these WorkflowService calls in the tmprl namespace:
 
 - `GetSystemInfo`: the SDK sends it once, before the client's first call (the client is lazy, so not at startup).
 - `ExecuteMultiOperation`: `Heartbeat` and `Report` send update-with-start, a start plus an update in one call.
@@ -659,9 +653,9 @@ the task queue returns `PermissionDenied`.
 ## If global admins are locked out
 
 The API refuses to delete or strip the platform account's last admin-capable provider, so this usually means the
-upstream identity provider changed (e.g. a renamed group). Fix `controlplane.bootstrap.platform` and run
-`helm upgrade`: the bootstrap Job restores the `platform.bootstrap` connector. Without Helm, run bootstrap yourself,
-with `$DATABASE_URL` and `$PLATFORM_CLIENT_SECRET` set:
+upstream identity provider changed (e.g. a renamed group). Fix `controlplane.bootstrap.platform` and run `helm upgrade`:
+the bootstrap Job restores the `platform.bootstrap` connector. Without Helm, run bootstrap yourself, with
+`$DATABASE_URL` and `$PLATFORM_CLIENT_SECRET` set:
 
 ```sh
 controlplane bootstrap \

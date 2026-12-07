@@ -1,19 +1,18 @@
 # Deploying the operator and registering a site
 
-**Who:** an account admin at the customer (a user whose token carries the admin role claim on their account's
-identity provider).
-**Result:** a site in your account, its certificate in your cluster, and the operator sending heartbeats to the data
-plane for it and renewing the certificate before it expires.
+**Who:** an account admin at the customer (a user whose token carries the admin role claim on their account's identity
+provider). **Result:** a site in your account, its certificate in your cluster, and the operator sending heartbeats to
+the data plane for it and renewing the certificate before it expires.
 
 ## Before you start
 
 From your platform admin (see [adding a new customer](../admin/adding-a-customer.md)):
 
 - your account ID, e.g. `k3x9q`;
-- the control plane's auth URL (its `auth.publicUrl`, e.g. `https://cp.example.com`) and the data plane URL (`$DP`,
-  e.g. `https://dp.example.com:443`);
-- the CA certificate the control plane's and data plane's serving certificates chain to, if they aren't publicly
-  trusted (`ca.pem` below).
+- the control plane's auth URL (its `auth.publicUrl`, e.g. `https://cp.example.com`) and the data plane URL (`$DP`, e.g.
+  `https://dp.example.com:443`);
+- the CA certificate the control plane's and data plane's serving certificates chain to, if they aren't publicly trusted
+  (`ca.pem` below).
 
 You also need:
 
@@ -30,8 +29,8 @@ the result as a context. Later commands use it and refresh the token themselves:
 ctl login --account k3x9q --url https://cp.example.com --ca-file ca.pem
 ```
 
-Leave out `--ca-file` if the control plane's certificate is publicly trusted. `ctl contexts` now lists the context,
-with `*` in its `CURRENT` column.
+Leave out `--ca-file` if the control plane's certificate is publicly trusted. `ctl contexts` now lists the context, with
+`*` in its `CURRENT` column.
 
 The certificate is your site's identity on the data plane, and the operator in the site's cluster presents it. The
 site's ID is a DNS label (lowercase letters, digits, and hyphens, at most 63 characters), e.g. `my-site`. Use the same
@@ -62,11 +61,11 @@ yourself, make a CSR and pass it with `--csr site.csr`; `ctl` then writes only `
 
 Errors:
 
-- `PermissionDenied`: your token isn't an account admin's, or the site or account is on the platform's
-  denylist (the message says which).
+- `PermissionDenied`: your token isn't an account admin's, or the site or account is on the platform's denylist (the
+  message says which).
 - `NotFound`: your account has no site with that ID; create it first.
-- `InvalidArgument`: the CSR isn't a valid PEM-encoded request, or its key is too weak (use ECDSA P-256 or stronger,
-  or RSA 2048 or stronger).
+- `InvalidArgument`: the CSR isn't a valid PEM-encoded request, or its key is too weak (use ECDSA P-256 or stronger, or
+  RSA 2048 or stronger).
 - `login for context "k3x9q" expired; run: ctl login --account k3x9q`: your session ended and `ctl` couldn't renew it
   without a terminal (on a terminal it opens the browser login itself instead). Run the command it prints. It also adds
   `--url <url>` when the URL isn't the default, `--name <context>` when the context name isn't the account ID, and
@@ -98,8 +97,8 @@ kubectl -n tmprl-connector create secret tls my-site-tls --cert=site.pem --key=s
 `site.pem` must stay as the control plane returned it, the leaf followed by the issuing CA. Delete `site-key.pem` from
 your machine once it's in the Secret.
 
-The operator renews the certificate in this Secret before it expires, so don't manage the Secret with a tool that
-would put the old certificate back (a GitOps sync or External Secrets, for example).
+The operator renews the certificate in this Secret before it expires, so don't manage the Secret with a tool that would
+put the old certificate back (a GitOps sync or External Secrets, for example).
 
 To replace the certificate later, for example after issuing a new one, update the Secret in place:
 
@@ -110,8 +109,8 @@ kubectl -n tmprl-connector create secret tls my-site-tls --cert=site.pem --key=s
 
 ## 4. Install the operator
 
-The chart needs the data plane's address as `host:port`. If the data plane's serving certificate isn't publicly
-trusted, put its CA (`ca.pem`) in a Secret and point the chart at it; only that key is mounted into the operator:
+The chart needs the data plane's address as `host:port`. If the data plane's serving certificate isn't publicly trusted,
+put its CA (`ca.pem`) in a Secret and point the chart at it; only that key is mounted into the operator:
 
 ```sh
 kubectl -n tmprl-connector create secret generic dataplane-ca --from-file=ca.crt=ca.pem
@@ -122,10 +121,10 @@ helm install tmprl-connector charts/tmprl-connector -n tmprl-connector \
   --set dataplane.ca.key=ca.crt
 ```
 
-Leave out the `dataplane.ca` settings for a publicly trusted data plane. The chart installs the `Site` and `Task`
-custom resource definitions (`sites.tmprl.pseudomuto.com`, `tasks.tmprl.pseudomuto.com`), the operator Deployment, and
-a Role that lets it read and update Secrets in its own namespace only. `values.yaml` covers the image, replicas, and
-resources. Tasks stay off until you set `tasks.namespace` (step 6).
+Leave out the `dataplane.ca` settings for a publicly trusted data plane. The chart installs the `Site` and `Task` custom
+resource definitions (`sites.tmprl.pseudomuto.com`, `tasks.tmprl.pseudomuto.com`), the operator Deployment, and a Role
+that lets it read and update Secrets in its own namespace only. `values.yaml` covers the image, replicas, and resources.
+Tasks stay off until you set `tasks.namespace` (step 6).
 
 Check it's running:
 
@@ -212,8 +211,8 @@ subjects:
 
 Never grant the task ServiceAccount anything in the operator's namespace (`tmprl-connector`), and don't bind it to a
 ClusterRole with a ClusterRoleBinding: either would let a task read the site credentials. The operator checks each
-task's declared permissions against this ServiceAccount before it runs the task, and fails the task if any is
-missing; it never grants them itself.
+task's declared permissions against this ServiceAccount before it runs the task, and fails the task if any is missing;
+it never grants them itself.
 
 Point the chart at the task namespace:
 
@@ -258,9 +257,9 @@ Some limits are yours to set, because the operator doesn't:
 
 ### Sharing Temporal access with tasks (optional)
 
-Some task kinds need to reach your Temporal namespace or Prometheus. A task gets that access only when its kind asks
-for it and your `Site` shares it, so the platform can't grant it alone. Put the credentials in a Secret in the
-operator's namespace (`tmprl-connector`). The operator copies only these keys:
+Some task kinds need to reach your Temporal namespace or Prometheus. A task gets that access only when its kind asks for
+it and your `Site` shares it, so the platform can't grant it alone. Put the credentials in a Secret in the operator's
+namespace (`tmprl-connector`). The operator copies only these keys:
 
 | Key                  | Holds                                |
 | -------------------- | ------------------------------------ |
@@ -299,8 +298,8 @@ How it works:
   access when `spec.temporal` is missing, no container's image is listed, or the Secret is missing or empty fails
   without running.
 - A gated container's env, files, and name resolution are the operator's alone. A task fails without running if its
-  manifest sets env, a command, or mounts on a gated container, sets any `TMPRL_` variable on any container, or
-  changes the pod's DNS settings or host aliases.
+  manifest sets env, a command, or mounts on a gated container, sets any `TMPRL_` variable on any container, or changes
+  the pod's DNS settings or host aliases.
 - The operator copies the recognized keys into a Secret named `task-<id>-temporal` in the task namespace, mounts it
   read-only in gated containers at `/var/run/tmprl/temporal`, and sets `TMPRL_TEMPORAL_*` and `TMPRL_PROMETHEUS_*` env.
   It deletes the copy when the Job finishes or is deleted. Editing the source Secret doesn't change a running task.
@@ -320,51 +319,50 @@ ctl tasks list --site <site-id> --state failed
 ctl tasks get <task-id> -o json
 ```
 
-`list` shows the newest first. A task's result, when its kind has one, is in the `-o json` output as `.task.result`.
-A `BLOCKED` task's reason says what to change on your side: `site has tasks disabled` means the `Site` has no
-`spec.tasks` (or the operator has no task namespace), and `site doesn't allow <images>` means the image isn't in
-`allowedImages`.
+`list` shows the newest first. A task's result, when its kind has one, is in the `-o json` output as `.task.result`. A
+`BLOCKED` task's reason says what to change on your side: `site has tasks disabled` means the `Site` has no `spec.tasks`
+(or the operator has no task namespace), and `site doesn't allow <images>` means the image isn't in `allowedImages`.
 
 What each kind does:
 
-| Kind | What it does | Needs |
-| --- | --- | --- |
+| Kind   | What it does                                                                                                                                                        | Needs                                                                                             |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `noop` | Runs the image the control plane's `tasks.images.noop` names (busybox in the local setup) as a non-root user and exits, to prove the site can run tasks. No result. | `update` on `secrets` in the task namespace (the permission every task needs to write its result) |
 
 ## Troubleshooting
 
 `kubectl describe site my-site` shows these conditions: `Heartbeating`, `CertificateRenewed` (once a renewal has been
-attempted), `TasksEnabled`, `TasksDelivered` (while tasks are on), and `Ready`, which is `False` with the reason
-below when anything is wrong. The operator's logs
-(`kubectl -n tmprl-connector logs deployment/tmprl-connector`) have the details.
+attempted), `TasksEnabled`, `TasksDelivered` (while tasks are on), and `Ready`, which is `False` with the reason below
+when anything is wrong. The operator's logs (`kubectl -n tmprl-connector logs deployment/tmprl-connector`) have the
+details.
 
-| `Ready` reason | What it means | What to do |
-| --- | --- | --- |
-| `CredentialsInvalid` | The Secret is missing, or doesn't hold a usable certificate and key: no `tls.key`, a key that doesn't match, a chain that isn't the leaf then the issuing CA, or an expired certificate. The message says which. | Fix or replace the Secret (step 3). For an expired certificate, issue a new one (step 1). The operator picks up the change at once. |
-| `SiteMismatch` | The certificate is for a different site than the `Site`'s name. | Issue a certificate for this site's ID, or point `credentialsSecretName` at the right Secret. |
-| `HeartbeatFailed` | The data plane refused or didn't answer the heartbeat. The message has the gRPC code: `Unavailable` usually means it can't be reached or rejected the certificate at the handshake (for example, the site is denied). `ResourceExhausted: too many requests, slow down` means the site called faster than the data plane's per-site rate limit allows. | Check `dataplane.address` and `dataplane.ca`, and that the manual check in step 2 still works. A rate-limited site recovers on its own once its calls slow down; if it keeps happening, ask your platform admin, who sets the limit. |
-| `RenewalFailed` | Renewing the certificate failed, or the operator couldn't write the renewed one to the Secret. Heartbeats continue with the current certificate until it expires. | Fix the cause in the message. If the certificate is close to expiring, issue a new one (step 1) and replace the Secret (step 3). |
+| `Ready` reason       | What it means                                                                                                                                                                                                                                                                                                                                          | What to do                                                                                                                                                                                                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `CredentialsInvalid` | The Secret is missing, or doesn't hold a usable certificate and key: no `tls.key`, a key that doesn't match, a chain that isn't the leaf then the issuing CA, or an expired certificate. The message says which.                                                                                                                                       | Fix or replace the Secret (step 3). For an expired certificate, issue a new one (step 1). The operator picks up the change at once.                                                                                                  |
+| `SiteMismatch`       | The certificate is for a different site than the `Site`'s name.                                                                                                                                                                                                                                                                                        | Issue a certificate for this site's ID, or point `credentialsSecretName` at the right Secret.                                                                                                                                        |
+| `HeartbeatFailed`    | The data plane refused or didn't answer the heartbeat. The message has the gRPC code: `Unavailable` usually means it can't be reached or rejected the certificate at the handshake (for example, the site is denied). `ResourceExhausted: too many requests, slow down` means the site called faster than the data plane's per-site rate limit allows. | Check `dataplane.address` and `dataplane.ca`, and that the manual check in step 2 still works. A rate-limited site recovers on its own once its calls slow down; if it keeps happening, ask your platform admin, who sets the limit. |
+| `RenewalFailed`      | Renewing the certificate failed, or the operator couldn't write the renewed one to the Secret. Heartbeats continue with the current certificate until it expires.                                                                                                                                                                                      | Fix the cause in the message. If the certificate is close to expiring, issue a new one (step 1) and replace the Secret (step 3).                                                                                                     |
 
 `TasksEnabled` doesn't affect `Ready`. When it's `False`, its reason says what's missing:
 
-| `TasksEnabled` reason | What it means | What to do |
-| --- | --- | --- |
-| `NoTaskNamespace` | The operator has no task namespace, so no `Site` runs tasks. | Set `tasks.namespace` (step 6). |
-| `NotConfigured` | The operator has a task namespace, but the `Site` has no `spec.tasks`. | Add `spec.tasks` to the `Site` (step 6). |
+| `TasksEnabled` reason | What it means                                                          | What to do                               |
+| --------------------- | ---------------------------------------------------------------------- | ---------------------------------------- |
+| `NoTaskNamespace`     | The operator has no task namespace, so no `Site` runs tasks.           | Set `tasks.namespace` (step 6).          |
+| `NotConfigured`       | The operator has a task namespace, but the `Site` has no `spec.tasks`. | Add `spec.tasks` to the `Site` (step 6). |
 
 `TasksDelivered` is `False` with the reason `DeliveryFailed` when the operator couldn't create a `Task` or cancel one
 that the last heartbeat named; the message counts them and the operator's logs have the cause. It doesn't affect
 `Ready`: the platform sends them again on the next heartbeat.
 
-A task the operator fails before its Job runs (a manifest it refuses, or a permission the task ServiceAccount lacks)
-has the reason in its `Task`'s `status.reason`, and the platform shows the same reason for the task. A `Task` whose
+A task the operator fails before its Job runs (a manifest it refuses, or a permission the task ServiceAccount lacks) has
+the reason in its `Task`'s `status.reason`, and the platform shows the same reason for the task. A `Task` whose
 `Reported` condition is `False` couldn't report to the data plane; its message says why.
 
 ## Revoking access
 
 - **Lost or leaked key:** ask your platform admin to deny the whole site (`site k3x9q/my-site`). Denying only the
-  certificate's fingerprint isn't enough, since a holder of the key could renew it. Then create a site with a new ID
-  and issue its certificate (step 1); the denied ID stays denied.
+  certificate's fingerprint isn't enough, since a holder of the key could renew it. Then create a site with a new ID and
+  issue its certificate (step 1); the denied ID stays denied.
 - **Removing the site:** ask your platform admin to deny the site (`site k3x9q/my-site`), then delete the `Site`
   resource, which stops its heartbeats, and delete the site from your account with `ctl sites delete my-site`. On a
   terminal it asks `Delete site "my-site"? [y/N]`; without one (a script, CI) it refuses unless you pass `--yes`.

@@ -31,13 +31,12 @@ Customers are account admins: users whose token carries an admin role claim on t
 
 - Customer steps use `ctl`, the command line client for the control plane. Build it from a checkout of this repo with
   `dev build` (it lands in `dist/ctl`) or `go build -o ctl ./controlplane/cmd/ctl`, and put it on your `PATH`. Prefer
-  `dev build`: a plain `go build` skips the version ldflags.
-  `ctl --help` lists the commands: `login`, `logout`, `use`, `contexts`, `whoami`, `sites`, `providers`, and `tasks`,
-  plus `admin` when the current context is a global admin's. `ctl whoami` shows the roles the control plane sees for
-  you.
+  `dev build`: a plain `go build` skips the version ldflags. `ctl --help` lists the commands: `login`, `logout`, `use`,
+  `contexts`, `whoami`, `sites`, `providers`, and `tasks`, plus `admin` when the current context is a global admin's.
+  `ctl whoami` shows the roles the control plane sees for you.
 - `ctl login --account <account-id> --url <auth publicUrl>` signs you in through your browser and saves a context. The
-  URL defaults to `https://localhost:18444` (the kind cluster), and `--ca-file` adds root certificates to trust when
-  the control plane's certificate isn't publicly trusted. Contexts live in `$TMPRL_CTL_CONFIG`, else
+  URL defaults to `https://localhost:18444` (the kind cluster), and `--ca-file` adds root certificates to trust when the
+  control plane's certificate isn't publicly trusted. Contexts live in `$TMPRL_CTL_CONFIG`, else
   `$XDG_CONFIG_HOME/tmprl/ctl.yaml`, else `~/.config/tmprl/ctl.yaml` (mode 0600), and hold tokens, so treat the file
   like a credential. `ctl contexts` lists them, `ctl use <name>` switches the current one, `--context <name>` picks one
   for a single command, and `ctl logout [name]` clears its tokens (`--forget` removes the context). `-o table|json|yaml`
@@ -50,9 +49,9 @@ Customers are account admins: users whose token carries an admin role claim on t
   carry the token.
 - `$DP` is the data plane's URL.
 - Fallback: if you need a token by hand (for `buf curl`, say), run the OIDC authorization code flow (with PKCE) against
-  `<auth publicUrl>/auth`, the control plane's auth listener, which proxies login to Dex. Dex has no ingress of its
-  own, and users never present their own identity provider's tokens to the control plane. Use the account's Dex client
-  as the client ID, `acct-<account-id>` (`acct-platform` for global admins); it's a public client with no secret, and
-  Dex accepts only loopback redirects (`http://localhost:<port>/callback`) for it. Ask for the scopes
+  `<auth publicUrl>/auth`, the control plane's auth listener, which proxies login to Dex. Dex has no ingress of its own,
+  and users never present their own identity provider's tokens to the control plane. Use the account's Dex client as the
+  client ID, `acct-<account-id>` (`acct-platform` for global admins); it's a public client with no secret, and Dex
+  accepts only loopback redirects (`http://localhost:<port>/callback`) for it. Ask for the scopes
   `openid federated:id groups email`: without `federated:id`, the control plane rejects the token.
   `scripts/dev-token.sh` gets one in the kind cluster.

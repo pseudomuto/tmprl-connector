@@ -218,10 +218,10 @@ and the control plane offers the `noop` kind. `acme-local` only needs tasks turn
 (the image is the one `operator/config/samples/site.yaml` allows) and apply it again:
 
 ```yaml
-  tasks:
-    serviceAccountName: tmprl-task
-    allowedImages:
-      - docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+tasks:
+  serviceAccountName: tmprl-task
+  allowedImages:
+    - docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
 ```
 
 As the global admin, list the kinds and create a `noop` task for the site:
@@ -245,8 +245,8 @@ On the cluster, `kubectl --context kind-tmprl-connector -n tmprl-tasks get tasks
 ### Run get-site-details
 
 `get-site-details` reports on the cluster's Temporal dev server (`temporal.tmprl-system.svc:7233`), which Prometheus
-(`prometheus.tmprl-system.svc:9090`) scrapes with the label `cluster="dev"`. Its image is built from this repo, and
-task images are pinned by digest, so build it and push it to the cluster's registry (`localhost:5001`, from `dev up`):
+(`prometheus.tmprl-system.svc:9090`) scrapes with the label `cluster="dev"`. Its image is built from this repo, and task
+images are pinned by digest, so build it and push it to the cluster's registry (`localhost:5001`, from `dev up`):
 
 ```sh
 dev task-image
@@ -261,25 +261,25 @@ Tilt redeploy. `ctl --context platform admin tasks kinds` then lists the kind wi
 Then give `acme-local` the image and Temporal access, in its `spec`, and apply it again:
 
 ```yaml
-  tasks:
-    serviceAccountName: tmprl-task
-    allowedImages:
-      - docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
-      - localhost:5001/tmprl-task-get-site-details@sha256:acd891670353b90807f842adf5d655c5064771d6877d68a6a249b026adfdc49f
-  temporal:
-    hostPort: temporal.tmprl-system.svc:7233
-    tls: false
-    allowedImages:
-      - localhost:5001/tmprl-task-get-site-details@sha256:acd891670353b90807f842adf5d655c5064771d6877d68a6a249b026adfdc49f
-    prometheus:
-      url: http://prometheus.tmprl-system.svc:9090
-      selector: 'cluster="dev"'
+tasks:
+  serviceAccountName: tmprl-task
+  allowedImages:
+    - docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    - localhost:5001/tmprl-task-get-site-details@sha256:acd891670353b90807f842adf5d655c5064771d6877d68a6a249b026adfdc49f
+temporal:
+  hostPort: temporal.tmprl-system.svc:7233
+  tls: false
+  allowedImages:
+    - localhost:5001/tmprl-task-get-site-details@sha256:acd891670353b90807f842adf5d655c5064771d6877d68a6a249b026adfdc49f
+  prometheus:
+    url: http://prometheus.tmprl-system.svc:9090
+    selector: 'cluster="dev"'
 ```
 
 The dev server has no auth or TLS, so there's no `credentialsSecretName`: the task gets the connection settings as env
 only. Against a server that needs credentials, put them in an Opaque Secret in `tmprl-system` (keys `tls.crt`,
-`tls.key`, `ca.crt`, `token`, `prometheus-token`, `prometheus-ca.crt`), name it in `temporal.credentialsSecretName`,
-and set `tls: true`, as in
+`tls.key`, `ca.crt`, `token`, `prometheus-token`, `prometheus-ca.crt`), name it in `temporal.credentialsSecretName`, and
+set `tls: true`, as in
 [Sharing Temporal access with tasks](customer/deploying-the-operator.md#sharing-temporal-access-with-tasks-optional).
 
 Create the task, and follow it as before until it's `SUCCEEDED`, which takes a heartbeat or two:
@@ -289,11 +289,10 @@ Create the task, and follow it as before until it's `SUCCEEDED`, which takes a h
 ./dist/ctl --context platform admin tasks get <task-id> --account "$ACCT" -o json | jq .task.result
 ```
 
-`--params '{"window":"259200s"}'` measures 3 days instead of 7. The result's `throughput.source` is `prometheus`, with
-a `coverage` of about how long the dev server has been up (its state, and Prometheus', resets when it restarts),
-`nodes` counts one of each role, and `namespaces` lists `default`. The control plane's own workflows run there, so it
-always has some throughput. [Running a task](admin/running-a-task.md#reading-a-get-site-details-report) explains each
-field.
+`--params '{"window":"259200s"}'` measures 3 days instead of 7. The result's `throughput.source` is `prometheus`, with a
+`coverage` of about how long the dev server has been up (its state, and Prometheus', resets when it restarts), `nodes`
+counts one of each role, and `namespaces` lists `default`. The control plane's own workflows run there, so it always has
+some throughput. [Running a task](admin/running-a-task.md#reading-a-get-site-details-report) explains each field.
 
 The operator copies the task's Temporal settings into a `task-<task-id>-temporal` Secret for the Job and deletes it when
 the Job finishes, so once the task is `SUCCEEDED` it's gone:

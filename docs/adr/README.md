@@ -1,8 +1,8 @@
 # Architecture decision records
 
-An architecture decision record (ADR) says what we decided, why, and what we turned down. `AGENTS.md` states the
-rules the code must follow; the ADRs here hold the reasoning behind the big ones, so the reasons live in the repo
-instead of in someone's head (or someone's agent's memory), and new work can be checked against them.
+An architecture decision record (ADR) says what we decided, why, and what we turned down. `AGENTS.md` states the rules
+the code must follow; the ADRs here hold the reasoning behind the big ones, so the reasons live in the repo instead of
+in someone's head (or someone's agent's memory), and new work can be checked against them.
 
 ## When to write one
 
@@ -17,30 +17,29 @@ A change makes an architectural choice, and needs an ADR, when it:
 Bug fixes, refactors inside a package, and new instances of an existing pattern (a new task kind, a new RPC on an
 existing service) don't need one.
 
-Write it in the same change as the code it explains, starting from [the template](template.md), and add it to the
-index below.
+Write it in the same change as the code it explains, starting from [the template](template.md), and add it to the index
+below.
 
 ## Lifecycle
 
-| Status            | Meaning                                                    |
-| ----------------- | ---------------------------------------------------------- |
-| `Proposed`        | Drafted, waiting for a maintainer to accept it             |
-| `Accepted`        | In force; code and `AGENTS.md` must agree with it          |
-| `Superseded by N` | Replaced by ADR N; kept for the history                    |
-| `Deprecated`      | No longer in force, and nothing replaced it                |
+| Status            | Meaning                                           |
+| ----------------- | ------------------------------------------------- |
+| `Proposed`        | Drafted, waiting for a maintainer to accept it    |
+| `Accepted`        | In force; code and `AGENTS.md` must agree with it |
+| `Superseded by N` | Replaced by ADR N; kept for the history           |
+| `Deprecated`      | No longer in force, and nothing replaced it       |
 
 Once an ADR is accepted, only its status lines change. To change a decision, write a new ADR that says what it
-supersedes, mark the old one `Superseded by N`, and update both index rows, all in one change. Numbers are never
-reused.
+supersedes, mark the old one `Superseded by N`, and update both index rows, all in one change. Numbers are never reused.
 
 ADRs recorded after the decision was made say so under their metadata ("Recorded after the fact from the design of
 YYYY-MM-DD.") and carry the original decision's date.
 
 ## Finding the ones that apply
 
-Each row lists the paths its ADR governs. Before changing code under one of them, read the accepted ADRs listed for
-it. Some decisions also constrain code that doesn't exist yet (a new API between the planes, a new principal), so
-skim the titles too.
+Each row lists the paths its ADR governs. Before changing code under one of them, read the accepted ADRs listed for it.
+Some decisions also constrain code that doesn't exist yet (a new API between the planes, a new principal), so skim the
+titles too.
 
 ## Index
 
