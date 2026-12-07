@@ -262,13 +262,13 @@ Some task kinds need to reach your Temporal namespace or Prometheus. A task gets
 for it and your `Site` shares it, so the platform can't grant it alone. Put the credentials in a Secret in the
 operator's namespace (`tmprl-connector`). The operator copies only these keys:
 
-| Key                  | Holds                              |
-| -------------------- | ---------------------------------- |
+| Key                  | Holds                                |
+| -------------------- | ------------------------------------ |
 | `tls.crt`, `tls.key` | client certificate for Temporal mTLS |
-| `ca.crt`             | CA bundle for the Temporal server  |
+| `ca.crt`             | CA bundle for the Temporal server    |
 | `token`              | bearer token for a custom authorizer |
-| `prometheus-token`   | bearer token for Prometheus        |
-| `prometheus-ca.crt`  | CA bundle for Prometheus           |
+| `prometheus-token`   | bearer token for Prometheus          |
+| `prometheus-ca.crt`  | CA bundle for Prometheus             |
 
 Then add `spec.temporal` to the `Site`:
 

@@ -106,6 +106,7 @@ but it can't stop DNS rebinding, and Dex also fetches the token, keys, and useri
 document names, which nothing else checks. The egress rule is the only complete guard, so don't skip it.
 
 > [!WARNING]
+>
 > - **Never set `HTTPS_PROXY` (or `HTTP_PROXY`) on Dex.** Its HTTP client honors them, which would route upstream
 >   fetches around the egress rules.
 > - **Never set `DEX_CONTINUE_ON_CONNECTOR_FAILURE=false`.** Then one account's unreachable identity provider stops Dex

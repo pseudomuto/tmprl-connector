@@ -34,8 +34,9 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
 
 | Step           | Command                                       | Notes                                                                 |
 | -------------- | --------------------------------------------- | --------------------------------------------------------------------- |
-| Format         | `dev fmt`                                     | runs `go fix` and `golangci-lint fmt`                                 |
+| Format         | `dev fmt`                                     | runs `go fix`, `golangci-lint fmt`, and `markdownlint-cli2 --fix`     |
 | Lint           | `dev lint`                                    |                                                                       |
+| Lint Markdown  | `dev lint:md`                                 | every `.md` git tracks or would track; wrap at 120 columns            |
 | Test           | `dev test` or `dev test ./internal/identity/` | runs with `-race`; sets up envtest                                    |
 | Generated code | `dev generate`                                | needed after changing protos, `api/` types, or `+kubebuilder` markers |
 | Migrations     | `dev migrate:diff`, `dev migrate:check`       | needed after changing `controlplane/db/schema.sql`                    |

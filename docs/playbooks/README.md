@@ -5,9 +5,9 @@ to check it worked. They describe the system as it is today; update them in the 
 
 ## Developers
 
-| Playbook                                      | When                                                                                   |
-| --------------------------------------------- | -------------------------------------------------------------------------------------- |
-| [Running it end to end locally](local.md)     | Trying the whole flow in kind: an account, its provider, a site, and a connected operator |
+| Playbook                                  | When                                                                                      |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------- |
+| [Running it end to end locally](local.md) | Trying the whole flow in kind: an account, its provider, a site, and a connected operator |
 
 ## Platform admins
 
@@ -23,8 +23,8 @@ Platform admins run the API servers and hold global admin (an admin role on the 
 
 Customers are account admins: users whose token carries an admin role claim on their account's identity provider.
 
-| Playbook                                      | When                                                             |
-| --------------------------------------------- | ---------------------------------------------------------------- |
+| Playbook                                                                            | When                                                               |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | [Deploying the operator and registering a site](customer/deploying-the-operator.md) | Creating a site, issuing its certificate, and running the operator |
 
 ## Conventions

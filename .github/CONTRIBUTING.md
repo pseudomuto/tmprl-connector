@@ -38,15 +38,16 @@ install. Run them with `go tool <name>` if you need to call them directly.
 | `dev migrate:diff` | Generate the next control plane migration from `controlplane/db/schema.sql`, e.g. `dev migrate:diff add_sites` |
 | `dev migrate:check` | Fail if the migrations were edited by hand or don't cover `schema.sql` (CI runs this) |
 | `dev migrate:hash` | Recompute `controlplane/db/migrations/atlas.sum`, e.g. after rebasing onto another branch's migration |
-| `dev fmt` | Format Go code |
+| `dev fmt` | Format Go code, and fix the Markdown issues markdownlint can fix |
 | `dev lint` | Lint Go code |
+| `dev lint:md` | Lint the Markdown files git tracks or would track, using `.markdownlint-cli2.yaml` |
 | `dev lint:actions` | Lint GitHub Actions workflows |
 | `dev lint:chart` | Lint the Helm charts |
 | `dev test:chart` | Run the Helm charts' unit tests ([helm-unittest](https://github.com/helm-unittest/helm-unittest) suites in `charts/*/tests/`) |
 
 ## Project layout
 
-```
+```text
 operator/              The Kubernetes operator, self-contained:
   api/v1alpha1/          API types for the tmprl.pseudomuto.com group (Site, Task)
   cmd/operator/          Operator entrypoint (manager wiring)
@@ -231,7 +232,7 @@ dev curl --list-services https://localhost:19443
 dev curl -d '{}' https://localhost:19443/status.v1.StatusService/Heartbeat
 ```
 
-#### Authentication and tenants
+### Authentication and tenants
 
 There are two API servers, each multi-tenant and each serving exactly one kind of caller:
 
@@ -373,7 +374,7 @@ each part changes:
   `hack/cluster/tasks.yaml`, and the sample Site allows the `noop` kind's image, so a `noop` task created with
   `dev curl-admin` (`taskadmin.v1.TaskAdminService/CreateTask`) runs there. It runs
   `tilt up` with the `Tiltfile`, which rebuilds and redeploys whatever you change, and shows each service's status and
-  logs at http://localhost:10350. Stopping it leaves everything deployed. `tilt ci` deploys once and exits when
+  logs at <http://localhost:10350>. Stopping it leaves everything deployed. `tilt ci` deploys once and exits when
   everything's ready.
 
 ```sh
