@@ -14,6 +14,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/storetest"
+	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 )
 
 func TestCreateTask(t *testing.T) {
@@ -499,7 +500,7 @@ func TestReportTask(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, got, read)
 
-			if tt.to.Finished() {
+			if tt.to.Phase() == taskstate.Finished {
 				require.NotNil(t, got.FinishedAt)
 			} else {
 				require.Nil(t, got.FinishedAt)
@@ -1066,27 +1067,6 @@ func TestListUnfinishedTasks(t *testing.T) {
 		_, err := s.ListUnfinishedTasks(t.Context(), nil, 0)
 		require.ErrorContains(t, err, "limit must be from 1")
 	})
-}
-
-func TestTaskStateFinished(t *testing.T) {
-	t.Parallel()
-
-	tests := map[store.TaskState]bool{
-		store.TaskBlocked:   false,
-		store.TaskPending:   false,
-		store.TaskAccepted:  false,
-		store.TaskRunning:   false,
-		store.TaskSucceeded: true,
-		store.TaskFailed:    true,
-		store.TaskCancelled: true,
-		store.TaskExpired:   true,
-	}
-
-	for state, want := range tests {
-		t.Run(string(state), func(t *testing.T) {
-			require.Equal(t, want, state.Finished())
-		})
-	}
 }
 
 // bigObject returns a JSON object of exactly n bytes.

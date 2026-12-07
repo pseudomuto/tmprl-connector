@@ -10,6 +10,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/tasks"
+	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/taskwf"
 )
 
@@ -70,7 +71,7 @@ func (a *Activities) LoadTask(ctx context.Context, accountID, taskID string) (Sn
 
 	snap := Snapshot{
 		Found:     true,
-		Finished:  t.State.Finished(),
+		Finished:  t.State.Phase() == taskstate.Finished,
 		Waiting:   t.State == store.TaskBlocked || t.State == store.TaskPending,
 		Delivered: t.State == store.TaskAccepted || t.State == store.TaskRunning,
 		CreatedAt: t.CreatedAt,

@@ -106,7 +106,15 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   in a namespace that enforces it.
 - `internal/taskresult` owns the result rules (`Normalize`): what a task's result may be and the form it's stored in.
   The operator checks a result with it before reporting it, and the control plane's store checks it again before storing
-  it, so the two can't drift apart. Change the rules only there.
+  it, so the two can't drift apart. Change the rules for a result's shape only there; everything else about a report is
+  in `internal/taskstate`.
+- `internal/taskstate` owns the task state rules: the states (`State`), their phases (`Phase`: waiting, delivered,
+  finished), which states a site may report, the allowed report moves (`Report.Allowed`), and every report rule
+  (`Report.Validate`, `MaxReasonChars`, `CapReason`, with the result's shape through `taskresult`). It's pure (no
+  Temporal, gRPC, or database imports), and nothing else compares state literals or groups states itself. The store
+  applies the rules under the task's row lock and still decides what happens (ownership, which write, deadlines).
+  Encodings that can't import it (SQL, the schema, protos, each plane's enum map) are pinned to it by tests.
+  ([ADR-0014](docs/adr/0014-task-state-rules-live-in-one-shared-package.md))
 - `internal/identity/identitytest` builds throwaway X.509 hierarchies and OIDC issuers for tests. Use it instead of
   hand-rolling certs or tokens.
 - `operator/internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls

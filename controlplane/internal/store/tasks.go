@@ -17,6 +17,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/internal/dbq"
 	"github.com/pseudomuto/tmprl-connector/internal/taskresult"
+	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 )
 
 const (
@@ -32,14 +33,14 @@ const (
 	// states: the task isn't with the site yet. The rest are set by the
 	// site's workflow as the task progresses (see the transition methods for
 	// what the store itself allows).
-	TaskBlocked   TaskState = "BLOCKED"
-	TaskPending   TaskState = "PENDING"
-	TaskAccepted  TaskState = "ACCEPTED"
-	TaskRunning   TaskState = "RUNNING"
-	TaskSucceeded TaskState = "SUCCEEDED"
-	TaskFailed    TaskState = "FAILED"
-	TaskCancelled TaskState = "CANCELLED"
-	TaskExpired   TaskState = "EXPIRED"
+	TaskBlocked   = taskstate.Blocked
+	TaskPending   = taskstate.Pending
+	TaskAccepted  = taskstate.Accepted
+	TaskRunning   = taskstate.Running
+	TaskSucceeded = taskstate.Succeeded
+	TaskFailed    = taskstate.Failed
+	TaskCancelled = taskstate.Cancelled
+	TaskExpired   = taskstate.Expired
 
 	// taskExpiredReason is the reason ExpireTask records.
 	taskExpiredReason = "not accepted within 7 days"
@@ -56,9 +57,8 @@ const (
 
 var (
 	// ErrInvalidReport means a TaskReport can't be recorded whatever the
-	// task's state: its result isn't a JSON object of at most 256 KiB, it has
-	// a result without a final state, or its reason is over 1024 characters.
-	ErrInvalidReport = errors.New("invalid task report")
+	// task's state (see taskstate.ErrInvalidReport).
+	ErrInvalidReport = taskstate.ErrInvalidReport
 
 	// ErrInvalidCursor means a TaskCursor's ID isn't a task ID, so it can't
 	// mark a position in ListTasks's order.
@@ -67,8 +67,8 @@ var (
 	// ErrInvalidTransition means a task isn't in a state the requested
 	// change can start from, or the change isn't one the store allows. The
 	// store is the authority on the task state machine, so callers can't
-	// skip it.
-	ErrInvalidTransition = errors.New("invalid task state transition")
+	// skip it (see taskstate.ErrInvalidTransition).
+	ErrInvalidTransition = taskstate.ErrInvalidTransition
 
 	// taskIDPattern matches a canonical task ID.
 	taskIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -76,7 +76,7 @@ var (
 
 type (
 	// TaskState is where a task is in its life.
-	TaskState string
+	TaskState = taskstate.State
 
 	// TaskPermission is one Kubernetes RBAC rule a task's Job needs. It's
 	// stored as JSON, so the tags are part of the format.
@@ -185,17 +185,6 @@ type (
 		ID        string
 	}
 )
-
-// Finished reports whether s is a final state: a task in it never changes
-// again.
-func (s TaskState) Finished() bool {
-	switch s {
-	case TaskSucceeded, TaskFailed, TaskCancelled, TaskExpired:
-		return true
-	default:
-		return false
-	}
-}
 
 // CancelTask cancels accountID's task. A BLOCKED or PENDING task becomes
 // CANCELLED. An ACCEPTED or RUNNING task keeps its state and gets
@@ -524,7 +513,7 @@ func (s *Store) ReportTask(ctx context.Context, accountID, id, siteID string, r 
 			return q.SetTaskReportedAgain(ctx, dbq.SetTaskReportedAgainParams{AccountID: accountID, ID: id})
 		}
 
-		if !r.State.Finished() {
+		if r.State.Phase() != taskstate.Finished {
 			return q.SetTaskState(ctx, dbq.SetTaskStateParams{
 				AccountID: accountID, ID: id, State: string(r.State), StateReason: r.Reason,
 			})
