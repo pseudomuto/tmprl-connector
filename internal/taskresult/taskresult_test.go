@@ -10,7 +10,13 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/taskresult"
 )
 
-const maxBytes = 256 * 1024
+const maxBytes = taskresult.MaxBytes
+
+func TestMaxBytes(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, 262144, taskresult.MaxBytes)
+}
 
 func TestNormalize(t *testing.T) {
 	t.Parallel()

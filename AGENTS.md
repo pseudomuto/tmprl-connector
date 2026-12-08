@@ -115,6 +115,9 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   The store applies the rules under the task's row lock and still decides what happens (ownership, which write,
   deadlines). Encodings that can't import it (SQL, the schema, protos, each plane's enum map) are pinned to it by tests.
   ([ADR-0014](docs/adr/0014-task-state-rules-live-in-one-shared-package.md))
+- `internal/taskruntime` owns what a task container gets: the env var names, the credential file keys, the result key,
+  and the result Secret's owner (`TaskAPIVersion`, `TaskKind`). The operator writes with it and task binaries read with
+  it, so neither can rename its copy alone. The operator's reserved names stay in `operator/internal/tasks`.
 - `internal/identity/identitytest` builds throwaway X.509 hierarchies and OIDC issuers for tests. Use it instead of
   hand-rolling certs or tokens.
 - `operator/internal/reconciler/<kind>` holds one reconciler package per API kind. Each one's `TestMain` calls

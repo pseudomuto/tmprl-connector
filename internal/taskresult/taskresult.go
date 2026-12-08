@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	// maxBytes bounds a result, raw and after re-encoding.
-	maxBytes = 256 * 1024
+	// MaxBytes bounds a result, raw and after re-encoding.
+	MaxBytes = 256 * 1024
 
 	// maxDepth bounds how deeply a result's objects and arrays nest, the
 	// top-level object counting as one, far below what protobuf clients
@@ -39,8 +39,8 @@ var ErrInvalid = errors.New("invalid task result")
 // which jsonb accepts; the raw escape it rejects. A result that breaks a
 // rule gets an error wrapping ErrInvalid.
 func Normalize(raw []byte) (json.RawMessage, error) {
-	if len(raw) > maxBytes {
-		return nil, fmt.Errorf("%w: over %d bytes", ErrInvalid, maxBytes)
+	if len(raw) > MaxBytes {
+		return nil, fmt.Errorf("%w: over %d bytes", ErrInvalid, MaxBytes)
 	}
 
 	// UseNumber keeps numbers as their text, so re-encoding never rounds
@@ -74,8 +74,8 @@ func Normalize(raw []byte) (json.RawMessage, error) {
 	// Some characters are escaped, so the result can be longer than what
 	// the task wrote.
 	encoded := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
-	if len(encoded) > maxBytes {
-		return nil, fmt.Errorf("%w: over %d bytes", ErrInvalid, maxBytes)
+	if len(encoded) > MaxBytes {
+		return nil, fmt.Errorf("%w: over %d bytes", ErrInvalid, MaxBytes)
 	}
 
 	return encoded, nil

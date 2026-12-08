@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+
+	"github.com/pseudomuto/tmprl-connector/internal/taskresult"
 )
 
 const (
@@ -13,10 +15,9 @@ const (
 	// (taskresult's 256 KiB).
 	maxNamespaces = 500
 
-	// maxReportBytes is taskresult's size limit (256 KiB, which it doesn't
-	// export) less a margin, so a report that fits still fits once it's
-	// encoded again.
-	maxReportBytes = 256*1024 - 1024
+	// maxReportBytes is taskresult's size limit less a margin, so a report
+	// that fits still fits once it's encoded again.
+	maxReportBytes = taskresult.MaxBytes - 1024
 )
 
 // finalizeNamespaces sorts namespaces by average APS, highest first, with

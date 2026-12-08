@@ -9,23 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/pseudomuto/tmprl-connector/internal/taskruntime"
 )
 
 const (
-	envHostPort   = "TMPRL_TEMPORAL_HOST_PORT"
-	envServerName = "TMPRL_TEMPORAL_SERVER_NAME"
-	envTLS        = "TMPRL_TEMPORAL_TLS"
-	envCredsDir   = "TMPRL_TEMPORAL_CREDENTIALS_DIR"
-	envPromURL    = "TMPRL_PROMETHEUS_URL"
-	envPromSel    = "TMPRL_PROMETHEUS_SELECTOR"
-
-	fileToken     = "token"
-	fileTLSCert   = "tls.crt"
-	fileTLSKey    = "tls.key"
-	fileCA        = "ca.crt"
-	filePromToken = "prometheus-token"
-	filePromCA    = "prometheus-ca.crt"
-
 	// minWindow and maxWindow bound the window, as the kind's params do.
 	minWindow = time.Hour
 	maxWindow = 30 * 24 * time.Hour
@@ -66,26 +54,26 @@ func ConfigFromEnv(getenv func(string) string, window time.Duration) (Config, er
 	}
 
 	cfg := Config{
-		HostPort:           getenv(envHostPort),
-		ServerName:         getenv(envServerName),
-		CredentialsDir:     getenv(envCredsDir),
-		PrometheusURL:      getenv(envPromURL),
-		PrometheusSelector: getenv(envPromSel),
+		HostPort:           getenv(taskruntime.EnvTemporalHostPort),
+		ServerName:         getenv(taskruntime.EnvTemporalServerName),
+		CredentialsDir:     getenv(taskruntime.EnvTemporalCredsDir),
+		PrometheusURL:      getenv(taskruntime.EnvPrometheusURL),
+		PrometheusSelector: getenv(taskruntime.EnvPrometheusSelector),
 		Window:             window,
 	}
 	if cfg.HostPort == "" {
-		return Config{}, fmt.Errorf("%s isn't set", envHostPort)
+		return Config{}, fmt.Errorf("%s isn't set", taskruntime.EnvTemporalHostPort)
 	}
 
-	switch v := getenv(envTLS); v {
+	switch v := getenv(taskruntime.EnvTemporalTLS); v {
 	case "true":
 		cfg.TLS = true
 	case "false":
 	default:
-		return Config{}, fmt.Errorf("%s must be true or false, got %q", envTLS, v)
+		return Config{}, fmt.Errorf("%s must be true or false, got %q", taskruntime.EnvTemporalTLS, v)
 	}
 
-	if _, ok, err := cfg.token(fileToken); err != nil {
+	if _, ok, err := cfg.token(taskruntime.FileToken); err != nil {
 		return Config{}, err
 	} else if ok && !cfg.TLS {
 		return Config{}, errors.New("a bearer token needs TLS, but TLS is off")
@@ -93,7 +81,7 @@ func ConfigFromEnv(getenv func(string) string, window time.Duration) (Config, er
 	if !cfg.TLS {
 		// Without TLS, Dial never reads these, so a Site that shares them
 		// expects something the connection wouldn't do.
-		for _, name := range []string{fileTLSCert, fileTLSKey, fileCA} {
+		for _, name := range []string{taskruntime.FileTLSCert, taskruntime.FileTLSKey, taskruntime.FileCA} {
 			if _, ok, err := cfg.read(name); err != nil {
 				return Config{}, err
 			} else if ok {
@@ -104,10 +92,10 @@ func ConfigFromEnv(getenv func(string) string, window time.Duration) (Config, er
 	if cfg.PrometheusURL != "" {
 		u, err := url.Parse(cfg.PrometheusURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-			return Config{}, fmt.Errorf("%s must be an http or https URL", envPromURL)
+			return Config{}, fmt.Errorf("%s must be an http or https URL", taskruntime.EnvPrometheusURL)
 		}
 	}
-	if _, ok, err := cfg.token(filePromToken); err != nil {
+	if _, ok, err := cfg.token(taskruntime.FilePromToken); err != nil {
 		return Config{}, err
 	} else if ok && !strings.HasPrefix(cfg.PrometheusURL, "https://") {
 		return Config{}, errors.New("a Prometheus token needs an https Prometheus URL")

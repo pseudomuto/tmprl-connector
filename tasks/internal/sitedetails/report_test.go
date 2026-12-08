@@ -12,6 +12,7 @@ import (
 	"go.temporal.io/api/workflowservice/v1"
 
 	"github.com/pseudomuto/tmprl-connector/internal/taskresult"
+	"github.com/pseudomuto/tmprl-connector/tasks/internal/sitedetails"
 )
 
 func TestReport(t *testing.T) {
@@ -140,5 +141,16 @@ func TestReport(t *testing.T) {
 		require.EqualValues(t, 1, decoded["schemaVersion"])
 		require.Equal(t, collectedAt.UTC().Format(time.RFC3339), decoded["collectedAt"])
 		require.Equal(t, "168h", decoded["window"])
+	})
+}
+
+func TestMaxReportBytes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("stays 1 KiB under the result size limit", func(t *testing.T) {
+		t.Parallel()
+
+		require.Equal(t, 261120, sitedetails.MaxReportBytes)
+		require.Equal(t, taskresult.MaxBytes-1024, sitedetails.MaxReportBytes)
 	})
 }

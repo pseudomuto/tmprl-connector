@@ -22,15 +22,7 @@ import (
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 
 	"github.com/pseudomuto/tmprl-connector/internal/taskresult"
-)
-
-const (
-	envTaskID       = "TMPRL_TASK_ID"
-	envTaskUID      = "TMPRL_TASK_UID"
-	envResultSecret = "TMPRL_RESULT_SECRET"
-
-	// key is the result Secret's only key, which the operator reads.
-	key = "result.json"
+	"github.com/pseudomuto/tmprl-connector/internal/taskruntime"
 )
 
 // Write stores result in the task's result Secret, keeping the Task as its
@@ -51,7 +43,7 @@ func Write(
 	}
 
 	vars := map[string]string{}
-	for _, name := range []string{envResultSecret, envTaskID, envTaskUID} {
+	for _, name := range []string{taskruntime.EnvResultSecret, taskruntime.EnvTaskID, taskruntime.EnvTaskUID} {
 		v := env(name)
 		if v == "" {
 			return fmt.Errorf("writing the task result: %s is not set", name)
@@ -60,19 +52,20 @@ func Write(
 	}
 
 	// This must match the reference the operator sets, or the operator
-	// won't see the Task as the Secret's controller.
+	// won't see the Task as the Secret's controller. The operator's
+	// TestTaskRuntimeOwnerMatchesTheAPI pins these values.
 	secret := &corev1.Secret{
-		Name: vars[envResultSecret],
+		Name: vars[taskruntime.EnvResultSecret],
 		OwnerReferences: []metav1.OwnerReference{{
-			APIVersion:         "tmprl.pseudomuto.com/v1alpha1",
-			Kind:               "Task",
-			Name:               vars[envTaskID],
-			UID:                types.UID(vars[envTaskUID]),
+			APIVersion:         taskruntime.TaskAPIVersion,
+			Kind:               taskruntime.TaskKind,
+			Name:               vars[taskruntime.EnvTaskID],
+			UID:                types.UID(vars[taskruntime.EnvTaskUID]),
 			Controller:         new(true),
 			BlockOwnerDeletion: new(true),
 		}},
 		Type: corev1.SecretTypeOpaque,
-		Data: map[string][]byte{key: normalized},
+		Data: map[string][]byte{taskruntime.ResultKey: normalized},
 	}
 
 	// No resourceVersion: the task can't get the Secret to read one, and

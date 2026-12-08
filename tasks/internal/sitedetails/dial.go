@@ -20,6 +20,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+
+	"github.com/pseudomuto/tmprl-connector/internal/taskruntime"
 )
 
 type (
@@ -56,7 +58,7 @@ func Dial(ctx context.Context, cfg Config) (*Collector, io.Closer, error) {
 		opts = append(opts, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	}
 
-	token, ok, err := cfg.token(fileToken)
+	token, ok, err := cfg.token(taskruntime.FileToken)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -118,15 +120,15 @@ func frontendTLS(cfg Config) (*tls.Config, error) {
 		tc.ServerName = host
 	}
 
-	if err := rootCAs(cfg, fileCA, tc); err != nil {
+	if err := rootCAs(cfg, taskruntime.FileCA, tc); err != nil {
 		return nil, err
 	}
 
-	cert, haveCert, err := cfg.read(fileTLSCert)
+	cert, haveCert, err := cfg.read(taskruntime.FileTLSCert)
 	if err != nil {
 		return nil, err
 	}
-	key, haveKey, err := cfg.read(fileTLSKey)
+	key, haveKey, err := cfg.read(taskruntime.FileTLSKey)
 	if err != nil {
 		return nil, err
 	}
@@ -134,11 +136,11 @@ func frontendTLS(cfg Config) (*tls.Config, error) {
 	case haveCert && haveKey:
 		pair, err := tls.X509KeyPair(cert, key)
 		if err != nil {
-			return nil, fmt.Errorf("loading %s and %s: %w", fileTLSCert, fileTLSKey, err)
+			return nil, fmt.Errorf("loading %s and %s: %w", taskruntime.FileTLSCert, taskruntime.FileTLSKey, err)
 		}
 		tc.Certificates = []tls.Certificate{pair}
 	case haveCert || haveKey:
-		return nil, fmt.Errorf("%s and %s must be set together", fileTLSCert, fileTLSKey)
+		return nil, fmt.Errorf("%s and %s must be set together", taskruntime.FileTLSCert, taskruntime.FileTLSKey)
 	}
 	return tc, nil
 }
@@ -160,7 +162,7 @@ func rootCAs(cfg Config, file string, tc *tls.Config) error {
 
 func promClient(cfg Config) (promv1.API, error) {
 	tc := &tls.Config{MinVersion: tls.VersionTLS12}
-	if err := rootCAs(cfg, filePromCA, tc); err != nil {
+	if err := rootCAs(cfg, taskruntime.FilePromCA, tc); err != nil {
 		return nil, err
 	}
 
@@ -170,7 +172,7 @@ func promClient(cfg Config) (promv1.API, error) {
 		TLSHandshakeTimeout: 10 * time.Second,
 	}
 
-	token, ok, err := cfg.token(filePromToken)
+	token, ok, err := cfg.token(taskruntime.FilePromToken)
 	if err != nil {
 		return nil, err
 	}
