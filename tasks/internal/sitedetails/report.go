@@ -12,7 +12,7 @@ import (
 const (
 	// maxNamespaces caps the namespaces in a report, so that a cluster with
 	// thousands of them still gives a result under the size limit
-	// (taskresult's 256 KiB).
+	// (taskresult.MaxBytes).
 	maxNamespaces = 500
 
 	// maxReportBytes is taskresult's size limit less a margin, so a report

@@ -3,7 +3,6 @@ package tasks_test
 import (
 	"encoding/json"
 	"errors"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +11,9 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
 	"github.com/pseudomuto/tmprl-connector/internal/taskruntime"
 	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
@@ -1579,8 +1580,15 @@ func TestTemporalNames(t *testing.T) {
 func TestTaskRuntimeOwnerMatchesTheAPI(t *testing.T) {
 	t.Parallel()
 
-	require.Equal(t, v1alpha1.GroupVersion.String(), taskruntime.TaskAPIVersion)
-	require.Equal(t, reflect.TypeFor[v1alpha1.Task]().Name(), taskruntime.TaskKind)
+	// controllerutil.SetControllerReference resolves the owner's GVK from
+	// the scheme, so resolve it the same way the operator's scheme does.
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
+
+	gvk, err := apiutil.GVKForObject(&v1alpha1.Task{}, scheme)
+	require.NoError(t, err)
+	require.Equal(t, taskruntime.TaskAPIVersion, gvk.GroupVersion().String())
+	require.Equal(t, taskruntime.TaskKind, gvk.Kind)
 }
 
 func TestBuildJobUsesTheRuntimeContract(t *testing.T) {
