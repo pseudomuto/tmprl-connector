@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
-	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 
 	"github.com/pseudomuto/tmprl-connector/internal/temporal"
@@ -31,12 +30,7 @@ func NewClient(c client.Client) *Client {
 // so however many workers call Start, one sweeper runs per namespace; once
 // it has ended (terminated by a deploy, say), Start starts it again.
 func (c *Client) Start(ctx context.Context) error {
-	if _, err := c.c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
-		ID:                       WorkflowID,
-		TaskQueue:                temporal.TaskQueue,
-		WorkflowIDConflictPolicy: enumspb.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING,
-		WorkflowIDReusePolicy:    enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
-	}, WorkflowType); err != nil {
+	if _, err := c.c.ExecuteWorkflow(ctx, temporal.StartOptions(WorkflowID), WorkflowType); err != nil {
 		return fmt.Errorf("starting workflow %s: %w", WorkflowID, err)
 	}
 

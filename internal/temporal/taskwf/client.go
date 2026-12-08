@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 
@@ -29,12 +28,7 @@ func NewClient(c client.Client) *Client {
 // a lost workflow is recovered: it picks up from the task's row.
 func (c *Client) Start(ctx context.Context, accountID, taskID string) error {
 	id := WorkflowID(accountID, taskID)
-	if _, err := c.c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
-		ID:                       id,
-		TaskQueue:                temporal.TaskQueue,
-		WorkflowIDConflictPolicy: enumspb.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING,
-		WorkflowIDReusePolicy:    enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
-	}, WorkflowType); err != nil {
+	if _, err := c.c.ExecuteWorkflow(ctx, temporal.StartOptions(id), WorkflowType); err != nil {
 		return fmt.Errorf("starting workflow %s: %w", id, err)
 	}
 
@@ -64,12 +58,7 @@ func (c *Client) Nudge(ctx context.Context, accountID, taskID string) error {
 // report for that reason.
 func (c *Client) Report(ctx context.Context, accountID, taskID string, r Report) error {
 	id := WorkflowID(accountID, taskID)
-	start := c.c.NewWithStartWorkflowOperation(client.StartWorkflowOptions{
-		ID:                       id,
-		TaskQueue:                temporal.TaskQueue,
-		WorkflowIDConflictPolicy: enumspb.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING,
-		WorkflowIDReusePolicy:    enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
-	}, WorkflowType)
+	start := c.c.NewWithStartWorkflowOperation(temporal.StartOptions(id), WorkflowType)
 
 	handle, err := c.c.UpdateWithStartWorkflow(ctx, client.UpdateWithStartWorkflowOptions{
 		StartWorkflowOperation: start,

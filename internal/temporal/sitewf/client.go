@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 	sdktemporal "go.temporal.io/sdk/temporal"
@@ -31,12 +30,7 @@ func NewClient(c client.Client) *Client {
 // heartbeat because the site doesn't exist.
 func (c *Client) Heartbeat(ctx context.Context, accountID, siteID string, hb Heartbeat) (*HeartbeatResult, error) {
 	id := WorkflowID(accountID, siteID)
-	start := c.c.NewWithStartWorkflowOperation(client.StartWorkflowOptions{
-		ID:                       id,
-		TaskQueue:                temporal.TaskQueue,
-		WorkflowIDConflictPolicy: enumspb.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING,
-		WorkflowIDReusePolicy:    enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
-	}, WorkflowType)
+	start := c.c.NewWithStartWorkflowOperation(temporal.StartOptions(id), WorkflowType)
 
 	handle, err := c.c.UpdateWithStartWorkflow(ctx, client.UpdateWithStartWorkflowOptions{
 		StartWorkflowOperation: start,

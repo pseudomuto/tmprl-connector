@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/go-logr/logr"
+	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 	tlog "go.temporal.io/sdk/log"
 )
@@ -86,6 +87,21 @@ func NewClient(cfg Config, logger logr.Logger) (client.Client, error) {
 	}
 
 	return c, nil
+}
+
+// StartOptions returns the options every workflow start uses: workflow ID id,
+// on TaskQueue. Starting a workflow that's already running joins it
+// (USE_EXISTING), so callers can start-or-reach a workflow without first
+// checking whether it runs. An ID whose workflow has ended (completed,
+// failed, or terminated on deploy, since workflows aren't versioned) can be
+// started again (ALLOW_DUPLICATE).
+func StartOptions(id string) client.StartWorkflowOptions {
+	return client.StartWorkflowOptions{
+		ID:                       id,
+		TaskQueue:                TaskQueue,
+		WorkflowIDConflictPolicy: enumspb.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING,
+		WorkflowIDReusePolicy:    enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
+	}
 }
 
 // tlsConfig builds the connection's TLS config. With no CA bundle, RootCAs

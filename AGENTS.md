@@ -82,12 +82,13 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   reverse proxy to Dex for only the allowlisted login paths. It makes no trust decisions and talks to nothing but Dex's
   web endpoint (`dex.webUrl`). ([ADR-0013](docs/adr/0013-login-through-the-control-plane.md))
 - `internal/temporal` owns the Temporal client configuration (`Config`, the control plane's `temporal:` config key and
-  the data plane's `--temporal-*` flags), the lazy `NewClient` every process builds its client with, and the task queue
-  (`TaskQueue`). Its `sitewf` package is the contract for each site's workflow (`WorkflowID`, the heartbeat update, and
-  `Client`, which wraps the only calls the planes make: the data plane's heartbeat and the control plane's `End` when a
-  site is deleted). Its `taskwf` package is the same for each task's workflow (`WorkflowID`, `NudgeSignal`,
-  `ReportUpdate`, and `Client`, whose `Start` and `Nudge` the control plane calls and whose `Report` the data plane
-  calls). Nothing else builds a Temporal client or a site or task workflow ID.
+  the data plane's `--temporal-*` flags), the lazy `NewClient` every process builds its client with, the task queue
+  (`TaskQueue`), and the options every workflow start uses (`StartOptions`). Its `sitewf` package is the contract for
+  each site's workflow (`WorkflowID`, the heartbeat update, and `Client`, which wraps the only calls the planes make:
+  the data plane's heartbeat and the control plane's `End` when a site is deleted). Its `taskwf` package is the same for
+  each task's workflow (`WorkflowID`, `NudgeSignal`, `ReportUpdate`, and `Client`, whose `Start` and `Nudge` the control
+  plane calls and whose `Report` the data plane calls). Nothing else builds a Temporal client or a site or task workflow
+  ID.
 - `controlplane/internal/workflows` holds the workflows and activities the control plane worker runs, one package per
   workflow (`site`, `task`, `sweeper`). Only `controlplane worker` registers them; the servers only start, update,
   signal, and end workflows through `sitewf.Client` and `taskwf.Client`. Activities reach Postgres through `store`, like

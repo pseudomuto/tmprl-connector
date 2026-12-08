@@ -7,6 +7,8 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/require"
+	enumspb "go.temporal.io/api/enums/v1"
+	"go.temporal.io/sdk/client"
 
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal"
@@ -170,4 +172,26 @@ func TestNewClient(t *testing.T) {
 		_, err := temporal.NewClient(cfg, logr.Discard())
 		require.ErrorContains(t, err, "creating Temporal client for temporal:7233")
 	})
+}
+
+func TestStartOptions(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]string{
+		"a task workflow's ID is passed through": "task/acme/123",
+		"a site workflow's ID is passed through": "site/acme/edge-1",
+	}
+
+	for name, id := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			require.Equal(t, client.StartWorkflowOptions{
+				ID:                       id,
+				TaskQueue:                temporal.TaskQueue,
+				WorkflowIDConflictPolicy: enumspb.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING,
+				WorkflowIDReusePolicy:    enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
+			}, temporal.StartOptions(id))
+		})
+	}
 }
