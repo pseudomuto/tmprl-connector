@@ -1,6 +1,6 @@
 # 14. Task state rules live in one shared package
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-07
 
 ## Context
