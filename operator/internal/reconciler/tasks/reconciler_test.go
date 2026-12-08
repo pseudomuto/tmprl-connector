@@ -303,7 +303,7 @@ func TestReconcilerRetriesCancellation(t *testing.T) {
 	task.Spec.Cancel = true
 	require.NoError(t, k8sClient.Patch(t.Context(), task, patch))
 
-	_, err := r.Reconcile(t.Context(), request(task))
+	_, err := reconcileErr(t, r, task)
 	require.Error(t, err, "the CANCELLED report failed")
 	requireNoJob(t, directNamespace, task.Name)
 
@@ -581,7 +581,7 @@ func TestReconcilerRecoversFromACrashAfterCreatingTheJob(t *testing.T) {
 		}
 		return nil
 	})
-	_, err := r.Reconcile(t.Context(), request(task))
+	_, err := reconcileErr(t, r, task)
 	require.Error(t, err)
 
 	got := getTask(t, directNamespace, task.Name)
@@ -768,10 +768,10 @@ func TestReconcilerDeletesFinishedTasksAfterRetention(t *testing.T) {
 		return nil
 	})
 
-	_, err := r.Reconcile(t.Context(), request(task))
+	_, err := reconcileErr(t, r, task)
 	require.Error(t, err, "an unacknowledged report is retried")
 	clock.advance(2 * time.Hour)
-	_, err = r.Reconcile(t.Context(), request(task))
+	_, err = reconcileErr(t, r, task)
 	require.Error(t, err)
 	got := getTask(t, directNamespace, task.Name)
 	require.Equal(t, v1alpha1.TaskPhaseRunning, got.Status.Phase, "a task isn't finished before its report is acknowledged")
@@ -826,6 +826,8 @@ func TestReconcilerDeletesFinishedTasksWhoseCopyWontDelete(t *testing.T) {
 	require.NoError(t, k8sClient.Create(t.Context(), stuck))
 	t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), stuck) })
 
+	// These call Reconcile directly, not reconcileErr: the copy's delete
+	// is made to fail on purpose, so the copy invariant can't hold here.
 	_, err := r.Reconcile(t.Context(), request(task))
 	require.ErrorContains(t, err, "the copy's delete keeps failing")
 	getTask(t, directNamespace, id)
@@ -1082,7 +1084,7 @@ func TestReconcilerSharesTemporalAccess(t *testing.T) {
 			}
 			return nil
 		})
-		_, err := r.Reconcile(t.Context(), request(task))
+		_, err := reconcileErr(t, r, task)
 		require.Error(t, err)
 		before := getTemporalSecret(t, directNamespace, task.Name)
 
@@ -1134,7 +1136,7 @@ func TestReconcilerSharesTemporalAccess(t *testing.T) {
 
 		task := createTemporalTask(t, directNamespace, id, "temporal-taken-down", manifest(temporalImage))
 		reconcileUntil(t, r, task, v1alpha1.TaskPhaseAccepted)
-		_, err := r.Reconcile(t.Context(), request(task))
+		_, err := reconcileErr(t, r, task)
 		require.Error(t, err, "the FAILED report failed")
 
 		require.Equal(t, v1alpha1.TaskPhaseAccepted, getTask(t, directNamespace, id).Status.Phase)
@@ -1155,7 +1157,7 @@ func TestReconcilerSharesTemporalAccess(t *testing.T) {
 		failReports(id, "FAILED")
 		require.NoError(t, k8sClient.Delete(t.Context(), getJob(t, directNamespace, id),
 			client.PropagationPolicy(metav1.DeletePropagationBackground)))
-		_, err := r.Reconcile(t.Context(), request(task))
+		_, err := reconcileErr(t, r, task)
 		require.Error(t, err, "the FAILED report failed")
 
 		require.Equal(t, v1alpha1.TaskPhaseRunning, getTask(t, directNamespace, id).Status.Phase)
@@ -1176,7 +1178,7 @@ func TestReconcilerSharesTemporalAccess(t *testing.T) {
 		patch := client.MergeFrom(task.DeepCopy())
 		task.Spec.Cancel = true
 		require.NoError(t, k8sClient.Patch(t.Context(), task, patch))
-		_, err := r.Reconcile(t.Context(), request(task))
+		_, err := reconcileErr(t, r, task)
 		require.Error(t, err, "the CANCELLED report failed")
 		requireNoJob(t, directNamespace, id)
 		requireNoTemporalSecret(t, directNamespace, id)
@@ -1204,16 +1206,69 @@ func TestReconcilerSharesTemporalAccess(t *testing.T) {
 		reconcileUntil(t, r, task, v1alpha1.TaskPhaseAccepted)
 
 		failReports(id, "RUNNING")
-		_, err := r.Reconcile(t.Context(), request(task))
+		_, err := reconcileErr(t, r, task)
 		require.Error(t, err, "the RUNNING report failed")
 		getTemporalSecret(t, directNamespace, id)
 
 		finishJob(t, directNamespace, id, batchv1.JobComplete, "")
-		_, err = r.Reconcile(t.Context(), request(task))
+		_, err = reconcileErr(t, r, task)
 		require.Error(t, err, "the RUNNING report failed again")
 
 		require.Equal(t, v1alpha1.TaskPhaseAccepted, getTask(t, directNamespace, id).Status.Phase)
 		getJob(t, directNamespace, id)
+		requireNoTemporalSecret(t, directNamespace, id)
+	})
+
+	t.Run("a finished Job whose report fails leaves no copy", func(t *testing.T) {
+		t.Parallel()
+
+		createTemporalSite(t, "temporal-done-down", "temporal-done-down-creds")
+		createTemporalCredentials(t, "temporal-done-down-creds", map[string][]byte{"token": []byte("tok")})
+		r := directReconciler(&fakeClock{now: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)})
+		id := uuid.NewString()
+		task := createTemporalTask(t, directNamespace, id, "temporal-done-down", manifest(temporalImage))
+		reconcileUntil(t, r, task, v1alpha1.TaskPhaseRunning)
+		getTemporalSecret(t, directNamespace, id)
+
+		failReports(id, "SUCCEEDED")
+		finishJob(t, directNamespace, id, batchv1.JobComplete, "")
+		_, err := reconcileErr(t, r, task)
+		require.ErrorContains(t, err, "reporting Task "+id+" as SUCCEEDED", "the SUCCEEDED report failed")
+
+		require.Equal(t, v1alpha1.TaskPhaseRunning, getTask(t, directNamespace, id).Status.Phase)
+		requireNoTemporalSecret(t, directNamespace, id)
+	})
+
+	t.Run("a refusal whose report fails leaves no copy from a crashed attempt", func(t *testing.T) {
+		t.Parallel()
+
+		site := createTemporalSite(t, "temporal-crash-refused", "temporal-crash-refused-creds")
+		createTemporalCredentials(t, "temporal-crash-refused-creds", map[string][]byte{"token": []byte("tok")})
+		r := directReconciler(&fakeClock{now: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)})
+		id := uuid.NewString()
+		task := createTemporalTask(t, directNamespace, id, "temporal-crash-refused", manifest(temporalImage))
+		reconcileUntil(t, r, task, v1alpha1.TaskPhaseAccepted)
+
+		// The RUNNING report fails after the copy and Job exist: the state
+		// a crash before recording Running leaves.
+		failReports(id, "RUNNING")
+		_, err := reconcileErr(t, r, task)
+		require.Error(t, err, "the RUNNING report failed")
+		getTemporalSecret(t, directNamespace, id)
+		getJob(t, directNamespace, id)
+
+		// The Site stops allowing the image, so the retry refuses the task,
+		// and the FAILED report fails too.
+		patch := client.MergeFrom(site.DeepCopy())
+		site.Spec.Tasks.AllowedImages = []string{image}
+		site.Spec.Temporal.AllowedImages = []string{image}
+		require.NoError(t, k8sClient.Patch(t.Context(), site, patch))
+		failReports(id, "FAILED")
+		_, err = reconcileErr(t, r, task)
+		require.ErrorContains(t, err, "reporting Task "+id+" as FAILED", "the FAILED report failed")
+
+		require.Equal(t, v1alpha1.TaskPhaseAccepted, getTask(t, directNamespace, id).Status.Phase)
+		requireNoJob(t, directNamespace, id)
 		requireNoTemporalSecret(t, directNamespace, id)
 	})
 
@@ -1600,9 +1655,82 @@ func request(task *v1alpha1.Task) ctrl.Request {
 func reconcile(t *testing.T, r *tasks.Reconciler, task *v1alpha1.Task) ctrl.Result {
 	t.Helper()
 
-	res, err := r.Reconcile(t.Context(), request(task))
+	res, err := reconcileErr(t, r, task)
 	require.NoError(t, err)
 	return res
+}
+
+// reconcileErr reconciles task once with r and returns what Reconcile did,
+// then checks the copy invariant: a Temporal credentials copy the Task
+// controls never outlives the work that needs it. It's checked whether or
+// not Reconcile failed, since the rule matters most when a report does.
+// With such a copy, all of these hold:
+//
+//   - the Task hasn't finished;
+//   - spec.cancel isn't set on a Task that has a phase (a cancel request
+//     deletes the copy before anything else);
+//   - a Job the Task controls, if any, hasn't finished;
+//   - without a Job the Task controls, the Task is Accepted (the copy is
+//     made just before the Job, so a crash or a failed Job create leaves
+//     exactly that).
+//
+// A Task that's gone passes, and a Secret the Task doesn't control at the
+// copy's name isn't a copy.
+//
+// Tests that drive Reconcile themselves use this. Tests that rely on the
+// manager must not: there, a Job can change between a reconcile returning
+// and the check reading it, which would make the check flaky.
+func reconcileErr(t *testing.T, r *tasks.Reconciler, task *v1alpha1.Task) (ctrl.Result, error) {
+	t.Helper()
+
+	res, err := r.Reconcile(t.Context(), request(task))
+	requireCopyInvariant(t, task)
+	return res, err
+}
+
+// requireCopyInvariant asserts the copy invariant for task, reading
+// everything from the API server.
+func requireCopyInvariant(t *testing.T, task *v1alpha1.Task) {
+	t.Helper()
+
+	var current v1alpha1.Task
+	err := k8sClient.Get(t.Context(), client.ObjectKeyFromObject(task), &current)
+	if apierrors.IsNotFound(err) {
+		return
+	}
+	require.NoError(t, err)
+
+	var secret corev1.Secret
+	err = k8sClient.Get(t.Context(), temporalSecretKey(task.Namespace, task.Name), &secret)
+	if apierrors.IsNotFound(err) || (err == nil && !metav1.IsControlledBy(&secret, &current)) {
+		return
+	}
+	require.NoError(t, err)
+
+	phase := current.Status.Phase
+	require.NotContains(t, []string{
+		v1alpha1.TaskPhaseSucceeded, v1alpha1.TaskPhaseFailed, v1alpha1.TaskPhaseCancelled, v1alpha1.TaskPhaseEnded,
+	}, phase, "task %s is finished but its Temporal credentials copy remains", task.Name)
+	require.False(t, current.Spec.Cancel && phase != "",
+		"task %s has a cancel request (phase %q) but its Temporal credentials copy remains", task.Name, phase)
+
+	var job batchv1.Job
+	err = k8sClient.Get(t.Context(),
+		types.NamespacedName{Namespace: task.Namespace, Name: taskjobs.JobName(task.Name)}, &job)
+	switch {
+	case err == nil && metav1.IsControlledBy(&job, &current):
+		for _, c := range job.Status.Conditions {
+			finished := (c.Type == batchv1.JobComplete || c.Type == batchv1.JobFailed) &&
+				c.Status == corev1.ConditionTrue
+			require.False(t, finished,
+				"task %s's Job finished (%s) but its Temporal credentials copy remains", task.Name, c.Type)
+		}
+	case err == nil || apierrors.IsNotFound(err):
+		require.Equal(t, v1alpha1.TaskPhaseAccepted, phase,
+			"task %s has a Temporal credentials copy but no Job it controls, and isn't Accepted", task.Name)
+	default:
+		require.NoError(t, err)
+	}
 }
 
 // reconcileUntil reconciles task with r until it reaches phase, a step at
