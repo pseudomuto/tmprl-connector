@@ -13,26 +13,17 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	sigsjson "sigs.k8s.io/json"
+
+	"github.com/pseudomuto/tmprl-connector/internal/taskruntime"
 )
 
 const (
-	envTaskID       = "TMPRL_TASK_ID"
-	envResultSecret = "TMPRL_RESULT_SECRET"
-	envTaskUID      = "TMPRL_TASK_UID"
-
-	envTemporalHostPort   = "TMPRL_TEMPORAL_HOST_PORT"
-	envTemporalServerName = "TMPRL_TEMPORAL_SERVER_NAME"
-	envTemporalTLS        = "TMPRL_TEMPORAL_TLS"
-	envTemporalCredsDir   = "TMPRL_TEMPORAL_CREDENTIALS_DIR"
-	envPrometheusURL      = "TMPRL_PROMETHEUS_URL"
-	envPrometheusSelector = "TMPRL_PROMETHEUS_SELECTOR"
-
 	// TemporalVolumeName is the name of the pod volume that holds a task's
 	// copy of the Site's Temporal credentials. Manifests can't use it.
 	TemporalVolumeName = "tmprl-temporal"
 
 	// TemporalMountPath is where gated containers see the credentials copy
-	// (see TemporalCredentialKeys). Manifests can't mount anything at or
+	// (see taskruntime.CredentialFiles). Manifests can't mount anything at or
 	// under reservedMountRoot.
 	TemporalMountPath = "/var/run/tmprl/temporal"
 
@@ -115,14 +106,6 @@ const (
 )
 
 var (
-	// TemporalCredentialKeys are the only keys of a Site's Temporal Secret
-	// that are copied for a task, and so the files gated containers find in
-	// TemporalMountPath.
-	TemporalCredentialKeys = []string{
-		"tls.crt", "tls.key", "ca.crt",
-		"token", "prometheus-token", "prometheus-ca.crt",
-	}
-
 	// allowedVolumeTypes are the VolumeSource fields (by JSON name) a task
 	// may use. Every other type, including ones added to the API later, is
 	// rejected.
@@ -642,9 +625,9 @@ func applyOverrides(job *batchv1.Job, p JobParams) {
 	pod.Spec.AutomountServiceAccountToken = new(true)
 
 	env := []corev1.EnvVar{
-		{Name: envTaskID, Value: p.TaskID},
-		{Name: envTaskUID, Value: string(p.Owner.UID)},
-		{Name: envResultSecret, Value: ResultSecretName(p.TaskID)},
+		{Name: taskruntime.EnvTaskID, Value: p.TaskID},
+		{Name: taskruntime.EnvTaskUID, Value: string(p.Owner.UID)},
+		{Name: taskruntime.EnvResultSecret, Value: ResultSecretName(p.TaskID)},
 	}
 	for _, list := range [][]corev1.Container{pod.Spec.InitContainers, pod.Spec.Containers} {
 		for i := range list {
@@ -668,20 +651,20 @@ func applyOverrides(job *batchv1.Job, p JobParams) {
 // manifest's own.
 func injectTemporal(spec *corev1.PodSpec, a *TemporalAccess) {
 	env := []corev1.EnvVar{
-		{Name: envTemporalHostPort, Value: a.HostPort},
-		{Name: envTemporalTLS, Value: strconv.FormatBool(a.TLS)},
+		{Name: taskruntime.EnvTemporalHostPort, Value: a.HostPort},
+		{Name: taskruntime.EnvTemporalTLS, Value: strconv.FormatBool(a.TLS)},
 	}
 	for _, opt := range []corev1.EnvVar{
-		{Name: envTemporalServerName, Value: a.ServerName},
-		{Name: envPrometheusURL, Value: a.PrometheusURL},
-		{Name: envPrometheusSelector, Value: a.PrometheusSelector},
+		{Name: taskruntime.EnvTemporalServerName, Value: a.ServerName},
+		{Name: taskruntime.EnvPrometheusURL, Value: a.PrometheusURL},
+		{Name: taskruntime.EnvPrometheusSelector, Value: a.PrometheusSelector},
 	} {
 		if opt.Value != "" {
 			env = append(env, opt)
 		}
 	}
 	if a.SecretName != "" {
-		env = append(env, corev1.EnvVar{Name: envTemporalCredsDir, Value: TemporalMountPath})
+		env = append(env, corev1.EnvVar{Name: taskruntime.EnvTemporalCredsDir, Value: TemporalMountPath})
 		spec.Volumes = append(spec.Volumes, corev1.Volume{
 			Name: TemporalVolumeName,
 			Secret: &corev1.SecretVolumeSource{

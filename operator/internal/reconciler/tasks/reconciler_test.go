@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
+	"github.com/pseudomuto/tmprl-connector/internal/taskruntime"
 	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/dataplane"
@@ -44,8 +45,6 @@ const (
 
 	// serviceAccount is the tests' Sites' task ServiceAccount.
 	serviceAccount = "runner"
-
-	resultKey = "result.json"
 )
 
 func TestReconcilerRunsATask(t *testing.T) {
@@ -1544,7 +1543,7 @@ func writeResult(t *testing.T, ns, id string, result []byte) {
 	t.Helper()
 
 	secret := getResultSecret(t, ns, id)
-	secret.Data = map[string][]byte{resultKey: result}
+	secret.Data = map[string][]byte{taskruntime.ResultKey: result}
 	require.NoError(t, k8sClient.Update(t.Context(), secret))
 }
 

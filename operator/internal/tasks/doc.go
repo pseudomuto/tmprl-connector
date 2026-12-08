@@ -37,7 +37,7 @@
 // TMPRL_TEMPORAL_SERVER_NAME, TMPRL_PROMETHEUS_URL, and
 // TMPRL_PROMETHEUS_SELECTOR when set. When the task has a copy of the
 // credentials (Temporal.SecretName), it also gets that Secret mounted
-// read-only at TemporalMountPath, whose files are TemporalCredentialKeys,
+// read-only at TemporalMountPath, whose files are taskruntime.CredentialFiles,
 // and TMPRL_TEMPORAL_CREDENTIALS_DIR names that path. Other containers get
 // neither.
 //

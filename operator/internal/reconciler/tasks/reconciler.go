@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/pseudomuto/tmprl-connector/internal/taskresult"
+	"github.com/pseudomuto/tmprl-connector/internal/taskruntime"
 	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/dataplane"
@@ -35,9 +36,6 @@ const (
 	// waitInterval is how long a Task waits to try again when its Site's
 	// credentials can't be used.
 	waitInterval = 30 * time.Second
-
-	// resultKey is the key in the result Secret a task writes its result to.
-	resultKey = "result.json"
 
 	// Fixed reasons, safe to send to the data plane.
 	reasonInvalidResult = "invalid result"
@@ -641,7 +639,7 @@ func (r *Reconciler) createResultSecret(ctx context.Context, task *v1alpha1.Task
 // operator's namespace, straight from the API server so a Secret created
 // just before the task isn't missed. A non-empty reason means the task
 // must be refused: the Secret is missing or holds none of
-// taskjobs.TemporalCredentialKeys. Reasons name the Secret, never its data.
+// taskruntime.CredentialFiles(). Reasons name the Secret, never its data.
 func (r *Reconciler) temporalSource(ctx context.Context,
 	site *v1alpha1.Site) (source *corev1.Secret, reason string, err error) {
 	key := types.NamespacedName{Namespace: r.Namespace, Name: site.Spec.Temporal.CredentialsSecretName}
@@ -663,7 +661,7 @@ func (r *Reconciler) temporalSource(ctx context.Context,
 
 // ensureTemporalSecret creates task's copy of source, the Site's Temporal
 // credentials, unless the Task already owns one. The copy is an Opaque
-// Secret holding only taskjobs.TemporalCredentialKeys, owned by the Task
+// Secret holding only taskruntime.CredentialFiles(), owned by the Task
 // and nothing taken from source but those keys. An existing copy the Task
 // owns is kept as it is (a retry after a crash), so a source edited since
 // isn't copied again. It returns errNameTaken when something else holds
@@ -822,7 +820,7 @@ func (r *Reconciler) result(ctx context.Context, task *v1alpha1.Task) (result []
 		return nil, false, nil
 	}
 
-	data := secret.Data[resultKey]
+	data := secret.Data[taskruntime.ResultKey]
 	if len(data) == 0 {
 		return nil, true, nil
 	}
@@ -890,10 +888,10 @@ func temporalAccess(task *v1alpha1.Task, site *v1alpha1.Site) *taskjobs.Temporal
 }
 
 // temporalCredentials returns the recognized keys of source
-// (taskjobs.TemporalCredentialKeys) and their values, and nothing else.
+// (taskruntime.CredentialFiles()) and their values, and nothing else.
 func temporalCredentials(source *corev1.Secret) map[string][]byte {
 	data := map[string][]byte{}
-	for _, k := range taskjobs.TemporalCredentialKeys {
+	for _, k := range taskruntime.CredentialFiles() {
 		if v, ok := source.Data[k]; ok {
 			data[k] = v
 		}

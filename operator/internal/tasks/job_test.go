@@ -3,6 +3,7 @@ package tasks_test
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
+	"github.com/pseudomuto/tmprl-connector/internal/taskruntime"
+	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/tasks"
 )
 
@@ -1570,7 +1573,103 @@ func TestTemporalNames(t *testing.T) {
 	require.Equal(t, "/var/run/tmprl/temporal", tasks.TemporalMountPath)
 	require.Equal(t,
 		[]string{"tls.crt", "tls.key", "ca.crt", "token", "prometheus-token", "prometheus-ca.crt"},
-		tasks.TemporalCredentialKeys)
+		taskruntime.CredentialFiles())
+}
+
+func TestTaskRuntimeOwnerMatchesTheAPI(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, v1alpha1.GroupVersion.String(), taskruntime.TaskAPIVersion)
+	require.Equal(t, reflect.TypeFor[v1alpha1.Task]().Name(), taskruntime.TaskKind)
+}
+
+func TestBuildJobUsesTheRuntimeContract(t *testing.T) {
+	t.Parallel()
+
+	const gated = "registry.example.com/temporal-task@sha256:" +
+		"2222222222222222222222222222222222222222222222222222222222222222"
+
+	allNames := []string{
+		taskruntime.EnvTaskID,
+		taskruntime.EnvTaskUID,
+		taskruntime.EnvResultSecret,
+		taskruntime.EnvTemporalHostPort,
+		taskruntime.EnvTemporalServerName,
+		taskruntime.EnvTemporalTLS,
+		taskruntime.EnvTemporalCredsDir,
+		taskruntime.EnvPrometheusURL,
+		taskruntime.EnvPrometheusSelector,
+	}
+	optional := []string{
+		taskruntime.EnvTemporalServerName,
+		taskruntime.EnvTemporalCredsDir,
+		taskruntime.EnvPrometheusURL,
+		taskruntime.EnvPrometheusSelector,
+	}
+
+	build := func(t *testing.T, access *tasks.TemporalAccess) *batchv1.Job {
+		t.Helper()
+
+		access.AllowedImages = []string{gated}
+		p := jobParams()
+		p.AllowedImages = []string{allowedImage, gated}
+		p.Temporal = access
+
+		job, err := tasks.BuildJob(encode(t, func(j *batchv1.Job) {
+			podSpec(j).Containers[0].Image = gated
+			podSpec(j).Containers[0].Env = nil
+		}), p)
+		require.NoError(t, err)
+		return job
+	}
+	names := func(c corev1.Container) []string {
+		var got []string
+		for _, e := range c.Env {
+			got = append(got, e.Name)
+		}
+		return got
+	}
+	requireOnlyContractNames := func(t *testing.T, spec corev1.PodSpec) {
+		t.Helper()
+
+		for _, c := range append(slices.Clone(spec.InitContainers), spec.Containers...) {
+			for _, e := range c.Env {
+				if strings.HasPrefix(e.Name, "TMPRL_") {
+					require.Contains(t, allNames, e.Name)
+				}
+			}
+		}
+	}
+
+	t.Run("a gated container gets every contract variable", func(t *testing.T) {
+		t.Parallel()
+
+		spec := build(t, temporalAccess()).Spec.Template.Spec
+		requireOnlyContractNames(t, spec)
+
+		require.ElementsMatch(t, allNames, names(spec.Containers[0]))
+	})
+
+	t.Run("a gated container with only the required fields omits the optional ones", func(t *testing.T) {
+		t.Parallel()
+
+		spec := build(t, &tasks.TemporalAccess{HostPort: "temporal.example.com:7233"}).Spec.Template.Spec
+		requireOnlyContractNames(t, spec)
+
+		got := names(spec.Containers[0])
+		for _, name := range optional {
+			require.NotContains(t, got, name)
+		}
+		for _, name := range []string{
+			taskruntime.EnvTaskID,
+			taskruntime.EnvTaskUID,
+			taskruntime.EnvResultSecret,
+			taskruntime.EnvTemporalHostPort,
+			taskruntime.EnvTemporalTLS,
+		} {
+			require.Contains(t, got, name)
+		}
+	})
 }
 
 func execAction() *corev1.ExecAction {
