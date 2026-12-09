@@ -202,7 +202,7 @@ func (r *run) heartbeat(ctx workflow.Context, hb sitewf.Heartbeat) (sitewf.Heart
 	opts := activityOptions
 	opts.ScheduleToCloseTimeout = deliveriesTimeout
 	ctx = workflow.WithActivityOptions(ctx, opts)
-	if err := workflow.ExecuteActivity(ctx, a.Deliveries, r.accountID, r.siteID, hb.TasksEnabled).Get(ctx, &res); err != nil {
+	if err := workflow.ExecuteActivity(ctx, a.Deliveries, r.accountID, r.siteID, hb).Get(ctx, &res); err != nil {
 		return sitewf.HeartbeatResult{}, fmt.Errorf("reading the site's deliveries: %w", err)
 	}
 

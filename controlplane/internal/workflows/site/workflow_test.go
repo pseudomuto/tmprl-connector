@@ -432,12 +432,12 @@ func newHarness(t *testing.T, workflowID string) *harness {
 		},
 	)
 	env.OnActivity(a.Deliveries, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(
-		func(_ context.Context, accountID, siteID string, tasksEnabled bool) (sitewf.HeartbeatResult, error) {
+		func(_ context.Context, accountID, siteID string, hb sitewf.Heartbeat) (sitewf.HeartbeatResult, error) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 
 			h.deliveryCalls = append(h.deliveryCalls, deliveryCall{
-				accountID: accountID, siteID: siteID, tasksEnabled: tasksEnabled,
+				accountID: accountID, siteID: siteID, tasksEnabled: hb.TasksEnabled,
 			})
 
 			return h.deliveries, h.deliveriesErr

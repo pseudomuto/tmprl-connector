@@ -245,7 +245,10 @@ func TestDeliveries(t *testing.T) {
 	t.Run("pending tasks are delivered oldest first, at most 10", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := a.Deliveries(t.Context(), acct.ID, "gcp-1", true)
+		got, err := a.Deliveries(t.Context(), acct.ID, "gcp-1", sitewf.Heartbeat{
+			TasksEnabled:  true,
+			AllowedImages: []string{"example.com/restart:1"},
+		})
 		require.NoError(t, err)
 		require.Equal(t, want[:10], got.Tasks)
 		require.Equal(t, []string{delivered.ID}, got.Cancel)
@@ -254,11 +257,96 @@ func TestDeliveries(t *testing.T) {
 	t.Run("disabled tasks get no deliveries but still their cancellations", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := a.Deliveries(t.Context(), acct.ID, "gcp-1", false)
+		got, err := a.Deliveries(t.Context(), acct.ID, "gcp-1", sitewf.Heartbeat{
+			AllowedImages: []string{"example.com/restart:1"},
+		})
 		require.NoError(t, err)
 		require.Empty(t, got.Tasks)
 		require.Equal(t, []string{delivered.ID}, got.Cancel)
 	})
+}
+
+func TestDeliveriesFollowTheHeartbeat(t *testing.T) {
+	t.Parallel()
+
+	s := storetest.NewStore(t)
+	acct, err := s.CreateAccount(t.Context(), "Acme")
+	require.NoError(t, err)
+	_, err = s.CreateSite(t.Context(), acct.ID, "gcp-1", "")
+	require.NoError(t, err)
+
+	pending := func(image string) *store.Task {
+		t.Helper()
+
+		tk, err := s.CreateTask(t.Context(), store.NewTask{
+			AccountID: acct.ID,
+			SiteID:    "gcp-1",
+			Kind:      "noop",
+			Params:    json.RawMessage(`{}`),
+			Manifest:  json.RawMessage(`{"kind":"Job"}`),
+			Images:    []string{image},
+			CreatedBy: "user-1",
+		})
+		require.NoError(t, err)
+		_, err = s.SetTaskWaitState(t.Context(), acct.ID, tk.ID, store.TaskPending, "")
+		require.NoError(t, err)
+
+		return tk
+	}
+
+	// A delivered task with a cancel request, which every heartbeat gets back.
+	delivered := pending("a")
+	_, err = s.ReportTask(t.Context(), acct.ID, delivered.ID, "gcp-1", store.TaskReport{State: store.TaskAccepted})
+	require.NoError(t, err)
+	_, err = s.CancelTask(t.Context(), acct.ID, delivered.ID)
+	require.NoError(t, err)
+
+	taskA := pending("a")
+	taskB := pending("b")
+
+	a := &site.Activities{Store: s}
+
+	tests := []struct {
+		name string
+		hb   sitewf.Heartbeat
+		want []string
+	}{
+		{
+			name: "an allowlist with both images delivers both tasks",
+			hb:   sitewf.Heartbeat{TasksEnabled: true, AllowedImages: []string{"a", "b"}},
+			want: []string{taskA.ID, taskB.ID},
+		},
+		{
+			name: "an allowlist without an image withholds that image's tasks",
+			hb:   sitewf.Heartbeat{TasksEnabled: true, AllowedImages: []string{"a"}},
+			want: []string{taskA.ID},
+		},
+		{
+			name: "an empty allowlist delivers nothing",
+			hb:   sitewf.Heartbeat{TasksEnabled: true},
+			want: []string{},
+		},
+		{
+			name: "disabled tasks deliver nothing whatever the allowlist",
+			hb:   sitewf.Heartbeat{AllowedImages: []string{"a", "b"}},
+			want: []string{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := a.Deliveries(t.Context(), acct.ID, "gcp-1", tt.hb)
+			require.NoError(t, err)
+
+			ids := []string{}
+			for _, d := range got.Tasks {
+				ids = append(ids, d.ID)
+			}
+			require.Equal(t, tt.want, ids)
+			require.Equal(t, []string{delivered.ID}, got.Cancel)
+		})
+	}
 }
 
 // Nudge records the task and returns its error from f.fail.

@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"go.temporal.io/sdk/temporal"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/tasks"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/sitewf"
 )
 
@@ -42,18 +44,34 @@ type (
 // Deliveries returns what a heartbeat from accountID's site siteID hands
 // back: up to maxDeliveries of its PENDING tasks, oldest first, and the IDs
 // of up to maxCancellations of its delivered tasks with a cancel request.
-// tasksEnabled is the heartbeat's tasks flag and only narrows the read: a
-// site with tasks disabled gets no new tasks, but always its cancellations.
-func (a *Activities) Deliveries(ctx context.Context, accountID, siteID string, tasksEnabled bool) (sitewf.HeartbeatResult, error) {
+// hb only narrows the read. A task is delivered only if tasks.Evaluate passes
+// it against the site as hb describes it (tasks enabled, every image in
+// hb.AllowedImages), so a heartbeat that just removed an image doesn't get
+// that image's tasks back, before the new allowlist is written and the tasks
+// re-evaluated. The limit applies before that filter, so a response can hold
+// fewer than maxDeliveries tasks while more wait; they follow on later
+// heartbeats. Cancellations are returned whatever hb says.
+func (a *Activities) Deliveries(ctx context.Context, accountID, siteID string, hb sitewf.Heartbeat) (sitewf.HeartbeatResult, error) {
 	var res sitewf.HeartbeatResult
-	if tasksEnabled {
-		tasks, err := a.Store.ListDeliveries(ctx, accountID, siteID, maxDeliveries)
+	if hb.TasksEnabled {
+		pending, err := a.Store.ListDeliveries(ctx, accountID, siteID, maxDeliveries)
 		if err != nil {
 			return sitewf.HeartbeatResult{}, fmt.Errorf("reading site %q's deliveries: %w", siteID, err)
 		}
 
-		res.Tasks = make([]sitewf.Delivery, 0, len(tasks))
-		for _, t := range tasks {
+		now := time.Now()
+		reported := &store.Site{
+			LastContactAt: &now,
+			TasksEnabled:  hb.TasksEnabled,
+			AllowedImages: hb.AllowedImages,
+		}
+
+		res.Tasks = make([]sitewf.Delivery, 0, len(pending))
+		for _, t := range pending {
+			if state, _ := tasks.Evaluate(t, reported); state != store.TaskPending {
+				continue
+			}
+
 			res.Tasks = append(res.Tasks, delivery(t))
 		}
 	}

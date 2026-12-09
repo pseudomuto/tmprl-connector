@@ -264,8 +264,9 @@ maintainer, not a drive-by fix.
   `identity.TenantFromContext`. The site workflow takes its account and site only from its own ID, never from its input
   or an update's arguments, so a caller can only reach its own site's workflow.
 - A heartbeat's response (the site's `PENDING` tasks and the delivered ones it should cancel) comes only from Postgres:
-  the site workflow's `Deliveries` activity reads the calling site's tasks from the store. The heartbeat's tasks flag
-  only narrows that read (no tasks without it; cancellations always), and never changes what anything writes.
+  the site workflow's `Deliveries` activity reads the calling site's tasks from the store. The heartbeat's own status
+  (its tasks flag and allowlist) only narrows that read (no tasks without the flag, none whose images the allowlist
+  lacks; cancellations always), and never changes what anything writes.
   ([ADR-0007](docs/adr/0007-unary-heartbeats-carry-task-delivery.md))
 - The data plane serves `taskreports.v1.TaskReportsService`, tenant-scoped to the calling site (`identity.RequireSite`,
   no `MethodRules` entry). `Report` takes the account and the reporting site from the verified site identity, never the
