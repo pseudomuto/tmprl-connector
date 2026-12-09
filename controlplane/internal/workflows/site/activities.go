@@ -47,10 +47,10 @@ type (
 // hb only narrows the read. A task is delivered only if tasks.Evaluate passes
 // it against the site as hb describes it (tasks enabled, every image in
 // hb.AllowedImages), so a heartbeat that just removed an image doesn't get
-// that image's tasks back, before the new allowlist is written and the tasks
-// re-evaluated. The limit applies before that filter, so a response can hold
-// fewer than maxDeliveries tasks while more wait; they follow on later
-// heartbeats. Cancellations are returned whatever hb says.
+// that image's tasks back while the store still holds the old allowlist. The
+// limit applies before that filter, so a response can hold fewer than
+// maxDeliveries tasks while more wait; they follow on later heartbeats.
+// Cancellations are returned whatever hb says.
 func (a *Activities) Deliveries(ctx context.Context, accountID, siteID string, hb sitewf.Heartbeat) (sitewf.HeartbeatResult, error) {
 	var res sitewf.HeartbeatResult
 	if hb.TasksEnabled {

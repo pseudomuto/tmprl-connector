@@ -7,7 +7,7 @@ release:
 values:
   - ../ci/dataplane-only-values.yaml
 tests:
-  - it: gives the pods a grace period longer than the 30s stop budget
+  - it: gives the pods a grace period longer than the drain
     documentSelector:
       path: kind
       value: Deployment

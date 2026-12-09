@@ -474,6 +474,14 @@ temporal workflow terminate --namespace <temporal.namespace> \
   --reason "site workflow payload change" --yes
 ```
 
+This release orders shutdown as a 25s drain (the `shutdownTimeout` default), a 30s stop budget, and a 40s kill. The kill
+is the new `terminationGracePeriodSeconds` value, set on the control plane, worker, and data plane Deployments. This
+breaks values files that set `shutdownTimeout` to 30s or more (the old default): the control plane now refuses to start,
+and `helm upgrade` doesn't catch it, so the new pods crash-loop and the rollout stalls. Set it under 30s or remove it.
+Keep `terminationGracePeriodSeconds` longer than 30s and longer than `shutdownTimeout`. During a rolling upgrade a
+heartbeat can fail briefly while old and new workers mix; the site retries on its next heartbeat, and no workflows need
+terminating.
+
 Upgrading from a release that kept identity providers in the control plane's database is a breaking change, and not a
 rolling one: its migration drops the providers' table, which the old release's pods still read. The chart and server
 also refuse the old settings. See "Upgrading to the Dex broker" in `.github/CONTRIBUTING.md` for the whole procedure; in

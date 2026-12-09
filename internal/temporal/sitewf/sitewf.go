@@ -43,7 +43,8 @@ type (
 	// it should run and the delivered tasks it should cancel.
 	HeartbeatResult struct {
 		// Tasks are the site's pending tasks, oldest first. It's empty when the
-		// heartbeat said tasks are disabled.
+		// heartbeat said tasks are disabled, and it omits PENDING tasks whose
+		// images the heartbeat's allowlist lacks.
 		Tasks []Delivery
 		// Cancel holds the IDs of delivered tasks with a cancel request.
 		Cancel []string

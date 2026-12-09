@@ -13,17 +13,20 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/temporal"
 )
 
-// DefaultHealthAddr is the health listener's address when the file doesn't
-// set one. It listens on every interface because kubelet probes reach the pod
-// by its IP, never its loopback, and on 8081, the port the chart probes.
-const DefaultHealthAddr = ":8081"
+const (
+	// DefaultHealthAddr is the health listener's address when the file
+	// doesn't set one. It listens on every interface because kubelet probes
+	// reach the pod by its IP, never its loopback, and on 8081, the port the
+	// chart probes.
+	DefaultHealthAddr = ":8081"
 
-// StopTimeout bounds stopping the app, including draining in-flight work.
-// The API server's drain (shutdownTimeout) must be shorter, so a full drain
-// leaves the other stop hooks time, and the pod's termination grace period
-// must be longer, or the kubelet kills the process before the stop hooks
-// finish.
-const StopTimeout = 30 * time.Second
+	// StopTimeout bounds stopping the app, including draining in-flight work.
+	// The API server's drain (shutdownTimeout) must be shorter, so a full
+	// drain leaves the other stop hooks time, and the pod's termination grace
+	// period must be longer, or the kubelet kills the process before the stop
+	// hooks finish.
+	StopTimeout = 30 * time.Second
+)
 
 // Config is the control plane's configuration.
 type Config struct {
@@ -164,7 +167,8 @@ func (c *Config) issuerMatchesAuth() validate.Check[string] {
 }
 
 // underStopTimeout checks that the drain is shorter than StopTimeout. Zero
-// passes: it means the server's default, which is.
+// passes: it means server.DefaultShutdownTimeout, which is under StopTimeout
+// (a test pins that).
 func underStopTimeout() validate.Check[time.Duration] {
 	return func(d time.Duration) error {
 		if d >= StopTimeout {

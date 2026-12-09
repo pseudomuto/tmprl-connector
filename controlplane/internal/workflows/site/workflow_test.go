@@ -59,6 +59,7 @@ type (
 		accountID    string
 		siteID       string
 		tasksEnabled bool
+		allowed      []string
 	}
 
 	// sent is a heartbeat sent by the harness and its outcome.
@@ -324,8 +325,14 @@ func TestWorkflow(t *testing.T) {
 		require.True(t, second.done)
 		require.NoError(t, second.err)
 		require.Equal(t, []deliveryCall{
-			{accountID: "acmeco", siteID: "gcp-1", tasksEnabled: true},
-			{accountID: "acmeco", siteID: "gcp-1", tasksEnabled: false},
+			{
+				accountID: "acmeco", siteID: "gcp-1", tasksEnabled: true,
+				allowed: hb.AllowedImages,
+			},
+			{
+				accountID: "acmeco", siteID: "gcp-1", tasksEnabled: false,
+				allowed: hb.AllowedImages,
+			},
 		}, h.deliveryCalls)
 	})
 
@@ -438,6 +445,7 @@ func newHarness(t *testing.T, workflowID string) *harness {
 
 			h.deliveryCalls = append(h.deliveryCalls, deliveryCall{
 				accountID: accountID, siteID: siteID, tasksEnabled: hb.TasksEnabled,
+				allowed: hb.AllowedImages,
 			})
 
 			return h.deliveries, h.deliveriesErr
