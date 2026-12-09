@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
+	"github.com/pseudomuto/tmprl-connector/internal/server"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal"
 )
 
@@ -253,6 +254,24 @@ func TestConfigValidateChecksTheAPISettings(t *testing.T) {
 			change:  func(c *config.Config) { c.ShutdownTimeout = -time.Second },
 			wantErr: "shutdownTimeout: not greater than or equal to 0s",
 		},
+		{
+			name:   "a shutdown timeout under the stop budget is valid",
+			change: func(c *config.Config) { c.ShutdownTimeout = 25 * time.Second },
+		},
+		{
+			name:   "an unset shutdown timeout is valid, meaning the server default",
+			change: func(c *config.Config) { c.ShutdownTimeout = 0 },
+		},
+		{
+			name:    "a shutdown timeout equal to the stop budget is invalid",
+			change:  func(c *config.Config) { c.ShutdownTimeout = 30 * time.Second },
+			wantErr: "shutdownTimeout: must be under the 30s stop budget",
+		},
+		{
+			name:    "a shutdown timeout over the stop budget is invalid",
+			change:  func(c *config.Config) { c.ShutdownTimeout = 31 * time.Second },
+			wantErr: "shutdownTimeout: must be under the 30s stop budget",
+		},
 	}
 
 	for _, tt := range tests {
@@ -270,6 +289,12 @@ func TestConfigValidateChecksTheAPISettings(t *testing.T) {
 			require.EqualError(t, err, tt.wantErr)
 		})
 	}
+}
+
+func TestDefaultShutdownTimeoutIsUnderTheStopBudget(t *testing.T) {
+	t.Parallel()
+
+	require.Less(t, server.DefaultShutdownTimeout, config.StopTimeout)
 }
 
 func TestConfigDefault(t *testing.T) {

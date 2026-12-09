@@ -26,8 +26,10 @@ import (
 
 const (
 	// DefaultShutdownTimeout is how long Serve waits for in-flight RPCs to
-	// finish before forcing the server to stop.
-	DefaultShutdownTimeout = 30 * time.Second
+	// finish before forcing the server to stop. It's under the control
+	// plane's stop budget (config.StopTimeout) so a full drain still leaves
+	// the other stop hooks time, and under the kubelet's kill.
+	DefaultShutdownTimeout = 25 * time.Second
 
 	// DefaultSiteCertLifetime is how long issued site certificates are
 	// valid. They're short-lived because sites renew their own.

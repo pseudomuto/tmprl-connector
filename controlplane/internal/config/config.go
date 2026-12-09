@@ -18,6 +18,13 @@ import (
 // by its IP, never its loopback, and on 8081, the port the chart probes.
 const DefaultHealthAddr = ":8081"
 
+// StopTimeout bounds stopping the app, including draining in-flight work.
+// The API server's drain (shutdownTimeout) must be shorter, so a full drain
+// leaves the other stop hooks time, and the pod's termination grace period
+// must be longer, or the kubelet kills the process before the stop hooks
+// finish.
+const StopTimeout = 30 * time.Second
+
 // Config is the control plane's configuration.
 type Config struct {
 	// Listener is the API server's listener. Its keys (addr, key, cert)
@@ -68,7 +75,8 @@ type Config struct {
 	TrustReloadInterval time.Duration `yaml:"trustReloadInterval"`
 
 	// ShutdownTimeout bounds the API server's graceful shutdown. Zero means
-	// the server's default, 30 seconds (key shutdownTimeout, e.g. 25s).
+	// the server's default, 25 seconds. It must be under StopTimeout (key
+	// shutdownTimeout, e.g. 20s).
 	ShutdownTimeout time.Duration `yaml:"shutdownTimeout"`
 }
 
@@ -131,7 +139,7 @@ func (c *Config) Validate() error {
 		validate.When(c.IssuingCA != nil, validate.Nested("issuingCA", c.IssuingCA)),
 		validate.Nested("tasks", &c.Tasks),
 		validate.Field("trustReloadInterval", c.TrustReloadInterval, validate.GTE[time.Duration](0)),
-		validate.Field("shutdownTimeout", c.ShutdownTimeout, validate.GTE[time.Duration](0)),
+		validate.Field("shutdownTimeout", c.ShutdownTimeout, validate.GTE[time.Duration](0), underStopTimeout()),
 	)
 }
 
@@ -149,6 +157,18 @@ func (c *Config) issuerMatchesAuth() validate.Check[string] {
 		want := c.Auth.PublicURL + "/auth"
 		if issuer != want {
 			return fmt.Errorf("must be auth.publicUrl + \"/auth\" (%s)", want)
+		}
+
+		return nil
+	}
+}
+
+// underStopTimeout checks that the drain is shorter than StopTimeout. Zero
+// passes: it means the server's default, which is.
+func underStopTimeout() validate.Check[time.Duration] {
+	return func(d time.Duration) error {
+		if d >= StopTimeout {
+			return fmt.Errorf("must be under the %s stop budget", StopTimeout)
 		}
 
 		return nil

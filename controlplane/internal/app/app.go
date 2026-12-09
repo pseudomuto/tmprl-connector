@@ -11,18 +11,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/pseudomuto/go/validate"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxevent"
-)
 
-// stopTimeout bounds stopping the app, including draining in-flight work.
-// The pod's termination grace period must be longer, or the kubelet kills the
-// process before the stop hooks finish.
-const stopTimeout = 30 * time.Second
+	"github.com/pseudomuto/tmprl-connector/controlplane/internal/config"
+)
 
 type (
 	// Options configures Run. Every field is required.
@@ -78,7 +74,7 @@ func Run(opts Options, overrides ...fx.Option) error {
 		opts.Store,
 		fx.Supply(fx.Annotate(opts.Context, fx.As(new(context.Context)))),
 		fx.Provide(func() logr.Logger { return opts.Logger }),
-		fx.StopTimeout(stopTimeout),
+		fx.StopTimeout(config.StopTimeout),
 		fx.WithLogger(func(l logr.Logger) fxevent.Logger { return &eventLogger{log: l} }),
 		fx.Options(overrides...),
 	)

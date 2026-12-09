@@ -47,6 +47,7 @@ spec:
       labels:
         {{- include "tmprl-connector-api.selectorLabels" (dict "ctx" . "component" "controlplane") | nindent 8 }}
     spec:
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       securityContext:
         runAsNonRoot: true
         seccompProfile:

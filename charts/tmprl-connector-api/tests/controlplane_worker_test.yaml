@@ -7,6 +7,17 @@ release:
 values:
   - ../ci/controlplane-only-values.yaml
 tests:
+  - it: gives the pods a grace period longer than the 30s stop budget
+    documentSelector:
+      path: metadata.name
+      value: tmprl-connector-api-controlplane-worker
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 40
+
   - it: renders nothing when the control plane is disabled
     set:
       controlplane.enabled: false

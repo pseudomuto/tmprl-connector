@@ -7,6 +7,15 @@ release:
 values:
   - ../ci/controlplane-only-values.yaml
 tests:
+  - it: gives the pods a grace period longer than the 30s stop budget
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 40
+
   - it: renders nothing when the control plane is disabled
     set:
       controlplane.enabled: false
@@ -111,7 +120,7 @@ tests:
               keyFile: /etc/tmprl/dex-api/tls.key
             denylistFile: /etc/tmprl/denylist/denied.txt
             trustReloadInterval: 10s
-            shutdownTimeout: 30s
+            shutdownTimeout: 25s
             temporal:
               hostPort: "temporal.temporal.svc:7233"
               namespace: "default"
@@ -412,7 +421,7 @@ tests:
               keyFile: /etc/tmprl/dex-api/tls.key
             denylistFile: /etc/tmprl/denylist/denied.txt
             trustReloadInterval: 10s
-            shutdownTimeout: 30s
+            shutdownTimeout: 25s
             temporal:
               hostPort: "temporal.temporal.svc:7233"
               namespace: "default"

@@ -30,8 +30,14 @@ denylist:
 # providers). A failed reload keeps the last good version.
 trustReloadInterval: 10s
 
-# How long a server waits for in-flight RPCs on shutdown.
-shutdownTimeout: 30s
+# How long a server waits for in-flight RPCs on shutdown. The control plane
+# refuses 30s or more, its stop budget.
+shutdownTimeout: 25s
+
+# How long Kubernetes waits after SIGTERM before killing a pod. It must be
+# longer than the control plane's 30s stop budget, which the drain
+# (shutdownTimeout) fits inside.
+terminationGracePeriodSeconds: 40
 
 # The Temporal frontend both planes use: the data plane sends each site's
 # heartbeats to its workflow, the control plane server ends a site's workflow

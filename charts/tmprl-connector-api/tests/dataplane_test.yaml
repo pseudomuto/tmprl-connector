@@ -7,6 +7,15 @@ release:
 values:
   - ../ci/dataplane-only-values.yaml
 tests:
+  - it: gives the pods a grace period longer than the 30s stop budget
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 40
+
   - it: renders nothing when the data plane is disabled
     set:
       dataplane.enabled: false
@@ -46,7 +55,7 @@ tests:
             - --tls-client-ca-file=/etc/tmprl/client-ca/ca.pem
             - --denylist-file=/etc/tmprl/denylist/denied.txt
             - --trust-reload-interval=10s
-            - --shutdown-timeout=30s
+            - --shutdown-timeout=25s
             - --rate-limit-per-second=2
             - --rate-limit-burst=20
             - --temporal-host-port=temporal.temporal.svc:7233
@@ -246,7 +255,7 @@ tests:
             - --tls-client-ca-file=/etc/tmprl/client-ca/ca.pem
             - --denylist-file=/etc/tmprl/denylist/denied.txt
             - --trust-reload-interval=10s
-            - --shutdown-timeout=30s
+            - --shutdown-timeout=25s
             - --rate-limit-per-second=2
             - --rate-limit-burst=20
             - --temporal-host-port=temporal.example.com:7233
