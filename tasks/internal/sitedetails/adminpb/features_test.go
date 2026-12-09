@@ -48,8 +48,10 @@ func TestProtoFilesDeclareFeatures(t *testing.T) {
 				"declare option features.default_symbol_visibility = STRICT;",
 			)
 
-			// Registered under the proto path, which is relative to this directory.
-			// Temporal's own copy of these files is registered under a different path.
+			// Files register under their proto path, relative to this
+			// directory. The mirror is the only registration of these paths
+			// in this test binary, which doesn't link Temporal's server
+			// packages.
 			fd, err := protoregistry.GlobalFiles.FindFileByPath(path)
 			require.NoError(t, err, "add a blank import of %s's Go package to this test", path)
 
