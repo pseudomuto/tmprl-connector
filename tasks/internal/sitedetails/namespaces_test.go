@@ -3,6 +3,7 @@ package sitedetails_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -26,6 +27,12 @@ type (
 		fakeFrontend
 		pages   [][]*workflowservice.DescribeNamespaceResponse
 		listErr error
+
+		// nextToken, when set, replaces the pages: it gives the token each
+		// response carries, by the call's number (from 1), and listCalls
+		// counts them.
+		nextToken func(call int) []byte
+		listCalls int
 
 		mu        sync.Mutex
 		queries   []string
@@ -263,6 +270,30 @@ func TestCollectNamespaces(t *testing.T) {
 		require.Equal(t, "active", r.Cluster.Name)
 	})
 
+	t.Run("a repeated page token is the namespaces error", func(t *testing.T) {
+		t.Parallel()
+
+		fe := &nsFrontend{nextToken: func(int) []byte { return []byte("same") }}
+		r, err := nsCollector(t, fe, nil).Collect(t.Context())
+		require.NoError(t, err)
+		require.Empty(t, r.Namespaces)
+		require.Contains(t, r.NamespacesError, "repeated a page token")
+		require.Equal(t, 2, fe.listCalls)
+	})
+
+	t.Run("pages past the cap are the namespaces error", func(t *testing.T) {
+		t.Parallel()
+
+		fe := &nsFrontend{nextToken: func(call int) []byte {
+			return fmt.Appendf(nil, "page-%d", call)
+		}}
+		r, err := nsCollector(t, fe, nil).Collect(t.Context())
+		require.NoError(t, err)
+		require.Empty(t, r.Namespaces)
+		require.Contains(t, r.NamespacesError, "too many pages")
+		require.Equal(t, sitedetails.NamespacesMaxPages, fe.listCalls)
+	})
+
 	t.Run("no more than four namespace calls run at once", func(t *testing.T) {
 		t.Parallel()
 
@@ -326,6 +357,13 @@ func (f *nsFrontend) ListNamespaces(
 ) (*workflowservice.ListNamespacesResponse, error) {
 	if f.listErr != nil {
 		return nil, f.listErr
+	}
+	if f.nextToken != nil {
+		f.mu.Lock()
+		f.listCalls++
+		call := f.listCalls
+		f.mu.Unlock()
+		return &workflowservice.ListNamespacesResponse{NextPageToken: f.nextToken(call)}, nil
 	}
 	page := 0
 	if tok := req.GetNextPageToken(); len(tok) > 0 {

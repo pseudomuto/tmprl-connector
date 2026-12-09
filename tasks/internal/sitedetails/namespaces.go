@@ -22,6 +22,10 @@ const (
 	// asks for.
 	namespacesPageSize = 100
 
+	// namespacesMaxPages caps how many pages listNamespaces follows, so a
+	// server that never stops paging can't use up the collection's budget.
+	namespacesMaxPages = 100
+
 	// namespaceConcurrency is how many namespaces are queried at once.
 	namespaceConcurrency = 4
 
@@ -63,13 +67,16 @@ func (c *Collector) namespaces(ctx context.Context) ([]Namespace, string) {
 	return out, ""
 }
 
-// listNamespaces follows ListNamespaces' pages, skipping temporal-system.
+// listNamespaces follows ListNamespaces' pages, skipping temporal-system. It
+// fails when the server repeats a page token or sends more than
+// namespacesMaxPages pages.
 func (c *Collector) listNamespaces(ctx context.Context) ([]*workflowservice.DescribeNamespaceResponse, error) {
 	var (
 		out   []*workflowservice.DescribeNamespaceResponse
 		token []byte
+		seen  = map[string]bool{}
 	)
-	for {
+	for page := 1; ; page++ {
 		callCtx, cancel := callContext(ctx)
 		resp, err := c.Frontend.ListNamespaces(callCtx, &workflowservice.ListNamespacesRequest{
 			PageSize:      namespacesPageSize,
@@ -85,9 +92,15 @@ func (c *Collector) listNamespaces(ctx context.Context) ([]*workflowservice.Desc
 			}
 		}
 		token = resp.GetNextPageToken()
-		if len(token) == 0 {
+		switch {
+		case len(token) == 0:
 			return out, nil
+		case seen[string(token)]:
+			return nil, errRepeatedToken
+		case page == namespacesMaxPages:
+			return nil, fmt.Errorf("more than %d pages of namespaces: %w", namespacesMaxPages, errTooManyPages)
 		}
+		seen[string(token)] = true
 	}
 }
 

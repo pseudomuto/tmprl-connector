@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/prometheus/common/model"
+	"golang.org/x/mod/semver"
 )
 
 const (
@@ -414,7 +415,8 @@ func namespaceLabels(namespaces []Namespace, m measurement) map[string]string {
 
 // versionCounts reads the version query's samples. The server sanitizes
 // build_version like every label value ("1.32.2" is "1_32_2"), so "_" turns
-// back into ".". They're sorted by version for a stable report.
+// back into ".". They're sorted by version, newest last, for a stable report.
+// A version semver can't parse sorts after the valid ones, by string.
 func versionCounts(vec model.Vector) []Version {
 	var out []Version
 	for _, s := range vec {
@@ -427,8 +429,24 @@ func versionCounts(vec model.Vector) []Version {
 			Nodes:   new(int(s.Value)),
 		})
 	}
-	slices.SortFunc(out, func(a, b Version) int { return strings.Compare(a.Version, b.Version) })
+	slices.SortFunc(out, func(a, b Version) int { return compareVersions(a.Version, b.Version) })
 	return out
+}
+
+// compareVersions orders semantic versions (without the "v") by version, and
+// puts any that aren't valid after the ones that are, ordered as strings.
+func compareVersions(a, b string) int {
+	okA, okB := semver.IsValid("v"+a), semver.IsValid("v"+b)
+	switch {
+	case okA && okB:
+		return semver.Compare("v"+a, "v"+b)
+	case okA:
+		return -1
+	case okB:
+		return 1
+	default:
+		return strings.Compare(a, b)
+	}
 }
 
 // estimateNamespace sets ns's average APS to the workflows started in its

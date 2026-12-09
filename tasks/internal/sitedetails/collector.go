@@ -3,6 +3,7 @@ package sitedetails
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -23,6 +24,14 @@ const (
 	// callTimeout bounds each call to the cluster's APIs on its own, so one
 	// slow namespace can't use up the whole run's budget.
 	callTimeout = 30 * time.Second
+)
+
+var (
+	// errRepeatedToken and errTooManyPages end a listing whose server
+	// won't stop paging. Their sections report them by name: neither
+	// carries anything from the server.
+	errRepeatedToken = errors.New("the server repeated a page token")
+	errTooManyPages  = errors.New("the server returned too many pages")
 )
 
 type (
@@ -205,6 +214,13 @@ func callContext(ctx context.Context) (context.Context, context.CancelFunc) {
 // isn't in it: it can carry addresses or other details from the server, so
 // it only goes to the log.
 func sectionError(err error) string {
+	switch {
+	case errors.Is(err, errRepeatedToken):
+		return errRepeatedToken.Error()
+	case errors.Is(err, errTooManyPages):
+		return errTooManyPages.Error()
+	}
+
 	switch status.Code(err) {
 	case codes.PermissionDenied:
 		return "permission denied"

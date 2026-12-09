@@ -11,6 +11,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -46,15 +47,22 @@ const (
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	if err := run(log); err != nil {
+	if err := run(log, os.Args[1:]); err != nil {
 		log.Error("get-site-details failed", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger) error {
-	window := flag.Duration("window", 0, "how far back to measure throughput, from 1h to 720h (required)")
-	flag.Parse()
+// run collects and writes the report. args are the command line's arguments
+// after the program name. They're parsed first, on a flag set of their own
+// that stays quiet, so a bad flag comes back as an error for main to log.
+func run(log *slog.Logger, args []string) error {
+	fs := flag.NewFlagSet("get-site-details", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	window := fs.Duration("window", 0, "how far back to measure throughput, from 1h to 720h (required)")
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("parsing flags: %w", err)
+	}
 	if *window <= 0 {
 		return errors.New("--window is required and must be positive, as in --window=168h")
 	}

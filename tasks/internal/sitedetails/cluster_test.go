@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,6 +32,12 @@ type (
 		operatorservice.OperatorServiceClient
 		pages [][]*operatorservice.ClusterMetadata
 		err   error
+
+		// nextToken, when set, replaces the pages: it gives the token each
+		// response carries, by the call's number (from 1), and calls counts
+		// them.
+		nextToken func(call int) []byte
+		calls     *atomic.Int32
 	}
 
 	nodeCounterFunc func(ctx context.Context) (map[string]int, error)
@@ -83,6 +90,37 @@ func TestCollectCluster(t *testing.T) {
 		require.Equal(t, "not supported by this server", r.Cluster.Error)
 		require.Equal(t, "active", r.Cluster.Name)
 		require.Empty(t, r.Cluster.Clusters)
+	})
+
+	t.Run("a repeated page token is the cluster section's error", func(t *testing.T) {
+		t.Parallel()
+
+		calls := new(atomic.Int32)
+		c := newCollector(t)
+		c.Operator = fakeOperator{
+			calls:     calls,
+			nextToken: func(int) []byte { return []byte("same") },
+		}
+		r, err := c.Collect(t.Context())
+		require.NoError(t, err)
+		require.Contains(t, r.Cluster.Error, "repeated a page token")
+		require.Empty(t, r.Cluster.Clusters)
+		require.EqualValues(t, 2, calls.Load())
+	})
+
+	t.Run("pages past the cap are the cluster section's error", func(t *testing.T) {
+		t.Parallel()
+
+		calls := new(atomic.Int32)
+		c := newCollector(t)
+		c.Operator = fakeOperator{
+			calls:     calls,
+			nextToken: func(call int) []byte { return []byte{byte(call)} },
+		}
+		r, err := c.Collect(t.Context())
+		require.NoError(t, err)
+		require.Contains(t, r.Cluster.Error, "too many pages")
+		require.EqualValues(t, sitedetails.ClustersMaxPages, calls.Load())
 	})
 }
 
@@ -188,6 +226,11 @@ func (f fakeOperator) ListClusters(
 ) (*operatorservice.ListClustersResponse, error) {
 	if f.err != nil {
 		return nil, f.err
+	}
+	if f.nextToken != nil {
+		return &operatorservice.ListClustersResponse{
+			NextPageToken: f.nextToken(int(f.calls.Add(1))),
+		}, nil
 	}
 	page := 0
 	if tok := req.GetNextPageToken(); len(tok) > 0 {

@@ -10,8 +10,14 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// clustersPageSize is how many clusters each ListClusters call asks for.
-const clustersPageSize = 100
+const (
+	// clustersPageSize is how many clusters each ListClusters call asks for.
+	clustersPageSize = 100
+
+	// clustersMaxPages caps how many pages clusters follows, so a server
+	// that never stops paging can't use up the collection's budget.
+	clustersMaxPages = 10
+)
 
 // cluster fills the cluster section. Its error is GetClusterInfo's, which
 // fails the report; a ListClusters failure only sets the section's Error.
@@ -43,13 +49,16 @@ func (c *Collector) cluster(ctx context.Context) (Cluster, error) {
 	return cl, nil
 }
 
-// clusters lists every cluster the server knows of, following pages.
+// clusters lists every cluster the server knows of, following pages. It
+// fails when the server repeats a page token or sends more than
+// clustersMaxPages pages.
 func (c *Collector) clusters(ctx context.Context) ([]RemoteCluster, error) {
 	var (
 		out   []RemoteCluster
 		token []byte
+		seen  = map[string]bool{}
 	)
-	for {
+	for page := 1; ; page++ {
 		callCtx, cancel := callContext(ctx)
 		resp, err := c.Operator.ListClusters(callCtx, &operatorservice.ListClustersRequest{
 			PageSize:      clustersPageSize,
@@ -67,9 +76,15 @@ func (c *Collector) clusters(ctx context.Context) ([]RemoteCluster, error) {
 			})
 		}
 		token = resp.GetNextPageToken()
-		if len(token) == 0 {
+		switch {
+		case len(token) == 0:
 			return out, nil
+		case seen[string(token)]:
+			return nil, errRepeatedToken
+		case page == clustersMaxPages:
+			return nil, fmt.Errorf("more than %d pages of clusters: %w", clustersMaxPages, errTooManyPages)
 		}
+		seen[string(token)] = true
 	}
 }
 

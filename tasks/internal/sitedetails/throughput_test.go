@@ -561,6 +561,33 @@ func TestCollectVersions(t *testing.T) {
 		}, r.Versions)
 	})
 
+	t.Run("versions sort as versions, with unparsable ones last", func(t *testing.T) {
+		t.Parallel()
+
+		prom := &fakeProm{respond: func(q string) (model.Value, error) {
+			if !strings.Contains(q, "build_information") {
+				return model.Vector{}, nil
+			}
+			return model.Vector{
+				{Metric: model.Metric{"build_version": "1_32_2"}, Value: 1},
+				{Metric: model.Metric{"build_version": "1_9_0"}, Value: 1},
+				{Metric: model.Metric{"build_version": "1_10_0"}, Value: 1},
+				{Metric: model.Metric{"build_version": "1_25_0_rc_1"}, Value: 1},
+			}, nil
+		}}
+		c := newCollector(t)
+		c.Prometheus = prom
+		c.Selector = `job="temporal"`
+		r, err := c.Collect(t.Context())
+		require.NoError(t, err)
+
+		var got []string
+		for _, v := range r.Versions {
+			got = append(got, v.Version)
+		}
+		require.Equal(t, []string{"1.9.0", "1.10.0", "1.32.2", "1.25.0.rc.1"}, got)
+	})
+
 	t.Run("without the build-info metric it's the frontend's version", func(t *testing.T) {
 		t.Parallel()
 
