@@ -18,6 +18,9 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/workflows/sweeper"
 )
 
+// hangLimit is how long a hung fake Start waits for its context.
+const hangLimit = 5 * time.Second
+
 // fakeStarter records the tasks it's asked to start, as "<account>/<task>",
 // failing for any task ID in fail.
 //
@@ -32,9 +35,6 @@ type fakeStarter struct {
 	after   func(accountID, taskID string)
 	started []string
 }
-
-// hangLimit is how long a hung fake Start waits for its context.
-const hangLimit = 5 * time.Second
 
 func TestMain(m *testing.M) {
 	// A short timeout so the hung-start tests are quick. No test starts

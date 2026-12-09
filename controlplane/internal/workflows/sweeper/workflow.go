@@ -26,7 +26,9 @@ const (
 	sweepTimeout = 30 * time.Minute
 
 	// heartbeatTimeout is the longest a sweep goes without a heartbeat. It
-	// heartbeats after each start, each of which is one Temporal call.
+	// heartbeats after each start, each of which is one Temporal call, so it
+	// must stay above taskStartTimeout, which bounds the gap between
+	// heartbeats.
 	heartbeatTimeout = time.Minute
 )
 

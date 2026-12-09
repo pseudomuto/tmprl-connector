@@ -19,12 +19,15 @@
 // one runs, so a sweeper terminated after a deploy comes back within an
 // Interval.
 //
-// Each sweep starts again from the beginning of (account_id, id) order and
-// runs within one 30-minute activity (sweepTimeout). A backlog of unfinished
-// tasks bigger than one sweep can start in that time would leave the tasks
-// late in that order unswept, sweep after sweep. That's acceptable at the
-// current scale, since the backlog is bounded: a waiting task expires at
-// store.TaskDeliveryDeadline, a delivered one fails once its site is silent
-// for store.TaskReportTimeout, and finished tasks are never swept. Revisit
-// it (resume where the last sweep stopped, say) if that changes.
+// Each sweep starts again from the beginning of (account_id, id) order and runs
+// within one 30-minute activity (sweepTimeout). A backlog of unfinished tasks
+// bigger than one sweep can start in that time would leave the tasks late in
+// that order unswept, sweep after sweep. Each start gets taskStartTimeout, so a
+// start that hangs fails only its own task; while Temporal is degraded a sweep
+// slows to that pace instead of failing, and can reach only about sweepTimeout
+// / taskStartTimeout tasks. That's acceptable at the current scale, since the
+// backlog is bounded: a waiting task expires at store.TaskDeliveryDeadline, a
+// delivered one fails once its site is silent for store.TaskReportTimeout, and
+// finished tasks are never swept. Revisit it (resume where the last sweep
+// stopped, say) if that changes.
 package sweeper

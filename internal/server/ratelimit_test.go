@@ -24,14 +24,17 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
 )
 
-// slowRefill is a rate so low that no token comes back during a test.
-const slowRefill = 0.0001
+const (
+	// slowRefill is a rate so low that no token comes back during a test.
+	slowRefill = 0.0001
 
-// assertionAudience is the audience the assertion tests' plane accepts.
-const assertionAudience = "https://dataplane.example.com"
+	// assertionAudience is the audience the assertion tests' plane accepts.
+	assertionAudience = "https://dataplane.example.com"
 
-// probeService is a service with one method policy denies and one it allows.
-const probeService = "test.v1.ProbeService"
+	// probeService is a service with one method policy denies and one it
+	// allows.
+	probeService = "test.v1.ProbeService"
+)
 
 func TestRateLimitThroughAServer(t *testing.T) {
 	t.Parallel()
@@ -119,7 +122,9 @@ func TestRateLimitThroughAServer(t *testing.T) {
 		require.Equal(t, codes.ResourceExhausted, status.Code(call("Allowed")), "the allowed call spent it")
 	})
 
-	t.Run("a call that fails authentication spends no token", func(t *testing.T) {
+	// The interceptor order is pinned by the denied-by-policy subtest above,
+	// since a caller without a verified identity never has a bucket.
+	t.Run("a rejected request spends no token", func(t *testing.T) {
 		t.Parallel()
 
 		env := servertest.NewEnv(t)

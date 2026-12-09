@@ -22,8 +22,8 @@ const (
 	maxStartErrors = 10
 )
 
-// taskStartTimeout is the longest one task's start may take, a var only so tests
-// can shorten it. It must stay well under heartbeatTimeout: SweepTasks
+// taskStartTimeout is the longest one task's start may take, a var only so
+// tests can shorten it. It must stay well under heartbeatTimeout: SweepTasks
 // heartbeats between starts, so a start that outlasts the heartbeat timeout
 // fails the whole sweep instead of just that task.
 var taskStartTimeout = 10 * time.Second
@@ -47,9 +47,9 @@ type (
 // whatever its account, reading pageSize tasks at a time and heartbeating
 // after each start. Each start gets taskStartTimeout, so one that hangs
 // fails only its own task. It tries every task, so one task whose start fails
-// or times out doesn't keep the rest from theirs, and joins the errors of the first
-// maxStartErrors failed starts with a count of the rest. It stops early only
-// when it can't read a page or its context is done.
+// or times out doesn't keep the rest from theirs, and joins the errors of the
+// first maxStartErrors failed starts with a count of the rest. It stops early
+// only when it can't read a page or its context is done.
 func (a *Activities) SweepTasks(ctx context.Context) error {
 	var (
 		errs    []error
