@@ -345,6 +345,26 @@ func TestAdminTasks(t *testing.T) {
 		require.Len(t, h.TaskAdmin.Kinds.Requests(), 1)
 	})
 
+	t.Run("an invalid --account fails before dialing", func(t *testing.T) {
+		t.Parallel()
+
+		for name, args := range map[string][]string{
+			"create": {"create", "--site", "berlin", "--kind", "restart"},
+			"get":    {"get", taskID},
+			"list":   {"list"},
+			"cancel": {"cancel", "--yes", taskID},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				h := newHarness(t)
+
+				_, _, err := h.run(append(append([]string{"admin", "tasks"}, args...), "--account", "Not_Valid!")...)
+				require.ErrorContains(t, err, "invalid --account")
+				require.Empty(t, h.Authorizations())
+			})
+		}
+	})
+
 	t.Run("a permission error says a global admin is needed", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t)

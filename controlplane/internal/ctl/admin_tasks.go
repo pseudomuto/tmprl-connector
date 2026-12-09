@@ -74,6 +74,11 @@ func (e Env) adminTasksCommand() *cli.Command {
 }
 
 func (e Env) createTask(ctx context.Context, cmd *cli.Command) error {
+	account, err := accountFlag(cmd)
+	if err != nil {
+		return err
+	}
+
 	params, err := parseParams(cmd.String("params"))
 	if err != nil {
 		return err
@@ -92,7 +97,7 @@ func (e Env) createTask(ctx context.Context, cmd *cli.Command) error {
 
 	kind := cmd.String("kind")
 	resp, err := taskadminv1.NewTaskAdminServiceClient(conn).CreateTask(ctx, taskadminv1.CreateTaskRequest_builder{
-		AccountId: new(cmd.String("account")),
+		AccountId: &account,
 		SiteId:    new(cmd.String("site")),
 		Kind:      &kind,
 		Params:    params,
@@ -106,6 +111,11 @@ func (e Env) createTask(ctx context.Context, cmd *cli.Command) error {
 }
 
 func (e Env) getTask(ctx context.Context, cmd *cli.Command) error {
+	account, err := accountFlag(cmd)
+	if err != nil {
+		return err
+	}
+
 	id, err := taskArg(cmd)
 	if err != nil {
 		return err
@@ -118,7 +128,7 @@ func (e Env) getTask(ctx context.Context, cmd *cli.Command) error {
 	defer func() { _ = conn.Close() }()
 
 	resp, err := taskadminv1.NewTaskAdminServiceClient(conn).GetTask(ctx, taskadminv1.GetTaskRequest_builder{
-		AccountId: new(cmd.String("account")),
+		AccountId: &account,
 		Id:        &id,
 	}.Build())
 	if err != nil {
@@ -131,6 +141,11 @@ func (e Env) getTask(ctx context.Context, cmd *cli.Command) error {
 // listTasks follows next_page_token until the server has no more pages, so
 // the output is one table, or one document, of every matching task.
 func (e Env) listTasks(ctx context.Context, cmd *cli.Command) error {
+	account, err := accountFlag(cmd)
+	if err != nil {
+		return err
+	}
+
 	state, err := parseState(cmd.String("state"))
 	if err != nil {
 		return err
@@ -145,7 +160,7 @@ func (e Env) listTasks(ctx context.Context, cmd *cli.Command) error {
 	svc := taskadminv1.NewTaskAdminServiceClient(conn)
 	tasks, err := listAll("tasks", func(token string) ([]*tasksv1.Task, string, error) {
 		req := taskadminv1.ListTasksRequest_builder{
-			AccountId: new(cmd.String("account")),
+			AccountId: &account,
 			PageToken: &token,
 		}
 		if site := cmd.String("site"); site != "" {
@@ -167,6 +182,11 @@ func (e Env) listTasks(ctx context.Context, cmd *cli.Command) error {
 }
 
 func (e Env) cancelTask(ctx context.Context, cmd *cli.Command) error {
+	account, err := accountFlag(cmd)
+	if err != nil {
+		return err
+	}
+
 	id, err := taskArg(cmd)
 	if err != nil {
 		return err
@@ -183,7 +203,7 @@ func (e Env) cancelTask(ctx context.Context, cmd *cli.Command) error {
 	defer func() { _ = conn.Close() }()
 
 	resp, err := taskadminv1.NewTaskAdminServiceClient(conn).CancelTask(ctx, taskadminv1.CancelTaskRequest_builder{
-		AccountId: new(cmd.String("account")),
+		AccountId: &account,
 		Id:        &id,
 	}.Build())
 	if err != nil {
