@@ -23,11 +23,12 @@
 // within one 30-minute activity (sweepTimeout). A backlog of unfinished tasks
 // bigger than one sweep can start in that time would leave the tasks late in
 // that order unswept, sweep after sweep. Each start gets taskStartTimeout, so a
-// start that hangs fails only its own task; while Temporal is degraded a sweep
-// slows to that pace instead of failing, and can reach only about sweepTimeout
-// / taskStartTimeout tasks. That's acceptable at the current scale, since the
-// backlog is bounded: a waiting task expires at store.TaskDeliveryDeadline, a
-// delivered one fails once its site is silent for store.TaskReportTimeout, and
-// finished tasks are never swept. Revisit it (resume where the last sweep
-// stopped, say) if that changes.
+// start that hangs fails only its own task: the sweep moves on, and reports it
+// with the other failed starts when it ends. While Temporal is degraded a sweep
+// slows to that pace instead of stopping at the first hang, and can reach only
+// about sweepTimeout / taskStartTimeout tasks. That's acceptable at the current
+// scale, since the backlog is bounded: a waiting task expires at
+// store.TaskDeliveryDeadline, a delivered one fails once its site is silent for
+// store.TaskReportTimeout, and finished tasks are never swept. Revisit it
+// (resume where the last sweep stopped, say) if that changes.
 package sweeper
