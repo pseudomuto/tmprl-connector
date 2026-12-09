@@ -310,3 +310,71 @@ tests:
           path: spec.template.spec.volumes[?(@.name == "temporal-api-key")]
       - notExists:
           path: spec.template.spec.containers[0].volumeMounts[?(@.name == "temporal-api-key")]
+
+  - it: gives each plane its own credentials when both temporal blocks are set
+    set:
+      controlplane.temporal:
+        hostPort: cp-temporal.example.com:7233
+        namespace: cp-ns
+        tls:
+          enabled: true
+          secretName: cp-temporal-tls
+          caCert: true
+        apiKey:
+          secretName: cp-api-key
+      dataplane.temporal:
+        hostPort: dp-temporal.example.com:7233
+        namespace: dp-ns
+        tls:
+          enabled: true
+          secretName: dp-temporal-tls
+          caCert: true
+          clientCert: true
+          serverName: dp-temporal.example.com
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: |
+            temporal:
+              hostPort: "cp-temporal.example.com:7233"
+              namespace: "cp-ns"
+              tls:
+                enabled: true
+                caFile: /etc/tmprl/temporal-tls/ca.crt
+              apiKeyFile: /etc/tmprl/temporal-api-key/api-key
+        documentSelector:
+          path: metadata.name
+          value: tmprl-connector-api-controlplane-worker-config
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: (temporal-tls/tls\.(crt|key)|serverName)
+        documentSelector:
+          path: metadata.name
+          value: tmprl-connector-api-controlplane-worker-config
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: temporal-api-key
+            secret:
+              secretName: cp-api-key
+              items:
+                - {key: api-key, path: api-key}
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: temporal-tls
+            secret:
+              secretName: cp-temporal-tls
+              items:
+                - {key: ca.crt, path: ca.crt}
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notExists:
+          path: spec.template.spec.volumes[?(@.secret.secretName == "dp-temporal-tls")]
+        documentSelector:
+          path: kind
+          value: Deployment

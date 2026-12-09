@@ -324,3 +324,97 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "temporal.tls.serverName requires temporal.tls.enabled"
+
+  - it: fails a Temporal CA or client certificate without a Secret in controlplane.temporal
+    set:
+      dataplane.enabled: true
+      controlplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      controlplane.temporal:
+        hostPort: t.example.com:7233
+        namespace: tmprl
+        tls:
+          enabled: true
+          caCert: true
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "controlplane.temporal.tls.caCert and controlplane.temporal.tls.clientCert need controlplane.temporal.tls.secretName"
+
+  - it: fails a Temporal TLS Secret that nothing uses in controlplane.temporal
+    set:
+      dataplane.enabled: true
+      controlplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      controlplane.temporal:
+        hostPort: t.example.com:7233
+        namespace: tmprl
+        tls:
+          enabled: true
+          secretName: t-tls
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "controlplane.temporal.tls.secretName is set but neither controlplane.temporal.tls.caCert nor controlplane.temporal.tls.clientCert is"
+
+  - it: fails a Temporal API key without TLS in controlplane.temporal
+    set:
+      dataplane.enabled: true
+      controlplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      controlplane.temporal:
+        hostPort: t.example.com:7233
+        namespace: tmprl
+        apiKey:
+          secretName: t-key
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "controlplane.temporal.apiKey.secretName requires controlplane.temporal.tls.enabled"
+
+  - it: fails a Temporal CA or client certificate without a Secret in dataplane.temporal
+    set:
+      dataplane.enabled: true
+      controlplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      dataplane.temporal:
+        hostPort: t.example.com:7233
+        namespace: tmprl
+        tls:
+          enabled: true
+          caCert: true
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "dataplane.temporal.tls.caCert and dataplane.temporal.tls.clientCert need dataplane.temporal.tls.secretName"
+
+  - it: fails a Temporal TLS Secret that nothing uses in dataplane.temporal
+    set:
+      dataplane.enabled: true
+      controlplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      dataplane.temporal:
+        hostPort: t.example.com:7233
+        namespace: tmprl
+        tls:
+          enabled: true
+          secretName: t-tls
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "dataplane.temporal.tls.secretName is set but neither dataplane.temporal.tls.caCert nor dataplane.temporal.tls.clientCert is"
+
+  - it: fails a Temporal API key without TLS in dataplane.temporal
+    set:
+      dataplane.enabled: true
+      controlplane.enabled: true
+      temporal.hostPort: temporal.example.com:7233
+      dataplane.temporal:
+        hostPort: t.example.com:7233
+        namespace: tmprl
+        apiKey:
+          secretName: t-key
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "dataplane.temporal.apiKey.secretName requires dataplane.temporal.tls.enabled"
