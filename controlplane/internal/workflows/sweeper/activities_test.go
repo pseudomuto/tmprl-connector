@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/testsuite"
@@ -19,13 +20,27 @@ import (
 
 // fakeStarter records the tasks it's asked to start, as "<account>/<task>",
 // failing for any task ID in fail.
+//
+// A task ID in hang blocks its Start until its context is done, and then
+// returns the context's error. If the context never ends, Start gives up after
+// hangLimit and says so, so a sweep that doesn't bound its starts fails
+// instead of hanging. After, if set, runs after each Start.
 type fakeStarter struct {
 	mu      sync.Mutex
 	fail    map[string]error
+	hang    map[string]bool
+	after   func(accountID, taskID string)
 	started []string
 }
 
+// hangLimit is how long a hung fake Start waits for its context.
+const hangLimit = 5 * time.Second
+
 func TestMain(m *testing.M) {
+	// A short timeout so the hung-start tests are quick. No test starts
+	// anything slow otherwise, and it's set before any test runs.
+	*sweeper.TaskStartTimeout = 200 * time.Millisecond
+
 	os.Exit(storetest.Run(m))
 }
 
@@ -119,15 +134,131 @@ func TestSweepTasks(t *testing.T) {
 		require.Equal(t, 10, strings.Count(err.Error(), "boom"))
 		require.Len(t, f.started, 15, "every task is still tried")
 	})
+
+	t.Run("a start that hangs is timed out and the rest are still started", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+		acme, err := s.CreateAccount(t.Context(), "Acme")
+		require.NoError(t, err)
+		tasks := createTasks(t, s, acme.ID, "gcp-1", 5)
+
+		f := &fakeStarter{hang: map[string]bool{tasks[1].ID: true, tasks[3].ID: true}}
+		env, a := newActivityEnv(s, f)
+
+		begin := time.Now()
+		_, err = env.ExecuteActivity(a.SweepTasks)
+		elapsed := time.Since(begin)
+
+		require.ErrorContains(t, err, tasks[1].ID)
+		require.ErrorContains(t, err, tasks[3].ID)
+		require.ErrorContains(t, err, "deadline exceeded")
+		require.Len(t, f.started, 5, "every task is still tried")
+		require.Less(t, elapsed, hangLimit, "each hung start is bounded by the start timeout")
+	})
+
+	t.Run("timed-out starts count toward the cap on listed failures", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+		acme, err := s.CreateAccount(t.Context(), "Acme")
+		require.NoError(t, err)
+		tasks := createTasks(t, s, acme.ID, "gcp-1", 12)
+
+		f := &fakeStarter{hang: make(map[string]bool)}
+		for _, tk := range tasks {
+			f.hang[tk.ID] = true
+		}
+
+		env, a := newActivityEnv(s, f)
+
+		_, err = env.ExecuteActivity(a.SweepTasks)
+		require.ErrorContains(t, err, "and 2 more task starts failed")
+		require.Equal(t, 10, strings.Count(err.Error(), "deadline exceeded"))
+		require.Len(t, f.started, 12)
+	})
+
+	t.Run("a page list error is returned with the start errors before it", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+		acme, err := s.CreateAccount(t.Context(), "Acme")
+		require.NoError(t, err)
+
+		// A full first page, so the sweep lists a second one.
+		tasks := createTasks(t, s, acme.ID, "gcp-1", 100)
+
+		f := &fakeStarter{fail: map[string]error{tasks[0].ID: errors.New("boom one")}}
+
+		// Close the store after the page's last start, so the next list
+		// fails. Tasks are started in (account, uuid) order.
+		var lastID string
+		for _, tk := range tasks {
+			lastID = max(lastID, tk.ID)
+		}
+
+		f.after = func(_, taskID string) {
+			if taskID == lastID {
+				s.Close()
+			}
+		}
+
+		env, a := newActivityEnv(s, f)
+
+		_, err = env.ExecuteActivity(a.SweepTasks)
+		require.ErrorContains(t, err, "boom one")
+		require.ErrorContains(t, err, "listing unfinished tasks")
+		require.Len(t, f.started, 100)
+	})
+
+	t.Run("an exact multiple of the page size starts each task once", func(t *testing.T) {
+		t.Parallel()
+
+		s := storetest.NewStore(t)
+		acme, err := s.CreateAccount(t.Context(), "Acme")
+		require.NoError(t, err)
+		globex, err := s.CreateAccount(t.Context(), "Globex")
+		require.NoError(t, err)
+
+		var want []string
+		for _, accountID := range []string{acme.ID, globex.ID} {
+			for _, tk := range createTasks(t, s, accountID, "gcp-1", 100) {
+				want = append(want, accountID+"/"+tk.ID)
+			}
+		}
+
+		f := &fakeStarter{}
+		env, a := newActivityEnv(s, f)
+
+		_, err = env.ExecuteActivity(a.SweepTasks)
+		require.NoError(t, err)
+		require.ElementsMatch(t, want, f.started)
+		require.Len(t, f.started, 200)
+	})
 }
 
-func (f *fakeStarter) Start(_ context.Context, accountID, taskID string) error {
+func (f *fakeStarter) Start(ctx context.Context, accountID, taskID string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-
 	f.started = append(f.started, accountID+"/"+taskID)
+	after := f.after
+	hang := f.hang[taskID]
+	err := f.fail[taskID]
+	f.mu.Unlock()
 
-	return f.fail[taskID]
+	if after != nil {
+		defer after(accountID, taskID)
+	}
+
+	if hang {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(hangLimit):
+			return errors.New("start was never timed out")
+		}
+	}
+
+	return err
 }
 
 // newActivityEnv returns an activity test environment running the sweeper's

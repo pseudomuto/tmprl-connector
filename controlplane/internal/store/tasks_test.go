@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -1031,27 +1032,30 @@ func TestListUnfinishedTasks(t *testing.T) {
 		return cmp.Or(cmp.Compare(a.AccountID, b.AccountID), cmp.Compare(a.ID, b.ID))
 	})
 
-	t.Run("pages cover every unfinished task in order", func(t *testing.T) {
-		t.Parallel()
+	// 8 tasks are unfinished, so limits 4 and 8 end on an exact multiple.
+	for _, limit := range []int{3, 4, 8} {
+		t.Run(fmt.Sprintf("pages of %d cover every unfinished task in order", limit), func(t *testing.T) {
+			t.Parallel()
 
-		var (
-			got   []store.TaskKey
-			after *store.TaskKey
-		)
-		for {
-			page, err := s.ListUnfinishedTasks(t.Context(), after, 3)
-			require.NoError(t, err)
-			require.LessOrEqual(t, len(page), 3)
-			got = append(got, page...)
-			if len(page) < 3 {
-				break
+			var (
+				got   []store.TaskKey
+				after *store.TaskKey
+			)
+			for {
+				page, err := s.ListUnfinishedTasks(t.Context(), after, limit)
+				require.NoError(t, err)
+				require.LessOrEqual(t, len(page), limit)
+				got = append(got, page...)
+				if len(page) < limit {
+					break
+				}
+
+				after = &page[len(page)-1]
 			}
 
-			after = &page[len(page)-1]
-		}
-
-		require.Equal(t, want, got)
-	})
+			require.Equal(t, want, got)
+		})
+	}
 
 	t.Run("a page after the last task is empty", func(t *testing.T) {
 		t.Parallel()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"go.temporal.io/sdk/activity"
 
@@ -20,6 +21,12 @@ const (
 	// unfinished task.
 	maxStartErrors = 10
 )
+
+// taskStartTimeout is the longest one task's start may take, a var only so tests
+// can shorten it. It must stay well under heartbeatTimeout: SweepTasks
+// heartbeats between starts, so a start that outlasts the heartbeat timeout
+// fails the whole sweep instead of just that task.
+var taskStartTimeout = 10 * time.Second
 
 type (
 	// Starter starts a task's workflow, doing nothing if it's running.
@@ -38,8 +45,9 @@ type (
 
 // SweepTasks starts the workflow of every unfinished task in the store,
 // whatever its account, reading pageSize tasks at a time and heartbeating
-// after each start. It tries every task, so one task whose start fails
-// doesn't keep the rest from theirs, and joins the errors of the first
+// after each start. Each start gets taskStartTimeout, so one that hangs
+// fails only its own task. It tries every task, so one task whose start fails
+// or times out doesn't keep the rest from theirs, and joins the errors of the first
 // maxStartErrors failed starts with a count of the rest. It stops early only
 // when it can't read a page or its context is done.
 func (a *Activities) SweepTasks(ctx context.Context) error {
@@ -70,7 +78,11 @@ func (a *Activities) SweepTasks(ctx context.Context) error {
 				return done(fmt.Errorf("sweeping tasks: %w", err))
 			}
 
-			if err := a.Tasks.Start(ctx, k.AccountID, k.ID); err != nil {
+			startCtx, cancel := context.WithTimeout(ctx, taskStartTimeout)
+			err := a.Tasks.Start(startCtx, k.AccountID, k.ID)
+			cancel()
+
+			if err != nil {
 				if len(errs) < maxStartErrors {
 					errs = append(errs, fmt.Errorf("starting account %q's task %q: %w", k.AccountID, k.ID, err))
 				} else {

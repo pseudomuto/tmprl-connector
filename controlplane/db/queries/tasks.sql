@@ -107,10 +107,11 @@ LIMIT @lim;
 -- name: ListUnfinishedTasks :many
 -- Pages through every account's tasks that aren't in a finished state, by
 -- account and then ID: those strictly after the (@after_account_id,
--- @after_id) cursor when @has_after is set, at most @lim of them. The primary
--- key serves the order.
+-- @after_id) cursor when @has_after is set, at most @lim of them. The order is
+-- by the uuid, as the cursor compares it, not by the text of the id::text
+-- output column (the names are qualified so ORDER BY doesn't bind to it).
 SELECT account_id, id::text FROM tasks
 WHERE state NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED', 'EXPIRED')
   AND (NOT @has_after::bool OR (account_id, id) > (@after_account_id::text, @after_id::uuid))
-ORDER BY account_id, id
+ORDER BY tasks.account_id, tasks.id
 LIMIT @lim;

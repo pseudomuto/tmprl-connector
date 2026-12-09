@@ -362,7 +362,7 @@ const listUnfinishedTasks = `-- name: ListUnfinishedTasks :many
 SELECT account_id, id::text FROM tasks
 WHERE state NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED', 'EXPIRED')
   AND (NOT $1::bool OR (account_id, id) > ($2::text, $3::uuid))
-ORDER BY account_id, id
+ORDER BY tasks.account_id, tasks.id
 LIMIT $4
 `
 
@@ -380,8 +380,9 @@ type ListUnfinishedTasksRow struct {
 
 // Pages through every account's tasks that aren't in a finished state, by
 // account and then ID: those strictly after the (@after_account_id,
-// @after_id) cursor when @has_after is set, at most @lim of them. The primary
-// key serves the order.
+// @after_id) cursor when @has_after is set, at most @lim of them. The order is
+// by the uuid, as the cursor compares it, not by the text of the id::text
+// output column (the names are qualified so ORDER BY doesn't bind to it).
 func (q *Queries) ListUnfinishedTasks(ctx context.Context, arg ListUnfinishedTasksParams) ([]ListUnfinishedTasksRow, error) {
 	rows, err := q.db.Query(ctx, listUnfinishedTasks,
 		arg.HasAfter,
