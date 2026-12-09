@@ -1,6 +1,7 @@
 package sitedetails
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -435,11 +436,13 @@ func versionCounts(vec model.Vector) []Version {
 
 // compareVersions orders semantic versions (without the "v") by version, and
 // puts any that aren't valid after the ones that are, ordered as strings.
+// Valid versions that compare equal ("1.0" and "1.0.0") also fall back to
+// the string order, so the result doesn't depend on the sort's stability.
 func compareVersions(a, b string) int {
 	okA, okB := semver.IsValid("v"+a), semver.IsValid("v"+b)
 	switch {
 	case okA && okB:
-		return semver.Compare("v"+a, "v"+b)
+		return cmp.Or(semver.Compare("v"+a, "v"+b), strings.Compare(a, b))
 	case okA:
 		return -1
 	case okB:
