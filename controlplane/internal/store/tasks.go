@@ -39,9 +39,6 @@ const (
 	TaskCancelled = taskstate.Cancelled
 	TaskExpired   = taskstate.Expired
 
-	// taskExpiredReason is the reason ExpireTask records.
-	taskExpiredReason = "not accepted within 7 days"
-
 	// taskTimedOutReason is the reason TimeOutTask records.
 	taskTimedOutReason = "site stopped reporting"
 
@@ -63,6 +60,14 @@ var (
 	// store is the authority on the task state machine, so callers can't
 	// skip it (see taskstate.ErrInvalidTransition).
 	ErrInvalidTransition = taskstate.ErrInvalidTransition
+
+	// taskExpiredReason is the reason ExpireTask records. It's built from
+	// TaskDeliveryDeadline, in whole days, so the text can't drift from the
+	// deadline it describes.
+	taskExpiredReason = fmt.Sprintf(
+		"not accepted within %d days",
+		TaskDeliveryDeadline/(24*time.Hour),
+	)
 
 	// taskIDPattern matches a canonical task ID.
 	taskIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
