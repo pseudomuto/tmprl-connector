@@ -66,6 +66,18 @@ tests:
             name: issuing-ca
           any: true
 
+  - it: rate limits each site to 2 requests per second with a burst of 20 by default
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --rate-limit-per-second=2
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --rate-limit-burst=20
+
   - it: rate limits each site by the configured rate and burst
     set:
       dataplane.rateLimit.perSecond: 0.5

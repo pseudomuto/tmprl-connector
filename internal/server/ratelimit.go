@@ -25,8 +25,10 @@ const (
 	DefaultRateLimitBurst = 20
 
 	// rateLimitIdle is how long a site's limiter can go unused before it's
-	// dropped. A dropped limiter is rebuilt full, which is what an idle one
-	// would have refilled to anyway.
+	// dropped. A dropped limiter is rebuilt full, which matches what an idle
+	// one would have refilled to whenever burst divided by rate is at most
+	// this long (true for the defaults, which give 10s). At lower rates a
+	// returning site gets its burst back early.
 	rateLimitIdle = 10 * time.Minute
 
 	// rateLimitSweepEvery is how often (at most) an access looks for idle
