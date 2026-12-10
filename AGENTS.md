@@ -28,6 +28,19 @@ index). This file states the rules; the ADRs hold the reasoning.
   ADR from `docs/adr/template.md` in the same change, add it to the index, and say so.
 - Never edit an accepted ADR except its status lines.
 
+## Architecture diagram
+
+[`docs/architecture.md`](docs/architecture.md) and its diagram (`docs/architecture.excalidraw.svg`) show deployers what
+runs where and what talks to what. Nothing checks them against the code, so they're only right if every change keeps
+them right.
+
+- Update the diagram and the page's tables in the same change when you add, remove, or rename a component, binary, or
+  Job; add or remove a connection between components; change a listening port or its chart default; add, remove, or move
+  a credential Secret or its chart value; or write an ADR that changes any of those.
+- Edit the diagram in Excalidraw (excalidraw.com or the VS Code extension) and save it as `.excalidraw.svg` with the
+  scene embedded. Never hand-edit the SVG. If you can't open Excalidraw, update the page's tables and say in your
+  summary that the diagram still needs the same change.
+
 ## Verifying a change
 
 Use the `dev` tasks, not ad hoc commands, so you match CI:
