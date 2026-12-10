@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -70,7 +71,8 @@ func Overall(checks []Check) State {
 
 // Validate checks a health report: from 1 to MaxChecks checks, each with a
 // valid, unique name, a known state, and a reason of at most MaxReasonChars
-// characters of valid UTF-8. MonitorCheck may only appear alone and Unknown.
+// characters of valid UTF-8 with no NUL, which Postgres can't store.
+// MonitorCheck may only appear alone and Unknown.
 // Every error wraps ErrInvalid.
 func Validate(checks []Check) error {
 	if len(checks) == 0 {
@@ -93,8 +95,9 @@ func Validate(checks []Check) error {
 		if !c.State.Valid() {
 			return fmt.Errorf("%w: check %q has an invalid state %q", ErrInvalid, c.Name, c.State)
 		}
-		if !utf8.ValidString(c.Reason) {
-			return fmt.Errorf("%w: check %q has a reason that isn't valid UTF-8", ErrInvalid, c.Name)
+		// Postgres's text type rejects NUL and invalid UTF-8.
+		if strings.ContainsRune(c.Reason, 0) || !utf8.ValidString(c.Reason) {
+			return fmt.Errorf("%w: check %q has a reason that isn't valid text", ErrInvalid, c.Name)
 		}
 		if n := utf8.RuneCountInString(c.Reason); n > MaxReasonChars {
 			return fmt.Errorf("%w: check %q has a reason of %d characters, at most %d allowed",

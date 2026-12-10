@@ -157,6 +157,11 @@ func TestValidate(t *testing.T) {
 			wantErr: "reason",
 		},
 		{
+			name:    "a reason with a NUL is invalid, since Postgres's text type rejects it",
+			checks:  []sitehealth.Check{{Name: "frontend", State: sitehealth.Degraded, Reason: "a\x00b"}},
+			wantErr: "reason",
+		},
+		{
 			name: "the monitor check with another check is invalid",
 			checks: []sitehealth.Check{
 				{Name: sitehealth.MonitorCheck, State: sitehealth.Unknown},
