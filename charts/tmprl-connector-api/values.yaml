@@ -202,7 +202,7 @@ controlplane:
     # Required.
     issuer: ""
     # Dex's in-cluster web endpoint, https with the path /auth, e.g.
-    # https://dex.dex.svc:5556/auth. Only the control plane reaches it: Dex
+    # https://dex.dex.svc:5554/auth. Only the control plane reaches it: Dex
     # has no ingress. Required.
     webUrl: ""
     # host:port of Dex's gRPC API, e.g. dex.dex.svc:5557. Required.
