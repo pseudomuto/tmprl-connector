@@ -1,5 +1,9 @@
 # `tmprl-connector`
 
+[![CI](https://github.com/pseudomuto/tmprl-connector/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/pseudomuto/tmprl-connector/actions/workflows/ci.yaml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/pseudomuto/tmprl-connector.svg)](https://pkg.go.dev/github.com/pseudomuto/tmprl-connector)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 tmprl-connector connects customers' Kubernetes clusters (sites) to a central platform. Customers register their sites
 with the platform, an operator in each site's cluster checks in with it, and the platform sends sites tasks to run,
 which the operator runs as Kubernetes Jobs under the site's own rules.
