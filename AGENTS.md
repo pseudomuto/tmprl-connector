@@ -36,7 +36,13 @@ them right.
 
 - Update the diagram and the page's tables in the same change when you add, remove, or rename a component, binary, or
   Job; add or remove a connection between components; change a listening port or its chart default; add, remove, or move
-  a credential Secret or its chart value; or write an ADR that changes any of those.
+  a credential Secret or its chart value; change what a platform admin or customer must supply; or write an ADR that
+  changes any of those.
+- Check the page whenever a diff touches any of these, since they're where those changes show up: a template in
+  `charts/*/templates/` (a workload, a container port, a volume from a Secret, or a flag naming another service); a
+  `port`, `healthPort`, `nodePort`, `secretName`, `hostPort`, `address`, `grpcAddr`, `grpcAddress`, `webUrl`, or
+  `publicUrl` value in either chart's `values.yaml`; a new binary under a `cmd/` directory;
+  `docs/playbooks/admin/dex-networkpolicy.example.yaml`; or a new ADR in `docs/adr/`.
 - Edit the diagram in Excalidraw (excalidraw.com or the VS Code extension) and save it as `.excalidraw.svg` with the
   scene embedded. Never hand-edit the SVG. If you can't open Excalidraw, update the page's tables and say in your
   summary that the diagram still needs the same change.
