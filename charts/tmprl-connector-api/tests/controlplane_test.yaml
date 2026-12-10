@@ -113,7 +113,7 @@ tests:
               grpcAddress: "cp.example.com:443"
             dex:
               issuer: "https://cp.example.com/auth"
-              webUrl: "https://dex.dex.svc:5556/auth"
+              webUrl: "https://dex.dex.svc:5554/auth"
               grpcAddr: "dex.dex.svc:5557"
               caFile: /etc/tmprl/dex-api/ca.crt
               certFile: /etc/tmprl/dex-api/tls.crt
@@ -414,7 +414,7 @@ tests:
               grpcAddress: "cp.example.com:443"
             dex:
               issuer: "https://cp.example.com/auth"
-              webUrl: "https://dex.dex.svc:5556/auth"
+              webUrl: "https://dex.dex.svc:5554/auth"
               grpcAddr: "dex.dex.svc:5557"
               caFile: /etc/tmprl/dex-api/ca.crt
               certFile: /etc/tmprl/dex-api/tls.crt

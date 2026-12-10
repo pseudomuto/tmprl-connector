@@ -10,7 +10,7 @@ controlplane:
     grpcAddress: cp.example.com:443
   dex:
     issuer: https://cp.example.com/auth
-    webUrl: https://dex.dex.svc:5556/auth
+    webUrl: https://dex.dex.svc:5554/auth
     grpcAddr: dex.dex.svc:5557
     apiClient:
       secretName: dex-api-client
