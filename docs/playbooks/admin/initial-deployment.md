@@ -1,7 +1,7 @@
 # Initial deployment
 
-**Who:** a platform operator with access to the target Kubernetes cluster. **Result:** a running Dex broker, control
-plane, and data plane, with the platform account bootstrapped so global admins can sign in.
+**Who:** a platform admin with access to the target Kubernetes cluster. **Result:** a running Dex broker, control plane,
+and data plane, with the platform account bootstrapped so global admins can sign in.
 
 Users never sign in to the control plane directly. They sign in through [Dex](https://dexidp.io), a broker that fronts
 every account's upstream identity provider, and the control plane trusts only the tokens Dex issues. Dex also stores
