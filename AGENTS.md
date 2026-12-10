@@ -135,6 +135,13 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   The store applies the rules under the task's row lock and still decides what happens (ownership, which write,
   deadlines). Encodings that can't import it (SQL, the schema, protos, each plane's enum map) are pinned to it by tests.
   ([ADR-0014](docs/adr/0014-task-state-rules-live-in-one-shared-package.md))
+- `internal/sitehealth` owns the site health rules: the states (`State`), the overall state (`Overall`, the worst
+  evaluated check), every rule a health report must pass (`Validate`), and the reserved `monitor` check. It's pure (no
+  Temporal, gRPC, Kubernetes, or database imports), and nothing else derives a site's overall state.
+  ([ADR-0015](docs/adr/0015-site-health-rides-the-heartbeat.md))
+- `internal/temporalconn` owns connecting to a site's Temporal frontend and Prometheus (TLS, bearer tokens only over
+  TLS, no environment proxies, no redirects for the Prometheus token) and the `adminpb` mirror of Temporal's admin API.
+  Task binaries and the site health monitor both use it; nothing else builds those connections.
 - `internal/taskruntime` owns what a task container gets: the env var names, the credential file keys, the result key,
   and the result Secret's owner (`TaskAPIVersion`, `TaskKind`). The operator writes with it and task binaries read with
   it, so neither can rename its copy alone. The operator's reserved names stay in `operator/internal/tasks`.
