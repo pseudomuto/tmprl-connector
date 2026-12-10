@@ -1,8 +1,13 @@
 # Architecture
 
-What runs where, and what talks to what, for whoever deploys tmprl-connector. The platform side (the control plane, the
-data plane, and what they depend on) comes from `charts/tmprl-connector-api` plus Dex's own chart. Each site runs the
-operator from `charts/tmprl-connector` in its own cluster. The ports below are the charts' defaults.
+What runs where, and what talks to what, for the two people who deploy tmprl-connector (see
+[the playbooks](playbooks/README.md)):
+
+- the **platform admin**, who installs the control plane and data plane from `charts/tmprl-connector-api` and supplies
+  what they depend on;
+- each **customer**, who installs the operator from `charts/tmprl-connector` in their site's cluster.
+
+The ports below are the charts' defaults.
 
 ![Architecture](architecture.excalidraw.svg)
 
@@ -11,21 +16,37 @@ The diagram is an SVG with its Excalidraw scene embedded. To change it, open it 
 `.excalidraw.svg` with the scene embedded. Never edit the SVG by hand. [AGENTS.md](../AGENTS.md#architecture-diagram)
 says when it has to change.
 
-## Components
+## Components we ship
 
-| Component              | Runs in                                 | Chart                   | Listens on                                                                                                                        |
-| ---------------------- | --------------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Control plane          | Platform                                | `tmprl-connector-api`   | gRPC 8443 (`controlplane.service.port`), auth HTTPS 8444 (`controlplane.auth.port`), health HTTP 8081 (`controlplane.healthPort`) |
-| Control plane worker   | Platform                                | `tmprl-connector-api`   | health HTTP 8082 (`controlplane.worker.healthPort`)                                                                               |
-| Migrate Job            | Platform, on install and upgrade        | `tmprl-connector-api`   | nothing                                                                                                                           |
-| Bootstrap Job          | Platform, on install and upgrade        | `tmprl-connector-api`   | nothing                                                                                                                           |
-| Data plane             | Platform                                | `tmprl-connector-api`   | gRPC 9443 (`dataplane.service.port`), health HTTP 9081 (`dataplane.healthPort`)                                                   |
-| Dex                    | Platform, its own release               | `dex/dex`               | HTTPS 5554, gRPC 5557, telemetry 5558                                                                                             |
-| Control plane Postgres | Yours                                   | none                    | 5432                                                                                                                              |
-| Dex Postgres           | Yours, separate database and role       | none                    | 5432                                                                                                                              |
-| Platform Temporal      | Self-hosted or Temporal Cloud           | none                    | frontend, e.g. 7233                                                                                                               |
-| Operator               | Each site's cluster, its own namespace  | `tmprl-connector`       | metrics 8080 (`metrics.port`), probes 8081 (`probes.port`)                                                                        |
-| Task Jobs              | Each site's cluster, the task namespace | created by the operator | nothing                                                                                                                           |
+The charts install these.
+
+| Component            | Runs in                                 | Chart                   | Listens on                                                                                                                        |
+| -------------------- | --------------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Control plane        | Platform                                | `tmprl-connector-api`   | gRPC 8443 (`controlplane.service.port`), auth HTTPS 8444 (`controlplane.auth.port`), health HTTP 8081 (`controlplane.healthPort`) |
+| Control plane worker | Platform                                | `tmprl-connector-api`   | health HTTP 8082 (`controlplane.worker.healthPort`)                                                                               |
+| Migrate Job          | Platform, on install and upgrade        | `tmprl-connector-api`   | nothing                                                                                                                           |
+| Bootstrap Job        | Platform, on install and upgrade        | `tmprl-connector-api`   | nothing                                                                                                                           |
+| Data plane           | Platform                                | `tmprl-connector-api`   | gRPC 9443 (`dataplane.service.port`), health HTTP 9081 (`dataplane.healthPort`)                                                   |
+| Operator             | Each site's cluster, its own namespace  | `tmprl-connector`       | metrics 8080 (`metrics.port`), probes 8081 (`probes.port`)                                                                        |
+| Task Jobs            | Each site's cluster, the task namespace | created by the operator | nothing                                                                                                                           |
+
+## What you supply
+
+The charts don't install or manage these; the person in the "Supplied by" column provides them before installing.
+
+| What                                      | Supplied by    | Runs in                                    | Notes                                                                                  |
+| ----------------------------------------- | -------------- | ------------------------------------------ | -------------------------------------------------------------------------------------- |
+| Dex                                       | platform admin | Platform, its own release from Dex's chart | HTTPS 5554, gRPC 5557, telemetry 5558; v2.46.1 or later; no ingress                    |
+| Dex's NetworkPolicy                       | platform admin | Dex's namespace                            | required; see `playbooks/admin/dex-networkpolicy.example.yaml`                         |
+| Control plane Postgres                    | platform admin | anywhere the control plane can reach       | 5432                                                                                   |
+| Dex Postgres                              | platform admin | anywhere Dex can reach                     | 5432; a separate database and role                                                     |
+| Platform Temporal                         | platform admin | self-hosted or Temporal Cloud              | frontend, e.g. 7233, and a namespace                                                   |
+| PKI and the platform's Secrets            | platform admin | the API release's and Dex's namespaces     | see [Trust material the platform holds](#trust-material-the-platform-holds)            |
+| The platform's upstream identity provider | platform admin | anywhere                                   | an OIDC issuer and an OAuth client for Dex                                             |
+| The account's upstream identity providers | customer       | anywhere                                   | registered through the control plane's API; the platform admin registers the first one |
+| The operator's namespace and site Secret  | customer       | site's cluster                             | the site's certificate and key, issued with `ctl sites issue-certificate`              |
+| Task namespace and task ServiceAccount    | customer       | site's cluster                             | Pod Security `restricted`; never the operator's namespace; only if tasks are on        |
+| The site's Temporal and Prometheus        | customer       | site's cluster or anywhere it can reach    | optional; only for task kinds that need Temporal access, with their credentials Secret |
 
 ## Connections
 
