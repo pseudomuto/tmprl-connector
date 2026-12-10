@@ -1,16 +1,12 @@
 package sitedetails
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"net/url"
-	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/pseudomuto/tmprl-connector/internal/taskruntime"
+	"github.com/pseudomuto/tmprl-connector/internal/temporalconn"
 )
 
 const (
@@ -73,64 +69,26 @@ func ConfigFromEnv(getenv func(string) string, window time.Duration) (Config, er
 		return Config{}, fmt.Errorf("%s must be true or false, got %q", taskruntime.EnvTemporalTLS, v)
 	}
 
-	if _, ok, err := cfg.token(taskruntime.FileToken); err != nil {
-		return Config{}, err
-	} else if ok && !cfg.TLS {
-		return Config{}, errors.New("a bearer token needs TLS, but TLS is off")
-	}
-	if !cfg.TLS {
-		// Without TLS, Dial never reads these, so a Site that shares them
-		// expects something the connection wouldn't do.
-		for _, name := range []string{taskruntime.FileTLSCert, taskruntime.FileTLSKey, taskruntime.FileCA} {
-			if _, ok, err := cfg.read(name); err != nil {
-				return Config{}, err
-			} else if ok {
-				return Config{}, fmt.Errorf("%s is set, but TLS is off", name)
-			}
-		}
-	}
 	if cfg.PrometheusURL != "" {
 		u, err := url.Parse(cfg.PrometheusURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			return Config{}, fmt.Errorf("%s must be an http or https URL", taskruntime.EnvPrometheusURL)
 		}
 	}
-	if _, ok, err := cfg.token(taskruntime.FilePromToken); err != nil {
+	if err := cfg.conn().Validate(); err != nil {
 		return Config{}, err
-	} else if ok && !strings.HasPrefix(cfg.PrometheusURL, "https://") {
-		return Config{}, errors.New("a Prometheus token needs an https Prometheus URL")
 	}
 	return cfg, nil
 }
 
-// read returns the contents of name in the credentials directory and
-// whether it's there. A file that's absent is not an error; one that can't be
-// read is. Contents are never logged.
-func (c Config) read(name string) ([]byte, bool, error) {
-	if c.CredentialsDir == "" {
-		return nil, false, nil
+// conn is where Dial connects, with the credentials read from
+// CredentialsDir.
+func (c Config) conn() temporalconn.Config {
+	return temporalconn.Config{
+		HostPort:      c.HostPort,
+		ServerName:    c.ServerName,
+		TLS:           c.TLS,
+		PrometheusURL: c.PrometheusURL,
+		Credentials:   temporalconn.DirCredentials(c.CredentialsDir),
 	}
-	b, err := os.ReadFile(filepath.Join(c.CredentialsDir, name))
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil, false, nil
-	case err != nil:
-		return nil, false, fmt.Errorf("reading %s: %w", name, err)
-	}
-	return b, true, nil
-}
-
-// token returns the trimmed bearer token in name and whether it's there. A
-// file with no token in it is an error, since sending an empty bearer would
-// fail every call in a way that hides the cause.
-func (c Config) token(name string) (string, bool, error) {
-	b, ok, err := c.read(name)
-	if err != nil || !ok {
-		return "", false, err
-	}
-	tok := strings.TrimSpace(string(b))
-	if tok == "" {
-		return "", false, fmt.Errorf("%s is empty", name)
-	}
-	return tok, true, nil
 }
