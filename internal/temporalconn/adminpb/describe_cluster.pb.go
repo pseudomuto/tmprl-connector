@@ -363,8 +363,8 @@ const file_temporal_server_api_adminservice_v1_describe_cluster_proto_rawDesc = 
 	"\x05rings\x18\x03 \x03(\v2T.temporal.server.api.adminservice.v1.DescribeClusterResponse.MembershipInfo.RingInfoR\x05rings\x1aA\n" +
 	"\bRingInfo\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12!\n" +
-	"\fmember_count\x18\x02 \x01(\x05R\vmemberCountX\x02B\xc5\x02\n" +
-	"'com.temporal.server.api.adminservice.v1B\x14DescribeClusterProtoP\x01ZPgithub.com/pseudomuto/tmprl-connector/tasks/internal/sitedetails/adminpb;adminpb\xa2\x02\x04TSAA\xaa\x02#Temporal.Server.Api.Adminservice.V1\xca\x02#Temporal\\Server\\Api\\Adminservice\\V1\xe2\x02/Temporal\\Server\\Api\\Adminservice\\V1\\GPBMetadata\xea\x02'Temporal::Server::Api::Adminservice::V1\x92\x03\x00b\beditionsp\xe9\a"
+	"\fmember_count\x18\x02 \x01(\x05R\vmemberCountX\x02B\xc0\x02\n" +
+	"'com.temporal.server.api.adminservice.v1B\x14DescribeClusterProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/internal/temporalconn/adminpb;adminpb\xa2\x02\x04TSAA\xaa\x02#Temporal.Server.Api.Adminservice.V1\xca\x02#Temporal\\Server\\Api\\Adminservice\\V1\xe2\x02/Temporal\\Server\\Api\\Adminservice\\V1\\GPBMetadata\xea\x02'Temporal::Server::Api::Adminservice::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_temporal_server_api_adminservice_v1_describe_cluster_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_temporal_server_api_adminservice_v1_describe_cluster_proto_goTypes = []any{

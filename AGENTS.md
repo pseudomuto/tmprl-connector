@@ -397,8 +397,8 @@ maintainer, not a drive-by fix.
 - Every file sets `features.default_symbol_visibility = STRICT`: messages and enums are local to their file unless
   declared `export`, and nested types can't be exported. Mark a top-level type `export` when another file uses it.
 - buf can't set feature defaults for a whole module, so `features_test.go` in each plane's `api/` and in the `adminpb`
-  mirror (`tasks/internal/sitedetails/adminpb`) checks that every `.proto` declares `STRICT` and that no field has
-  implicit presence. A new proto package needs a blank import there.
+  mirror (`internal/temporalconn/adminpb`) checks that every `.proto` declares `STRICT` and that no field has implicit
+  presence. A new proto package needs a blank import there.
 - Follow [1-1-1](https://protobuf.dev/best-practices/1-1-1/) where it makes sense: one top-level message, enum, service,
   or extension per file, named for it in snake_case (`provider.proto` holds `Provider`).
 - An RPC's request and response share one file named for the RPC (`create_provider.proto` holds `CreateProviderRequest`

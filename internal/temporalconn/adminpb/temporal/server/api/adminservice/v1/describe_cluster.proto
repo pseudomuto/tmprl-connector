@@ -3,7 +3,7 @@ edition = "2024";
 package temporal.server.api.adminservice.v1;
 
 option features.default_symbol_visibility = STRICT;
-option go_package = "github.com/pseudomuto/tmprl-connector/tasks/internal/sitedetails/adminpb;adminpb";
+option go_package = "github.com/pseudomuto/tmprl-connector/internal/temporalconn/adminpb;adminpb";
 
 // DescribeClusterRequest mirrors the server's request. The field numbers are
 // the server's at v1.32.2.

@@ -120,7 +120,7 @@ commands:
       # buf generate never deletes, so a moved or removed proto would leave its
       # old *.pb.go behind, still compiling and invisible to the stale-files
       # check. Start from a clean slate.
-      find controlplane/api dataplane/api tasks/internal/sitedetails/adminpb -name '*.pb.go' -delete
+      find controlplane/api dataplane/api internal/temporalconn/adminpb -name '*.pb.go' -delete
       buf generate
       # Same for the store's query code: sqlc doesn't remove the output of a
       # deleted query file.

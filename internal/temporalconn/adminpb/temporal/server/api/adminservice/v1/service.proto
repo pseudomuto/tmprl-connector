@@ -5,7 +5,7 @@ package temporal.server.api.adminservice.v1;
 import "temporal/server/api/adminservice/v1/describe_cluster.proto";
 
 option features.default_symbol_visibility = STRICT;
-option go_package = "github.com/pseudomuto/tmprl-connector/tasks/internal/sitedetails/adminpb;adminpb";
+option go_package = "github.com/pseudomuto/tmprl-connector/internal/temporalconn/adminpb;adminpb";
 
 // AdminService mirrors the Temporal server's admin API, keeping only the
 // method the get-site-details report calls. The package and names match the

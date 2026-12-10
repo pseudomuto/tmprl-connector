@@ -6,7 +6,7 @@ import (
 
 	"google.golang.org/grpc"
 
-	"github.com/pseudomuto/tmprl-connector/tasks/internal/sitedetails/adminpb"
+	"github.com/pseudomuto/tmprl-connector/internal/temporalconn/adminpb"
 )
 
 // adminNodeCounter counts nodes with the server's AdminService, through the

@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"testing"
 
-	_ "github.com/pseudomuto/tmprl-connector/tasks/internal/sitedetails/adminpb"
+	_ "github.com/pseudomuto/tmprl-connector/internal/temporalconn/adminpb"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"

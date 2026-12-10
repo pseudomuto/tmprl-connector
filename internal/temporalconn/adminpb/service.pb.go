@@ -26,8 +26,8 @@ const file_temporal_server_api_adminservice_v1_service_proto_rawDesc = "" +
 	"\n" +
 	"1temporal/server/api/adminservice/v1/service.proto\x12#temporal.server.api.adminservice.v1\x1a:temporal/server/api/adminservice/v1/describe_cluster.proto2\x9f\x01\n" +
 	"\fAdminService\x12\x8e\x01\n" +
-	"\x0fDescribeCluster\x12;.temporal.server.api.adminservice.v1.DescribeClusterRequest\x1a<.temporal.server.api.adminservice.v1.DescribeClusterResponse\"\x00B\xbd\x02\n" +
-	"'com.temporal.server.api.adminservice.v1B\fServiceProtoP\x01ZPgithub.com/pseudomuto/tmprl-connector/tasks/internal/sitedetails/adminpb;adminpb\xa2\x02\x04TSAA\xaa\x02#Temporal.Server.Api.Adminservice.V1\xca\x02#Temporal\\Server\\Api\\Adminservice\\V1\xe2\x02/Temporal\\Server\\Api\\Adminservice\\V1\\GPBMetadata\xea\x02'Temporal::Server::Api::Adminservice::V1\x92\x03\x00b\beditionsp\xe9\a"
+	"\x0fDescribeCluster\x12;.temporal.server.api.adminservice.v1.DescribeClusterRequest\x1a<.temporal.server.api.adminservice.v1.DescribeClusterResponse\"\x00B\xb8\x02\n" +
+	"'com.temporal.server.api.adminservice.v1B\fServiceProtoP\x01ZKgithub.com/pseudomuto/tmprl-connector/internal/temporalconn/adminpb;adminpb\xa2\x02\x04TSAA\xaa\x02#Temporal.Server.Api.Adminservice.V1\xca\x02#Temporal\\Server\\Api\\Adminservice\\V1\xe2\x02/Temporal\\Server\\Api\\Adminservice\\V1\\GPBMetadata\xea\x02'Temporal::Server::Api::Adminservice::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_temporal_server_api_adminservice_v1_service_proto_goTypes = []any{
 	(*DescribeClusterRequest)(nil),  // 0: temporal.server.api.adminservice.v1.DescribeClusterRequest

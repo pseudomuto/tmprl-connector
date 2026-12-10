@@ -9,4 +9,8 @@
 // the frontend is only sent over TLS. A Prometheus token is only sent to the
 // configured https host, and redirects aren't followed, so the token never
 // reaches another server. Credentials' contents are never logged.
+//
+// The adminpb subpackage mirrors the few messages of the Temporal server's
+// AdminService that callers read; see the sitedetails package doc for why
+// it's a mirror.
 package temporalconn
