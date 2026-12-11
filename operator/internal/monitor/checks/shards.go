@@ -17,23 +17,30 @@ func (shards) Run(ctx context.Context, t Target) Result {
 
 	total, ok, err := t.scalar(ctx, "sum("+t.metric("numshards_gauge")+")")
 	if err != nil {
-		return Result{State: sitehealth.Unknown, Reason: reasonQueryFailed}
+		return queryFailed(err)
 	}
 	if !ok || total <= 0 {
 		return Result{State: sitehealth.Unknown, Reason: "no shard metrics"}
 	}
 
-	// The removed counter doesn't exist until a shard is lost, so no series
-	// means none were.
+	// A host that gives up a shard counts it removed; a host that takes one
+	// over, including from a host that crashed (which counts nothing), counts
+	// it created. Neither counter exists until it first moves, so no series
+	// means none did.
 	removed, _, err := t.scalar(ctx, "sum(increase("+t.metric("sharditem_removed_count")+"[5m])) or vector(0)")
 	if err != nil {
-		return Result{State: sitehealth.Unknown, Reason: reasonQueryFailed}
+		return queryFailed(err)
 	}
+	acquired, _, err := t.scalar(ctx, "sum(increase("+t.metric("sharditem_created_count")+"[5m])) or vector(0)")
+	if err != nil {
+		return queryFailed(err)
+	}
+	moved := max(removed, acquired)
 
 	switch {
-	case removed >= total:
-		return Result{State: sitehealth.Unhealthy, Reason: "most shards moved recently"}
-	case removed >= 1:
+	case moved >= total:
+		return Result{State: sitehealth.Unhealthy, Reason: "every shard moved recently"}
+	case moved >= 1:
 		return Result{State: sitehealth.Degraded, Reason: "shards are moving between hosts"}
 	default:
 		return Result{State: sitehealth.Healthy, Reason: "shard ownership is stable"}

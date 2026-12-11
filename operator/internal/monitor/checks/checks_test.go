@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/api/workflowservice/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/pseudomuto/tmprl-connector/internal/sitehealth"
 	"github.com/pseudomuto/tmprl-connector/internal/temporalconn/adminpb"
@@ -117,7 +119,7 @@ func TestFrontend(t *testing.T) {
 			t.Parallel()
 
 			got := check(t, "frontend").Run(t.Context(), checks.Target{Frontend: fakeFrontend{err: tt.err}})
-			require.Equal(t, tt.want, got)
+			requireResult(t, tt.want, got)
 		})
 	}
 }
@@ -154,13 +156,20 @@ func TestMembership(t *testing.T) {
 			rings: map[string]int32{"frontend": 0, "history": 0, "matching": 1},
 			want:  result(sitehealth.Unhealthy, "no frontend members"),
 		},
-		{name: "an admin error is unknown", err: errors.New("boom"),
+		{name: "an admin error is unknown", err: status.Error(codes.PermissionDenied, "no"),
 			want: result(sitehealth.Unknown, "cluster membership isn't available")},
+		{name: "a timed out admin call means the frontend isn't answering",
+			err:  status.Error(codes.DeadlineExceeded, "slow"),
+			want: result(sitehealth.Unhealthy, "frontend isn't answering")},
+		{name: "an unavailable frontend isn't answering", err: status.Error(codes.Unavailable, "down"),
+			want: result(sitehealth.Unhealthy, "frontend isn't answering")},
+		{name: "a context deadline means the frontend isn't answering", err: context.DeadlineExceeded,
+			want: result(sitehealth.Unhealthy, "frontend isn't answering")},
 		{
 			name:  "membership changing often is degraded",
 			rings: all,
 			prom:  &fakeProm{values: map[string]float64{"build_information": 1, "membership_changed_count": 11}},
-			want:  result(sitehealth.Degraded, "cluster membership is changing often"),
+			want:  result(sitehealth.Degraded, "history membership is changing often"),
 		},
 		{
 			name:  "ten changes in five minutes is still healthy",
@@ -184,7 +193,7 @@ func TestMembership(t *testing.T) {
 			if tt.prom != nil {
 				target.Prometheus = tt.prom
 			}
-			require.Equal(t, tt.want, check(t, "membership").Run(t.Context(), target))
+			requireResult(t, tt.want, check(t, "membership").Run(t.Context(), target))
 		})
 	}
 }
@@ -216,7 +225,7 @@ func TestPrometheusPreflight(t *testing.T) {
 				if tt.prom != nil {
 					target.Prometheus = tt.prom
 				}
-				require.Equal(t, tt.want, check(t, name).Run(t.Context(), target))
+				requireResult(t, tt.want, check(t, name).Run(t.Context(), target))
 			})
 		}
 	}
@@ -262,7 +271,7 @@ func TestPersistence(t *testing.T) {
 			}
 			prom := &fakeProm{values: values}
 			got := check(t, "persistence").Run(t.Context(), checks.Target{Prometheus: prom, Selector: selector})
-			require.Equal(t, tt.want, got)
+			requireResult(t, tt.want, got)
 			requireSelectorInEveryQuery(t, prom)
 		})
 	}
@@ -283,7 +292,13 @@ func TestShards(t *testing.T) {
 			want:   result(sitehealth.Degraded, "shards are moving between hosts")},
 		{name: "every shard removed is unhealthy",
 			values: map[string]float64{"numshards_gauge": 4, "sharditem_removed_count": 4},
-			want:   result(sitehealth.Unhealthy, "most shards moved recently")},
+			want:   result(sitehealth.Unhealthy, "every shard moved recently")},
+		{name: "acquired shards are moving",
+			values: map[string]float64{"numshards_gauge": 4, "sharditem_created_count": 1},
+			want:   result(sitehealth.Degraded, "shards are moving between hosts")},
+		{name: "every shard acquired is unhealthy",
+			values: map[string]float64{"numshards_gauge": 4, "sharditem_created_count": 4},
+			want:   result(sitehealth.Unhealthy, "every shard moved recently")},
 		{name: "no shard total is unknown", values: map[string]float64{},
 			want: result(sitehealth.Unknown, "no shard metrics")},
 	}
@@ -295,7 +310,7 @@ func TestShards(t *testing.T) {
 			tt.values["build_information"] = 1
 			prom := &fakeProm{values: tt.values}
 			got := check(t, "shards").Run(t.Context(), checks.Target{Prometheus: prom, Selector: selector})
-			require.Equal(t, tt.want, got)
+			requireResult(t, tt.want, got)
 			requireSelectorInEveryQuery(t, prom)
 		})
 	}
@@ -327,7 +342,7 @@ func TestBacklog(t *testing.T) {
 			}
 			prom := &fakeProm{values: values}
 			got := check(t, "backlog").Run(t.Context(), checks.Target{Prometheus: prom, Selector: selector})
-			require.Equal(t, tt.want, got)
+			requireResult(t, tt.want, got)
 			requireSelectorInEveryQuery(t, prom)
 		})
 	}
@@ -358,4 +373,89 @@ func requireSelectorInEveryQuery(t *testing.T, prom *fakeProm) {
 	for _, q := range prom.queries {
 		require.Contains(t, q, selector, "query %q lacks the selector", q)
 	}
+}
+
+func TestMembershipFlappingIsPerHost(t *testing.T) {
+	t.Parallel()
+
+	prom := &fakeProm{values: map[string]float64{"build_information": 1}}
+	target := checks.Target{
+		Admin:      fakeAdmin{rings: map[string]int32{"frontend": 1, "history": 1, "matching": 1}},
+		Prometheus: prom,
+		Selector:   selector,
+	}
+	check(t, "membership").Run(t.Context(), target)
+
+	require.Contains(t, strings.Join(prom.queries, "\n"), "max(increase(membership_changed_count{"+selector+"}[5m]))")
+}
+
+func TestCauses(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a failed frontend call carries its cause", func(t *testing.T) {
+		t.Parallel()
+
+		got := check(t, "frontend").Run(t.Context(), checks.Target{Frontend: fakeFrontend{err: errors.New("refused")}})
+		require.ErrorContains(t, got.Cause, "refused")
+	})
+
+	t.Run("a failed query carries its cause", func(t *testing.T) {
+		t.Parallel()
+
+		got := check(t, "backlog").Run(t.Context(), checks.Target{Prometheus: &fakeProm{err: errors.New("503")}})
+		require.ErrorContains(t, got.Cause, "503")
+	})
+
+	t.Run("a healthy check has no cause", func(t *testing.T) {
+		t.Parallel()
+
+		got := check(t, "frontend").Run(t.Context(), checks.Target{Frontend: fakeFrontend{}})
+		require.NoError(t, got.Cause)
+	})
+}
+
+func TestWithPreflight(t *testing.T) {
+	t.Parallel()
+
+	t.Run("the metrics check runs once for every Prometheus check", func(t *testing.T) {
+		t.Parallel()
+
+		prom := &fakeProm{values: map[string]float64{"build_information": 1, "numshards_gauge": 4}}
+		target := checks.WithPreflight(t.Context(), checks.Target{Prometheus: prom, Selector: selector})
+		for _, name := range []string{"persistence", "shards", "backlog"} {
+			check(t, name).Run(t.Context(), target)
+		}
+		require.Equal(t, 1, countQueries(prom, "build_information"))
+	})
+
+	t.Run("no metrics for the cluster skips every Prometheus check", func(t *testing.T) {
+		t.Parallel()
+
+		prom := &fakeProm{values: map[string]float64{}}
+		target := checks.WithPreflight(t.Context(), checks.Target{Prometheus: prom, Selector: selector})
+		for _, name := range []string{"persistence", "shards", "backlog"} {
+			requireResult(t, result(sitehealth.Unknown, "no metrics for this cluster"), check(t, name).Run(t.Context(), target))
+		}
+		require.Equal(t, 1, countQueries(prom, ""))
+	})
+}
+
+// requireResult compares a result's state and reason; causes are checked
+// separately.
+func requireResult(t *testing.T, want, got checks.Result) {
+	t.Helper()
+
+	require.Equal(t, want, checks.Result{State: got.State, Reason: got.Reason})
+}
+
+func countQueries(prom *fakeProm, substr string) int {
+	prom.mu.Lock()
+	defer prom.mu.Unlock()
+	n := 0
+	for _, q := range prom.queries {
+		if strings.Contains(q, substr) {
+			n++
+		}
+	}
+	return n
 }

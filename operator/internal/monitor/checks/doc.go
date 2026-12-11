@@ -4,20 +4,26 @@
 //
 //   - frontend: GetSystemInfo answers.
 //   - membership: DescribeCluster shows members for frontend, history, and
-//     matching; with Prometheus, membership_changed_count rising more than 10
-//     in 5m is DEGRADED.
+//     matching; with Prometheus, membership_changed_count (emitted only by
+//     history hosts) rising more than 10 in 5m on any one host is DEGRADED.
 //   - persistence: p99 of persistence_latency_bucket over 2m (DEGRADED over
 //     1s, UNHEALTHY over 5s) and persistence_errors over persistence_requests
 //     (DEGRADED over 1%, UNHEALTHY over 10%).
-//   - shards: sharditem_removed_count rising over 5m (DEGRADED for any,
-//     UNHEALTHY for as many as numshards_gauge sums to). The removed counter
-//     doesn't exist until a shard is lost, so its absence counts as zero.
+//   - shards: shards moved in 5m, the larger of sharditem_removed_count (a
+//     host gave one up) and sharditem_created_count (a host took one over,
+//     including from one that crashed): DEGRADED for any, UNHEALTHY for as
+//     many as numshards_gauge sums to. A full restart moves every shard, so
+//     it reads UNHEALTHY for 5m. Neither counter exists until a shard first
+//     moves, so absence counts as zero.
 //   - backlog: approximate_backlog_age_seconds (DEGRADED over 60s, UNHEALTHY
 //     over 300s).
 //
 // The Prometheus checks first make sure Prometheus has this cluster's
 // metrics (build_information under the Site's selector), so a Prometheus
-// that scrapes another cluster reports UNKNOWN, never HEALTHY. The metric
+// that scrapes another cluster reports UNKNOWN, never HEALTHY; WithPreflight
+// runs that query once for every check in a run. A frontend that can't be
+// reached in time (a deadline or Unavailable) is UNHEALTHY, from both the
+// frontend and membership checks. The metric
 // names were confirmed against Temporal server 1.32.3 in the kind dev
 // cluster's site Temporal; the thresholds are opinionated defaults.
 package checks

@@ -20,7 +20,7 @@ func (backlog) Run(ctx context.Context, t Target) Result {
 	age, ok, err := t.scalar(ctx, "max("+t.metric("approximate_backlog_age_seconds")+")")
 	switch {
 	case err != nil:
-		return Result{State: sitehealth.Unknown, Reason: reasonQueryFailed}
+		return queryFailed(err)
 	case !ok:
 		return Result{State: sitehealth.Healthy, Reason: "no task queue backlog"}
 	case age > badlyBackedUpAge:

@@ -24,7 +24,7 @@ func (persistence) Run(ctx context.Context, t Target) Result {
 	p99, ok, err := t.scalar(ctx,
 		"histogram_quantile(0.99, sum by (le) (rate("+t.metric("persistence_latency_bucket")+"[2m])))")
 	if err != nil {
-		return Result{State: sitehealth.Unknown, Reason: reasonQueryFailed}
+		return queryFailed(err)
 	}
 	if !ok || math.IsNaN(p99) {
 		return Result{State: sitehealth.Unknown, Reason: "no persistence traffic"}
@@ -33,7 +33,7 @@ func (persistence) Run(ctx context.Context, t Target) Result {
 	errRatio, _, err := t.scalar(ctx, "(sum(rate("+t.metric("persistence_errors")+"[2m])) or vector(0)) / sum(rate("+
 		t.metric("persistence_requests")+"[2m]))")
 	if err != nil {
-		return Result{State: sitehealth.Unknown, Reason: reasonQueryFailed}
+		return queryFailed(err)
 	}
 	if math.IsNaN(errRatio) {
 		errRatio = 0
