@@ -120,9 +120,22 @@ export_secret() {
   echo "wrote $file"
 }
 
+# prometheus_config deployed|wanted prints the name of the Prometheus ConfigMap the cluster's Deployment mounts, or
+# the one hack/cluster/infra generates now. The name carries a hash of prometheus.yml, so they differ exactly when
+# the config changed since the last `up`, which a running Prometheus would never pick up on its own.
+prometheus_config() {
+  case $1 in
+    deployed)
+      kc -n "$ns" get deployment prometheus \
+        -o jsonpath='{.spec.template.spec.volumes[?(@.name=="config")].configMap.name}' 2>/dev/null
+      ;;
+    wanted) kubectl kustomize hack/cluster/infra | awk '/^  name: prometheus-[a-z0-9]+$/ { print $2; exit }' ;;
+  esac
+}
+
 # met reports whether the infrastructure is up: the cluster (with the data plane's and auth listener's port mappings,
-# and CoreDNS's rewrite for the upstream Dex), the registry, cert-manager, the PKI, Temporal, Postgres (with Dex's
-# database Secret), the platform client Secret, and the exported certs.
+# and CoreDNS's rewrite for the upstream Dex), the registry, cert-manager, the PKI, Temporal, Prometheus (running the
+# current prometheus.yml), Postgres (with Dex's database Secret), the platform client Secret, and the exported certs.
 # `certificate --all` can't tell that a newly added Certificate was never applied, so new exported certs and Secrets
 # must be checked here too, or an existing cluster never picks them up. It's quiet, since dev runs it on every `dev up`.
 met() {
@@ -141,6 +154,8 @@ met() {
     kc -n cert-manager wait --for=condition=Available deployment --all --timeout=5s >/dev/null 2>&1 &&
     kc -n "$ns" wait --for=condition=Ready certificate --all --timeout=5s >/dev/null 2>&1 &&
     kc -n "$ns" wait --for=condition=Available deployment/temporal --timeout=5s >/dev/null 2>&1 &&
+    kc -n "$ns" wait --for=condition=Available deployment/prometheus --timeout=5s >/dev/null 2>&1 &&
+    [[ "$(prometheus_config deployed)" == "$(prometheus_config wanted)" ]] &&
     kc -n "$ns" wait --for=condition=Available deployment/postgres --timeout=5s >/dev/null 2>&1 &&
     kc -n "$ns" get secret dex-database >/dev/null 2>&1 &&
     kc -n "$ns" get secret platform-client >/dev/null 2>&1 &&
