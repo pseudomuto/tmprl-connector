@@ -10,11 +10,14 @@
 //     1s, UNHEALTHY over 5s) and persistence_errors over persistence_requests
 //     (DEGRADED over 1%, UNHEALTHY over 10%).
 //   - shards: shards moved in 5m, the larger of sharditem_removed_count (a
-//     host gave one up) and sharditem_created_count (a host took one over,
-//     including from one that crashed): DEGRADED for any, UNHEALTHY for as
-//     many as numshards_gauge sums to. A full restart moves every shard, so
-//     it reads UNHEALTHY for 5m. Neither counter exists until a shard first
-//     moves, so absence counts as zero.
+//     host gave one up) and sharditem_created_count (a host took one over):
+//     DEGRADED for any, UNHEALTHY for as many as numshards_gauge sums to.
+//     increase() only sees a counter grow within one process, so a host
+//     that crashes in a multi-host cluster shows up through the hosts that
+//     take over its shards, but a restarted host's own startup acquisitions
+//     (a new series) don't: a single history host restarting, or a full
+//     restart, isn't seen here. Membership covers a history outage. Neither
+//     counter exists until a shard first moves, so absence counts as zero.
 //   - backlog: approximate_backlog_age_seconds (DEGRADED over 60s, UNHEALTHY
 //     over 300s).
 //

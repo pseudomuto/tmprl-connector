@@ -25,8 +25,10 @@ func (shards) Run(ctx context.Context, t Target) Result {
 
 	// A host that gives up a shard counts it removed; a host that takes one
 	// over, including from a host that crashed (which counts nothing), counts
-	// it created. Neither counter exists until it first moves, so no series
-	// means none did.
+	// it created. increase() only sees growth within one process, so a
+	// restarted host's startup acquisitions don't count (see the package
+	// doc). Neither counter exists until it first moves, so no series means
+	// none did.
 	removed, _, err := t.scalar(ctx, "sum(increase("+t.metric("sharditem_removed_count")+"[5m])) or vector(0)")
 	if err != nil {
 		return queryFailed(err)

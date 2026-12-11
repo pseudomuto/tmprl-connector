@@ -361,13 +361,13 @@ spec:
 
 Within a few runs, `kubectl get sitehealth <site> -o yaml` lists each check:
 
-| Check         | Healthy when                                                                                                                |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `frontend`    | the frontend answers; one that can't be reached in time is unhealthy                                                        |
-| `membership`  | frontend, history, and matching each have members, and no history host saw more than 10 membership changes in 5m            |
-| `persistence` | p99 persistence latency is at most 1s (unhealthy over 5s) and errors at most 1% (unhealthy over 10%)                        |
-| `shards`      | no shards moved between hosts in the last 5m, given up or taken over (unhealthy when they all did, as after a full restart) |
-| `backlog`     | the oldest task queue backlog is at most 60s old (unhealthy over 300s)                                                      |
+| Check         | Healthy when                                                                                                                                                                                                                                                                                   |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `frontend`    | the frontend answers; one that can't be reached in time is unhealthy                                                                                                                                                                                                                           |
+| `membership`  | frontend, history, and matching each have members, and no history host saw more than 10 membership changes in 5m                                                                                                                                                                               |
+| `persistence` | p99 persistence latency is at most 1s (unhealthy over 5s) and errors at most 1% (unhealthy over 10%)                                                                                                                                                                                           |
+| `shards`      | no shards moved between running hosts in the last 5m, given up or taken over (unhealthy when they all did); a crashed host shows up through the hosts that take over its shards, but a restart of a single history host or of the whole cluster doesn't (`membership` covers a history outage) |
+| `backlog`     | the oldest task queue backlog is at most 60s old (unhealthy over 300s)                                                                                                                                                                                                                         |
 
 The Temporal credentials need permission to call `GetSystemInfo` and the admin API's `DescribeCluster`; without the
 latter, `membership` reports `UNKNOWN`. If the Prometheus scrapes more than one Temporal cluster, set
