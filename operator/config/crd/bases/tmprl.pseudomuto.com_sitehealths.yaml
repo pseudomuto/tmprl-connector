@@ -1,0 +1,110 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: sitehealths.tmprl.pseudomuto.com
+spec:
+  group: tmprl.pseudomuto.com
+  names:
+    kind: SiteHealth
+    listKind: SiteHealthList
+    plural: sitehealths
+    singular: sitehealth
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.observedTime
+      name: Observed
+      type: date
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          SiteHealth is the site health monitor's view of one Site's Temporal
+          cluster. It has the same name as its Site, which owns it, and the
+          monitor is its only writer; the operator relays it to the control
+          plane on the Site's heartbeat.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          status:
+            description: |-
+              SiteHealthStatus is the latest result of the site health monitor's
+              checks on a Site's Temporal cluster. The overall state isn't stored:
+              it's always derived from the checks (internal/sitehealth).
+            properties:
+              checks:
+                description: Checks are the monitor's checks, each with its latest
+                  result.
+                items:
+                  description: SiteHealthCheck is one check's latest result.
+                  properties:
+                    lastTransitionTime:
+                      description: LastTransitionTime is when State last changed.
+                      format: date-time
+                      type: string
+                    name:
+                      description: Name identifies the check, such as frontend or
+                        persistence.
+                      pattern: ^[a-z][a-z0-9-]{0,62}$
+                      type: string
+                    reason:
+                      description: |-
+                        Reason says why the check is in its state. It's a fixed string per
+                        outcome, never an address, hostname, or raw error.
+                      maxLength: 256
+                      type: string
+                    state:
+                      description: State is the check's result.
+                      enum:
+                      - UNKNOWN
+                      - HEALTHY
+                      - DEGRADED
+                      - UNHEALTHY
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - name
+                  - state
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              observedTime:
+                description: |-
+                  ObservedTime is when the monitor last ran the checks. The operator
+                  treats results older than a minute as stale.
+                format: date-time
+                type: string
+            type: object
+        type: object
+        x-kubernetes-validations:
+        - message: 'metadata.name must be a DNS label: at most 63 lowercase letters,
+            digits, and hyphens'
+          rule: self.metadata.name.size() <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
+    served: true
+    storage: true
+    subresources:
+      status: {}
