@@ -45,12 +45,24 @@ func TestSiteHealthValidation(t *testing.T) {
 			wantField: "status.checks[0].name",
 		},
 		{
-			name: "a reason past 256 characters is rejected",
+			name: "a reason of the most characters allowed is valid",
 			checks: []v1alpha1.SiteHealthCheck{{
 				Name: "frontend", State: string(sitehealth.Degraded),
-				Reason: strings.Repeat("r", 257), LastTransitionTime: metav1.Now(),
+				Reason: strings.Repeat("r", sitehealth.MaxReasonChars), LastTransitionTime: metav1.Now(),
+			}},
+		},
+		{
+			name: "a reason past the most characters allowed is rejected",
+			checks: []v1alpha1.SiteHealthCheck{{
+				Name: "frontend", State: string(sitehealth.Degraded),
+				Reason: strings.Repeat("r", sitehealth.MaxReasonChars+1), LastTransitionTime: metav1.Now(),
 			}},
 			wantField: "status.checks[0].reason",
+		},
+		{
+			name:      "a state in the wrong case is rejected",
+			checks:    []v1alpha1.SiteHealthCheck{check("frontend", "healthy")},
+			wantField: "status.checks[0].state",
 		},
 		{
 			name:      "two checks with the same name are rejected",
@@ -58,9 +70,9 @@ func TestSiteHealthValidation(t *testing.T) {
 			wantField: "status.checks[1]",
 		},
 		{
-			name: "more than 32 checks are rejected",
+			name: "more checks than allowed are rejected",
 			checks: func() []v1alpha1.SiteHealthCheck {
-				out := make([]v1alpha1.SiteHealthCheck, 33)
+				out := make([]v1alpha1.SiteHealthCheck, sitehealth.MaxChecks+1)
 				for i := range out {
 					out[i] = check(fmt.Sprintf("check-%d", i), string(sitehealth.Healthy))
 				}
@@ -70,8 +82,19 @@ func TestSiteHealthValidation(t *testing.T) {
 		},
 	}
 
-	// Every state the shared rules know is accepted, which pins the CRD's
-	// enum to internal/sitehealth.
+	// Every state the shared rules know is accepted, and the most checks
+	// they allow, which pins the CRD's enum and limit to internal/sitehealth.
+	tests = append(tests, struct {
+		name      string
+		checks    []v1alpha1.SiteHealthCheck
+		wantField string
+	}{name: "the most checks allowed is valid", checks: func() []v1alpha1.SiteHealthCheck {
+		out := make([]v1alpha1.SiteHealthCheck, sitehealth.MaxChecks)
+		for i := range out {
+			out[i] = check(fmt.Sprintf("check-%d", i), string(sitehealth.Healthy))
+		}
+		return out
+	}()})
 	for _, s := range sitehealth.States() {
 		tests = append(tests, struct {
 			name      string

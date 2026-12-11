@@ -143,6 +143,27 @@ func TestCopy(t *testing.T) {
 		}, 2*time.Second, tick)
 	})
 
+	t.Run("a foreign secret with the copy's name survives the site's deletion", func(t *testing.T) {
+		t.Parallel()
+
+		foreign := &corev1.Secret{
+			Namespace: monitorNamespace,
+			Name:      monitorcreds.SecretName("foreign-deleted"),
+			Data:      map[string][]byte{"mine": []byte("keep")},
+		}
+		require.NoError(t, k8sClient.Create(t.Context(), foreign))
+		t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), foreign) })
+
+		createSource(t, "src-foreign-deleted", map[string][]byte{"token": []byte("t")})
+		site := createSite(t, "foreign-deleted", "src-foreign-deleted", true)
+		require.NoError(t, k8sClient.Delete(t.Context(), site))
+
+		require.Never(t, func() bool {
+			var got corev1.Secret
+			return k8sClient.Get(t.Context(), client.ObjectKeyFromObject(foreign), &got) != nil
+		}, 2*time.Second, tick)
+	})
+
 	t.Run("two sites sharing a source each get their own copy", func(t *testing.T) {
 		t.Parallel()
 
