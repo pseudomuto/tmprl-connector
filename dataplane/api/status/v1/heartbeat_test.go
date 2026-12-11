@@ -68,6 +68,30 @@ func TestHeartbeatRequestValidation(t *testing.T) {
 			wantErr: true,
 			field:   "allowed_images",
 		},
+		{name: "no health", req: status.HeartbeatRequest_builder{}.Build()},
+		{name: "one healthy check with a zero age", req: withHealth(durationpb.New(0), check("frontend", status.HealthState_HEALTH_STATE_HEALTHY, "ok"))},
+		{name: "32 checks", req: withHealth(durationpb.New(time.Second), checks(32)...)},
+		{name: "a 256 character reason",
+			req: withHealth(durationpb.New(0), check("frontend", status.HealthState_HEALTH_STATE_DEGRADED, strings.Repeat("é", 256)))},
+		{name: "no checks", req: withHealth(durationpb.New(0)), wantErr: true, field: "health"},
+		{name: "33 checks", req: withHealth(durationpb.New(0), checks(33)...), wantErr: true, field: "health"},
+		{name: "no age", req: withHealth(nil, check("frontend", status.HealthState_HEALTH_STATE_HEALTHY, "")),
+			wantErr: true, field: "health"},
+		{name: "a negative age", req: withHealth(durationpb.New(-time.Second), check("frontend", status.HealthState_HEALTH_STATE_HEALTHY, "")),
+			wantErr: true, field: "health"},
+		{name: "an uppercase check name", req: withHealth(durationpb.New(0), check("Frontend", status.HealthState_HEALTH_STATE_HEALTHY, "")),
+			wantErr: true, field: "health"},
+		{name: "no check name", req: withHealth(durationpb.New(0), status.SiteHealth_Check_builder{
+			State: status.HealthState_HEALTH_STATE_HEALTHY.Enum()}.Build()), wantErr: true, field: "health"},
+		{name: "an unspecified state", req: withHealth(durationpb.New(0), check("frontend", status.HealthState_HEALTH_STATE_UNSPECIFIED, "")),
+			wantErr: true, field: "health"},
+		{name: "no state", req: withHealth(durationpb.New(0), status.SiteHealth_Check_builder{Name: new("frontend")}.Build()),
+			wantErr: true, field: "health"},
+		{name: "an undefined state", req: withHealth(durationpb.New(0), check("frontend", status.HealthState(99), "")),
+			wantErr: true, field: "health"},
+		{name: "a 257 character reason",
+			req:     withHealth(durationpb.New(0), check("frontend", status.HealthState_HEALTH_STATE_DEGRADED, strings.Repeat("é", 257))),
+			wantErr: true, field: "health"},
 	}
 
 	for _, tt := range tests {
@@ -120,4 +144,25 @@ func TestHeartbeatResponseCarriesDeliveries(t *testing.T) {
 	require.Equal(t, "pods", resp.GetTasks()[0].GetPermissions()[0].GetResource())
 	require.Equal(t, time.Hour, resp.GetTasks()[0].GetRetention().AsDuration())
 	require.Equal(t, []string{"t2"}, resp.GetCancelTaskIds())
+}
+
+// withHealth returns a heartbeat carrying health with age and checks; a nil
+// age leaves it unset.
+func withHealth(age *durationpb.Duration, checks ...*status.SiteHealth_Check) *status.HeartbeatRequest {
+	return status.HeartbeatRequest_builder{
+		Health: status.SiteHealth_builder{Age: age, Checks: checks}.Build(),
+	}.Build()
+}
+
+func check(name string, state status.HealthState, reason string) *status.SiteHealth_Check {
+	return status.SiteHealth_Check_builder{Name: new(name), State: state.Enum(), Reason: new(reason)}.Build()
+}
+
+// checks returns n healthy checks with distinct names.
+func checks(n int) []*status.SiteHealth_Check {
+	out := make([]*status.SiteHealth_Check, n)
+	for i := range out {
+		out[i] = check(fmt.Sprintf("check-%d", i), status.HealthState_HEALTH_STATE_HEALTHY, "")
+	}
+	return out
 }

@@ -28,6 +28,7 @@ type HeartbeatRequest struct {
 	xxx_hidden_OperatorVersion *string                `protobuf:"bytes,1,opt,name=operator_version,json=operatorVersion"`
 	xxx_hidden_AllowedImages   []string               `protobuf:"bytes,2,rep,name=allowed_images,json=allowedImages"`
 	xxx_hidden_TasksEnabled    bool                   `protobuf:"varint,3,opt,name=tasks_enabled,json=tasksEnabled"`
+	xxx_hidden_Health          *SiteHealth            `protobuf:"bytes,4,opt,name=health"`
 	XXX_raceDetectHookData     protoimpl.RaceDetectHookData
 	XXX_presence               [1]uint32
 	unknownFields              protoimpl.UnknownFields
@@ -83,9 +84,16 @@ func (x *HeartbeatRequest) GetTasksEnabled() bool {
 	return false
 }
 
+func (x *HeartbeatRequest) GetHealth() *SiteHealth {
+	if x != nil {
+		return x.xxx_hidden_Health
+	}
+	return nil
+}
+
 func (x *HeartbeatRequest) SetOperatorVersion(v string) {
 	x.xxx_hidden_OperatorVersion = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 3)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 4)
 }
 
 func (x *HeartbeatRequest) SetAllowedImages(v []string) {
@@ -94,7 +102,11 @@ func (x *HeartbeatRequest) SetAllowedImages(v []string) {
 
 func (x *HeartbeatRequest) SetTasksEnabled(v bool) {
 	x.xxx_hidden_TasksEnabled = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 3)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 4)
+}
+
+func (x *HeartbeatRequest) SetHealth(v *SiteHealth) {
+	x.xxx_hidden_Health = v
 }
 
 func (x *HeartbeatRequest) HasOperatorVersion() bool {
@@ -111,6 +123,13 @@ func (x *HeartbeatRequest) HasTasksEnabled() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
 }
 
+func (x *HeartbeatRequest) HasHealth() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Health != nil
+}
+
 func (x *HeartbeatRequest) ClearOperatorVersion() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_OperatorVersion = nil
@@ -119,6 +138,10 @@ func (x *HeartbeatRequest) ClearOperatorVersion() {
 func (x *HeartbeatRequest) ClearTasksEnabled() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
 	x.xxx_hidden_TasksEnabled = false
+}
+
+func (x *HeartbeatRequest) ClearHealth() {
+	x.xxx_hidden_Health = nil
 }
 
 type HeartbeatRequest_builder struct {
@@ -133,6 +156,9 @@ type HeartbeatRequest_builder struct {
 	AllowedImages []string
 	// Whether the operator runs tasks.
 	TasksEnabled *bool
+	// The site health monitor's latest result, when the Site has monitoring
+	// on. Absent means monitoring is off (or the operator predates it).
+	Health *SiteHealth
 }
 
 func (b0 HeartbeatRequest_builder) Build() *HeartbeatRequest {
@@ -140,14 +166,15 @@ func (b0 HeartbeatRequest_builder) Build() *HeartbeatRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.OperatorVersion != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 3)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 4)
 		x.xxx_hidden_OperatorVersion = b.OperatorVersion
 	}
 	x.xxx_hidden_AllowedImages = b.AllowedImages
 	if b.TasksEnabled != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 3)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 4)
 		x.xxx_hidden_TasksEnabled = *b.TasksEnabled
 	}
+	x.xxx_hidden_Health = b.Health
 	return m0
 }
 
@@ -233,11 +260,12 @@ var File_status_v1_heartbeat_proto protoreflect.FileDescriptor
 
 const file_status_v1_heartbeat_proto_rawDesc = "" +
 	"\n" +
-	"\x19status/v1/heartbeat.proto\x12\tstatus.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1estatus/v1/delivered_task.proto\"\xbf\x01\n" +
+	"\x19status/v1/heartbeat.proto\x12\tstatus.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1estatus/v1/delivered_task.proto\x1a\x1bstatus/v1/site_health.proto\"\xee\x01\n" +
 	"\x10HeartbeatRequest\x122\n" +
 	"\x10operator_version\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x18@R\x0foperatorVersion\x12P\n" +
 	"\x0eallowed_images\x18\x02 \x03(\tB)\xbaH&\x92\x01#\x10d\"\x1fr\x1d\x18\x80\x042\x18^.+@sha256:[0-9a-f]{64}$R\rallowedImages\x12#\n" +
-	"\rtasks_enabled\x18\x03 \x01(\bR\ftasksEnabledX\x02\"m\n" +
+	"\rtasks_enabled\x18\x03 \x01(\bR\ftasksEnabled\x12-\n" +
+	"\x06health\x18\x04 \x01(\v2\x15.status.v1.SiteHealthR\x06healthX\x02\"m\n" +
 	"\x11HeartbeatResponse\x12.\n" +
 	"\x05tasks\x18\x01 \x03(\v2\x18.status.v1.DeliveredTaskR\x05tasks\x12&\n" +
 	"\x0fcancel_task_ids\x18\x02 \x03(\tR\rcancelTaskIdsX\x02B\xad\x01\n" +
@@ -248,15 +276,17 @@ var file_status_v1_heartbeat_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_status_v1_heartbeat_proto_goTypes = []any{
 	(*HeartbeatRequest)(nil),  // 0: status.v1.HeartbeatRequest
 	(*HeartbeatResponse)(nil), // 1: status.v1.HeartbeatResponse
-	(*DeliveredTask)(nil),     // 2: status.v1.DeliveredTask
+	(*SiteHealth)(nil),        // 2: status.v1.SiteHealth
+	(*DeliveredTask)(nil),     // 3: status.v1.DeliveredTask
 }
 var file_status_v1_heartbeat_proto_depIdxs = []int32{
-	2, // 0: status.v1.HeartbeatResponse.tasks:type_name -> status.v1.DeliveredTask
-	1, // [1:1] is the sub-list for method output_type
-	1, // [1:1] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	2, // 0: status.v1.HeartbeatRequest.health:type_name -> status.v1.SiteHealth
+	3, // 1: status.v1.HeartbeatResponse.tasks:type_name -> status.v1.DeliveredTask
+	2, // [2:2] is the sub-list for method output_type
+	2, // [2:2] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_status_v1_heartbeat_proto_init() }
@@ -265,6 +295,7 @@ func file_status_v1_heartbeat_proto_init() {
 		return
 	}
 	file_status_v1_delivered_task_proto_init()
+	file_status_v1_site_health_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

@@ -1,0 +1,22 @@
+edition = "2024";
+
+package status.v1;
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1;status";
+
+// HealthState is a site health check's state. It mirrors
+// internal/sitehealth's states, which tests pin it to.
+export enum HealthState {
+  // Never valid on the wire.
+  HEALTH_STATE_UNSPECIFIED = 0;
+
+  // The check couldn't be evaluated.
+  HEALTH_STATE_UNKNOWN = 1;
+
+  HEALTH_STATE_HEALTHY = 2;
+
+  HEALTH_STATE_DEGRADED = 3;
+
+  HEALTH_STATE_UNHEALTHY = 4;
+}

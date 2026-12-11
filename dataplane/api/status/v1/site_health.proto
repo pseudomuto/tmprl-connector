@@ -1,0 +1,48 @@
+edition = "2024";
+
+package status.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
+import "status/v1/health_state.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1;status";
+
+// SiteHealth is the site health monitor's latest result for the site, as the
+// operator relays it. The overall state is never sent: the control plane
+// derives it from the checks (internal/sitehealth).
+export message SiteHealth {
+  // A check's result.
+  message Check {
+    // The check's ID, such as frontend or persistence.
+    string name = 1 [
+      (buf.validate.field).required = true,
+      (buf.validate.field).string.pattern = "^[a-z][a-z0-9-]{0,62}$"
+    ];
+
+    HealthState state = 2 [
+      (buf.validate.field).required = true,
+      (buf.validate.field).enum = {
+        defined_only: true
+        not_in: [0]
+      }
+    ];
+
+    // A fixed string per outcome, at most 256 characters.
+    string reason = 3 [(buf.validate.field).string.max_len = 256];
+  }
+
+  // How long ago the monitor observed the checks, measured on the site, so
+  // clock skew between the site and the platform doesn't matter.
+  google.protobuf.Duration age = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).duration.gte = {}
+  ];
+
+  // From 1 to 32 checks.
+  repeated Check checks = 2 [
+    (buf.validate.field).repeated.min_items = 1,
+    (buf.validate.field).repeated.max_items = 32
+  ];
+}
