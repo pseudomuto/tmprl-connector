@@ -9,6 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
@@ -33,6 +34,7 @@ const (
 	// monitor namespace; ownership is decided by the controller reference.
 	labelManagedBy = "app.kubernetes.io/managed-by"
 	labelSite      = "tmprl.pseudomuto.com/site"
+	managedBy      = "tmprl-connector"
 
 	// The reasons of the Warning Events recorded on a Site whose copy can't
 	// be made, so the cause shows in `kubectl describe site`. Notes name
@@ -52,6 +54,12 @@ type Reconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
 
+	// APIReader reads the monitor namespace's Secrets live, bypassing the
+	// cache, which holds only the labeled copies: it finds a Secret with a
+	// copy's name that the cache can't see (a foreign one, or a copy that
+	// lost its labels). Nil means Client.
+	APIReader client.Reader
+
 	// Namespace is the operator's namespace, where the source Secrets live.
 	Namespace string
 
@@ -70,6 +78,13 @@ type Reconciler struct {
 // namespace.
 func SecretName(site string) string {
 	return "site-" + site + "-temporal"
+}
+
+// CacheSelector selects the copies among the monitor namespace's Secrets,
+// for a cache that holds only those. Ownership is still decided by each
+// copy's controller reference, never by its labels.
+func CacheSelector() labels.Selector {
+	return labels.SelectorFromSet(labels.Set{labelManagedBy: managedBy})
 }
 
 // Reconcile creates, updates, or deletes the copy for the Site named in req.
@@ -166,7 +181,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 // left alone and reported.
 func (r *Reconciler) ensureCopy(ctx context.Context, site *v1alpha1.Site, data map[string][]byte) error {
 	key := types.NamespacedName{Namespace: r.MonitorNamespace, Name: SecretName(site.Name)}
-	labels := map[string]string{labelManagedBy: "tmprl-connector", labelSite: site.Name}
+	copyLabels := map[string]string{labelManagedBy: managedBy, labelSite: site.Name}
 
 	var existing corev1.Secret
 	err := r.Get(ctx, key, &existing)
@@ -175,17 +190,24 @@ func (r *Reconciler) ensureCopy(ctx context.Context, site *v1alpha1.Site, data m
 		secret := &corev1.Secret{
 			Namespace: key.Namespace,
 			Name:      key.Name,
-			Labels:    labels,
+			Labels:    copyLabels,
 			Type:      corev1.SecretTypeOpaque,
 			Data:      data,
 		}
 		if err := controllerutil.SetControllerReference(site, secret, r.Scheme); err != nil {
 			return fmt.Errorf("owning Temporal credentials copy %s: %w", key, err)
 		}
-		if err := r.Create(ctx, secret); err != nil {
+		err := r.Create(ctx, secret)
+		if err == nil {
+			return nil
+		}
+		if !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("creating Temporal credentials copy %s: %w", key, err)
 		}
-		return nil
+		// The cache couldn't see it: read it live and treat it as below.
+		if err := r.reader().Get(ctx, key, &existing); err != nil {
+			return fmt.Errorf("reading Temporal credentials copy %s: %w", key, err)
+		}
 	case err != nil:
 		return fmt.Errorf("reading Temporal credentials copy %s: %w", key, err)
 	}
@@ -194,12 +216,12 @@ func (r *Reconciler) ensureCopy(ctx context.Context, site *v1alpha1.Site, data m
 		r.warn(site, reasonNameTaken, "Secret %s exists and isn't this site's copy, so it's left alone", key)
 		return fmt.Errorf("secret %s exists and isn't controlled by site %s, so it's left alone", key, site.Name)
 	}
-	if maps.EqualFunc(existing.Data, data, bytesEqual) && maps.Equal(existing.Labels, labels) {
+	if maps.EqualFunc(existing.Data, data, bytesEqual) && maps.Equal(existing.Labels, copyLabels) {
 		return nil
 	}
 
 	existing.Data = data
-	existing.Labels = labels
+	existing.Labels = copyLabels
 	if err := r.Update(ctx, &existing); err != nil {
 		return fmt.Errorf("updating Temporal credentials copy %s: %w", key, err)
 	}
@@ -207,13 +229,14 @@ func (r *Reconciler) ensureCopy(ctx context.Context, site *v1alpha1.Site, data m
 }
 
 // deleteCopy deletes site's copy when owned reports it's the Site's. No copy
-// is success. The delete is conditional on the UID read, so it can't remove
-// a Secret that replaced the copy in between.
+// is success. It reads live, so a copy that lost its labels (and so isn't
+// cached) still goes. The delete is conditional on the UID read, so it can't
+// remove a Secret that replaced the copy in between.
 func (r *Reconciler) deleteCopy(ctx context.Context, site string, owned func(*corev1.Secret) bool) error {
 	key := types.NamespacedName{Namespace: r.MonitorNamespace, Name: SecretName(site)}
 
 	var secret corev1.Secret
-	if err := r.Get(ctx, key, &secret); err != nil {
+	if err := r.reader().Get(ctx, key, &secret); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil
 		}
@@ -228,6 +251,14 @@ func (r *Reconciler) deleteCopy(ctx context.Context, site string, owned func(*co
 		return fmt.Errorf("deleting Temporal credentials copy %s: %w", key, err)
 	}
 	return nil
+}
+
+// reader returns APIReader, or Client when it's nil.
+func (r *Reconciler) reader() client.Reader {
+	if r.APIReader != nil {
+		return r.APIReader
+	}
+	return r.Client
 }
 
 // warn records a Warning Event on site.

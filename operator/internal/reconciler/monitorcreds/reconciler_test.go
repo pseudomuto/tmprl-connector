@@ -23,6 +23,12 @@ const (
 	tick    = 50 * time.Millisecond
 )
 
+func TestCacheSelector(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, "app.kubernetes.io/managed-by=tmprl-connector", monitorcreds.CacheSelector().String())
+}
+
 func TestSecretName(t *testing.T) {
 	t.Parallel()
 

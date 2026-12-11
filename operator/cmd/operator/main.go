@@ -104,14 +104,14 @@ func main() {
 
 	// Credentials Secrets only live in the operator's namespace, and it's
 	// only cached and watched there. With a monitor namespace, the
-	// monitor's credentials copies are cached and watched there too (its
-	// access is a Role in that namespace). With a task namespace, it also
+	// monitor's credentials copies (only those, by label) are cached and
+	// watched there too (its access is a Role in that namespace). With a task namespace, it also
 	// reads Tasks and their Jobs there, and nowhere else: its access to them
 	// is a Role in that namespace. Task Secrets are never cached: the Task
 	// reconciler reads them through the API reader and only creates them.
 	secretNamespaces := map[string]cache.Config{namespace: {}}
 	if monitorNS != "" {
-		secretNamespaces[monitorNS] = cache.Config{}
+		secretNamespaces[monitorNS] = cache.Config{LabelSelector: monitorcreds.CacheSelector()}
 	}
 	cacheByObject := map[client.Object]cache.ByObject{
 		&corev1.Secret{}: {Namespaces: secretNamespaces},
@@ -166,6 +166,7 @@ func main() {
 	if monitorNS != "" {
 		if err := (&monitorcreds.Reconciler{
 			Client:           mgr.GetClient(),
+			APIReader:        mgr.GetAPIReader(),
 			Scheme:           mgr.GetScheme(),
 			Namespace:        namespace,
 			MonitorNamespace: monitorNS,
