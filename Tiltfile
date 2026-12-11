@@ -1,7 +1,8 @@
 # Deploys our services into the local kind cluster and keeps them up to date as
 # the code changes: the control plane (with its database migrations and
 # Temporal worker), the data plane, the broker Dex (from Dex's own chart) and
-# the upstream Dex that plays a customer's IdP, and the operator. `dev up`
+# the upstream Dex that plays a customer's IdP, the operator, and the site
+# Temporal that plays a customer's self-hosted cluster. `dev up`
 # creates the cluster and its static infrastructure (cert-manager, the PKI,
 # Temporal, Postgres) first; see scripts/dev-cluster.sh.
 #
@@ -52,6 +53,33 @@ k8s_yaml(helm(
     namespace = "tmprl-system",
     values = ["hack/cluster/dex-values.yaml"],
 ))
+
+# The site Temporal: Temporal's own chart
+# (https://github.com/temporalio/helm-charts) as separate frontend, history,
+# matching, and worker services on their own Postgres, playing a customer's
+# self-hosted cluster for the sample Site (see
+# hack/cluster/site-temporal-values.yaml). Pulled once, like Dex's chart; after
+# changing the version, delete hack/cluster/.charts so it's pulled again.
+SITE_TEMPORAL_CHART_VERSION = "1.9.0"
+local(
+    "[ -d hack/cluster/.charts/temporal ] || helm pull temporal --repo https://go.temporal.io/helm-charts" +
+    " --version %s --untar --untardir hack/cluster/.charts" % SITE_TEMPORAL_CHART_VERSION,
+    quiet = True,
+)
+k8s_yaml(kustomize("hack/cluster/site"))
+
+# The chart's only Pod is its `helm test` hook, which helm() would deploy as an
+# ordinary Pod, so leave it out.
+_site_test_pod, site_temporal = filter_yaml(
+    helm(
+        "hack/cluster/.charts/temporal",
+        name = "site-temporal",
+        namespace = "site-temporal",
+        values = ["hack/cluster/site-temporal-values.yaml"],
+    ),
+    kind = "Pod",
+)
+k8s_yaml(site_temporal)
 
 k8s_yaml(kustomize("hack/cluster/app"))
 k8s_yaml(helm(
@@ -106,3 +134,63 @@ k8s_resource(
 )
 k8s_resource("tmprl-connector-api-dataplane", labels = ["api"])
 k8s_resource("tmprl-connector", labels = ["operator"])
+
+# The site Temporal's schema Job (create-database and the schema, both
+# idempotent) is a hook in the chart, so like the migration Job above it's
+# ordered here. It waits for Postgres. On a new database each service writes
+# the cluster's metadata at startup, and services starting together race
+# (the loser crashes once), so history starts alone and the others wait for
+# it. The namespace Job waits for every service that serves its request.
+k8s_resource("site-postgres", labels = ["site"])
+
+# A Ready pod isn't yet a reachable Service: kube-proxy routes the Service to
+# it a moment later, and a Job that connects in between is refused and fails
+# once. Kubernetes retries it, but `tilt ci` stops at the first pod error. So
+# each Job waits until its dependency answers through its Service, checked
+# from inside the cluster (in the dependency's own pod), the path the Job
+# takes. check is a shell command; it's retried for up to 60s.
+def wait_for_service(name, deployment, check, deps):
+    local_resource(
+        name,
+        cmd = "kubectl --context kind-tmprl-connector -n site-temporal exec deploy/%s --" % deployment +
+              " sh -c 'for i in $(seq 120); do %s && exit 0; sleep 0.5; done; exit 1'" % check,
+        labels = ["site"],
+        resource_deps = deps,
+    )
+
+wait_for_service(
+    "site-postgres-service",
+    "site-postgres",
+    "pg_isready -q -h site-postgres",
+    ["site-postgres"],
+)
+k8s_resource(
+    "site-temporal-schema-1-9-0-1",
+    labels = ["site"],
+    resource_deps = ["site-postgres-service"],
+)
+k8s_resource(
+    "site-temporal-history",
+    labels = ["site"],
+    resource_deps = ["site-temporal-schema-1-9-0-1"],
+)
+for svc in ["frontend", "matching", "worker"]:
+    k8s_resource(
+        "site-temporal-" + svc,
+        labels = ["site"],
+        resource_deps = ["site-temporal-history"],
+    )
+
+# The frontend's readiness probe already checks it serves gRPC, so a TCP
+# connect through the Service is the only thing left to wait for.
+wait_for_service(
+    "site-temporal-frontend-service",
+    "site-temporal-frontend",
+    "nc -z -w 2 site-temporal-frontend 7233",
+    ["site-temporal-frontend"],
+)
+k8s_resource(
+    "site-temporal-namespace-1-9-0-1",
+    labels = ["site"],
+    resource_deps = ["site-temporal-frontend-service", "site-temporal-matching", "site-temporal-worker"],
+)

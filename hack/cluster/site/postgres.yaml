@@ -1,0 +1,68 @@
+# The site Temporal's Postgres, holding its default and visibility stores
+# (hack/cluster/site-temporal-values.yaml). The temporal role is the
+# superuser, so the chart's schema Job can create both databases. State is in
+# an emptyDir, so it resets whenever the pod restarts; the schema Job puts the
+# schema back on the next `tilt up`. Dev only: the credentials are throwaway.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: site-postgres
+stringData:
+  password: site-pg-dev-pw
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: site-postgres
+  labels:
+    app.kubernetes.io/name: site-postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: site-postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: site-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          env:
+            - name: POSTGRES_USER
+              value: temporal
+            - name: POSTGRES_DB
+              value: postgres
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: site-postgres
+                  key: password
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - name: postgres
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: [pg_isready, -U, temporal, -d, postgres, -h, 127.0.0.1]
+            periodSeconds: 5
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: site-postgres
+spec:
+  selector:
+    app.kubernetes.io/name: site-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

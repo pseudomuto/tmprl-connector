@@ -1,0 +1,51 @@
+# Values for the site Temporal, Temporal's own Helm chart deployed by Tilt
+# into the site-temporal namespace (see the Tiltfile). It plays a customer's
+# self-hosted cluster: frontend, history, matching, and worker as separate
+# services, on the Postgres in hack/cluster/site, so the site health checks
+# see real membership and persistence metrics, and so it can be broken
+# (scale history to 0) without touching the control plane's Temporal in
+# tmprl-system.
+#
+# Tilt renders charts like `helm template`, so Helm hooks never run: the
+# schema and namespace Jobs are plain Jobs here, and the Tiltfile orders them
+# instead. Dev only: the credentials are throwaway.
+server:
+  config:
+    persistence:
+      # Few shards keep it light; it can't change after the first start.
+      numHistoryShards: 4
+      datastores:
+        default:
+          sql: &sql
+            createDatabase: true
+            manageSchema: true
+            defaultDb: postgres
+            pluginName: postgres12
+            driverName: postgres12
+            databaseName: temporal
+            connectAddr: "site-postgres:5432"
+            connectProtocol: tcp
+            user: temporal
+            password: site-pg-dev-pw
+        visibility:
+          sql:
+            <<: *sql
+            databaseName: temporal_visibility
+    namespaces:
+      create: true
+      useHelmHooks: false
+  frontend:
+    # Ready means serving, not just listening (the chart's default is a TCP
+    # check), so the namespace Job the Tiltfile starts after it doesn't race
+    # the frontend's startup.
+    readinessProbe:
+      grpc:
+        port: 7233
+        service: temporal.api.workflowservice.v1.WorkflowService
+      periodSeconds: 5
+schema:
+  useHelmHooks: false
+web:
+  enabled: false
+admintools:
+  enabled: false

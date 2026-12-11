@@ -1,0 +1,8 @@
+# The namespace for the site Temporal: the multi-service cluster that plays a
+# customer's self-hosted Temporal in the kind environment (see the Tiltfile).
+# It has no Pod Security label, since Temporal's chart doesn't set a
+# restricted-ready security context. Dev only.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: site-temporal
