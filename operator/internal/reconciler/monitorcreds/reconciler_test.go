@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	eventsv1 "k8s.io/api/events/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -94,6 +95,7 @@ func TestCopy(t *testing.T) {
 
 		require.NoError(t, k8sClient.Delete(t.Context(), source))
 		waitForNoCopy(t, site.Name)
+		waitForEvent(t, site.Name, "TemporalCredentialsMissing")
 	})
 
 	t.Run("a source with none of the recognized keys gets no copy", func(t *testing.T) {
@@ -102,6 +104,7 @@ func TestCopy(t *testing.T) {
 		createSource(t, "src-empty", map[string][]byte{"junk": []byte("j")})
 		site := createSite(t, "empty", "src-empty", true)
 		requireNoCopyStays(t, site.Name)
+		waitForEvent(t, site.Name, "TemporalCredentialsEmpty")
 	})
 
 	t.Run("deleting the site deletes the copy", func(t *testing.T) {
@@ -128,6 +131,7 @@ func TestCopy(t *testing.T) {
 
 		createSource(t, "src-foreign", map[string][]byte{"token": []byte("t")})
 		site := createSite(t, "foreign", "src-foreign", true)
+		waitForEvent(t, site.Name, "TemporalCredentialsCopyNameTaken")
 
 		require.Never(t, func() bool {
 			var got corev1.Secret
@@ -192,6 +196,7 @@ func TestCopy(t *testing.T) {
 
 		site := createSite(t, "thief", "victim-tls", true)
 		requireNoCopyStays(t, site.Name)
+		waitForEvent(t, site.Name, "TemporalCredentialsAreIdentity")
 	})
 
 	t.Run("a source that becomes another site's identity Secret loses its copy", func(t *testing.T) {
@@ -324,6 +329,26 @@ func requireCopyStays(t *testing.T, site string) {
 		var got corev1.Secret
 		return k8sClient.Get(t.Context(), copyKey(site), &got) != nil
 	}, 2*time.Second, tick, "the copy for %s went away", site)
+}
+
+// waitForEvent waits for a Warning Event with reason about the Site named
+// site. Events about cluster-scoped objects go in the default namespace.
+func waitForEvent(t *testing.T, site, reason string) {
+	t.Helper()
+
+	require.Eventually(t, func() bool {
+		var events eventsv1.EventList
+		if err := k8sClient.List(t.Context(), &events, client.InNamespace("default")); err != nil {
+			return false
+		}
+		for _, e := range events.Items {
+			if e.Regarding.Kind == "Site" && e.Regarding.Name == site && e.Reason == reason &&
+				e.Type == corev1.EventTypeWarning {
+				return true
+			}
+		}
+		return false
+	}, waitFor, tick, "no %s event about site %s", reason, site)
 }
 
 func bytesEqual(a, b []byte) bool { return string(a) == string(b) }

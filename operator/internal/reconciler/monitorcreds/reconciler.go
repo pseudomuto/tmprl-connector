@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -32,6 +33,17 @@ const (
 	// monitor namespace; ownership is decided by the controller reference.
 	labelManagedBy = "app.kubernetes.io/managed-by"
 	labelSite      = "tmprl.pseudomuto.com/site"
+
+	// The reasons of the Warning Events recorded on a Site whose copy can't
+	// be made, so the cause shows in `kubectl describe site`. Notes name
+	// Secrets, never their data.
+	reasonMissing   = "TemporalCredentialsMissing"
+	reasonEmpty     = "TemporalCredentialsEmpty"
+	reasonIdentity  = "TemporalCredentialsAreIdentity"
+	reasonNameTaken = "TemporalCredentialsCopyNameTaken"
+
+	// eventAction is the events.k8s.io action of every Event recorded here.
+	eventAction = "CopyTemporalCredentials"
 )
 
 // Reconciler keeps each opted-in Site's Temporal credentials copy in the
@@ -46,7 +58,13 @@ type Reconciler struct {
 	// MonitorNamespace is where the copies go. It must differ from
 	// Namespace.
 	MonitorNamespace string
+
+	// Recorder records Warning Events on a Site whose copy can't be made.
+	// SetupWithManager sets the manager's when it's nil.
+	Recorder events.EventRecorder
 }
+
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // SecretName is the name of site's credentials copy in the monitor
 // namespace.
@@ -82,6 +100,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			return ctrl.Result{}, fmt.Errorf("reading Temporal credentials %s/%s: %w", r.Namespace, source, err)
 		}
 		logger.Info("not copying Temporal credentials: the Secret doesn't exist", "secret", source)
+		r.warn(&site, reasonMissing, "Temporal credentials Secret %s/%s doesn't exist", r.Namespace, source)
 		return ctrl.Result{}, r.deleteCopy(ctx, site.Name, controlled)
 	}
 
@@ -91,12 +110,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	if identity {
 		logger.Info("not copying Temporal credentials: the Secret is a site's identity Secret", "secret", source)
+		r.warn(&site, reasonIdentity, "Temporal credentials Secret %s/%s is a site's identity Secret and is never copied",
+			r.Namespace, source)
 		return ctrl.Result{}, r.deleteCopy(ctx, site.Name, controlled)
 	}
 
 	data := credentials(&secret)
 	if len(data) == 0 {
 		logger.Info("not copying Temporal credentials: the Secret has none of the recognized keys", "secret", source)
+		r.warn(&site, reasonEmpty, "Temporal credentials Secret %s/%s holds no recognized keys", r.Namespace, source)
 		return ctrl.Result{}, r.deleteCopy(ctx, site.Name, controlled)
 	}
 
@@ -113,6 +135,10 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return errors.New("monitorcreds: no monitor namespace")
 	case r.MonitorNamespace == r.Namespace:
 		return errors.New("monitorcreds: the monitor namespace must differ from the operator's, which holds the site credentials")
+	}
+
+	if r.Recorder == nil {
+		r.Recorder = mgr.GetEventRecorder("site-monitoring")
 	}
 
 	err := mgr.GetFieldIndexer().IndexField(context.Background(), &v1alpha1.Site{}, sourceIndex,
@@ -165,6 +191,7 @@ func (r *Reconciler) ensureCopy(ctx context.Context, site *v1alpha1.Site, data m
 	}
 
 	if !metav1.IsControlledBy(&existing, site) {
+		r.warn(site, reasonNameTaken, "Secret %s exists and isn't this site's copy, so it's left alone", key)
 		return fmt.Errorf("secret %s exists and isn't controlled by site %s, so it's left alone", key, site.Name)
 	}
 	if maps.EqualFunc(existing.Data, data, bytesEqual) && maps.Equal(existing.Labels, labels) {
@@ -201,6 +228,13 @@ func (r *Reconciler) deleteCopy(ctx context.Context, site string, owned func(*co
 		return fmt.Errorf("deleting Temporal credentials copy %s: %w", key, err)
 	}
 	return nil
+}
+
+// warn records a Warning Event on site.
+func (r *Reconciler) warn(site *v1alpha1.Site, reason, note string, args ...any) {
+	if r.Recorder != nil {
+		r.Recorder.Eventf(site, nil, corev1.EventTypeWarning, reason, eventAction, note, args...)
+	}
 }
 
 // sitesForSource maps a Secret in the operator's namespace to the Sites
