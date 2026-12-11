@@ -291,10 +291,12 @@ Create the task, and follow it as before until it's `SUCCEEDED`, which takes a h
 ./dist/ctl --context platform admin tasks get <task-id> --account "$ACCT" -o json | jq .task.result
 ```
 
-`--params '{"window":"259200s"}'` measures 3 days instead of 7. The result's `throughput.source` is `prometheus`, with a
-`coverage` of about how long the site Temporal has been up (its state, and Prometheus', resets when its pods restart),
-`nodes` counts one of each role, and `namespaces` lists `default`. Only Temporal's own system workflows run there, so
-its throughput is low unless you start workflows against it.
+`--params '{"window":"259200s"}'` measures 3 days instead of 7. `nodes` counts one of each role, and `namespaces` lists
+`default`. Only Temporal's own system workflows run on the site Temporal, so it has few actions to measure, and its
+state, and Prometheus', resets when the pods restart. Until it records its first action, `throughput.source` is
+`estimate` (`error` is `metric not found`). After that it's `prometheus`, with a `coverage` of the time since the first
+recorded action, or the whole window while that's under 5 minutes, which means it couldn't be measured yet. Start a few
+workflows against it first for numbers worth reading.
 [Running a task](admin/running-a-task.md#reading-a-get-site-details-report) explains each field.
 
 The operator copies the task's Temporal settings into a `task-<task-id>-temporal` Secret for the Job and deletes it when
