@@ -34,6 +34,9 @@ type (
 
 	// Target is what the checks run against: one Site's cluster.
 	Target struct {
+		// Site is the Site's name, for logs.
+		Site string
+
 		Frontend workflowservice.WorkflowServiceClient
 		Admin    adminpb.AdminServiceClient
 		// Prometheus is nil when the Site has none.
