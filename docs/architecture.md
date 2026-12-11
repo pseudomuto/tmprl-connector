@@ -20,15 +20,16 @@ says when it has to change.
 
 The charts install these.
 
-| Component            | Runs in                                 | Chart                   | Listens on                                                                                                                        |
-| -------------------- | --------------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Control plane API    | Platform                                | `tmprl-connector-api`   | gRPC 8443 (`controlplane.service.port`), auth HTTPS 8444 (`controlplane.auth.port`), health HTTP 8081 (`controlplane.healthPort`) |
-| Control plane worker | Platform                                | `tmprl-connector-api`   | health HTTP 8082 (`controlplane.worker.healthPort`)                                                                               |
-| Migrate Job          | Platform, on install and upgrade        | `tmprl-connector-api`   | nothing                                                                                                                           |
-| Bootstrap Job        | Platform, on install and upgrade        | `tmprl-connector-api`   | nothing                                                                                                                           |
-| Data plane API       | Platform                                | `tmprl-connector-api`   | gRPC 9443 (`dataplane.service.port`), health HTTP 9081 (`dataplane.healthPort`)                                                   |
-| Operator             | Each site's cluster, its own namespace  | `tmprl-connector`       | metrics 8080 (`metrics.port`), probes 8081 (`probes.port`)                                                                        |
-| Task Jobs            | Each site's cluster, the task namespace | created by the operator | nothing                                                                                                                           |
+| Component            | Runs in                                    | Chart                                     | Listens on                                                                                                                        |
+| -------------------- | ------------------------------------------ | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Control plane API    | Platform                                   | `tmprl-connector-api`                     | gRPC 8443 (`controlplane.service.port`), auth HTTPS 8444 (`controlplane.auth.port`), health HTTP 8081 (`controlplane.healthPort`) |
+| Control plane worker | Platform                                   | `tmprl-connector-api`                     | health HTTP 8082 (`controlplane.worker.healthPort`)                                                                               |
+| Migrate Job          | Platform, on install and upgrade           | `tmprl-connector-api`                     | nothing                                                                                                                           |
+| Bootstrap Job        | Platform, on install and upgrade           | `tmprl-connector-api`                     | nothing                                                                                                                           |
+| Data plane API       | Platform                                   | `tmprl-connector-api`                     | gRPC 9443 (`dataplane.service.port`), health HTTP 9081 (`dataplane.healthPort`)                                                   |
+| Operator             | Each site's cluster, its own namespace     | `tmprl-connector`                         | metrics 8080 (`metrics.port`), probes 8081 (`probes.port`)                                                                        |
+| Task Jobs            | Each site's cluster, the task namespace    | created by the operator                   | nothing                                                                                                                           |
+| Site health monitor  | Each site's cluster, the monitor namespace | `tmprl-connector`, with `monitor.enabled` | metrics 8080 (`metrics.port`), probes 8081 (`probes.port`)                                                                        |
 
 ## What you supply
 
@@ -66,6 +67,7 @@ The charts don't install or manage these; the person in the "Supplied by" column
 | Operator                                          | Data plane                             | the Site's client certificate (leaf, issuing CA)                                                | [0006](adr/0006-site-identity-lives-in-the-leaf-certificate.md), [0007](adr/0007-unary-heartbeats-carry-task-delivery.md) |
 | Proxied site clients                              | Data plane                             | site assertion (bearer JWT signed by the leaf's key), when `dataplane.assertionAudience` is set | [0006](adr/0006-site-identity-lives-in-the-leaf-certificate.md)                                                           |
 | Gated task containers                             | The site's own Temporal and Prometheus | the site's Temporal and Prometheus credentials, if any                                          | [0012](adr/0012-task-temporal-access-needs-both-sides.md)                                                                 |
+| Site health monitor                               | The site's own Temporal and Prometheus | the operator's copy of the site's Temporal and Prometheus credentials, if any                   | [0015](adr/0015-site-health-rides-the-heartbeat.md)                                                                       |
 
 The control plane and data plane never connect to each other: everything between them goes through the platform's
 Temporal ([ADR-0008](adr/0008-data-plane-reaches-control-plane-through-temporal.md)). Dex has no ingress; only the

@@ -329,6 +329,53 @@ What each kind does:
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `noop` | Runs the image the control plane's `tasks.images.noop` names (busybox in the local setup) as a non-root user and exits, to prove the site can run tasks. No result. | `update` on `secrets` in the task namespace (the permission every task needs to write its result) |
 
+## 7. Turn on site health monitoring (optional)
+
+The site health monitor checks your Temporal cluster every 15 seconds and reports what it finds to the platform and to
+your account's users. It runs in its own namespace, and the operator copies each monitored Site's Temporal credentials
+there, so the monitor never reads the operator's namespace or your site's certificate.
+
+Create the namespace (it can't be the operator's or the task namespace), then turn the monitor on in the chart:
+
+```sh
+kubectl create namespace tmprl-monitor
+helm upgrade tmprl-connector oci://<registry>/charts/tmprl-connector -n tmprl-connector --reuse-values \
+  --set monitor.enabled=true --set monitor.namespace=tmprl-monitor
+```
+
+Then opt each `Site` in. It needs `spec.temporal`, set up as in
+[Sharing Temporal access with tasks](#sharing-temporal-access-with-tasks-optional), though `allowedImages` (and tasks)
+are optional when only the monitor uses it:
+
+```yaml
+spec:
+  temporal:
+    hostPort: temporal-frontend.temporal.svc:7233
+    credentialsSecretName: gcp-us-east1-001-temporal # optional
+    prometheus: # optional; without it, the metric checks report UNKNOWN
+      url: https://prometheus.example.com
+      selector: 'cluster="prod"'
+  monitoring:
+    enabled: true
+```
+
+Within a few runs, `kubectl get sitehealth <site> -o yaml` lists each check:
+
+| Check         | Healthy when                                                                                         |
+| ------------- | ---------------------------------------------------------------------------------------------------- |
+| `frontend`    | the frontend answers                                                                                 |
+| `membership`  | frontend, history, and matching each have members, and membership isn't changing more than 10 in 5m  |
+| `persistence` | p99 persistence latency is at most 1s (unhealthy over 5s) and errors at most 1% (unhealthy over 10%) |
+| `shards`      | no shards moved between hosts in the last 5m (unhealthy when they all did)                           |
+| `backlog`     | the oldest task queue backlog is at most 60s old (unhealthy over 300s)                               |
+
+A check gets worse as soon as a run sees it, but only shows recovered after three runs in a row agree. `UNKNOWN` means
+the monitor couldn't evaluate it: its reason says why (Prometheus isn't configured, it has no metrics for this cluster,
+the credentials copy isn't there yet, and so on), and `kubectl describe site <site>` shows an event when the operator
+can't make the copy.
+
+Turning the monitor off in the chart leaves the copies in its namespace, so delete the namespace too.
+
 ## Troubleshooting
 
 `kubectl describe site my-site` shows these conditions: `Heartbeating`, `CertificateRenewed` (once a renewal has been

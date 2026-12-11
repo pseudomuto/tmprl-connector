@@ -35,6 +35,8 @@ tasks:
 monitor:
   enabled: false
   namespace: ""
+  # The monitor's container resources.
+  resources: {}
 
 leaderElect: true
 

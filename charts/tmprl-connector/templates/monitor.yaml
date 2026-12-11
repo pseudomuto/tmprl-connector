@@ -1,0 +1,150 @@
+{{- /*
+The site health monitor, in the monitor namespace: it checks the Temporal
+cluster of each Site with spec.monitoring.enabled and writes the Site's
+SiteHealth. It reads only the operator's credentials copies in its own
+namespace, never the release namespace, and never talks to the data plane.
+*/ -}}
+{{- with include "tmprl-connector.monitorNamespace" . }}
+{{- $fullname := include "tmprl-connector.fullname" $ }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $fullname }}-monitor
+  namespace: {{ . }}
+  labels:
+    {{- include "tmprl-connector.labels" $ | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-monitor
+  namespace: {{ . }}
+  labels:
+    {{- include "tmprl-connector.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: monitor
+spec:
+  # One active monitor; leader election covers a rolling update.
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "tmprl-connector.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: monitor
+  template:
+    metadata:
+      labels:
+        {{- include "tmprl-connector.selectorLabels" $ | nindent 8 }}
+        app.kubernetes.io/component: monitor
+    spec:
+      serviceAccountName: {{ $fullname }}-monitor
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: monitor
+          image: "{{ $.Values.image.repository }}:{{ $.Values.image.tag | default $.Chart.AppVersion }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: ["/monitor"]
+          args:
+            - --leader-elect
+            - --health-probe-bind-address=:{{ $.Values.probes.port }}
+            - --metrics-bind-address=:{{ $.Values.metrics.port }}
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          ports:
+            - name: metrics
+              containerPort: {{ $.Values.metrics.port }}
+            - name: probes
+              containerPort: {{ $.Values.probes.port }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: probes
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: probes
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml $.Values.monitor.resources | nindent 12 }}
+---
+# Sites are read to find the monitored ones, and SiteHealths are the
+# monitor's to write. Nothing else cluster-wide: no Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-monitor
+  labels:
+    {{- include "tmprl-connector.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: ["tmprl.pseudomuto.com"]
+    resources: ["sites"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["tmprl.pseudomuto.com"]
+    resources: ["sitehealths"]
+    verbs: ["get", "list", "watch", "create", "update", "delete"]
+  - apiGroups: ["tmprl.pseudomuto.com"]
+    resources: ["sitehealths/status"]
+    verbs: ["update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $fullname }}-monitor
+  labels:
+    {{- include "tmprl-connector.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $fullname }}-monitor
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fullname }}-monitor
+    namespace: {{ . }}
+---
+# The credentials copies the operator keeps here, and leader election.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-monitor-reader
+  namespace: {{ . }}
+  labels:
+    {{- include "tmprl-connector.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-monitor-reader
+  namespace: {{ . }}
+  labels:
+    {{- include "tmprl-connector.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-monitor-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fullname }}-monitor
+    namespace: {{ . }}
+{{- end }}

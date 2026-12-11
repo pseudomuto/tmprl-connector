@@ -32,6 +32,10 @@ spec:
     prometheus:
       url: http://prometheus.tmprl-system.svc:9090
       selector: 'cluster="site"'
+  # Checks the site Temporal with the site health monitor, which the Tiltfile
+  # turns on (monitor.namespace tmprl-monitor); see kubectl get sitehealth.
+  monitoring:
+    enabled: true
   # A production cluster with TLS and credentials looks like this.
   # credentialsSecretName names an Opaque Secret in the operator's namespace
   # with tls.crt, tls.key, ca.crt, token, prometheus-token, or

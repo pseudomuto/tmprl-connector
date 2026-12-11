@@ -153,6 +153,10 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   the names and labels of a task's Job and result Secret. `operator/internal/reconciler/sites` delivers tasks (creates
   `Task`s, sets `spec.cancel`) from heartbeat responses, `operator/internal/reconciler/tasks` runs and reports them, and
   `operator/internal/reconciler/sitecreds` loads a Site's credentials for both.
+- `operator/internal/monitor` is the site health monitor (`operator/cmd/monitor`, `/monitor` in the operator image): the
+  `site-health` controller, its hysteresis (`Tracker`), and its checks (`checks`, each a pure function of a `Target`
+  returning a state and a fixed reason). It's the only writer of `SiteHealth`.
+  ([ADR-0015](docs/adr/0015-site-health-rides-the-heartbeat.md))
 - `operator/internal/reconciler/monitorcreds` keeps the site health monitor's copy of each opted-in Site's Temporal
   credentials (`SecretName`, `site-<name>-temporal`) in the monitor namespace. It's the only writer of those copies.
   ([ADR-0015](docs/adr/0015-site-health-rides-the-heartbeat.md))
@@ -331,6 +335,11 @@ maintainer, not a drive-by fix.
   any other key, and the chart's worker Deployment mounts only its config and the Temporal Secrets, so the worker is
   never given the issuing CA, Dex's API client certificate, or serving TLS material.
   ([ADR-0008](docs/adr/0008-data-plane-reaches-control-plane-through-temporal.md))
+- The site health monitor reads Secrets only in its own namespace, and only the operator's credentials copies there (its
+  cache selects them by label, its Role grants nothing more); it never reads the operator's namespace and never talks to
+  the data plane. Its cluster-wide access is read on `sites` and write on `sitehealths`. Each `SiteHealth` is named for
+  its Site and controlled by it, and holds only fixed reasons (never addresses, hostnames, or raw errors). It checks
+  `HostPort` and runs `temporalconn.Config.Validate` before dialing.
 - The site health monitor's namespace (`--monitor-namespace`, the chart's `monitor.namespace`) is never the operator's
   own namespace, where the site credentials live, or the task namespace: the operator refuses to start and the chart
   fails to render when they're equal. The operator's Secret access there is a Role the chart creates, never a
