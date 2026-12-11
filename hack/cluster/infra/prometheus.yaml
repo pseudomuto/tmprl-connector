@@ -1,24 +1,11 @@
-# A single Prometheus that scrapes the Temporal dev server's metrics
-# (temporal:9233) every 15s, for the get-site-details task's throughput
-# section. The target carries cluster="dev", so queries can select on a label
-# the way they would against a shared Prometheus. Reachable in the cluster at
-# prometheus.tmprl-system.svc:9090; use a port-forward from your machine.
-# Data is in an emptyDir, so it resets whenever the pod restarts. Dev only.
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: prometheus
-data:
-  prometheus.yml: |
-    global:
-      scrape_interval: 15s
-    scrape_configs:
-      - job_name: temporal
-        static_configs:
-          - targets: [temporal:9233]
-            labels:
-              cluster: dev
----
+# A single Prometheus that scrapes both Temporal clusters every 15s: the
+# control plane's dev server (temporal:9233), labeled cluster="dev", and the
+# site Temporal's four services (site-temporal namespace), labeled
+# cluster="site", for the tasks and site health checks that read metrics. Its
+# config is prometheus.yml, made into a ConfigMap by kustomization.yaml.
+# Reachable in the cluster at prometheus.tmprl-system.svc:9090; use a
+# port-forward from your machine. Data is in an emptyDir, so it resets
+# whenever the pod restarts. Dev only.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

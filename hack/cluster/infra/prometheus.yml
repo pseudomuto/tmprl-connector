@@ -1,0 +1,27 @@
+# The dev Prometheus's config (see prometheus.yaml). kustomization.yaml turns
+# it into a ConfigMap whose name carries a hash of this file, so editing it
+# rolls Prometheus on the next `dev up`. Dev only.
+global:
+  scrape_interval: 15s
+scrape_configs:
+  # The control plane's Temporal dev server (temporal.yaml).
+  - job_name: temporal
+    static_configs:
+      - targets: [temporal:9233]
+        labels:
+          cluster: dev
+  # The site Temporal (the Tiltfile's site-temporal release), one target per
+  # pod of each service, found through its headless Service. The names
+  # resolve to nothing until Tilt deploys it, which Prometheus tolerates.
+  - job_name: site-temporal
+    dns_sd_configs:
+      - names:
+          - site-temporal-frontend-headless.site-temporal.svc.cluster.local
+          - site-temporal-history-headless.site-temporal.svc.cluster.local
+          - site-temporal-matching-headless.site-temporal.svc.cluster.local
+          - site-temporal-worker-headless.site-temporal.svc.cluster.local
+        type: A
+        port: 9090
+    relabel_configs:
+      - target_label: cluster
+        replacement: site

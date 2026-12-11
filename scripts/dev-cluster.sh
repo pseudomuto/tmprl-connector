@@ -176,6 +176,7 @@ up() {
   kc -n "$ns" wait --for=condition=Ready certificate --all --timeout=2m
   kc -n "$ns" rollout status deployment/temporal --timeout=3m
   kc -n "$ns" rollout status deployment/postgres --timeout=3m
+  kc -n "$ns" rollout status deployment/prometheus --timeout=3m
 
   mkdir -p "$certs_dir"
   export_secret dev-root-ca tls.crt "$certs_dir/root.pem" 644

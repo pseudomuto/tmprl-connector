@@ -14,3 +14,9 @@ resources:
   - prometheus.yaml
   - postgres.yaml
   - platform-client.yaml
+# Generated so its name carries a hash of prometheus.yml, which rolls the
+# Prometheus Deployment whenever the config changes.
+configMapGenerator:
+  - name: prometheus
+    files:
+      - prometheus.yml
