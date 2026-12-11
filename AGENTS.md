@@ -335,11 +335,11 @@ maintainer, not a drive-by fix.
   own namespace, where the site credentials live, or the task namespace: the operator refuses to start and the chart
   fails to render when they're equal. The operator's Secret access there is a Role the chart creates, never a
   kubebuilder marker. For each Site with `spec.monitoring.enabled` and a `spec.temporal.credentialsSecretName`,
-  `monitorcreds` copies only the recognized keys (`taskruntime.CredentialFiles()`) into a Secret the Site controls,
-  keeps it in sync with its source (unlike a task's copy, the monitor is long-lived), and deletes it as soon as it isn't
-  wanted (monitoring off, no credentials Secret, a missing or empty source, or the Site deleted). A Secret there that
-  the Site doesn't control is never changed or deleted, even with the copy's name.
-  ([ADR-0015](docs/adr/0015-site-health-rides-the-heartbeat.md))
+  `monitorcreds` copies only the recognized keys (`taskruntime.CredentialFiles()`), never from a site's identity Secret
+  (`sitecreds.IsIdentity`), into a Secret the Site controls, keeps it in sync with its source (unlike a task's copy, the
+  monitor is long-lived), and deletes it as soon as it isn't wanted (monitoring off, no credentials Secret, a missing or
+  empty source, or the Site deleted). A Secret there that the Site doesn't control is never changed or deleted, even
+  with the copy's name. ([ADR-0015](docs/adr/0015-site-health-rides-the-heartbeat.md))
 - The operator runs tasks only in its task namespace (`--task-namespace`, the chart's `tasks.namespace`), which is never
   its own namespace, where the site credentials live: the operator refuses to start and the chart fails to render when
   they're equal. Jobs, result Secrets, Temporal access copies, and `Task`s exist only there, and the operator's access
@@ -377,6 +377,11 @@ maintainer, not a drive-by fix.
   `completions` above 1 (the credentials go to one pod at a time, which writes the one result). A task binary that uses
   Temporal access must ignore proxy env (gRPC `WithNoProxy`, an HTTP `Transport` with `Proxy` nil) and take its
   connection targets only from the operator's env, never from args.
+- Neither Temporal credentials copy (a task's or the monitor's) is ever made from a site's identity Secret: one of type
+  `kubernetes.io/tls`, or one any Site names as its `spec.credentialsSecretName` (`sitecreds.IsIdentity`). Its `tls.crt`
+  and `tls.key` are among the recognized keys, so pointing `spec.temporal.credentialsSecretName` at another Site's
+  identity would otherwise copy that site's key out of the operator's namespace. A task is refused, and the monitor gets
+  no copy.
 - The Temporal credentials copy (`task-<id>-temporal`, Opaque, in the task namespace) holds only the recognized keys
   (`tls.crt`, `tls.key`, `ca.crt`, `token`, `prometheus-token`, `prometheus-ca.crt`) and is owned by the `Task`. The
   operator deletes it as soon as the Job is deleted, found missing, or finished, before any report, so a failed report
