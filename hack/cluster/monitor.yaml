@@ -1,0 +1,9 @@
+# The site health monitor's namespace in the kind environment, deployed by
+# Tilt (see the Tiltfile, which also sets the operator chart's
+# monitor.namespace to it). The operator copies monitored Sites' Temporal
+# credentials here; it must never be tmprl-system, which holds the site
+# credentials, or tmprl-tasks. Dev only.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tmprl-monitor

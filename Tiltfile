@@ -97,6 +97,7 @@ k8s_yaml(helm(
     namespace = "tmprl-system",
     values = ["hack/cluster/api-values.yaml"],
 ))
+k8s_yaml("hack/cluster/monitor.yaml")
 k8s_yaml(helm(
     "charts/tmprl-connector",
     name = "tmprl-connector",
@@ -110,6 +111,9 @@ k8s_yaml(helm(
         "dataplane.ca.key=tls.crt",
         # The sample Site's tasks run there (hack/cluster/tasks.yaml).
         "tasks.namespace=tmprl-tasks",
+        # The site health monitor's namespace (hack/cluster/monitor.yaml).
+        "monitor.enabled=true",
+        "monitor.namespace=tmprl-monitor",
     ],
 ))
 k8s_yaml("hack/cluster/tasks.yaml")
