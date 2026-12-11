@@ -18,10 +18,12 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/pseudomuto/tmprl-connector/dataplane/api/certificates/v1"
 	statusv1 "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
 	"github.com/pseudomuto/tmprl-connector/dataplane/api/taskreports/v1"
+	"github.com/pseudomuto/tmprl-connector/internal/sitehealth"
 	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 )
 
@@ -42,6 +44,15 @@ var (
 		taskstate.Failed:    taskreports.ReportState_REPORT_STATE_FAILED,
 		taskstate.Cancelled: taskreports.ReportState_REPORT_STATE_CANCELLED,
 	}
+
+	// healthStates maps sitehealth's states to the data plane's enum; a test
+	// pins it to sitehealth.States().
+	healthStates = map[sitehealth.State]statusv1.HealthState{
+		sitehealth.Unknown:   statusv1.HealthState_HEALTH_STATE_UNKNOWN,
+		sitehealth.Healthy:   statusv1.HealthState_HEALTH_STATE_HEALTHY,
+		sitehealth.Degraded:  statusv1.HealthState_HEALTH_STATE_DEGRADED,
+		sitehealth.Unhealthy: statusv1.HealthState_HEALTH_STATE_UNHEALTHY,
+	}
 )
 
 type (
@@ -59,6 +70,14 @@ type (
 
 		mu    sync.Mutex
 		conns map[string]siteConn
+	}
+
+	// HeartbeatHealth is the site health a heartbeat relays: the monitor's
+	// checks and how long ago it observed them, measured here, so clock skew
+	// with the platform doesn't matter.
+	HeartbeatHealth struct {
+		Age    time.Duration
+		Checks []sitehealth.Check
 	}
 
 	// HeartbeatTasks is what a Site tells the data plane about its tasks.
@@ -152,7 +171,7 @@ func (c *Client) Close() error {
 // tells the data plane about the site's tasks. It returns the tasks to run and
 // cancel. The error is the data plane's gRPC status error.
 func (c *Client) Heartbeat(ctx context.Context, site string, creds *Credentials, operatorVersion string,
-	tasks HeartbeatTasks) (*HeartbeatResult, error) {
+	tasks HeartbeatTasks, health *HeartbeatHealth) (*HeartbeatResult, error) {
 	conn, err := c.conn(site, creds)
 	if err != nil {
 		return nil, err
@@ -165,6 +184,7 @@ func (c *Client) Heartbeat(ctx context.Context, site string, creds *Credentials,
 		OperatorVersion: &operatorVersion,
 		TasksEnabled:    &tasks.Enabled,
 		AllowedImages:   tasks.AllowedImages,
+		Health:          health.proto(),
 	}.Build())
 	if err != nil {
 		return nil, err
@@ -294,4 +314,20 @@ func (c *Client) conn(site string, creds *Credentials) (*grpc.ClientConn, error)
 
 	c.conns[site] = siteConn{conn: conn, version: creds.Version, serial: serial}
 	return conn, nil
+}
+
+// proto is h on the wire, or nil (no health) when h is nil.
+func (h *HeartbeatHealth) proto() *statusv1.SiteHealth {
+	if h == nil {
+		return nil
+	}
+	checks := make([]*statusv1.SiteHealth_Check, 0, len(h.Checks))
+	for _, c := range h.Checks {
+		checks = append(checks, statusv1.SiteHealth_Check_builder{
+			Name:   &c.Name,
+			State:  healthStates[c.State].Enum(),
+			Reason: &c.Reason,
+		}.Build())
+	}
+	return statusv1.SiteHealth_builder{Age: durationpb.New(h.Age), Checks: checks}.Build()
 }

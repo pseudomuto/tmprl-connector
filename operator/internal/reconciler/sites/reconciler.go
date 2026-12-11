@@ -36,7 +36,7 @@ type (
 	DataPlane interface {
 		// Heartbeat reports that site's operator is alive, presenting creds.
 		Heartbeat(ctx context.Context, site string, creds *dataplane.Credentials, operatorVersion string,
-			tasks dataplane.HeartbeatTasks) (*dataplane.HeartbeatResult, error)
+			tasks dataplane.HeartbeatTasks, health *dataplane.HeartbeatHealth) (*dataplane.HeartbeatResult, error)
 
 		// Renew returns new credentials for site, presenting creds.
 		Renew(ctx context.Context, site string, creds *dataplane.Credentials) (*dataplane.Credentials, error)
@@ -75,6 +75,7 @@ type (
 // +kubebuilder:rbac:groups=tmprl.pseudomuto.com,resources=sites,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=tmprl.pseudomuto.com,resources=sites/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=tmprl.pseudomuto.com,resources=sites/finalizers,verbs=update
+// +kubebuilder:rbac:groups=tmprl.pseudomuto.com,resources=sitehealths,verbs=get;list;watch
 
 // Reconcile moves a Site toward its desired state: it reads the site's
 // credentials, checks they're for this site, renews the certificate if it's
@@ -161,7 +162,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			hbTasks = dataplane.HeartbeatTasks{Enabled: true, AllowedImages: site.Spec.Tasks.AllowedImages}
 		}
 
-		hb, err := r.DataPlane.Heartbeat(ctx, site.Name, creds, r.OperatorVersion, hbTasks)
+		health, monitoring, monitored := relayHealth(ctx, r.Client, &site, interval, now)
+		if monitored {
+			meta.SetStatusCondition(&site.Status.Conditions, monitoring)
+		} else {
+			meta.RemoveStatusCondition(&site.Status.Conditions, v1alpha1.ConditionMonitoring)
+		}
+
+		hb, err := r.DataPlane.Heartbeat(ctx, site.Name, creds, r.OperatorVersion, hbTasks, health)
 		if err != nil {
 			logger.Info("heartbeat failed", "error", err.Error())
 			setCondition(&site, v1alpha1.ConditionHeartbeating, metav1.ConditionFalse,

@@ -20,6 +20,14 @@ rules:
 - apiGroups:
   - tmprl.pseudomuto.com
   resources:
+  - sitehealths
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - tmprl.pseudomuto.com
+  resources:
   - sites
   verbs:
   - create

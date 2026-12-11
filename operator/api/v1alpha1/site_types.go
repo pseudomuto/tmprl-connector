@@ -30,6 +30,26 @@ const (
 	// or cancellation again until it sees the effect.
 	ConditionTasksDelivered = "TasksDelivered"
 
+	// ConditionMonitoring reports whether the site health monitor's results
+	// are being relayed on the heartbeat. It's absent while spec.monitoring
+	// is off, and it doesn't affect Ready.
+	ConditionMonitoring = "Monitoring"
+
+	// ReasonMonitorReporting means the monitor's latest results are relayed.
+	ReasonMonitorReporting = "MonitorReporting"
+
+	// ReasonMonitorStale means the monitor's latest results are over a
+	// minute old, so the heartbeat reports the monitor as unknown instead.
+	ReasonMonitorStale = "MonitorStale"
+
+	// ReasonMonitorNotReporting means there are no results to relay: no
+	// SiteHealth this Site controls, or one with no results yet.
+	ReasonMonitorNotReporting = "MonitorNotReporting"
+
+	// ReasonSlowHeartbeat means spec.heartbeatInterval is over a minute, so
+	// the control plane would read the relayed health as stale.
+	ReasonSlowHeartbeat = "SlowHeartbeat"
+
 	// ReasonNoTaskNamespace means the operator has no --task-namespace, so no
 	// Site runs tasks.
 	ReasonNoTaskNamespace = "NoTaskNamespace"

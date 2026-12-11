@@ -5,6 +5,8 @@ import (
 	"crypto/tls"
 	"encoding/pem"
 	"errors"
+	"github.com/pseudomuto/tmprl-connector/internal/sitehealth"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -912,4 +914,45 @@ func newIssuing(t *testing.T) *identitytest.CA {
 	t.Helper()
 
 	return identitytest.NewRoot(t, "root").NewIssuingCA(t, "issuing")
+}
+
+func TestReconcilerRelaysSiteHealth(t *testing.T) {
+	t.Parallel()
+
+	issuing := newIssuing(t)
+	createSecret(t, "health-site-tls", issuing.IssueSite(t, "acmeco", "health-site"))
+	site := &v1alpha1.Site{
+		Name: "health-site",
+		Spec: v1alpha1.SiteSpec{
+			CredentialsSecretName: "health-site-tls",
+			Temporal:              &v1alpha1.SiteTemporal{HostPort: "t:7233"},
+			Monitoring:            &v1alpha1.SiteMonitoring{Enabled: true},
+		},
+	}
+	require.NoError(t, k8sClient.Create(t.Context(), site))
+	t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), site) })
+
+	sh := &v1alpha1.SiteHealth{Name: site.Name}
+	require.NoError(t, controllerutil.SetControllerReference(site, sh, k8sClient.Scheme()))
+	require.NoError(t, k8sClient.Create(t.Context(), sh))
+	t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), sh) })
+	observed := metav1.Now()
+	sh.Status = v1alpha1.SiteHealthStatus{ObservedTime: &observed, Checks: []v1alpha1.SiteHealthCheck{
+		{Name: "frontend", State: "HEALTHY", Reason: "frontend is answering", LastTransitionTime: observed},
+	}}
+	require.NoError(t, k8sClient.Status().Update(t.Context(), sh))
+
+	got := waitForCondition(t, site.Name, v1alpha1.ConditionMonitoring, metav1.ConditionTrue,
+		v1alpha1.ReasonMonitorReporting)
+	requireCondition(t, got, v1alpha1.ConditionReady, metav1.ConditionTrue, v1alpha1.ReasonHeartbeating)
+
+	require.Eventually(t, func() bool {
+		for _, c := range fakeDP.heartbeatsFor(site.Name) {
+			if c.health != nil && len(c.health.Checks) == 1 && c.health.Checks[0].Name == "frontend" &&
+				c.health.Checks[0].State == sitehealth.Healthy {
+				return true
+			}
+		}
+		return false
+	}, 10*time.Second, 50*time.Millisecond, "no heartbeat carried the site's health")
 }

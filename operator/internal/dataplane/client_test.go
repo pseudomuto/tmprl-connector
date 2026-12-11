@@ -27,6 +27,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 	"github.com/pseudomuto/tmprl-connector/internal/server"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
+	"github.com/pseudomuto/tmprl-connector/internal/sitehealth"
 	"github.com/pseudomuto/tmprl-connector/internal/taskstate"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/dataplane"
 )
@@ -38,6 +39,7 @@ type (
 		serial                     string
 		tasksEnabled               bool
 		allowedImages              []string
+		health                     *statusv1.SiteHealth
 	}
 
 	// fakeStatus records heartbeats with the caller's verified identity.
@@ -145,7 +147,7 @@ func TestClientTimesOutHungCalls(t *testing.T) {
 	client.CallTimeout = 200 * time.Millisecond
 
 	start := time.Now()
-	_, err := client.Heartbeat(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"), "v1", dataplane.HeartbeatTasks{})
+	_, err := client.Heartbeat(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"), "v1", dataplane.HeartbeatTasks{}, nil)
 
 	require.Equal(t, codes.DeadlineExceeded, status.Code(err), "error: %v", err)
 	require.Less(t, time.Since(start), 5*time.Second)
@@ -157,7 +159,7 @@ func TestClientReturnsRejections(t *testing.T) {
 	srv := startServer(t, "site acmeco/acme\n")
 	client := newClient(t, srv)
 
-	_, err := client.Heartbeat(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"), "v1", dataplane.HeartbeatTasks{})
+	_, err := client.Heartbeat(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"), "v1", dataplane.HeartbeatTasks{}, nil)
 
 	// The data plane checks the denylist at the TLS handshake, so a denied
 	// site never gets as far as an RPC: the call fails as Unavailable.
@@ -452,6 +454,7 @@ func (f *fakeStatus) Heartbeat(ctx context.Context, r *statusv1.HeartbeatRequest
 
 		tasksEnabled:  r.GetTasksEnabled(),
 		allowedImages: r.GetAllowedImages(),
+		health:        r.GetHealth(),
 	})
 
 	if f.response != nil {
@@ -524,7 +527,7 @@ func heartbeat(t *testing.T, c *dataplane.Client, site string, creds *dataplane.
 	tasks dataplane.HeartbeatTasks) *dataplane.HeartbeatResult {
 	t.Helper()
 
-	res, err := c.Heartbeat(t.Context(), site, creds, version, tasks)
+	res, err := c.Heartbeat(t.Context(), site, creds, version, tasks, nil)
 	require.NoError(t, err)
 	return res
 }
@@ -584,4 +587,71 @@ func siteCredentials(t *testing.T, env *servertest.Env, site, version string) *d
 	creds, err := dataplane.ParseCredentials(certPEM, keyPEM, version)
 	require.NoError(t, err)
 	return creds
+}
+
+func TestClientHeartbeatsHealth(t *testing.T) {
+	t.Parallel()
+
+	t.Run("health is sent with mapped states and its age", func(t *testing.T) {
+		t.Parallel()
+
+		srv := startServer(t, "")
+		client := newClient(t, srv)
+		_, err := client.Heartbeat(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"), "v1",
+			dataplane.HeartbeatTasks{}, &dataplane.HeartbeatHealth{Age: 20 * time.Second, Checks: []sitehealth.Check{
+				{Name: "frontend", State: sitehealth.Healthy, Reason: "frontend is answering"},
+				{Name: "persistence", State: sitehealth.Degraded, Reason: "persistence is slow"},
+				{Name: "shards", State: sitehealth.Unhealthy, Reason: "every shard moved recently"},
+				{Name: "backlog", State: sitehealth.Unknown, Reason: "no metrics for this cluster"},
+			}})
+		require.NoError(t, err)
+
+		calls := srv.status.heartbeats()
+		require.Len(t, calls, 1)
+		h := calls[0].health
+		require.NotNil(t, h)
+		require.Equal(t, 20*time.Second, h.GetAge().AsDuration())
+		var got []string
+		for _, c := range h.GetChecks() {
+			got = append(got, c.GetName()+"="+c.GetState().String()+"="+c.GetReason())
+		}
+		require.Equal(t, []string{
+			"frontend=HEALTH_STATE_HEALTHY=frontend is answering",
+			"persistence=HEALTH_STATE_DEGRADED=persistence is slow",
+			"shards=HEALTH_STATE_UNHEALTHY=every shard moved recently",
+			"backlog=HEALTH_STATE_UNKNOWN=no metrics for this cluster",
+		}, got)
+	})
+
+	t.Run("nil health sends no health field", func(t *testing.T) {
+		t.Parallel()
+
+		srv := startServer(t, "")
+		client := newClient(t, srv)
+		heartbeat(t, client, "acme", siteCredentials(t, srv.env, "acme", "1"), "v1", dataplane.HeartbeatTasks{})
+
+		calls := srv.status.heartbeats()
+		require.Len(t, calls, 1)
+		require.Nil(t, calls[0].health)
+	})
+
+	t.Run("every sitehealth state maps to a wire state", func(t *testing.T) {
+		t.Parallel()
+
+		srv := startServer(t, "")
+		client := newClient(t, srv)
+		creds := siteCredentials(t, srv.env, "acme", "1")
+		for _, state := range sitehealth.States() {
+			_, err := client.Heartbeat(t.Context(), "acme", creds, "v1", dataplane.HeartbeatTasks{},
+				&dataplane.HeartbeatHealth{Checks: []sitehealth.Check{{Name: "frontend", State: state}}})
+			require.NoError(t, err, state)
+		}
+
+		seen := map[statusv1.HealthState]bool{}
+		for _, c := range srv.status.heartbeats() {
+			seen[c.health.GetChecks()[0].GetState()] = true
+		}
+		require.Len(t, seen, len(sitehealth.States()))
+		require.False(t, seen[statusv1.HealthState_HEALTH_STATE_UNSPECIFIED])
+	})
 }

@@ -26,6 +26,7 @@ type (
 		siteID  string
 		version string
 		tasks   dataplane.HeartbeatTasks
+		health  *dataplane.HeartbeatHealth
 	}
 
 	// fakeDataPlane scripts the data plane per site and records calls. Each
@@ -82,11 +83,12 @@ func newFakeDataPlane() *fakeDataPlane {
 }
 
 func (f *fakeDataPlane) Heartbeat(_ context.Context, site string, creds *dataplane.Credentials, version string,
-	tasks dataplane.HeartbeatTasks) (*dataplane.HeartbeatResult, error) {
+	tasks dataplane.HeartbeatTasks, health *dataplane.HeartbeatHealth) (*dataplane.HeartbeatResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	f.heartbeats[site] = append(f.heartbeats[site], heartbeatCall{siteID: creds.SiteID, version: version, tasks: tasks})
+	f.heartbeats[site] = append(f.heartbeats[site],
+		heartbeatCall{siteID: creds.SiteID, version: version, tasks: tasks, health: health})
 	if res := f.results[site]; res != nil {
 		return res, f.heartbeatErr[site]
 	}
