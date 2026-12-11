@@ -36,7 +36,10 @@ type (
 
 	tracked struct {
 		reported Reported
-		pending  int
+		// candidate is the state a pending change would report, and pending
+		// how many runs in a row have observed it.
+		candidate sitehealth.State
+		pending   int
 	}
 )
 
@@ -44,6 +47,23 @@ type (
 // after runs consecutive runs observe it.
 func NewTracker(runs int) *Tracker {
 	return &Tracker{runs: runs, sites: map[string]map[string]*tracked{}}
+}
+
+// Seed starts tracking site from reported, such as the SiteHealth a
+// previous monitor wrote, so a restart doesn't skip a pending recovery or
+// reset when each check last changed. It does nothing when site is already
+// tracked.
+func (t *Tracker) Seed(site string, reported []Reported) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, ok := t.sites[site]; ok {
+		return
+	}
+	checks := make(map[string]*tracked, len(reported))
+	for _, r := range reported {
+		checks[r.Name] = &tracked{reported: r}
+	}
+	t.sites[site] = checks
 }
 
 // Forget drops everything tracked for site, so its next observation is a
@@ -85,15 +105,20 @@ func (t *Tracker) step(cur *tracked, o Observation, now time.Time) {
 	switch {
 	case o.State == cur.reported.State:
 		cur.reported.Reason = o.Reason
-		cur.pending = 0
+		cur.candidate, cur.pending = "", 0
 	case cur.reported.State == sitehealth.Unknown || worse(o.State, cur.reported.State):
 		cur.reported = Reported{Name: o.Name, State: o.State, Reason: o.Reason, Since: now}
-		cur.pending = 0
+		cur.candidate, cur.pending = "", 0
 	default:
+		// Better, or into UNKNOWN: only runs that agree on the same state
+		// count, so any other observation restarts the count.
+		if o.State != cur.candidate {
+			cur.candidate, cur.pending = o.State, 0
+		}
 		cur.pending++
 		if cur.pending >= t.runs {
 			cur.reported = Reported{Name: o.Name, State: o.State, Reason: o.Reason, Since: now}
-			cur.pending = 0
+			cur.candidate, cur.pending = "", 0
 		}
 	}
 }

@@ -52,8 +52,23 @@ func TestTracker(t *testing.T) {
 			},
 		},
 		{
-			name:     "a partial recovery counts as getting better",
+			name:     "a recovery needs three runs that agree",
 			observed: []sitehealth.State{unhealthy, degraded, healthy, degraded},
+			want:     []sitehealth.State{unhealthy, unhealthy, unhealthy, unhealthy},
+		},
+		{
+			name:     "unknown runs don't count toward a recovery",
+			observed: []sitehealth.State{unhealthy, unknown, unknown, healthy},
+			want:     []sitehealth.State{unhealthy, unhealthy, unhealthy, unhealthy},
+		},
+		{
+			name:     "an unknown run restarts a recovery",
+			observed: []sitehealth.State{unhealthy, healthy, unknown, healthy, healthy, healthy},
+			want:     []sitehealth.State{unhealthy, unhealthy, unhealthy, unhealthy, unhealthy, healthy},
+		},
+		{
+			name:     "a partial recovery shows once three runs agree on it",
+			observed: []sitehealth.State{unhealthy, degraded, degraded, degraded},
 			want:     []sitehealth.State{unhealthy, unhealthy, unhealthy, degraded},
 		},
 		{
@@ -160,6 +175,44 @@ func TestTrackerChecksAndSites(t *testing.T) {
 		tracker.Observe("one", []monitor.Observation{{Name: "a", State: unhealthy}}, time.Unix(1000, 0))
 		got := tracker.Observe("two", []monitor.Observation{{Name: "a", State: healthy}}, time.Unix(1000, 0))
 		require.Equal(t, healthy, got[0].State)
+	})
+}
+
+func TestTrackerSeed(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a seeded site keeps damping a recovery across a restart", func(t *testing.T) {
+		t.Parallel()
+
+		since := time.Unix(900, 0)
+		tracker := monitor.NewTracker(3)
+		tracker.Seed("site", []monitor.Reported{{Name: "a", State: unhealthy, Reason: "down", Since: since}})
+
+		got := tracker.Observe("site", []monitor.Observation{{Name: "a", State: healthy, Reason: "up"}}, time.Unix(1000, 0))
+		require.Equal(t, unhealthy, got[0].State)
+		require.Equal(t, since, got[0].Since)
+	})
+
+	t.Run("a seeded site still reports getting worse immediately", func(t *testing.T) {
+		t.Parallel()
+
+		tracker := monitor.NewTracker(3)
+		tracker.Seed("site", []monitor.Reported{{Name: "a", State: healthy, Since: time.Unix(900, 0)}})
+
+		got := tracker.Observe("site", []monitor.Observation{{Name: "a", State: unhealthy}}, time.Unix(1000, 0))
+		require.Equal(t, unhealthy, got[0].State)
+	})
+
+	t.Run("seeding a site already tracked changes nothing", func(t *testing.T) {
+		t.Parallel()
+
+		tracker := monitor.NewTracker(3)
+		tracker.Observe("site", []monitor.Observation{{Name: "a", State: unhealthy}}, time.Unix(1000, 0))
+		tracker.Seed("site", []monitor.Reported{{Name: "a", State: healthy, Since: time.Unix(900, 0)}})
+
+		got := tracker.Observe("site", []monitor.Observation{{Name: "a", State: unhealthy}}, time.Unix(1015, 0))
+		require.Equal(t, unhealthy, got[0].State)
+		require.Equal(t, time.Unix(1000, 0), got[0].Since)
 	})
 }
 
