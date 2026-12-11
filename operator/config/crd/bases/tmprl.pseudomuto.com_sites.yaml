@@ -74,6 +74,19 @@ spec:
                 x-kubernetes-validations:
                 - message: must be at least 5s
                   rule: duration(self) >= duration('5s')
+              monitoring:
+                description: |-
+                  Monitoring is the Site's consent to the site health monitor, which
+                  checks its Temporal cluster through spec.temporal. While it's
+                  enabled, the operator copies spec.temporal's credentials into the
+                  monitor's own namespace, so the monitor never reads the operator's.
+                  It needs spec.temporal.
+                properties:
+                  enabled:
+                    description: Enabled turns on the site health monitor for this
+                      Site.
+                    type: boolean
+                type: object
               tasks:
                 description: |-
                   Tasks turns on tasks for this Site: the operator runs the tasks the
@@ -115,9 +128,10 @@ spec:
               temporal:
                 description: |-
                   Temporal describes the site's own Temporal cluster, for the tasks
-                  that need to talk to it. It's separate from Tasks because it
-                  describes the site's cluster, not how tasks run. While it's unset,
-                  the Site shares Temporal access with no task.
+                  that need to talk to it and for the site health monitor. It's
+                  separate from Tasks because it describes the site's cluster, not
+                  how tasks run. While it's unset, the Site shares Temporal access
+                  with no task and can't be monitored.
                 properties:
                   allowedImages:
                     description: |-
@@ -126,6 +140,8 @@ spec:
                       by digest, name@sha256:<64 hex digits>) get the connection details
                       and credentials. The control plane's request for access only asks;
                       this list decides. Each must also be in spec.tasks.allowedImages.
+                      Leave it unset to share access with no task, such as on a Site that
+                      only shares spec.temporal with the monitor.
                     items:
                       pattern: ^.+@sha256:[0-9a-f]{64}$
                       type: string
@@ -191,7 +207,6 @@ spec:
                     description: TLS turns on TLS for the connection.
                     type: boolean
                 required:
-                - allowedImages
                 - hostPort
                 type: object
             required:
@@ -199,8 +214,12 @@ spec:
             type: object
             x-kubernetes-validations:
             - message: spec.temporal.allowedImages must all be in spec.tasks.allowedImages
-              rule: '!has(self.temporal) || (has(self.tasks) && has(self.tasks.allowedImages)
-                && self.temporal.allowedImages.all(i, i in self.tasks.allowedImages))'
+              rule: '!has(self.temporal) || !has(self.temporal.allowedImages) || (has(self.tasks)
+                && has(self.tasks.allowedImages) && self.temporal.allowedImages.all(i,
+                i in self.tasks.allowedImages))'
+            - message: spec.monitoring needs spec.temporal
+              rule: '!has(self.monitoring) || !has(self.monitoring.enabled) || !self.monitoring.enabled
+                || has(self.temporal)'
             - message: spec.temporal.credentialsSecretName can't be the site's own
                 credentials Secret
               rule: '!has(self.temporal) || !has(self.temporal.credentialsSecretName)

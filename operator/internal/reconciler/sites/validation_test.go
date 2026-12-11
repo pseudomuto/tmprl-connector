@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
@@ -187,12 +188,49 @@ func TestSiteValidation(t *testing.T) {
 			wantField: "spec.temporal.allowedImages must all be in spec.tasks.allowedImages",
 		},
 		{
-			name: "temporal without tasks is rejected",
+			name: "temporal with allowed images but no tasks is rejected",
 			site: &v1alpha1.Site{
 				Name: "temporal-no-tasks",
 				Spec: v1alpha1.SiteSpec{CredentialsSecretName: "s", Temporal: temporal(nil)},
 			},
 			wantField: "spec.temporal.allowedImages must all be in spec.tasks.allowedImages",
+		},
+		{
+			name: "temporal without allowed images and without tasks is valid",
+			site: &v1alpha1.Site{
+				Name: "temporal-no-images",
+				Spec: v1alpha1.SiteSpec{
+					CredentialsSecretName: "s",
+					Temporal:              temporal(func(tmp *v1alpha1.SiteTemporal) { tmp.AllowedImages = nil }),
+				},
+			},
+		},
+		{
+			name: "monitoring without temporal is rejected",
+			site: &v1alpha1.Site{
+				Name: "monitoring-no-temporal",
+				Spec: v1alpha1.SiteSpec{CredentialsSecretName: "s", Monitoring: &v1alpha1.SiteMonitoring{Enabled: true}},
+			},
+			wantField: "spec.monitoring needs spec.temporal",
+		},
+		{
+			name: "monitoring turned off without temporal is valid",
+			site: &v1alpha1.Site{
+				Name: "monitoring-off",
+				Spec: v1alpha1.SiteSpec{CredentialsSecretName: "s", Monitoring: &v1alpha1.SiteMonitoring{}},
+			},
+		},
+		{
+			name: "monitoring with temporal is valid",
+			site: &v1alpha1.Site{
+				Name: "monitoring-on",
+				Spec: v1alpha1.SiteSpec{
+					CredentialsSecretName: "s",
+					Monitoring:            &v1alpha1.SiteMonitoring{Enabled: true},
+					Tasks:                 tasks(digest("a")),
+					Temporal:              temporal(nil),
+				},
+			},
 		},
 		{
 			name: "a selector that isn't label matchers is rejected",
@@ -357,4 +395,54 @@ func TestTaskTemporalAccessIsImmutable(t *testing.T) {
 		require.True(t, apierrors.IsInvalid(err), "expected an Invalid error, got: %v", err)
 		require.ErrorContains(t, err, "temporalAccess is immutable")
 	})
+}
+
+// TestSiteValidationAsWritten sends Sites as a user's YAML would, since the
+// typed client drops empty lists and objects before they reach the API
+// server.
+func TestSiteValidationAsWritten(t *testing.T) {
+	t.Parallel()
+
+	digest := "busybox@sha256:" + strings.Repeat("a", 64)
+
+	tests := []struct {
+		name      string
+		spec      map[string]any
+		wantField string // empty when the Site is valid
+	}{
+		{
+			name: "an empty monitoring object is valid",
+			spec: map[string]any{"credentialsSecretName": "s", "monitoring": map[string]any{}},
+		},
+		{
+			name: "temporal with an empty allowed images list is rejected",
+			spec: map[string]any{
+				"credentialsSecretName": "s",
+				"tasks":                 map[string]any{"serviceAccountName": "tasks", "allowedImages": []any{digest}},
+				"temporal":              map[string]any{"hostPort": "t:7233", "allowedImages": []any{}},
+			},
+			wantField: "spec.temporal.allowedImages",
+		},
+	}
+
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			site := &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": v1alpha1.GroupVersion.String(),
+				"kind":       "Site",
+				"metadata":   map[string]any{"name": fmt.Sprintf("as-written-%d", i)},
+				"spec":       tt.spec,
+			}}
+			err := k8sClient.Create(t.Context(), site)
+			if tt.wantField == "" {
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), site) })
+				return
+			}
+			require.True(t, apierrors.IsInvalid(err), "expected an Invalid error, got: %v", err)
+			require.ErrorContains(t, err, tt.wantField)
+		})
+	}
 }

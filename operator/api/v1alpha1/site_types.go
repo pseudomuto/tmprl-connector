@@ -83,7 +83,8 @@ const (
 
 type (
 	// SiteSpec defines the desired state of a Site.
-	// +kubebuilder:validation:XValidation:rule="!has(self.temporal) || (has(self.tasks) && has(self.tasks.allowedImages) && self.temporal.allowedImages.all(i, i in self.tasks.allowedImages))",message="spec.temporal.allowedImages must all be in spec.tasks.allowedImages"
+	// +kubebuilder:validation:XValidation:rule="!has(self.temporal) || !has(self.temporal.allowedImages) || (has(self.tasks) && has(self.tasks.allowedImages) && self.temporal.allowedImages.all(i, i in self.tasks.allowedImages))",message="spec.temporal.allowedImages must all be in spec.tasks.allowedImages"
+	// +kubebuilder:validation:XValidation:rule="!has(self.monitoring) || !has(self.monitoring.enabled) || !self.monitoring.enabled || has(self.temporal)",message="spec.monitoring needs spec.temporal"
 	// +kubebuilder:validation:XValidation:rule="!has(self.temporal) || !has(self.temporal.credentialsSecretName) || self.temporal.credentialsSecretName != self.credentialsSecretName",message="spec.temporal.credentialsSecretName can't be the site's own credentials Secret"
 	SiteSpec struct {
 		// Description is a brief description of this site.
@@ -111,16 +112,33 @@ type (
 		Tasks *SiteTasks `json:"tasks,omitempty"`
 
 		// Temporal describes the site's own Temporal cluster, for the tasks
-		// that need to talk to it. It's separate from Tasks because it
-		// describes the site's cluster, not how tasks run. While it's unset,
-		// the Site shares Temporal access with no task.
+		// that need to talk to it and for the site health monitor. It's
+		// separate from Tasks because it describes the site's cluster, not
+		// how tasks run. While it's unset, the Site shares Temporal access
+		// with no task and can't be monitored.
 		// +optional
 		Temporal *SiteTemporal `json:"temporal,omitempty"`
+
+		// Monitoring is the Site's consent to the site health monitor, which
+		// checks its Temporal cluster through spec.temporal. While it's
+		// enabled, the operator copies spec.temporal's credentials into the
+		// monitor's own namespace, so the monitor never reads the operator's.
+		// It needs spec.temporal.
+		// +optional
+		Monitoring *SiteMonitoring `json:"monitoring,omitempty"`
 	}
 
-	// SiteTemporal holds the connection details the operator passes to tasks
-	// that ask for Temporal access. The operator doesn't connect to Temporal
-	// itself.
+	// SiteMonitoring holds a Site's site health monitoring settings.
+	SiteMonitoring struct {
+		// Enabled turns on the site health monitor for this Site.
+		// +optional
+		Enabled bool `json:"enabled,omitempty"`
+	}
+
+	// SiteTemporal holds the connection details of the site's Temporal
+	// cluster. Tasks that ask for Temporal access get them only through
+	// AllowedImages, and the site health monitor only through
+	// spec.monitoring. The operator itself never connects to Temporal.
 	SiteTemporal struct {
 		// HostPort is the address of the Temporal frontend, such as
 		// temporal-frontend.temporal.svc:7233.
@@ -156,11 +174,14 @@ type (
 		// by digest, name@sha256:<64 hex digits>) get the connection details
 		// and credentials. The control plane's request for access only asks;
 		// this list decides. Each must also be in spec.tasks.allowedImages.
+		// Leave it unset to share access with no task, such as on a Site that
+		// only shares spec.temporal with the monitor.
 		// +kubebuilder:validation:MinItems=1
 		// +kubebuilder:validation:MaxItems=100
 		// +kubebuilder:validation:items:Pattern=`^.+@sha256:[0-9a-f]{64}$`
 		// +listType=set
-		AllowedImages []string `json:"allowedImages"`
+		// +optional
+		AllowedImages []string `json:"allowedImages,omitempty"`
 
 		// Prometheus is where tasks can read the Temporal server's metrics.
 		// Tasks that need them fall back to estimates while it's unset.
