@@ -19,6 +19,7 @@ import (
 	statusv1 "github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
 	"github.com/pseudomuto/tmprl-connector/dataplane/internal/api"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
+	"github.com/pseudomuto/tmprl-connector/internal/sitehealth"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/sitewf"
 )
 
@@ -329,4 +330,122 @@ func TestServerLogsHeartbeats(t *testing.T) {
 	require.Contains(t, heartbeats[0], `"account"="acmeco"`)
 	require.Contains(t, heartbeats[0], `"site"="acme"`)
 	require.Contains(t, heartbeats[0], `"operatorVersion"="v1.2.3"`)
+}
+
+func TestHeartbeatHealth(t *testing.T) {
+	t.Parallel()
+
+	check := func(name string, state statusv1.HealthState, reason string) *statusv1.SiteHealth_Check {
+		return statusv1.SiteHealth_Check_builder{Name: new(name), State: state.Enum(), Reason: new(reason)}.Build()
+	}
+	health := func(age time.Duration, checks ...*statusv1.SiteHealth_Check) *statusv1.SiteHealth {
+		return statusv1.SiteHealth_builder{Age: durationpb.New(age), Checks: checks}.Build()
+	}
+
+	tests := []struct {
+		name     string
+		health   *statusv1.SiteHealth
+		want     *sitewf.Health
+		wantCode codes.Code
+	}{
+		{name: "a heartbeat without health passes no health on"},
+		{
+			name: "a heartbeat's health is passed on",
+			health: health(20*time.Second,
+				check("frontend", statusv1.HealthState_HEALTH_STATE_HEALTHY, "frontend is answering"),
+				check("persistence", statusv1.HealthState_HEALTH_STATE_DEGRADED, "persistence is slow"),
+				check("shards", statusv1.HealthState_HEALTH_STATE_UNHEALTHY, "every shard moved recently"),
+				check("backlog", statusv1.HealthState_HEALTH_STATE_UNKNOWN, "no metrics for this cluster")),
+			want: &sitewf.Health{Age: 20 * time.Second, Checks: []sitehealth.Check{
+				{Name: "frontend", State: sitehealth.Healthy, Reason: "frontend is answering"},
+				{Name: "persistence", State: sitehealth.Degraded, Reason: "persistence is slow"},
+				{Name: "shards", State: sitehealth.Unhealthy, Reason: "every shard moved recently"},
+				{Name: "backlog", State: sitehealth.Unknown, Reason: "no metrics for this cluster"},
+			}},
+		},
+		{
+			name: "the monitor check next to another is refused",
+			health: health(0, check("monitor", statusv1.HealthState_HEALTH_STATE_UNKNOWN, "monitor stale"),
+				check("frontend", statusv1.HealthState_HEALTH_STATE_HEALTHY, "")),
+			wantCode: codes.InvalidArgument,
+		},
+		{
+			name: "two checks with the same name are refused",
+			health: health(0, check("frontend", statusv1.HealthState_HEALTH_STATE_HEALTHY, ""),
+				check("frontend", statusv1.HealthState_HEALTH_STATE_UNHEALTHY, "")),
+			wantCode: codes.InvalidArgument,
+		},
+		{
+			name:     "a reason with a NUL is refused",
+			health:   health(0, check("frontend", statusv1.HealthState_HEALTH_STATE_DEGRADED, "a\x00b")),
+			wantCode: codes.InvalidArgument,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			env := servertest.NewEnv(t)
+			fake := &fakeHeartbeats{}
+			cfg := config(t, env)
+			cfg.Heartbeats = fake
+			addr := startServer(t, cfg)
+			site := env.Issuing.IssueSite(t, "acmeco", "gcp-1")
+
+			conn := servertest.Dial(t, addr, env.ClientTLS(&site))
+			_, err := statusv1.NewStatusServiceClient(conn).Heartbeat(t.Context(), statusv1.HeartbeatRequest_builder{
+				Health: tt.health,
+			}.Build())
+
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			if tt.wantCode != codes.OK {
+				require.Equal(t, tt.wantCode, status.Code(err))
+				require.Contains(t, status.Convert(err).Message(), "invalid site health")
+				require.Zero(t, fake.calls, "an invalid health must not reach the site workflow")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, fake.hb.Health)
+		})
+	}
+}
+
+func TestHealthStatesMapToSitehealth(t *testing.T) {
+	t.Parallel()
+
+	env := servertest.NewEnv(t)
+	fake := &fakeHeartbeats{}
+	cfg := config(t, env)
+	cfg.Heartbeats = fake
+	addr := startServer(t, cfg)
+	site := env.Issuing.IssueSite(t, "acmeco", "gcp-1")
+	client := statusv1.NewStatusServiceClient(servertest.Dial(t, addr, env.ClientTLS(&site)))
+
+	got := map[sitehealth.State]bool{}
+	for value, name := range statusv1.HealthState_name {
+		if name == "HEALTH_STATE_UNSPECIFIED" {
+			continue
+		}
+		_, err := client.Heartbeat(t.Context(), statusv1.HeartbeatRequest_builder{
+			Health: statusv1.SiteHealth_builder{
+				Age: durationpb.New(0),
+				Checks: []*statusv1.SiteHealth_Check{statusv1.SiteHealth_Check_builder{
+					Name: new("frontend"), State: statusv1.HealthState(value).Enum(),
+				}.Build()},
+			}.Build(),
+		}.Build())
+		require.NoError(t, err, name)
+
+		fake.mu.Lock()
+		got[fake.hb.Health.Checks[0].State] = true
+		fake.mu.Unlock()
+	}
+
+	want := map[sitehealth.State]bool{}
+	for _, s := range sitehealth.States() {
+		want[s] = true
+	}
+	require.Equal(t, want, got)
 }

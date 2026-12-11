@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/go-logr/logr"
 	"google.golang.org/grpc/codes"
@@ -11,12 +12,22 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/dataplane/api/status/v1"
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
+	"github.com/pseudomuto/tmprl-connector/internal/sitehealth"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/sitewf"
 )
 
 // msgHeartbeatUnavailable is what callers see when the heartbeat can't be
 // recorded. It is fixed so Temporal's errors never reach them.
 const msgHeartbeatUnavailable = "couldn't record the heartbeat, try again later"
+
+// healthStates maps each wire health state to the shared one; a test pins
+// it to sitehealth.States().
+var healthStates = map[status.HealthState]sitehealth.State{
+	status.HealthState_HEALTH_STATE_UNKNOWN:   sitehealth.Unknown,
+	status.HealthState_HEALTH_STATE_HEALTHY:   sitehealth.Healthy,
+	status.HealthState_HEALTH_STATE_DEGRADED:  sitehealth.Degraded,
+	status.HealthState_HEALTH_STATE_UNHEALTHY: sitehealth.Unhealthy,
+}
 
 // StatusService implements the status.v1.StatusService gRPC API.
 //
@@ -52,11 +63,19 @@ func (s *StatusService) Heartbeat(ctx context.Context, r *status.HeartbeatReques
 		return nil, grpcstatus.Error(codes.Internal, "internal error")
 	}
 	site := t.Principal.Name
-	s.logger.Info("heartbeat",
-		"account", t.AccountID,
-		"site", site,
-		"operatorVersion", r.GetOperatorVersion(),
-	)
+
+	health, err := heartbeatHealth(r)
+	if err != nil {
+		s.logger.Info("heartbeat with invalid site health", "account", t.AccountID, "site", site,
+			"error", err.Error())
+		return nil, grpcstatus.Error(codes.InvalidArgument, "invalid site health")
+	}
+
+	logArgs := []any{"account", t.AccountID, "site", site, "operatorVersion", r.GetOperatorVersion()}
+	if health != nil {
+		logArgs = append(logArgs, "health", sitehealth.Overall(health.Checks))
+	}
+	s.logger.Info("heartbeat", logArgs...)
 
 	ctx, cancel, ok := temporalContext(ctx)
 	if !ok {
@@ -70,6 +89,7 @@ func (s *StatusService) Heartbeat(ctx context.Context, r *status.HeartbeatReques
 		OperatorVersion: r.GetOperatorVersion(),
 		TasksEnabled:    r.GetTasksEnabled(),
 		AllowedImages:   r.GetAllowedImages(),
+		Health:          health,
 	})
 	switch {
 	case err == nil:
@@ -119,4 +139,27 @@ func heartbeatResponse(res *sitewf.HeartbeatResult) *status.HeartbeatResponse {
 		Tasks:         tasks,
 		CancelTaskIds: res.Cancel,
 	}.Build()
+}
+
+// heartbeatHealth turns r's site health into the site workflow's, checked
+// with sitehealth.Validate (the proto's rules don't cover every one, such as
+// the monitor check standing alone). It's nil when r carries none.
+func heartbeatHealth(r *status.HeartbeatRequest) (*sitewf.Health, error) {
+	if !r.HasHealth() {
+		return nil, nil
+	}
+
+	h := r.GetHealth()
+	checks := make([]sitehealth.Check, 0, len(h.GetChecks()))
+	for _, c := range h.GetChecks() {
+		state, ok := healthStates[c.GetState()]
+		if !ok {
+			return nil, fmt.Errorf("check %q has an unknown state %v", c.GetName(), c.GetState())
+		}
+		checks = append(checks, sitehealth.Check{Name: c.GetName(), State: state, Reason: c.GetReason()})
+	}
+	if err := sitehealth.Validate(checks); err != nil {
+		return nil, err
+	}
+	return &sitewf.Health{Age: h.GetAge().AsDuration(), Checks: checks}, nil
 }

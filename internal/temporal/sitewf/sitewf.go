@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pseudomuto/tmprl-connector/internal/identity"
+	"github.com/pseudomuto/tmprl-connector/internal/sitehealth"
 )
 
 const (
@@ -37,6 +38,17 @@ type (
 		OperatorVersion string
 		TasksEnabled    bool
 		AllowedImages   []string
+		// Health is the site health monitor's latest result, already
+		// checked with sitehealth.Validate; nil when the heartbeat carries
+		// none (monitoring is off, or the operator predates it).
+		Health *Health
+	}
+
+	// Health is a site's health as its operator relayed it: the checks and
+	// how long ago the monitor observed them, measured on the site.
+	Health struct {
+		Age    time.Duration
+		Checks []sitehealth.Check
 	}
 
 	// HeartbeatResult is what a heartbeat hands back to its site: the tasks
