@@ -1,8 +1,11 @@
 # The site Temporal's Postgres, holding its default and visibility stores
 # (hack/cluster/site-temporal-values.yaml). The temporal role is the
 # superuser, so the chart's schema Job can create both databases. State is in
-# an emptyDir, so it resets whenever the pod restarts; the schema Job puts the
-# schema back on the next `tilt up`. Dev only: the credentials are throwaway.
+# an emptyDir, so it resets whenever the pod restarts. The schema Job puts the
+# schema back on the next `tilt up`; mid-session, trigger the schema Job in the
+# Tilt UI, then restart the history Deployment, then the frontend, matching,
+# and worker ones (the order the Tiltfile starts them in). Dev only: the
+# credentials are throwaway.
 apiVersion: v1
 kind: Secret
 metadata:

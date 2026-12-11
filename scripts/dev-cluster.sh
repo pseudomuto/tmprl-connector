@@ -133,6 +133,17 @@ prometheus_config() {
   esac
 }
 
+# prune_prometheus_configs deletes every Prometheus ConfigMap but the one hack/cluster/infra generates now: each
+# config change leaves the previous hashed one behind, and clusters from before the config was generated still have a
+# plain prometheus ConfigMap.
+prune_prometheus_configs() {
+  local wanted cm
+  wanted="$(prometheus_config wanted)"
+  for cm in $(kc -n "$ns" get configmap -o name | grep -E '^configmap/prometheus(-[a-z0-9]+)?$'); do
+    [[ $cm == "configmap/$wanted" ]] || kc -n "$ns" delete "$cm"
+  done
+}
+
 # met reports whether the infrastructure is up: the cluster (with the data plane's and auth listener's port mappings,
 # and CoreDNS's rewrite for the upstream Dex), the registry, cert-manager, the PKI, Temporal, Prometheus (running the
 # current prometheus.yml), Postgres (with Dex's database Secret), the platform client Secret, and the exported certs.
@@ -187,6 +198,7 @@ up() {
     --version "$cert_manager_version" --set crds.enabled=true --wait
 
   kc apply -k hack/cluster/infra
+  prune_prometheus_configs
 
   kc -n "$ns" wait --for=condition=Ready certificate --all --timeout=2m
   kc -n "$ns" rollout status deployment/temporal --timeout=3m

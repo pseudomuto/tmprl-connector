@@ -61,6 +61,15 @@ k8s_yaml(helm(
 # hack/cluster/site-temporal-values.yaml). Pulled once, like Dex's chart; after
 # changing the version, delete hack/cluster/.charts so it's pulled again.
 SITE_TEMPORAL_CHART_VERSION = "1.9.0"
+
+# The chart names its schema and namespace Jobs for its version and the
+# release revision, which helm() always renders as 1. Deriving the names
+# here keeps them in step on a version bump, and if the pulled chart is stale
+# (still an older version), Tilt fails on the unknown resource instead of
+# quietly running the old chart.
+_site_job_suffix = "%s-1" % SITE_TEMPORAL_CHART_VERSION.replace(".", "-")
+SITE_TEMPORAL_SCHEMA_JOB = "site-temporal-schema-" + _site_job_suffix
+SITE_TEMPORAL_NAMESPACE_JOB = "site-temporal-namespace-" + _site_job_suffix
 local(
     "[ -d hack/cluster/.charts/temporal ] || helm pull temporal --repo https://go.temporal.io/helm-charts" +
     " --version %s --untar --untardir hack/cluster/.charts" % SITE_TEMPORAL_CHART_VERSION,
@@ -147,32 +156,34 @@ k8s_resource("site-postgres", labels = ["site"])
 # it a moment later, and a Job that connects in between is refused and fails
 # once. Kubernetes retries it, but `tilt ci` stops at the first pod error. So
 # each Job waits until its dependency answers through its Service, checked
-# from inside the cluster (in the dependency's own pod), the path the Job
-# takes. check is a shell command; it's retried for up to 60s.
-def wait_for_service(name, deployment, check, deps):
+# from inside the cluster (in the dependency's own pod, in namespace), the path
+# the Job takes. check is a shell command without single quotes, retried every
+# half second; the whole wait gives up after 60s.
+def wait_for_service(name, namespace, deployment, check, deps):
     local_resource(
         name,
-        cmd = "kubectl --context kind-tmprl-connector -n site-temporal exec deploy/%s --" % deployment +
-              " sh -c 'for i in $(seq 120); do %s && exit 0; sleep 0.5; done; exit 1'" % check,
+        cmd = "kubectl --context kind-tmprl-connector -n %s exec deploy/%s --" % (namespace, deployment) +
+              " timeout 60 sh -c 'until %s; do sleep 0.5; done'" % check,
         labels = ["site"],
         resource_deps = deps,
     )
 
 wait_for_service(
     "site-postgres-service",
+    "site-temporal",
     "site-postgres",
     "pg_isready -q -h site-postgres",
     ["site-postgres"],
 )
 k8s_resource(
-    "site-temporal-schema-1-9-0-1",
+    SITE_TEMPORAL_SCHEMA_JOB,
     labels = ["site"],
     resource_deps = ["site-postgres-service"],
 )
 k8s_resource(
     "site-temporal-history",
     labels = ["site"],
-    resource_deps = ["site-temporal-schema-1-9-0-1"],
+    resource_deps = [SITE_TEMPORAL_SCHEMA_JOB],
 )
 for svc in ["frontend", "matching", "worker"]:
     k8s_resource(
@@ -185,12 +196,13 @@ for svc in ["frontend", "matching", "worker"]:
 # connect through the Service is the only thing left to wait for.
 wait_for_service(
     "site-temporal-frontend-service",
+    "site-temporal",
     "site-temporal-frontend",
     "nc -z -w 2 site-temporal-frontend 7233",
     ["site-temporal-frontend"],
 )
 k8s_resource(
-    "site-temporal-namespace-1-9-0-1",
+    SITE_TEMPORAL_NAMESPACE_JOB,
     labels = ["site"],
     resource_deps = ["site-temporal-frontend-service", "site-temporal-matching", "site-temporal-worker"],
 )
