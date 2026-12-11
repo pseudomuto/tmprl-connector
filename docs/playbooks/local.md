@@ -244,9 +244,11 @@ On the cluster, `kubectl --context kind-tmprl-connector -n tmprl-tasks get tasks
 
 ### Run get-site-details
 
-`get-site-details` reports on the cluster's Temporal dev server (`temporal.tmprl-system.svc:7233`), which Prometheus
-(`prometheus.tmprl-system.svc:9090`) scrapes with the label `cluster="dev"`. Its image is built from this repo, and task
-images are pinned by digest, so build it and push it to the cluster's registry (`localhost:5001`, from `dev up`):
+`get-site-details` reports on the cluster's site Temporal (`site-temporal-frontend.site-temporal.svc:7233`), which plays
+the customer's self-hosted cluster: separate frontend, history, matching, and worker services that `dev tilt` deploys
+into the `site-temporal` namespace, apart from the control plane's own Temporal dev server in `tmprl-system`. Prometheus
+(`prometheus.tmprl-system.svc:9090`) scrapes it with the label `cluster="site"`. Its image is built from this repo, and
+task images are pinned by digest, so build it and push it to the cluster's registry (`localhost:5001`, from `dev up`):
 
 ```sh
 dev task-image
@@ -267,17 +269,17 @@ tasks:
     - docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
     - localhost:5001/tmprl-task-get-site-details@sha256:acd891670353b90807f842adf5d655c5064771d6877d68a6a249b026adfdc49f
 temporal:
-  hostPort: temporal.tmprl-system.svc:7233
+  hostPort: site-temporal-frontend.site-temporal.svc:7233
   tls: false
   allowedImages:
     - localhost:5001/tmprl-task-get-site-details@sha256:acd891670353b90807f842adf5d655c5064771d6877d68a6a249b026adfdc49f
   prometheus:
     url: http://prometheus.tmprl-system.svc:9090
-    selector: 'cluster="dev"'
+    selector: 'cluster="site"'
 ```
 
-The dev server has no auth or TLS, so there's no `credentialsSecretName`: the task gets the connection settings as env
-only. Against a server that needs credentials, put them in an Opaque Secret in `tmprl-system` (keys `tls.crt`,
+The site Temporal has no auth or TLS, so there's no `credentialsSecretName`: the task gets the connection settings as
+env only. Against a server that needs credentials, put them in an Opaque Secret in `tmprl-system` (keys `tls.crt`,
 `tls.key`, `ca.crt`, `token`, `prometheus-token`, `prometheus-ca.crt`), name it in `temporal.credentialsSecretName`, and
 set `tls: true`, as in
 [Sharing Temporal access with tasks](customer/deploying-the-operator.md#sharing-temporal-access-with-tasks-optional).
@@ -290,9 +292,10 @@ Create the task, and follow it as before until it's `SUCCEEDED`, which takes a h
 ```
 
 `--params '{"window":"259200s"}'` measures 3 days instead of 7. The result's `throughput.source` is `prometheus`, with a
-`coverage` of about how long the dev server has been up (its state, and Prometheus', resets when it restarts), `nodes`
-counts one of each role, and `namespaces` lists `default`. The control plane's own workflows run there, so it always has
-some throughput. [Running a task](admin/running-a-task.md#reading-a-get-site-details-report) explains each field.
+`coverage` of about how long the site Temporal has been up (its state, and Prometheus', resets when its pods restart),
+`nodes` counts one of each role, and `namespaces` lists `default`. Only Temporal's own system workflows run there, so
+its throughput is low unless you start workflows against it.
+[Running a task](admin/running-a-task.md#reading-a-get-site-details-report) explains each field.
 
 The operator copies the task's Temporal settings into a `task-<task-id>-temporal` Secret for the Job and deletes it when
 the Job finishes, so once the task is `SUCCEEDED` it's gone:

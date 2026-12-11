@@ -368,7 +368,9 @@ each part changes:
 - **`dev tilt` deploys our services and keeps them up to date**: the control plane, its Temporal worker, and the data
   plane (from the `tmprl-connector-api` chart with `hack/cluster/api-values.yaml`), the broker Dex (from Dex's own
   chart, `dex/dex`, with `hack/cluster/dex-values.yaml`) and its NetworkPolicy, the upstream Dex (`hack/cluster/app/`),
-  and the operator (from the `tmprl-connector` chart, with the sample Site applied; it shows
+  the site Temporal that plays a customer's self-hosted cluster (Temporal's own chart, with
+  `hack/cluster/site-temporal-values.yaml`, and its Postgres from `hack/cluster/site/`, in the `site-temporal`
+  namespace), and the operator (from the `tmprl-connector` chart, with the sample Site applied; it shows
   `Ready=False CredentialsInvalid` until `dev issue-site gcp-us-east1-001 --secret` gives it a certificate). The
   operator runs tasks in `tmprl-tasks` (Pod Security `restricted`) as the `tmprl-task` ServiceAccount, both from
   `hack/cluster/tasks.yaml`, and the sample Site allows the `noop` kind's image, so a `noop` task created with

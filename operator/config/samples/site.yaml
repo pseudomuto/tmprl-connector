@@ -15,20 +15,23 @@ spec:
     serviceAccountName: tmprl-task
     allowedImages:
       - docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
-      - localhost:5001/tmprl-task-get-site-details@sha256:3fd128586ea8f2987cdd9cf3de6f1f2c526b1d89a5c0cd93bee9e86cea5d9db6
+      - localhost:5001/tmprl-task-get-site-details@sha256:7dc0b0da64cc4b24ceca20795fe9466c6c086327c72318b7a625682ae48b5822
   # Shares Temporal access with tasks whose kind asks for it. Only containers
   # running one of these images (each also in tasks.allowedImages) get it.
-  # Here it's the kind cluster's Temporal dev server and Prometheus
-  # (hack/cluster/infra), which have no auth or TLS, so there's no
-  # credentialsSecretName and tasks get connection settings only.
+  # Here it's the kind cluster's site Temporal, which plays the customer's
+  # self-hosted cluster (the Tiltfile's site-temporal release, not the
+  # control plane's dev server in tmprl-system), and the dev Prometheus
+  # (hack/cluster/infra), which labels its series cluster="site". Neither has
+  # auth or TLS, so there's no credentialsSecretName and tasks get connection
+  # settings only.
   temporal:
-    hostPort: temporal.tmprl-system.svc:7233
+    hostPort: site-temporal-frontend.site-temporal.svc:7233
     tls: false
     allowedImages:
-      - localhost:5001/tmprl-task-get-site-details@sha256:3fd128586ea8f2987cdd9cf3de6f1f2c526b1d89a5c0cd93bee9e86cea5d9db6
+      - localhost:5001/tmprl-task-get-site-details@sha256:7dc0b0da64cc4b24ceca20795fe9466c6c086327c72318b7a625682ae48b5822
     prometheus:
       url: http://prometheus.tmprl-system.svc:9090
-      selector: 'cluster="dev"'
+      selector: 'cluster="site"'
   # A production cluster with TLS and credentials looks like this.
   # credentialsSecretName names an Opaque Secret in the operator's namespace
   # with tls.crt, tls.key, ca.crt, token, prometheus-token, or

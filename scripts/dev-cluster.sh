@@ -195,6 +195,8 @@ cluster "$cluster" is up. Run \`dev tilt\` to deploy and live-update our service
   data plane      https://localhost:19443   (sites: dev curl ..., dev curl-sa ...)
   upstream Dex    https://upstream-dex.localtest.me:25554  (needs network for DNS)
   temporal        localhost:7233, UI at http://localhost:8233
+  site temporal   from \`dev tilt\`, in the site-temporal namespace; reach it with
+                  kubectl --context $context -n site-temporal port-forward svc/site-temporal-frontend 17233:7233
   dex API         dev dex-api https://localhost:15557/api.Dex/ListConnectors
 
 The platform signs in through the broker Dex at the upstream Dex as
