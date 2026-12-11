@@ -44,7 +44,8 @@ COPY dataplane/api/ dataplane/api/
 COPY operator/ operator/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    go build -trimpath -ldflags="$LDFLAGS" -o /out/operator ./operator/cmd/operator
+    go build -trimpath -ldflags="$LDFLAGS" -o /out/operator ./operator/cmd/operator && \
+    go build -trimpath -ldflags="$LDFLAGS" -o /out/monitor ./operator/cmd/monitor
 
 FROM base AS build-controlplane
 COPY controlplane/ controlplane/
@@ -83,5 +84,8 @@ ENTRYPOINT ["/get-site-details"]
 
 FROM gcr.io/distroless/static:nonroot AS operator
 COPY --from=build-operator /out/operator /operator
+# The site health monitor ships in the same image; the chart runs it as
+# /monitor in the monitor namespace.
+COPY --from=build-operator /out/monitor /monitor
 USER 65532:65532
 ENTRYPOINT ["/operator"]
