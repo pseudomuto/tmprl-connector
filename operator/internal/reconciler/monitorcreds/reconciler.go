@@ -30,10 +30,9 @@ const (
 	// change to a source Secret finds every Site that copies it.
 	sourceIndex = "spec.temporal.credentialsSecretName"
 
-	// labelManagedBy and labelSite mark a copy, for people looking at the
+	// labelManagedBy and SiteLabel mark a copy, for people looking at the
 	// monitor namespace; ownership is decided by the controller reference.
 	labelManagedBy = "app.kubernetes.io/managed-by"
-	labelSite      = "tmprl.pseudomuto.com/site"
 	managedBy      = "tmprl-connector"
 
 	// The reasons of the Warning Events recorded on a Site whose copy can't
@@ -73,6 +72,10 @@ type Reconciler struct {
 }
 
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
+
+// SiteLabel names the Site a credentials copy belongs to, so the monitor
+// can map a copy back to its Site.
+const SiteLabel = "tmprl.pseudomuto.com/site"
 
 // SecretName is the name of site's credentials copy in the monitor
 // namespace.
@@ -181,7 +184,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 // left alone and reported.
 func (r *Reconciler) ensureCopy(ctx context.Context, site *v1alpha1.Site, data map[string][]byte) error {
 	key := types.NamespacedName{Namespace: r.MonitorNamespace, Name: SecretName(site.Name)}
-	copyLabels := map[string]string{labelManagedBy: managedBy, labelSite: site.Name}
+	copyLabels := map[string]string{labelManagedBy: managedBy, SiteLabel: site.Name}
 
 	var existing corev1.Secret
 	err := r.Get(ctx, key, &existing)

@@ -2,6 +2,8 @@ package monitor_test
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -166,16 +168,120 @@ func TestReconciler(t *testing.T) {
 	})
 }
 
+func TestReconcilerFromReview(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a check that honors its deadline reports its own result", func(t *testing.T) {
+		t.Parallel()
+
+		scripts.Store("deadline", script{"alpha": func(ctx context.Context, _ int) checks.Result {
+			<-ctx.Done()
+			return checks.Result{State: sitehealth.Unhealthy, Reason: "frontend isn't answering", Cause: ctx.Err()}
+		}})
+		site := createSite(t, "deadline", "", true)
+
+		health := waitForHealth(t, site.Name, func(h *v1alpha1.SiteHealth) bool { return len(h.Status.Checks) == 2 })
+		alpha, _ := checkNamed(&health, "alpha")
+		require.Equal(t, string(sitehealth.Unhealthy), alpha.State)
+		require.Equal(t, "frontend isn't answering", alpha.Reason)
+	})
+
+	t.Run("a burst of events doesn't add runs", func(t *testing.T) {
+		t.Parallel()
+
+		site := createSite(t, "burst", "burst-creds", true)
+		createCopy(t, site.Name, map[string][]byte{"prometheus-ca.crt": []byte("ca")})
+		waitForHealth(t, site.Name, func(h *v1alpha1.SiteHealth) bool { return allChecks(h, sitehealth.Healthy, "") })
+
+		before := atomic.LoadInt64(runCounter(site.Name, "alpha"))
+		start := time.Now()
+		var copySecret corev1.Secret
+		for i := range 30 {
+			require.NoError(t, k8sClient.Get(t.Context(),
+				client.ObjectKey{Namespace: monitorNamespace, Name: monitorcreds.SecretName(site.Name)}, &copySecret))
+			copySecret.Data["prometheus-ca.crt"] = []byte(fmt.Sprintf("ca-%d", i))
+			require.NoError(t, k8sClient.Update(t.Context(), &copySecret))
+			time.Sleep(30 * time.Millisecond) // spaced so the queue can't merge them
+		}
+		elapsed := time.Since(start)
+
+		// At most one run per half interval (100ms), plus slack.
+		got := atomic.LoadInt64(runCounter(site.Name, "alpha")) - before
+		require.LessOrEqual(t, got, int64(elapsed/(100*time.Millisecond))+2, "%d runs in %s", got, elapsed)
+	})
+
+	t.Run("a restart picks up the reported state and keeps damping", func(t *testing.T) {
+		t.Parallel()
+
+		scripts.Store("restarted", script{"alpha": func(_ context.Context, run int) checks.Result {
+			if run <= 3 {
+				return checks.Result{State: sitehealth.Unhealthy, Reason: "down"}
+			}
+			return checks.Result{State: sitehealth.Healthy, Reason: "up"}
+		}})
+		site := createSite(t, "restarted", "", true)
+		waitForHealth(t, site.Name, func(h *v1alpha1.SiteHealth) bool {
+			alpha, ok := checkNamed(h, "alpha")
+			return ok && alpha.State == string(sitehealth.Unhealthy) &&
+				atomic.LoadInt64(runCounter(site.Name, "alpha")) >= 3
+		})
+
+		tracker.Forget(site.Name)
+		forgotAt := atomic.LoadInt64(runCounter(site.Name, "alpha"))
+		waitForHealth(t, site.Name, func(h *v1alpha1.SiteHealth) bool {
+			alpha, ok := checkNamed(h, "alpha")
+			if ok && alpha.State == string(sitehealth.Healthy) {
+				require.GreaterOrEqual(t, atomic.LoadInt64(runCounter(site.Name, "alpha")), forgotAt+3)
+				return true
+			}
+			return false
+		})
+	})
+
+	t.Run("a deleted SiteHealth is recreated", func(t *testing.T) {
+		t.Parallel()
+
+		site := createSite(t, "recreated", "", true)
+		first := waitForHealth(t, site.Name, func(h *v1alpha1.SiteHealth) bool { return len(h.Status.Checks) == 2 })
+		require.NoError(t, k8sClient.Delete(t.Context(), &first))
+		waitForHealth(t, site.Name, func(h *v1alpha1.SiteHealth) bool {
+			return h.UID != first.UID && len(h.Status.Checks) == 2
+		})
+	})
+
+	t.Run("a site deleted while its checks run never gets a SiteHealth", func(t *testing.T) {
+		t.Parallel()
+
+		started := make(chan struct{}, 1)
+		scripts.Store("inflight", script{"alpha": func(_ context.Context, _ int) checks.Result {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			time.Sleep(200 * time.Millisecond)
+			return checks.Result{State: sitehealth.Healthy, Reason: "fine"}
+		}})
+		site := createSite(t, "inflight", "", true)
+
+		<-started
+		require.NoError(t, k8sClient.Delete(t.Context(), site))
+		require.Never(t, func() bool {
+			var got v1alpha1.SiteHealth
+			return k8sClient.Get(t.Context(), client.ObjectKey{Name: site.Name}, &got) == nil
+		}, 2*time.Second, tick)
+	})
+}
+
 func TestSetupWithManager(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name string
-		r    monitor.Reconciler
+		r    *monitor.Reconciler
 	}{
-		{name: "no namespace", r: monitor.Reconciler{Interval: time.Second, Timeout: time.Second}},
-		{name: "no interval", r: monitor.Reconciler{Namespace: monitorNamespace, Timeout: time.Second}},
-		{name: "no timeout", r: monitor.Reconciler{Namespace: monitorNamespace, Interval: time.Second}},
+		{name: "no namespace", r: &monitor.Reconciler{Interval: time.Second, Timeout: time.Second}},
+		{name: "no interval", r: &monitor.Reconciler{Namespace: monitorNamespace, Timeout: time.Second}},
+		{name: "no timeout", r: &monitor.Reconciler{Namespace: monitorNamespace, Interval: time.Second}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name+" is refused", func(t *testing.T) {
@@ -188,6 +294,15 @@ func TestSetupWithManager(t *testing.T) {
 
 func createSite(t *testing.T, name, credentials string, monitoring bool) *v1alpha1.Site {
 	t.Helper()
+
+	// Run counts are per Site name, so start this Site's afresh (a repeated
+	// test reuses the name).
+	runs.Range(func(k, _ any) bool {
+		if strings.HasPrefix(k.(string), name+"/") {
+			runs.Delete(k)
+		}
+		return true
+	})
 
 	site := &v1alpha1.Site{
 		Name: name,

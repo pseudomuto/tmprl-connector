@@ -45,6 +45,10 @@ var (
 	scripts sync.Map // site -> script
 	runs    sync.Map // site/check -> *int64 runs so far
 	dials   = &dialed{configs: map[string]temporalconn.Config{}}
+
+	// tracker is the reconciler's, so a test can forget a site the way a
+	// restart would.
+	tracker = monitor.NewTracker(3)
 )
 
 func TestMain(m *testing.M) {
@@ -62,7 +66,7 @@ func TestMain(m *testing.M) {
 			Interval:  200 * time.Millisecond,
 			Timeout:   300 * time.Millisecond,
 			Checks:    []checks.Check{scriptedCheck{name: "alpha"}, scriptedCheck{name: "beta"}},
-			Tracker:   monitor.NewTracker(3),
+			Tracker:   tracker,
 			Dial:      dials.dial,
 			Now:       time.Now,
 		}).SetupWithManager(env.Manager)

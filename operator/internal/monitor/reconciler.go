@@ -18,6 +18,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -39,8 +40,9 @@ const (
 	reasonInvalidSettings = "connection settings are invalid"
 	reasonTimedOut        = "check timed out"
 
-	// labelSite names the Site a credentials copy belongs to (monitorcreds).
-	labelSite = "tmprl.pseudomuto.com/site"
+	// workers is how many Sites are checked at once, so one Site's slow
+	// checks don't stretch every other Site's interval.
+	workers = 4
 )
 
 type (
@@ -61,10 +63,17 @@ type (
 		// Timeout bounds each check.
 		Timeout time.Duration
 
-		Checks  []checks.Check
+		// Checks are the checks run on every Site, in order.
+		Checks []checks.Check
+		// Tracker damps each Site's results across runs.
 		Tracker *Tracker
-		Dial    Dialer
-		Now     func() time.Time
+		// Dial connects to a Site's cluster for one run.
+		Dial Dialer
+		// Now is the clock.
+		Now func() time.Time
+
+		mu      sync.Mutex
+		lastRun map[string]time.Time
 	}
 )
 
@@ -105,6 +114,16 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, r.stop(ctx, req.Name, site)
 	}
 
+	// Events (a copy or spec change, the first SiteHealth, a write retry) can
+	// reconcile between intervals; running then would let extra runs count
+	// toward a recovery, so wait out at least half an interval.
+	if wait := r.untilNextRun(site.Name); wait > 0 {
+		return ctrl.Result{RequeueAfter: wait}, nil
+	}
+
+	if err := r.seed(ctx, site); err != nil {
+		return ctrl.Result{}, err
+	}
 	observed := r.observe(ctx, logger, site)
 	reported := r.Tracker.Observe(site.Name, observed, r.Now())
 
@@ -138,6 +157,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 
 	return ctrl.NewControllerManagedBy(mgr).
+		WithOptions(controller.Options{MaxConcurrentReconciles: workers}).
 		For(&v1alpha1.Site{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Owns(&v1alpha1.SiteHealth{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.siteForCopy)).
@@ -199,32 +219,91 @@ func (r *Reconciler) observe(ctx context.Context, logger logr.Logger, site *v1al
 	target.Site = site.Name
 	target.Now = r.Now
 
-	return r.run(ctx, target)
+	pctx, cancel := context.WithTimeout(ctx, r.Timeout)
+	target = checks.WithPreflight(pctx, target)
+	cancel()
+
+	return r.run(ctx, logger, target)
 }
 
-// run runs every check concurrently, each under Timeout. A check still
-// running at its deadline is reported as timed out and left to finish.
-func (r *Reconciler) run(ctx context.Context, target checks.Target) []Observation {
+// run runs every check concurrently. Each gets a deadline at nine tenths of
+// Timeout, so one that honors it (a frontend call that times out) reports
+// its own result; one still running at Timeout is reported as timed out
+// and left to finish. Causes are logged, never reported.
+func (r *Reconciler) run(ctx context.Context, logger logr.Logger, target checks.Target) []Observation {
 	out := make([]Observation, len(r.Checks))
 	var wg sync.WaitGroup
 	for i, c := range r.Checks {
 		wg.Go(func() {
-			cctx, cancel := context.WithTimeout(ctx, r.Timeout)
+			cctx, cancel := context.WithTimeout(ctx, r.Timeout*9/10)
 			defer cancel()
+			wait, stop := context.WithTimeout(ctx, r.Timeout)
+			defer stop()
 
 			done := make(chan checks.Result, 1)
 			go func() { done <- c.Run(cctx, target) }()
 
+			var res checks.Result
 			select {
-			case res := <-done:
-				out[i] = Observation{Name: c.Name(), State: res.State, Reason: res.Reason}
-			case <-cctx.Done():
-				out[i] = Observation{Name: c.Name(), State: sitehealth.Unknown, Reason: reasonTimedOut}
+			case res = <-done:
+			case <-wait.Done():
+				select {
+				case res = <-done: // it finished just as time ran out
+				default:
+					res = checks.Result{State: sitehealth.Unknown, Reason: reasonTimedOut, Cause: wait.Err()}
+				}
 			}
+			if res.Cause != nil {
+				logger.Info("check didn't pass", "check", c.Name(), "state", res.State, "reason", res.Reason,
+					"cause", res.Cause.Error())
+			}
+			out[i] = Observation{Name: c.Name(), State: res.State, Reason: res.Reason}
 		})
 	}
 	wg.Wait()
 	return out
+}
+
+// untilNextRun is how long site must wait before its next run, or zero
+// when it can run now, in which case its run starts now.
+func (r *Reconciler) untilNextRun(site string) time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.lastRun == nil {
+		r.lastRun = map[string]time.Time{}
+	}
+	now := r.Now()
+	if last, ok := r.lastRun[site]; ok {
+		if since := now.Sub(last); since < r.Interval/2 {
+			return r.Interval - since
+		}
+	}
+	r.lastRun[site] = now
+	return 0
+}
+
+// seed starts tracking site from the SiteHealth a previous monitor wrote,
+// if the Site controls one and the tracker doesn't know the Site yet.
+func (r *Reconciler) seed(ctx context.Context, site *v1alpha1.Site) error {
+	var health v1alpha1.SiteHealth
+	if err := r.Get(ctx, types.NamespacedName{Name: site.Name}, &health); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("reading the SiteHealth for %s: %w", site.Name, err)
+	}
+	if !metav1.IsControlledBy(&health, site) {
+		return nil
+	}
+
+	reported := make([]Reported, 0, len(health.Status.Checks))
+	for _, c := range health.Status.Checks {
+		reported = append(reported, Reported{
+			Name: c.Name, State: sitehealth.State(c.State), Reason: c.Reason, Since: c.LastTransitionTime.Time,
+		})
+	}
+	r.Tracker.Seed(site.Name, reported)
+	return nil
 }
 
 // all reports every check UNKNOWN for reason.
@@ -279,6 +358,9 @@ func (r *Reconciler) write(ctx context.Context, site *v1alpha1.Site, reported []
 // the Site's history.
 func (r *Reconciler) stop(ctx context.Context, name string, site *v1alpha1.Site) error {
 	r.Tracker.Forget(name)
+	r.mu.Lock()
+	delete(r.lastRun, name)
+	r.mu.Unlock()
 
 	var health v1alpha1.SiteHealth
 	if err := r.Get(ctx, types.NamespacedName{Name: name}, &health); err != nil {
@@ -311,7 +393,7 @@ func (r *Reconciler) siteForCopy(_ context.Context, o client.Object) []reconcile
 	if o.GetNamespace() != r.Namespace {
 		return nil
 	}
-	site := o.GetLabels()[labelSite]
+	site := o.GetLabels()[monitorcreds.SiteLabel]
 	if site == "" {
 		return nil
 	}
