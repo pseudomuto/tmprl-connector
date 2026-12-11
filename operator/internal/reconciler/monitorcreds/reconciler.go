@@ -1,0 +1,236 @@
+package monitorcreds
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	"github.com/pseudomuto/tmprl-connector/internal/taskruntime"
+	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
+)
+
+const (
+	// sourceIndex indexes Sites by spec.temporal.credentialsSecretName, so a
+	// change to a source Secret finds every Site that copies it.
+	sourceIndex = "spec.temporal.credentialsSecretName"
+
+	// labelManagedBy and labelSite mark a copy, for people looking at the
+	// monitor namespace; ownership is decided by the controller reference.
+	labelManagedBy = "app.kubernetes.io/managed-by"
+	labelSite      = "tmprl.pseudomuto.com/site"
+)
+
+// Reconciler keeps each opted-in Site's Temporal credentials copy in the
+// monitor namespace. See the package doc.
+type Reconciler struct {
+	client.Client
+	Scheme *runtime.Scheme
+
+	// Namespace is the operator's namespace, where the source Secrets live.
+	Namespace string
+
+	// MonitorNamespace is where the copies go. It must differ from
+	// Namespace.
+	MonitorNamespace string
+}
+
+// SecretName is the name of site's credentials copy in the monitor
+// namespace.
+func SecretName(site string) string {
+	return "site-" + site + "-temporal"
+}
+
+// Reconcile creates, updates, or deletes the copy for the Site named in req.
+func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	logger := log.FromContext(ctx).WithValues("site", req.Name)
+
+	var site v1alpha1.Site
+	if err := r.Get(ctx, types.NamespacedName{Name: req.Name}, &site); err != nil {
+		if apierrors.IsNotFound(err) {
+			return ctrl.Result{}, r.deleteCopy(ctx, req.Name, func(s *corev1.Secret) bool {
+				ref := metav1.GetControllerOf(s)
+				return ref != nil && ref.Kind == "Site" && ref.APIVersion == v1alpha1.GroupVersion.String() &&
+					ref.Name == req.Name
+			})
+		}
+		return ctrl.Result{}, fmt.Errorf("reading site %s: %w", req.Name, err)
+	}
+
+	controlled := func(s *corev1.Secret) bool { return metav1.IsControlledBy(s, &site) }
+	source := sourceName(&site)
+	if source == "" {
+		return ctrl.Result{}, r.deleteCopy(ctx, site.Name, controlled)
+	}
+
+	var secret corev1.Secret
+	if err := r.Get(ctx, types.NamespacedName{Namespace: r.Namespace, Name: source}, &secret); err != nil {
+		if !apierrors.IsNotFound(err) {
+			return ctrl.Result{}, fmt.Errorf("reading Temporal credentials %s/%s: %w", r.Namespace, source, err)
+		}
+		logger.Info("not copying Temporal credentials: the Secret doesn't exist", "secret", source)
+		return ctrl.Result{}, r.deleteCopy(ctx, site.Name, controlled)
+	}
+
+	data := credentials(&secret)
+	if len(data) == 0 {
+		logger.Info("not copying Temporal credentials: the Secret has none of the recognized keys", "secret", source)
+		return ctrl.Result{}, r.deleteCopy(ctx, site.Name, controlled)
+	}
+
+	return ctrl.Result{}, r.ensureCopy(ctx, &site, data)
+}
+
+// SetupWithManager registers the reconciler with mgr. It refuses an empty
+// namespace or a monitor namespace equal to the operator's.
+func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	switch {
+	case r.Namespace == "":
+		return errors.New("monitorcreds: no operator namespace")
+	case r.MonitorNamespace == "":
+		return errors.New("monitorcreds: no monitor namespace")
+	case r.MonitorNamespace == r.Namespace:
+		return errors.New("monitorcreds: the monitor namespace must differ from the operator's, which holds the site credentials")
+	}
+
+	err := mgr.GetFieldIndexer().IndexField(context.Background(), &v1alpha1.Site{}, sourceIndex,
+		func(o client.Object) []string {
+			if name := sourceName(o.(*v1alpha1.Site)); name != "" {
+				return []string{name}
+			}
+			return nil
+		})
+	if err != nil {
+		return fmt.Errorf("indexing sites by Temporal credentials Secret: %w", err)
+	}
+
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&v1alpha1.Site{}).
+		Owns(&corev1.Secret{}).
+		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.sitesForSource)).
+		Named("site-monitoring").
+		Complete(r)
+}
+
+// ensureCopy creates site's copy holding data, or updates it to data and
+// the labels. A Secret with the copy's name that site doesn't control is
+// left alone and reported.
+func (r *Reconciler) ensureCopy(ctx context.Context, site *v1alpha1.Site, data map[string][]byte) error {
+	key := types.NamespacedName{Namespace: r.MonitorNamespace, Name: SecretName(site.Name)}
+	labels := map[string]string{labelManagedBy: "tmprl-connector", labelSite: site.Name}
+
+	var existing corev1.Secret
+	err := r.Get(ctx, key, &existing)
+	switch {
+	case apierrors.IsNotFound(err):
+		secret := &corev1.Secret{
+			Namespace: key.Namespace,
+			Name:      key.Name,
+			Labels:    labels,
+			Type:      corev1.SecretTypeOpaque,
+			Data:      data,
+		}
+		if err := controllerutil.SetControllerReference(site, secret, r.Scheme); err != nil {
+			return fmt.Errorf("owning Temporal credentials copy %s: %w", key, err)
+		}
+		if err := r.Create(ctx, secret); err != nil {
+			return fmt.Errorf("creating Temporal credentials copy %s: %w", key, err)
+		}
+		return nil
+	case err != nil:
+		return fmt.Errorf("reading Temporal credentials copy %s: %w", key, err)
+	}
+
+	if !metav1.IsControlledBy(&existing, site) {
+		return fmt.Errorf("secret %s exists and isn't controlled by site %s, so it's left alone", key, site.Name)
+	}
+	if maps.EqualFunc(existing.Data, data, bytesEqual) && maps.Equal(existing.Labels, labels) {
+		return nil
+	}
+
+	existing.Data = data
+	existing.Labels = labels
+	if err := r.Update(ctx, &existing); err != nil {
+		return fmt.Errorf("updating Temporal credentials copy %s: %w", key, err)
+	}
+	return nil
+}
+
+// deleteCopy deletes site's copy when owned reports it's the Site's. No copy
+// is success. The delete is conditional on the UID read, so it can't remove
+// a Secret that replaced the copy in between.
+func (r *Reconciler) deleteCopy(ctx context.Context, site string, owned func(*corev1.Secret) bool) error {
+	key := types.NamespacedName{Namespace: r.MonitorNamespace, Name: SecretName(site)}
+
+	var secret corev1.Secret
+	if err := r.Get(ctx, key, &secret); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("reading Temporal credentials copy %s: %w", key, err)
+	}
+	if !owned(&secret) {
+		return nil
+	}
+
+	err := r.Delete(ctx, &secret, client.Preconditions{UID: &secret.UID})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("deleting Temporal credentials copy %s: %w", key, err)
+	}
+	return nil
+}
+
+// sitesForSource maps a Secret in the operator's namespace to the Sites
+// that copy it.
+func (r *Reconciler) sitesForSource(ctx context.Context, o client.Object) []reconcile.Request {
+	if o.GetNamespace() != r.Namespace {
+		return nil
+	}
+
+	var sites v1alpha1.SiteList
+	if err := r.List(ctx, &sites, client.MatchingFields{sourceIndex: o.GetName()}); err != nil {
+		log.FromContext(ctx).Error(err, "listing sites for a Temporal credentials Secret", "secret", o.GetName())
+		return nil
+	}
+
+	reqs := make([]reconcile.Request, 0, len(sites.Items))
+	for _, s := range sites.Items {
+		reqs = append(reqs, reconcile.Request{Name: s.Name})
+	}
+	return reqs
+}
+
+// sourceName is the Temporal credentials Secret site wants copied, or empty
+// when it wants no copy.
+func sourceName(site *v1alpha1.Site) string {
+	if site.Spec.Monitoring == nil || !site.Spec.Monitoring.Enabled || site.Spec.Temporal == nil {
+		return ""
+	}
+	return site.Spec.Temporal.CredentialsSecretName
+}
+
+// credentials returns the recognized keys of source and their values, and
+// nothing else.
+func credentials(source *corev1.Secret) map[string][]byte {
+	data := map[string][]byte{}
+	for _, k := range taskruntime.CredentialFiles() {
+		if v, ok := source.Data[k]; ok {
+			data[k] = v
+		}
+	}
+	return data
+}
+
+func bytesEqual(a, b []byte) bool { return string(a) == string(b) }

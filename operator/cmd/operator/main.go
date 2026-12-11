@@ -22,6 +22,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/internal/build"
 	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/dataplane"
+	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/monitorcreds"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/sites"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/tasks"
 )
@@ -38,6 +39,7 @@ func main() {
 		dataplaneCAFile string
 		namespace       string
 		taskNamespace   string
+		monitorNS       string
 	)
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Address the metrics endpoint binds to. Use 0 to disable.")
@@ -53,6 +55,9 @@ func main() {
 	flag.StringVar(&taskNamespace, "task-namespace", "",
 		"Namespace where tasks run: their Tasks, Jobs, and result Secrets. Must not be the operator's own. "+
 			"Empty disables tasks.")
+	flag.StringVar(&monitorNS, "monitor-namespace", "",
+		"Namespace the site health monitor runs in, where the operator copies opted-in Sites' Temporal credentials. "+
+			"Must not be the operator's own or the task namespace. Empty disables the copies.")
 
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(flag.CommandLine)
@@ -77,6 +82,14 @@ func main() {
 		setupLog.Error(nil, "--task-namespace must differ from --namespace: the site credentials live in the latter",
 			"namespace", namespace)
 		os.Exit(1)
+	case monitorNS != "" && monitorNS == namespace:
+		setupLog.Error(nil, "--monitor-namespace must differ from --namespace: the site credentials live in the latter",
+			"namespace", namespace)
+		os.Exit(1)
+	case monitorNS != "" && monitorNS == taskNamespace:
+		setupLog.Error(nil, "--monitor-namespace must differ from --task-namespace: task ServiceAccounts write Secrets "+
+			"there", "namespace", taskNamespace)
+		os.Exit(1)
 	}
 
 	rootCAs, err := loadCAs(dataplaneCAFile)
@@ -90,12 +103,18 @@ func main() {
 	utilruntime.Must(v1alpha1.AddToScheme(scheme))
 
 	// Credentials Secrets only live in the operator's namespace, and it's
-	// only cached and watched there. With a task namespace, it also reads
-	// Tasks and their Jobs there, and nowhere else: its access to them is a
-	// Role in that namespace. Task Secrets are never cached: the Task
+	// only cached and watched there. With a monitor namespace, the
+	// monitor's credentials copies are cached and watched there too (its
+	// access is a Role in that namespace). With a task namespace, it also
+	// reads Tasks and their Jobs there, and nowhere else: its access to them
+	// is a Role in that namespace. Task Secrets are never cached: the Task
 	// reconciler reads them through the API reader and only creates them.
+	secretNamespaces := map[string]cache.Config{namespace: {}}
+	if monitorNS != "" {
+		secretNamespaces[monitorNS] = cache.Config{}
+	}
 	cacheByObject := map[client.Object]cache.ByObject{
-		&corev1.Secret{}: {Namespaces: map[string]cache.Config{namespace: {}}},
+		&corev1.Secret{}: {Namespaces: secretNamespaces},
 	}
 	if taskNamespace != "" {
 		inTaskNamespace := cache.ByObject{Namespaces: map[string]cache.Config{taskNamespace: {}}}
@@ -140,6 +159,18 @@ func main() {
 			TaskNamespace: taskNamespace,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create controller", "controller", "task")
+			os.Exit(1)
+		}
+	}
+
+	if monitorNS != "" {
+		if err := (&monitorcreds.Reconciler{
+			Client:           mgr.GetClient(),
+			Scheme:           mgr.GetScheme(),
+			Namespace:        namespace,
+			MonitorNamespace: monitorNS,
+		}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create controller", "controller", "site-monitoring")
 			os.Exit(1)
 		}
 	}

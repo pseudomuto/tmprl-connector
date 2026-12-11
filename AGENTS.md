@@ -153,6 +153,9 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   the names and labels of a task's Job and result Secret. `operator/internal/reconciler/sites` delivers tasks (creates
   `Task`s, sets `spec.cancel`) from heartbeat responses, `operator/internal/reconciler/tasks` runs and reports them, and
   `operator/internal/reconciler/sitecreds` loads a Site's credentials for both.
+- `operator/internal/reconciler/monitorcreds` keeps the site health monitor's copy of each opted-in Site's Temporal
+  credentials (`SecretName`, `site-<name>-temporal`) in the monitor namespace. It's the only writer of those copies.
+  ([ADR-0015](docs/adr/0015-site-health-rides-the-heartbeat.md))
 
 ## Security invariants
 
@@ -328,6 +331,15 @@ maintainer, not a drive-by fix.
   any other key, and the chart's worker Deployment mounts only its config and the Temporal Secrets, so the worker is
   never given the issuing CA, Dex's API client certificate, or serving TLS material.
   ([ADR-0008](docs/adr/0008-data-plane-reaches-control-plane-through-temporal.md))
+- The site health monitor's namespace (`--monitor-namespace`, the chart's `monitor.namespace`) is never the operator's
+  own namespace, where the site credentials live, or the task namespace: the operator refuses to start and the chart
+  fails to render when they're equal. The operator's Secret access there is a Role the chart creates, never a
+  kubebuilder marker. For each Site with `spec.monitoring.enabled` and a `spec.temporal.credentialsSecretName`,
+  `monitorcreds` copies only the recognized keys (`taskruntime.CredentialFiles()`) into a Secret the Site controls,
+  keeps it in sync with its source (unlike a task's copy, the monitor is long-lived), and deletes it as soon as it isn't
+  wanted (monitoring off, no credentials Secret, a missing or empty source, or the Site deleted). A Secret there that
+  the Site doesn't control is never changed or deleted, even with the copy's name.
+  ([ADR-0015](docs/adr/0015-site-health-rides-the-heartbeat.md))
 - The operator runs tasks only in its task namespace (`--task-namespace`, the chart's `tasks.namespace`), which is never
   its own namespace, where the site credentials live: the operator refuses to start and the chart fails to render when
   they're equal. Jobs, result Secrets, Temporal access copies, and `Task`s exist only there, and the operator's access
