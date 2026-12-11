@@ -379,6 +379,11 @@ the monitor couldn't evaluate it: its reason says why (Prometheus isn't configur
 the credentials copy isn't there yet, and so on), and `kubectl describe site <site>` shows an event when the operator
 can't make the copy.
 
+The operator relays each Site's latest results on its heartbeat, and its `Monitoring` condition says how that's going:
+`MonitorReporting` when it relays them, `MonitorStale` when they're over a minute old (the monitor stopped, so the
+platform sees the monitor as unknown), `MonitorNotReporting` before the first results, and `SlowHeartbeat` when
+`spec.heartbeatInterval` is over a minute, which makes the relayed health read as stale. It doesn't affect `Ready`.
+
 Turning the monitor off in the chart leaves the copies in its namespace, so delete the namespace too.
 
 ## Troubleshooting

@@ -335,6 +335,13 @@ maintainer, not a drive-by fix.
   any other key, and the chart's worker Deployment mounts only its config and the Temporal Secrets, so the worker is
   never given the issuing CA, Dex's API client certificate, or serving TLS material.
   ([ADR-0008](docs/adr/0008-data-plane-reaches-control-plane-through-temporal.md))
+- A heartbeat's `health` (`status.v1.SiteHealth`) comes only from the operator, and only from a `SiteHealth` its Site
+  controls: results over a minute old go as the reserved `monitor` check, UNKNOWN "monitor stale", and a missing,
+  foreign, empty, or invalid one as "monitor not reporting", so a bad `SiteHealth` never fails the heartbeat. Health
+  carries checks with fixed reasons and an age measured on the site, never an overall state (the control plane derives
+  it). The data plane refuses a heartbeat whose health `sitehealth.Validate` refuses (`InvalidArgument`), and passes the
+  rest to the site workflow as `sitewf.Heartbeat.Health`; the wire states are pinned to `sitehealth.States()` on both
+  sides.
 - The site health monitor reads Secrets only in its own namespace, and only the operator's credentials copies there (its
   cache selects them by label, its Role grants nothing more); it never reads the operator's namespace and never talks to
   the data plane. Its cluster-wide access is read on `sites` and write on `sitehealths`. Each `SiteHealth` is named for
