@@ -35,6 +35,9 @@ spec:
             {{- with include "tmprl-connector.taskNamespace" . }}
             - --task-namespace={{ . }}
             {{- end }}
+            {{- with include "tmprl-connector.monitorNamespace" . }}
+            - --monitor-namespace={{ . }}
+            {{- end }}
           env:
             - name: POD_NAMESPACE
               valueFrom:

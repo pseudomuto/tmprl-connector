@@ -150,6 +150,23 @@ tests:
           path: spec.template.spec.containers[0].args
           content: --task-namespace=tmprl-tasks
 
+  - it: passes the monitor namespace to the manager when monitoring is on
+    set:
+      monitor:
+        enabled: true
+        namespace: tmprl-monitor
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --monitor-namespace=tmprl-monitor
+
+  - it: passes no monitor namespace by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --monitor-namespace=
+          any: true
+
   - it: refuses a task namespace equal to the release namespace
     set:
       tasks:

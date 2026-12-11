@@ -25,6 +25,17 @@ dataplane:
 tasks:
   namespace: ""
 
+# The site health monitor, which checks the Temporal cluster of each Site with
+# spec.monitoring.enabled. The operator copies those Sites' Temporal
+# credentials into monitor.namespace, so the monitor never reads the release
+# namespace, which holds the site credentials. Create the namespace yourself;
+# it must differ from the release namespace and tasks.namespace. The chart
+# gives the operator a Role there for the copies. Disabling the monitor leaves
+# any copies behind, so delete the namespace too.
+monitor:
+  enabled: false
+  namespace: ""
+
 leaderElect: true
 
 metrics:

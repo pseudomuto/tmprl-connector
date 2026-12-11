@@ -136,3 +136,36 @@ subjects:
     name: {{ $fullname }}
     namespace: {{ $.Release.Namespace }}
 {{- end }}
+{{- with include "tmprl-connector.monitorNamespace" . }}
+---
+# The manager keeps a copy of each monitored Site's Temporal credentials
+# (site-<name>-temporal) here for the site health monitor. RBAC can't scope
+# by name; the operator only changes or deletes a copy its Site controls.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-monitor
+  namespace: {{ . }}
+  labels:
+    {{- include "tmprl-connector.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch", "create", "update", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-monitor
+  namespace: {{ . }}
+  labels:
+    {{- include "tmprl-connector.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-monitor
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fullname }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}

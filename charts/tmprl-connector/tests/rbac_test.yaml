@@ -194,3 +194,81 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: tasks.namespace must differ from the release namespace
+
+  - it: renders no monitor role by default
+    asserts:
+      - hasDocuments:
+          count: 6
+
+  - it: gives the manager a role in the monitor namespace for the credentials copies
+    set:
+      monitor:
+        enabled: true
+        namespace: tmprl-monitor
+    asserts:
+      - hasDocuments:
+          count: 8
+      - isKind:
+          of: Role
+        documentIndex: 6
+      - equal:
+          path: metadata.name
+          value: tmprl-connector-monitor
+        documentIndex: 6
+      - equal:
+          path: metadata.namespace
+          value: tmprl-monitor
+        documentIndex: 6
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: ["secrets"]
+              verbs: ["get", "list", "watch", "create", "update", "delete"]
+        documentIndex: 6
+      - isKind:
+          of: RoleBinding
+        documentIndex: 7
+      - equal:
+          path: metadata.namespace
+          value: tmprl-monitor
+        documentIndex: 7
+      - equal:
+          path: roleRef.name
+          value: tmprl-connector-monitor
+        documentIndex: 7
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: tmprl-connector
+              namespace: tmprl-system
+        documentIndex: 7
+
+  - it: refuses monitoring without a namespace
+    set:
+      monitor:
+        enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: monitor.namespace is required when monitor.enabled is true
+
+  - it: refuses a monitor namespace equal to the release namespace
+    set:
+      monitor:
+        enabled: true
+        namespace: tmprl-system
+    asserts:
+      - failedTemplate:
+          errorPattern: monitor.namespace must differ from the release namespace, which holds the site credentials
+
+  - it: refuses a monitor namespace equal to the task namespace
+    set:
+      tasks:
+        namespace: tmprl-tasks
+      monitor:
+        enabled: true
+        namespace: tmprl-tasks
+    asserts:
+      - failedTemplate:
+          errorPattern: monitor.namespace must differ from tasks.namespace
