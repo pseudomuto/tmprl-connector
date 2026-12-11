@@ -954,6 +954,20 @@ func TestReconcilerSharesTemporalAccess(t *testing.T) {
 		requireNoTemporalSecret(t, taskNamespace, task.Name)
 	})
 
+	t.Run("another site's identity Secret refuses the task", func(t *testing.T) {
+		t.Parallel()
+
+		victim := createTemporalSite(t, "temporal-victim", "temporal-victim-creds")
+		createTemporalSite(t, "temporal-thief", victim.Spec.CredentialsSecretName)
+		task := createTemporalTask(t, taskNamespace, uuid.NewString(), "temporal-thief", manifest(temporalImage))
+
+		got := waitForPhase(t, taskNamespace, task.Name, v1alpha1.TaskPhaseFailed)
+		require.Equal(t, "Temporal credentials Secret tmprl-system/temporal-victim-tls is a site's identity Secret",
+			got.Status.Reason)
+		requireNoJob(t, taskNamespace, task.Name)
+		requireNoTemporalSecret(t, taskNamespace, task.Name)
+	})
+
 	t.Run("the copy holds only recognized keys and is owned by the Task", func(t *testing.T) {
 		t.Parallel()
 

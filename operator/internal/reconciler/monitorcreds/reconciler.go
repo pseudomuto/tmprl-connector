@@ -20,6 +20,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/internal/taskruntime"
 	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
+	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/sitecreds"
 )
 
 const (
@@ -84,6 +85,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, r.deleteCopy(ctx, site.Name, controlled)
 	}
 
+	identity, err := sitecreds.IsIdentity(ctx, r.Client, r.Namespace, &secret)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("checking Temporal credentials %s/%s: %w", r.Namespace, source, err)
+	}
+	if identity {
+		logger.Info("not copying Temporal credentials: the Secret is a site's identity Secret", "secret", source)
+		return ctrl.Result{}, r.deleteCopy(ctx, site.Name, controlled)
+	}
+
 	data := credentials(&secret)
 	if len(data) == 0 {
 		logger.Info("not copying Temporal credentials: the Secret has none of the recognized keys", "secret", source)
@@ -120,6 +130,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&v1alpha1.Site{}).
 		Owns(&corev1.Secret{}).
 		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.sitesForSource)).
+		Watches(&v1alpha1.Site{}, handler.EnqueueRequestsFromMapFunc(r.sitesForIdentity)).
 		Named("site-monitoring").
 		Complete(r)
 }
@@ -202,6 +213,28 @@ func (r *Reconciler) sitesForSource(ctx context.Context, o client.Object) []reco
 	var sites v1alpha1.SiteList
 	if err := r.List(ctx, &sites, client.MatchingFields{sourceIndex: o.GetName()}); err != nil {
 		log.FromContext(ctx).Error(err, "listing sites for a Temporal credentials Secret", "secret", o.GetName())
+		return nil
+	}
+
+	reqs := make([]reconcile.Request, 0, len(sites.Items))
+	for _, s := range sites.Items {
+		reqs = append(reqs, reconcile.Request{Name: s.Name})
+	}
+	return reqs
+}
+
+// sitesForIdentity maps a Site to the Sites whose Temporal credentials
+// source is its credentials Secret, so a source that becomes a site's
+// identity Secret loses its copy as soon as that Site names it.
+func (r *Reconciler) sitesForIdentity(ctx context.Context, o client.Object) []reconcile.Request {
+	name := o.(*v1alpha1.Site).Spec.CredentialsSecretName
+	if name == "" {
+		return nil
+	}
+
+	var sites v1alpha1.SiteList
+	if err := r.List(ctx, &sites, client.MatchingFields{sourceIndex: name}); err != nil {
+		log.FromContext(ctx).Error(err, "listing sites for a site's credentials Secret", "secret", name)
 		return nil
 	}
 

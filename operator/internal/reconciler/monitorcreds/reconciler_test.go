@@ -157,6 +157,35 @@ func TestCopy(t *testing.T) {
 		requireCopyStays(t, second.Name)
 	})
 
+	t.Run("a site's identity Secret is never copied", func(t *testing.T) {
+		t.Parallel()
+
+		identity := &corev1.Secret{
+			Namespace: namespace,
+			Name:      "victim-tls",
+			Type:      corev1.SecretTypeTLS,
+			Data:      map[string][]byte{"tls.crt": []byte("cert"), "tls.key": []byte("key")},
+		}
+		require.NoError(t, k8sClient.Create(t.Context(), identity))
+		t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), identity) })
+
+		site := createSite(t, "thief", "victim-tls", true)
+		requireNoCopyStays(t, site.Name)
+	})
+
+	t.Run("a source that becomes another site's identity Secret loses its copy", func(t *testing.T) {
+		t.Parallel()
+
+		createSource(t, "src-becomes-identity", map[string][]byte{"tls.crt": []byte("c"), "tls.key": []byte("k")})
+		site := createSite(t, "copier", "src-becomes-identity", true)
+		waitForCopy(t, site.Name, map[string][]byte{"tls.crt": []byte("c"), "tls.key": []byte("k")})
+
+		other := &v1alpha1.Site{Name: "owner-of-src", Spec: v1alpha1.SiteSpec{CredentialsSecretName: "src-becomes-identity"}}
+		require.NoError(t, k8sClient.Create(t.Context(), other))
+		t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), other) })
+		waitForNoCopy(t, site.Name)
+	})
+
 	t.Run("a site without monitoring gets no copy", func(t *testing.T) {
 		t.Parallel()
 

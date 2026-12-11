@@ -50,6 +50,10 @@ const (
 	// Reasons naming the Site's Temporal credentials Secret, never its data.
 	reasonFmtTemporalSecretMissing = "Temporal credentials Secret %s/%s doesn't exist"
 	reasonFmtTemporalSecretEmpty   = "Temporal credentials Secret %s/%s holds no recognized keys"
+
+	// reasonFmtTemporalSecretIdentity refuses a source that's a site's
+	// identity Secret: its tls.crt and tls.key are among the keys copied.
+	reasonFmtTemporalSecretIdentity = "Temporal credentials Secret %s/%s is a site's identity Secret"
 )
 
 var (
@@ -638,8 +642,9 @@ func (r *Reconciler) createResultSecret(ctx context.Context, task *v1alpha1.Task
 // temporalSource reads site's Temporal credentials Secret from the
 // operator's namespace, straight from the API server so a Secret created
 // just before the task isn't missed. A non-empty reason means the task
-// must be refused: the Secret is missing or holds none of
-// taskruntime.CredentialFiles(). Reasons name the Secret, never its data.
+// must be refused: the Secret is missing, is a site's identity Secret
+// (sitecreds.IsIdentity), or holds none of taskruntime.CredentialFiles().
+// Reasons name the Secret, never its data.
 func (r *Reconciler) temporalSource(ctx context.Context,
 	site *v1alpha1.Site) (source *corev1.Secret, reason string, err error) {
 	key := types.NamespacedName{Namespace: r.Namespace, Name: site.Spec.Temporal.CredentialsSecretName}
@@ -650,6 +655,14 @@ func (r *Reconciler) temporalSource(ctx context.Context,
 			return nil, fmt.Sprintf(reasonFmtTemporalSecretMissing, key.Namespace, key.Name), nil
 		}
 		return nil, "", fmt.Errorf("reading Temporal credentials Secret %s: %w", key, err)
+	}
+
+	identity, err := sitecreds.IsIdentity(ctx, r.Client, r.Namespace, &secret)
+	if err != nil {
+		return nil, "", fmt.Errorf("checking Temporal credentials Secret %s: %w", key, err)
+	}
+	if identity {
+		return nil, fmt.Sprintf(reasonFmtTemporalSecretIdentity, key.Namespace, key.Name), nil
 	}
 
 	if len(temporalCredentials(&secret)) == 0 {
