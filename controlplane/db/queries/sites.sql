@@ -1,8 +1,9 @@
 -- Queries for the sites table. sqlc generates
 -- controlplane/internal/store/internal/dbq from these (`dev generate`).
 --
--- Every query is scoped to one account, so a site ID from another account is
--- never found. CreateSite runs after locking the account with
+-- Every query but ListSiteHealth is scoped to one account, so a site ID from
+-- another account is never found. ListSiteHealth is for global admins and
+-- reads every active account. CreateSite runs after locking the account with
 -- GetAccountForUpdate; see the store.
 
 -- name: CreateSite :one
@@ -58,4 +59,18 @@ SELECT id, at, state, checks FROM site_health_events
 WHERE account_id = @account_id AND site_id = @site_id
   AND (at < @at OR (at = @at AND id < @id))
 ORDER BY at DESC, id DESC
+LIMIT @lim;
+
+-- ListSiteHealth pages through monitored sites of active accounts, by
+-- account then site. A site last heard from before @no_contact_before (or
+-- never) counts as UNKNOWN, as the API serves it.
+-- name: ListSiteHealth :many
+SELECT s.* FROM sites s JOIN accounts a ON a.id = s.account_id
+WHERE a.deleted_at IS NULL
+  AND s.health_state IS NOT NULL
+  AND (s.account_id, s.id) > (@after_account_id::text, @after_site_id::text)
+  AND (sqlc.narg('state')::text IS NULL OR sqlc.narg('state')::text =
+    CASE WHEN s.last_contact_at IS NULL OR s.last_contact_at < @no_contact_before
+      THEN 'UNKNOWN' ELSE s.health_state END)
+ORDER BY s.account_id, s.id
 LIMIT @lim;

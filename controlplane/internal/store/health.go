@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -42,7 +43,59 @@ type (
 		At time.Time
 		ID int64
 	}
+
+	// ListSiteHealthParams selects a page of ListSiteHealth.
+	ListSiteHealthParams struct {
+		// AfterAccountID and AfterSiteID are the last site of the previous
+		// page; both empty for the first page.
+		AfterAccountID string
+		AfterSiteID    string
+		// State, when set, keeps only sites in that state, as served: a site
+		// last heard from before NoContactBefore, or never, is Unknown.
+		State *sitehealth.State
+		// NoContactBefore is the read-time staleness cutoff, which callers
+		// take from the same instant they serve the health at.
+		NoContactBefore time.Time
+		// Limit is the most sites to return, from 1 to math.MaxInt32.
+		Limit int
+	}
 )
+
+// ListSiteHealth returns a page of the sites with monitoring on in every
+// active account, ordered by account then site. It's the one store read that
+// crosses accounts, for global admins. A page shorter than p.Limit is the
+// last one.
+func (s *Store) ListSiteHealth(ctx context.Context, p ListSiteHealthParams) ([]*Site, error) {
+	if p.Limit <= 0 || p.Limit > math.MaxInt32 {
+		return nil, fmt.Errorf("listing site health: limit must be from 1 to %d, got %d", math.MaxInt32, p.Limit)
+	}
+
+	params := dbq.ListSiteHealthParams{
+		AfterAccountID:  p.AfterAccountID,
+		AfterSiteID:     p.AfterSiteID,
+		NoContactBefore: &p.NoContactBefore,
+		Lim:             int32(p.Limit),
+	}
+	if p.State != nil {
+		params.State = pgtype.Text{String: string(*p.State), Valid: true}
+	}
+
+	rows, err := s.q.ListSiteHealth(ctx, params)
+	if err != nil {
+		return nil, fmt.Errorf("listing site health: %w", err)
+	}
+
+	sites := make([]*Site, 0, len(rows))
+	for _, row := range rows {
+		site, err := siteFromRow(row)
+		if err != nil {
+			return nil, err
+		}
+		sites = append(sites, site)
+	}
+
+	return sites, nil
+}
 
 // ListSiteHealthEvents returns up to limit of accountID's site's health
 // events, newest first, after the cursor when it's set. It returns

@@ -2,6 +2,8 @@ package store_test
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -264,4 +266,80 @@ func normalized(h *store.SiteHealth) *store.SiteHealth {
 	out := *h
 	out.ChangedAt = out.ChangedAt.UTC()
 	return &out
+}
+
+func TestListSiteHealth(t *testing.T) {
+	t.Parallel()
+
+	s := storetest.NewStore(t)
+	acme, globex := twoAccounts(t, s)
+	now := time.Now().UTC().Truncate(time.Second)
+	cutoff := now.Add(-3 * time.Minute)
+
+	seed := func(accountID, siteID string, at time.Time, checks ...sitehealth.Check) {
+		ensureSite(t, s, accountID, siteID)
+		require.NoError(t, s.RecordSiteStatus(t.Context(), accountID, siteID, status(at, checks...)))
+	}
+	seed(acme.ID, "a-healthy", now, check("frontend", sitehealth.Healthy, ""))
+	seed(acme.ID, "b-quiet", now.Add(-10*time.Minute), check("frontend", sitehealth.Healthy, ""))
+	seed(acme.ID, "c-off", now)
+	seed(globex.ID, "a-unhealthy", now, check("frontend", sitehealth.Unhealthy, ""))
+
+	all := []string{acme.ID + "/a-healthy", acme.ID + "/b-quiet", globex.ID + "/a-unhealthy"}
+	slices.Sort(all)
+
+	list := func(t *testing.T, p store.ListSiteHealthParams) []string {
+		t.Helper()
+		p.NoContactBefore = cutoff
+		sites, err := s.ListSiteHealth(t.Context(), p)
+		require.NoError(t, err)
+		ids := make([]string, 0, len(sites))
+		for _, site := range sites {
+			ids = append(ids, site.AccountID+"/"+site.ID)
+		}
+		return ids
+	}
+
+	t.Run("lists monitored sites by account then site", func(t *testing.T) {
+		require.Equal(t, all, list(t, store.ListSiteHealthParams{Limit: 100}))
+	})
+
+	t.Run("a quiet site filters as unknown, whatever was stored", func(t *testing.T) {
+		require.Equal(t, []string{acme.ID + "/a-healthy"},
+			list(t, store.ListSiteHealthParams{Limit: 100, State: new(sitehealth.Healthy)}))
+		require.Equal(t, []string{acme.ID + "/b-quiet"},
+			list(t, store.ListSiteHealthParams{Limit: 100, State: new(sitehealth.Unknown)}))
+	})
+
+	t.Run("pages one site at a time across accounts", func(t *testing.T) {
+		var got []string
+		p := store.ListSiteHealthParams{Limit: 1}
+		for range 4 {
+			page := list(t, p)
+			if len(page) == 0 {
+				break
+			}
+			got = append(got, page...)
+			p.AfterAccountID, p.AfterSiteID, _ = strings.Cut(page[0], "/")
+		}
+		require.Equal(t, all, got)
+		require.Empty(t, list(t, p), "the page after the last site is empty")
+	})
+
+	t.Run("a deleted account's sites are left out", func(t *testing.T) {
+		gone, err := s.CreateAccount(t.Context(), "Gone")
+		require.NoError(t, err)
+		seed(gone.ID, "edge-1", now, check("frontend", sitehealth.Healthy, ""))
+		_, err = s.DeleteAccount(t.Context(), gone.ID)
+		require.NoError(t, err)
+
+		require.Equal(t, all, list(t, store.ListSiteHealthParams{Limit: 100}))
+	})
+
+	t.Run("a limit outside 1 to MaxInt32 is an error", func(t *testing.T) {
+		for _, limit := range []int{0, -1} {
+			_, err := s.ListSiteHealth(t.Context(), store.ListSiteHealthParams{Limit: limit, NoContactBefore: cutoff})
+			require.Error(t, err, "limit %d", limit)
+		}
+	})
 }

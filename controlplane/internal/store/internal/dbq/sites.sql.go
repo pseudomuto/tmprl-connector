@@ -26,8 +26,9 @@ type CreateSiteParams struct {
 // Queries for the sites table. sqlc generates
 // controlplane/internal/store/internal/dbq from these (`dev generate`).
 //
-// Every query is scoped to one account, so a site ID from another account is
-// never found. CreateSite runs after locking the account with
+// Every query but ListSiteHealth is scoped to one account, so a site ID from
+// another account is never found. ListSiteHealth is for global admins and
+// reads every active account. CreateSite runs after locking the account with
 // GetAccountForUpdate; see the store.
 func (q *Queries) CreateSite(ctx context.Context, arg CreateSiteParams) (Site, error) {
 	row := q.db.QueryRow(ctx, createSite, arg.AccountID, arg.ID, arg.Description)
@@ -161,6 +162,68 @@ func (q *Queries) InsertSiteHealthEvent(ctx context.Context, arg InsertSiteHealt
 		arg.Checks,
 	)
 	return err
+}
+
+const listSiteHealth = `-- name: ListSiteHealth :many
+SELECT s.account_id, s.id, s.description, s.created_at, s.updated_at, s.last_contact_at, s.operator_version, s.tasks_enabled, s.allowed_images, s.health_state, s.health_checks, s.health_changed_at FROM sites s JOIN accounts a ON a.id = s.account_id
+WHERE a.deleted_at IS NULL
+  AND s.health_state IS NOT NULL
+  AND (s.account_id, s.id) > ($1::text, $2::text)
+  AND ($3::text IS NULL OR $3::text =
+    CASE WHEN s.last_contact_at IS NULL OR s.last_contact_at < $4
+      THEN 'UNKNOWN' ELSE s.health_state END)
+ORDER BY s.account_id, s.id
+LIMIT $5
+`
+
+type ListSiteHealthParams struct {
+	AfterAccountID  string
+	AfterSiteID     string
+	State           pgtype.Text
+	NoContactBefore *time.Time
+	Lim             int32
+}
+
+// ListSiteHealth pages through monitored sites of active accounts, by
+// account then site. A site last heard from before @no_contact_before (or
+// never) counts as UNKNOWN, as the API serves it.
+func (q *Queries) ListSiteHealth(ctx context.Context, arg ListSiteHealthParams) ([]Site, error) {
+	rows, err := q.db.Query(ctx, listSiteHealth,
+		arg.AfterAccountID,
+		arg.AfterSiteID,
+		arg.State,
+		arg.NoContactBefore,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Site
+	for rows.Next() {
+		var i Site
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.ID,
+			&i.Description,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.LastContactAt,
+			&i.OperatorVersion,
+			&i.TasksEnabled,
+			&i.AllowedImages,
+			&i.HealthState,
+			&i.HealthChecks,
+			&i.HealthChangedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listSiteHealthEvents = `-- name: ListSiteHealthEvents :many
