@@ -88,7 +88,7 @@ func (x *ListSitesRequest) ClearAccountId() {
 type ListSitesRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// The ID of the account that owns the site. Must be a valid account ID
+	// The ID of the account whose sites to list. Must be a valid account ID
 	// (see the account_id rule in accounts/v1/validate.proto).
 	AccountId *string
 }

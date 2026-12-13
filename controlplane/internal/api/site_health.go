@@ -33,17 +33,6 @@ var siteHealthStates = map[sitehealth.State]sites.HealthState{
 	sitehealth.Unhealthy: sites.HealthState_HEALTH_STATE_UNHEALTHY,
 }
 
-// sitehealthState returns the site health state whose wire form is v, and
-// whether there is one.
-func sitehealthState(v sites.HealthState) (sitehealth.State, bool) {
-	for state, wire := range siteHealthStates {
-		if wire == v {
-			return state, true
-		}
-	}
-	return "", false
-}
-
 // ListSiteHealthEvents lists the changes to the caller's account's site's
 // health, newest first.
 func (s *SitesService) ListSiteHealthEvents(ctx context.Context,
@@ -118,6 +107,17 @@ func healthProto(s *store.Site, now time.Time) *sites.SiteHealth {
 		Checks:      checkProtos(checks),
 		ChangedTime: timestamppb.New(changed),
 	}.Build()
+}
+
+// sitehealthState returns the site health state whose wire form is v, and
+// whether there is one.
+func sitehealthState(v sites.HealthState) (sitehealth.State, bool) {
+	for state, wire := range siteHealthStates {
+		if wire == v {
+			return state, true
+		}
+	}
+	return "", false
 }
 
 // checkProtos converts checks to their wire form.

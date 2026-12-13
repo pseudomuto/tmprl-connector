@@ -11,7 +11,7 @@ option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/site
 
 // ListSitesRequest is the input to SiteAdminService.ListSites.
 export message ListSitesRequest {
-  // The ID of the account that owns the site. Must be a valid account ID
+  // The ID of the account whose sites to list. Must be a valid account ID
   // (see the account_id rule in accounts/v1/validate.proto).
   string account_id = 1 [
     (buf.validate.field).string.(accounts.v1.account_id) = true,

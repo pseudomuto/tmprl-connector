@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -337,7 +338,7 @@ func TestListSiteHealth(t *testing.T) {
 	})
 
 	t.Run("a limit outside 1 to MaxInt32 is an error", func(t *testing.T) {
-		for _, limit := range []int{0, -1} {
+		for _, limit := range []int{0, -1, math.MaxInt32 + 1} {
 			_, err := s.ListSiteHealth(t.Context(), store.ListSiteHealthParams{Limit: limit, NoContactBefore: cutoff})
 			require.Error(t, err, "limit %d", limit)
 		}

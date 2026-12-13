@@ -58,7 +58,10 @@ func (s *SiteAdminService) ListSiteHealth(
 		size = defaultPageSize
 	}
 
-	now := time.Now()
+	// The store's cutoff reaches Postgres truncated to microseconds, so
+	// truncate now too: otherwise a site right at the cutoff could filter
+	// one way and be served the other.
+	now := time.Now().Truncate(time.Microsecond)
 	params := store.ListSiteHealthParams{
 		AfterAccountID:  afterAccount,
 		AfterSiteID:     afterSite,

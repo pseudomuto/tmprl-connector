@@ -585,6 +585,31 @@ func (a taskAdminServer) ListTaskKinds(
 	return a.f.Kinds.serve(r)
 }
 
+func (a siteAdminServer) ListSites(
+	_ context.Context,
+	r *siteadminv1.ListSitesRequest,
+) (*siteadminv1.ListSitesResponse, error) {
+	return a.f.List.serve(r)
+}
+
+func (a siteAdminServer) GetSite(_ context.Context, r *siteadminv1.GetSiteRequest) (*siteadminv1.GetSiteResponse, error) {
+	return a.f.Get.serve(r)
+}
+
+func (a siteAdminServer) ListSiteHealthEvents(
+	_ context.Context,
+	r *siteadminv1.ListSiteHealthEventsRequest,
+) (*siteadminv1.ListSiteHealthEventsResponse, error) {
+	return a.f.Events.serve(r)
+}
+
+func (a siteAdminServer) ListSiteHealth(
+	_ context.Context,
+	r *siteadminv1.ListSiteHealthRequest,
+) (*siteadminv1.ListSiteHealthResponse, error) {
+	return a.f.Health.serve(r)
+}
+
 func (a accountsServer) Create(_ context.Context, r *accountsv1.CreateRequest) (*accountsv1.CreateResponse, error) {
 	return a.f.Create.serve(r)
 }
@@ -713,29 +738,4 @@ func TestHarness(t *testing.T) {
 			ListProviders(t.Context(), identityv1.ListProvidersRequest_builder{}.Build())
 		require.Equal(t, codes.Unimplemented, status.Code(err))
 	})
-}
-
-func (s siteAdminServer) ListSites(
-	_ context.Context,
-	r *siteadminv1.ListSitesRequest,
-) (*siteadminv1.ListSitesResponse, error) {
-	return s.f.List.serve(r)
-}
-
-func (s siteAdminServer) GetSite(_ context.Context, r *siteadminv1.GetSiteRequest) (*siteadminv1.GetSiteResponse, error) {
-	return s.f.Get.serve(r)
-}
-
-func (s siteAdminServer) ListSiteHealthEvents(
-	_ context.Context,
-	r *siteadminv1.ListSiteHealthEventsRequest,
-) (*siteadminv1.ListSiteHealthEventsResponse, error) {
-	return s.f.Events.serve(r)
-}
-
-func (s siteAdminServer) ListSiteHealth(
-	_ context.Context,
-	r *siteadminv1.ListSiteHealthRequest,
-) (*siteadminv1.ListSiteHealthResponse, error) {
-	return s.f.Health.serve(r)
 }
