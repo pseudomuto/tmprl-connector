@@ -80,15 +80,20 @@ func healthProto(s *store.Site, now time.Time) *sites.SiteHealth {
 	if s.Health == nil {
 		return nil
 	}
-	state, checks := s.Health.State, s.Health.Checks
+	state, checks, changed := s.Health.State, s.Health.Checks, s.Health.ChangedAt
 	if s.LastContactAt == nil || now.Sub(*s.LastContactAt) > noContactAfter {
 		state = sitehealth.Unknown
 		checks = []sitehealth.Check{{Name: sitehealth.MonitorCheck, State: sitehealth.Unknown, Reason: reasonNoContact}}
+		// The health became unknown when contact was lost, unless what's
+		// stored changed later than that (the workflow's own no contact).
+		if s.LastContactAt != nil {
+			changed = later(changed, s.LastContactAt.Add(noContactAfter))
+		}
 	}
 	return sites.SiteHealth_builder{
 		State:       siteHealthStates[state].Enum(),
 		Checks:      checkProtos(checks),
-		ChangedTime: timestamppb.New(s.Health.ChangedAt),
+		ChangedTime: timestamppb.New(changed),
 	}.Build()
 }
 
@@ -134,4 +139,12 @@ func decodeSiteHealthPageToken(token string) (*store.SiteHealthEventCursor, erro
 func encodeSiteHealthPageToken(e store.SiteHealthEvent) string {
 	return base64.RawURLEncoding.EncodeToString(
 		[]byte(e.At.UTC().Format(time.RFC3339Nano) + " " + strconv.FormatInt(e.ID, 10)))
+}
+
+// later returns whichever of a and b is later.
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }

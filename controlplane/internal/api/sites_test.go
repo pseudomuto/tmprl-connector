@@ -270,6 +270,11 @@ func TestServerScopesSitesToTheCallersAccount(t *testing.T) {
 			_, err := client.IssueCertificate(platform, sites.IssueCertificateRequest_builder{SiteId: new("edge-1"), Csr: csr}.Build())
 			return err
 		},
+		"ListSiteHealthEvents": func() error {
+			_, err := client.ListSiteHealthEvents(platform,
+				sites.ListSiteHealthEventsRequest_builder{SiteId: new("edge-1")}.Build())
+			return err
+		},
 	}
 	for name, call := range calls {
 		require.Equal(t, codes.NotFound, status.Code(call()), "%s on another account's site", name)
@@ -576,6 +581,9 @@ func TestServerShowsSiteHealth(t *testing.T) {
 		require.Len(t, h.GetChecks(), 1)
 		require.Equal(t, sitehealth.MonitorCheck, h.GetChecks()[0].GetName())
 		require.Equal(t, "no contact", h.GetChecks()[0].GetReason())
+		require.True(t, now.Add(-7*time.Minute).Equal(h.GetChangedTime().AsTime()),
+			"the health changed when contact was lost, three minutes after the last heartbeat; got %v",
+			h.GetChangedTime().AsTime())
 	})
 
 	t.Run("a site without health has none", func(t *testing.T) {
@@ -640,6 +648,15 @@ func TestServerListsSiteHealthEvents(t *testing.T) {
 		}.Build())
 		require.Equal(t, codes.InvalidArgument, status.Code(err))
 		require.Contains(t, status.Convert(err).Message(), "invalid page token")
+	})
+
+	// Last: it deletes the site the other subtests read.
+	t.Run("a deleted site is NotFound", func(t *testing.T) {
+		_, err := client.DeleteSite(ctx, sites.DeleteSiteRequest_builder{Id: new("edge-1")}.Build())
+		require.NoError(t, err)
+
+		_, err = client.ListSiteHealthEvents(ctx, sites.ListSiteHealthEventsRequest_builder{SiteId: new("edge-1")}.Build())
+		require.Equal(t, codes.NotFound, status.Code(err), "error: %v", err)
 	})
 }
 
