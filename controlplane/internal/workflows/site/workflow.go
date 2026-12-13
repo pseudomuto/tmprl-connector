@@ -138,8 +138,16 @@ func Workflow(ctx workflow.Context, state *State) error {
 			nudge := r.nudge
 			r.nudge = false
 
-			if err := r.record(ctx, a, accountID, siteID); err != nil {
+			wrote, err := r.record(ctx, a, accountID, siteID)
+			if err != nil {
 				return err
+			}
+			if !wrote {
+				// Nothing was written (the site is gone, or the store
+				// refused the health and a retry is queued): the nudge
+				// waits for the write that lands.
+				r.nudge = r.nudge || nudge
+				continue
 			}
 
 			// Tasks re-read the site, so they're nudged only once it's
@@ -239,9 +247,10 @@ func (r *run) heartbeat(ctx workflow.Context, hb sitewf.Heartbeat) (sitewf.Heart
 	return res, nil
 }
 
-// record writes the current state to the store. A site that no longer
-// exists clears r.exists rather than failing the workflow.
-func (r *run) record(ctx workflow.Context, a *Activities, accountID, siteID string) error {
+// record writes the current state to the store and reports whether it did.
+// A site that no longer exists clears r.exists rather than failing the
+// workflow.
+func (r *run) record(ctx workflow.Context, a *Activities, accountID, siteID string) (bool, error) {
 	r.dirty = false
 	now := workflow.Now(ctx)
 	st := store.SiteStatus{
@@ -258,20 +267,33 @@ func (r *run) record(ctx workflow.Context, a *Activities, accountID, siteID stri
 		switch appErr.Type() {
 		case sitewf.ErrTypeUnknownSite:
 			r.exists = false
-			return nil
+			return false, nil
 		case errTypeInvalidHealth:
 			// The data plane validates health, so this only comes from a
-			// forged call: keep the health last written and write again.
-			workflow.GetLogger(ctx).Warn("the store refused the site's health; keeping the last written health",
+			// forged call or rules changed in the wrong order. Write the
+			// health last written instead; if that's what was refused,
+			// write the monitor check, which always passes; and if even
+			// that is refused, fail rather than spin: the next heartbeat
+			// restarts the workflow.
+			var fallback []sitehealth.Check
+			switch {
+			case !slices.Equal(st.Health, r.state.WrittenHealth):
+				fallback = slices.Clone(r.state.WrittenHealth)
+			case !slices.Equal(st.Health, unrecordableHealth()):
+				fallback = unrecordableHealth()
+			default:
+				return false, fmt.Errorf("recording site status: the store refused even the monitor check: %w", err)
+			}
+			workflow.GetLogger(ctx).Warn("the store refused the site's health; writing a fallback",
 				"error", appErr.Error())
-			r.state.Health = slices.Clone(r.state.WrittenHealth)
+			r.state.Health = fallback
 			r.dirty = true
-			return nil
+			return false, nil
 		}
 	}
 
 	if err != nil {
-		return fmt.Errorf("recording site status: %w", err)
+		return false, fmt.Errorf("recording site status: %w", err)
 	}
 
 	r.state.LastWrittenContactAt = st.LastContactAt
@@ -288,7 +310,7 @@ func (r *run) record(ctx workflow.Context, a *Activities, accountID, siteID stri
 		}
 	}
 
-	return nil
+	return true, nil
 }
 
 // wait blocks until there's something to write or the run should continue
@@ -319,6 +341,14 @@ func (r *run) wait(ctx workflow.Context) error {
 // noContactHealth is the health recorded for a site that went quiet.
 func noContactHealth() []sitehealth.Check {
 	return []sitehealth.Check{{Name: sitehealth.MonitorCheck, State: sitehealth.Unknown, Reason: reasonNoContact}}
+}
+
+// unrecordableHealth is the health written when the store refuses both the
+// site's health and the health last written.
+func unrecordableHealth() []sitehealth.Check {
+	return []sitehealth.Check{
+		{Name: sitehealth.MonitorCheck, State: sitehealth.Unknown, Reason: "health couldn't be recorded"},
+	}
 }
 
 // isNoContact reports whether health is noContactHealth.

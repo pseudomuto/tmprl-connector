@@ -41,6 +41,9 @@ type (
 		// refuseHealth makes RecordSiteStatus fail as the store does for
 		// invalid health, when it's given exactly these checks.
 		refuseHealth []sitehealth.Check
+		// refuse, when set, makes RecordSiteStatus refuse the health it's
+		// given whenever it returns true.
+		refuse func([]sitehealth.Check) bool
 		// deliveries is what Deliveries returns, and deliveryCalls the calls
 		// it got.
 		deliveries    sitewf.HeartbeatResult
@@ -427,7 +430,8 @@ func newHarness(t *testing.T, workflowID string) *harness {
 			h.records = append(h.records, call{accountID: accountID, siteID: siteID, status: st})
 			h.events = append(h.events, "record")
 
-			if h.refuseHealth != nil && sitehealth.SameStates(st.Health, h.refuseHealth) {
+			if (h.refuseHealth != nil && sitehealth.SameStates(st.Health, h.refuseHealth)) ||
+				(h.refuse != nil && h.refuse(st.Health)) {
 				return temporal.NewNonRetryableApplicationError("invalid site health", "InvalidHealth", nil)
 			}
 			return h.recordErr
@@ -671,5 +675,50 @@ func TestWorkflowInvalidHealth(t *testing.T) {
 
 		require.Len(t, h.records, 3, "the good write, the refused one, and the retry with the last good health")
 		require.Equal(t, good.Checks, h.records[2].status.Health)
+	})
+}
+
+func TestWorkflowInvalidHealthFromReview(t *testing.T) {
+	t.Parallel()
+
+	good := &sitewf.Health{Checks: []sitehealth.Check{{Name: "frontend", State: sitehealth.Healthy}}}
+	bad := &sitewf.Health{Checks: []sitehealth.Check{{Name: "frontend", State: sitehealth.Degraded}}}
+
+	t.Run("a refused write keeps its task nudge for the write that succeeds", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.refuseHealth = bad.Checks
+		h.heartbeat(time.Second, sitewf.Heartbeat{TasksEnabled: true, AllowedImages: []string{"a"}, Health: good})
+		h.heartbeat(10*time.Second, sitewf.Heartbeat{TasksEnabled: true, AllowedImages: []string{"a", "b"}, Health: bad})
+		h.runFor(time.Minute)
+
+		require.Equal(t, []string{"record", "nudge", "record", "record", "nudge"}, h.events,
+			"tasks are nudged only after the retry wrote the new allowlist")
+	})
+
+	t.Run("a refused fallback records the monitor check instead of spinning", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		var calls int
+		h.refuse = func(health []sitehealth.Check) bool {
+			calls++
+			// Before the second heartbeat everything is fine; after it, the
+			// store refuses any health but the monitor check, for a while.
+			if calls == 1 || calls > 20 {
+				return false
+			}
+			return len(health) != 1 || health[0].Name != sitehealth.MonitorCheck
+		}
+		h.heartbeat(time.Second, sitewf.Heartbeat{Health: good})
+		h.heartbeat(10*time.Second, sitewf.Heartbeat{Health: bad})
+		h.runFor(time.Minute)
+
+		require.LessOrEqual(t, len(h.records), 5, "the fallback must not spin")
+		last := h.records[len(h.records)-1].status.Health
+		require.Len(t, last, 1)
+		require.Equal(t, sitehealth.MonitorCheck, last[0].Name)
+		require.Equal(t, sitehealth.Unknown, last[0].State)
 	})
 }
