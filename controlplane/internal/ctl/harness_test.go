@@ -117,6 +117,7 @@ type (
 		Update *call[*sitesv1.UpdateSiteRequest, *sitesv1.UpdateSiteResponse]
 		Delete *call[*sitesv1.DeleteSiteRequest, *sitesv1.DeleteSiteResponse]
 		Issue  *call[*sitesv1.IssueCertificateRequest, *sitesv1.IssueCertificateResponse]
+		Events *call[*sitesv1.ListSiteHealthEventsRequest, *sitesv1.ListSiteHealthEventsResponse]
 	}
 
 	// fakeIdentity is an IdentityService, like fakeSites.
@@ -231,6 +232,7 @@ func newHarness(t *testing.T) *harness {
 			Update: &call[*sitesv1.UpdateSiteRequest, *sitesv1.UpdateSiteResponse]{},
 			Delete: &call[*sitesv1.DeleteSiteRequest, *sitesv1.DeleteSiteResponse]{},
 			Issue:  &call[*sitesv1.IssueCertificateRequest, *sitesv1.IssueCertificateResponse]{},
+			Events: &call[*sitesv1.ListSiteHealthEventsRequest, *sitesv1.ListSiteHealthEventsResponse]{},
 		},
 		Identity: &fakeIdentity{
 			Create: &call[*identityv1.CreateProviderRequest, *identityv1.CreateProviderResponse]{},
@@ -432,6 +434,13 @@ func (f *fakeSites) CreateSite(_ context.Context, r *sitesv1.CreateSiteRequest) 
 
 func (f *fakeSites) GetSite(_ context.Context, r *sitesv1.GetSiteRequest) (*sitesv1.GetSiteResponse, error) {
 	return f.Get.serve(r)
+}
+
+func (f *fakeSites) ListSiteHealthEvents(
+	_ context.Context,
+	r *sitesv1.ListSiteHealthEventsRequest,
+) (*sitesv1.ListSiteHealthEventsResponse, error) {
+	return f.Events.serve(r)
 }
 
 func (f *fakeSites) ListSites(_ context.Context, r *sitesv1.ListSitesRequest) (*sitesv1.ListSitesResponse, error) {

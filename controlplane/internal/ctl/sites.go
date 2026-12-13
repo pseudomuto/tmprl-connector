@@ -50,6 +50,18 @@ func (e Env) sitesSubcommands() []*cli.Command {
 			Action: e.listSites,
 		},
 		{
+			Name:      "health",
+			Usage:     "Show a site's health.",
+			ArgsUsage: "<id>",
+			Action:    e.siteHealth,
+		},
+		{
+			Name:      "events",
+			Usage:     "List the changes to a site's health, newest first.",
+			ArgsUsage: "<id>",
+			Action:    e.siteHealthEvents,
+		},
+		{
 			Name:      "update",
 			Usage:     "Change a site's description.",
 			ArgsUsage: "<id>",
@@ -176,6 +188,56 @@ func (e Env) deleteSite(ctx context.Context, cmd *cli.Command) error {
 	return e.printSites(cmd, resp, resp.GetSite())
 }
 
+func (e Env) siteHealth(ctx context.Context, cmd *cli.Command) error {
+	id, err := siteArg(cmd)
+	if err != nil {
+		return err
+	}
+
+	conn, _, err := e.conn(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+
+	resp, err := sitesv1.NewSitesServiceClient(conn).GetSite(ctx, sitesv1.GetSiteRequest_builder{Id: &id}.Build())
+	if err != nil {
+		return fmt.Errorf("getting site %q: %w", id, err)
+	}
+
+	return printResult(e.Stdout, cmd.String("output"), resp, healthTable(resp.GetSite()))
+}
+
+// siteHealthEvents follows next_page_token until the server has no more
+// pages, so the output is one table, or one document, of every event.
+func (e Env) siteHealthEvents(ctx context.Context, cmd *cli.Command) error {
+	id, err := siteArg(cmd)
+	if err != nil {
+		return err
+	}
+
+	conn, _, err := e.conn(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+
+	svc := sitesv1.NewSitesServiceClient(conn)
+	events, err := listAll("site health events", func(token string) ([]*sitesv1.SiteHealthEvent, string, error) {
+		resp, err := svc.ListSiteHealthEvents(ctx, sitesv1.ListSiteHealthEventsRequest_builder{
+			SiteId:    &id,
+			PageToken: &token,
+		}.Build())
+		return resp.GetEvents(), resp.GetNextPageToken(), err
+	})
+	if err != nil {
+		return err
+	}
+
+	all := sitesv1.ListSiteHealthEventsResponse_builder{Events: events}.Build()
+	return printResult(e.Stdout, cmd.String("output"), all, eventTable(events))
+}
+
 // confirmDelete reports whether to go ahead with deleting the kind named id:
 // always with --yes, else only if the user answers the prompt. Without a
 // terminal and without --yes it's an error, since nobody can answer.
@@ -234,7 +296,7 @@ func siteArg(cmd *cli.Command) (string, error) {
 
 func siteTable(sites []*sitesv1.Site) func(*tabwriter.Writer) {
 	return func(tw *tabwriter.Writer) {
-		_, _ = fmt.Fprintln(tw, "ID\tDESCRIPTION\tCREATED\tLAST CONTACT")
+		_, _ = fmt.Fprintln(tw, "ID\tDESCRIPTION\tCREATED\tLAST CONTACT\tHEALTH")
 		for _, s := range sites {
 			created := ""
 			if s.HasCreatedAt() {
@@ -244,7 +306,8 @@ func siteTable(sites []*sitesv1.Site) func(*tabwriter.Writer) {
 			if s.HasLastContactTime() {
 				contact = s.GetLastContactTime().AsTime().UTC().Format(time.RFC3339)
 			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", s.GetId(), s.GetDescription(), created, contact)
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.GetId(), s.GetDescription(), created, contact,
+				healthLabel(s.GetHealth().GetState()))
 		}
 	}
 }

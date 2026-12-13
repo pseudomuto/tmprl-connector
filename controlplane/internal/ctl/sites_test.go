@@ -26,9 +26,124 @@ func testSite() *sitesv1.Site {
 }
 
 const (
-	siteHeader = "ID      DESCRIPTION    CREATED               LAST CONTACT\n"
-	siteRow    = "berlin  Berlin office  2026-03-04T05:06:07Z  never\n"
+	siteHeader = "ID      DESCRIPTION    CREATED               LAST CONTACT  HEALTH\n"
+	siteRow    = "berlin  Berlin office  2026-03-04T05:06:07Z  never         -\n"
 )
+
+// testHealth is a DEGRADED health with a healthy and a degraded check.
+func testHealth() *sitesv1.SiteHealth {
+	return sitesv1.SiteHealth_builder{
+		State:       sitesv1.HealthState_HEALTH_STATE_DEGRADED.Enum(),
+		ChangedTime: timestamppb.New(time.Date(2026, 6, 7, 8, 9, 10, 0, time.UTC)),
+		Checks: []*sitesv1.SiteHealthCheck{
+			sitesv1.SiteHealthCheck_builder{
+				Name: new("frontend"), State: sitesv1.HealthState_HEALTH_STATE_HEALTHY.Enum(), Reason: new("up"),
+			}.Build(),
+			sitesv1.SiteHealthCheck_builder{
+				Name: new("persistence"), State: sitesv1.HealthState_HEALTH_STATE_DEGRADED.Enum(), Reason: new("slow"),
+			}.Build(),
+		},
+	}.Build()
+}
+
+func TestSiteHealth(t *testing.T) {
+	t.Parallel()
+
+	t.Run("health prints the overall state, when it changed, and each check", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		site := testSite()
+		site.SetHealth(testHealth())
+		h.Sites.Get.Respond(sitesv1.GetSiteResponse_builder{Site: site}.Build())
+
+		out, _, err := h.run("sites", "health", "berlin")
+		require.NoError(t, err)
+		require.Equal(t, ""+
+			"Health: DEGRADED since 2026-06-07T08:09:10Z\n"+
+			"\n"+
+			"CHECK        STATE     REASON\n"+
+			"frontend     HEALTHY   up\n"+
+			"persistence  DEGRADED  slow\n", out)
+		require.Equal(t, "berlin", h.Sites.Get.Requests()[0].GetId())
+	})
+
+	t.Run("health says when monitoring is off", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.Sites.Get.Respond(sitesv1.GetSiteResponse_builder{Site: testSite()}.Build())
+
+		out, _, err := h.run("sites", "health", "berlin")
+		require.NoError(t, err)
+		require.Equal(t, "Monitoring is off for site \"berlin\".\n", out)
+	})
+
+	t.Run("health -o json prints the GetSite response", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		site := testSite()
+		site.SetHealth(testHealth())
+		h.Sites.Get.Respond(sitesv1.GetSiteResponse_builder{Site: site}.Build())
+
+		out, _, err := h.run("sites", "health", "berlin", "-o", "json")
+		require.NoError(t, err)
+		var got sitesv1.GetSiteResponse
+		require.NoError(t, protojson.Unmarshal([]byte(out), &got))
+		require.Equal(t, sitesv1.HealthState_HEALTH_STATE_DEGRADED, got.GetSite().GetHealth().GetState())
+	})
+
+	t.Run("events follows every page", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		h.Sites.Events.RespondWith(func(r *sitesv1.ListSiteHealthEventsRequest) (*sitesv1.ListSiteHealthEventsResponse, error) {
+			if r.GetPageToken() == "" {
+				return sitesv1.ListSiteHealthEventsResponse_builder{
+					Events: []*sitesv1.SiteHealthEvent{sitesv1.SiteHealthEvent_builder{
+						Id:    new(int64(2)),
+						Time:  timestamppb.New(time.Date(2026, 6, 7, 8, 9, 10, 0, time.UTC)),
+						State: sitesv1.HealthState_HEALTH_STATE_DEGRADED.Enum(),
+						Checks: []*sitesv1.SiteHealthCheck{
+							sitesv1.SiteHealthCheck_builder{Name: new("frontend"),
+								State: sitesv1.HealthState_HEALTH_STATE_HEALTHY.Enum()}.Build(),
+							sitesv1.SiteHealthCheck_builder{Name: new("persistence"),
+								State: sitesv1.HealthState_HEALTH_STATE_DEGRADED.Enum()}.Build(),
+						},
+					}.Build()},
+					NextPageToken: new("next"),
+				}.Build(), nil
+			}
+			return sitesv1.ListSiteHealthEventsResponse_builder{
+				Events: []*sitesv1.SiteHealthEvent{sitesv1.SiteHealthEvent_builder{
+					Id:   new(int64(1)),
+					Time: timestamppb.New(time.Date(2026, 6, 7, 8, 0, 0, 0, time.UTC)),
+				}.Build()},
+			}.Build(), nil
+		})
+
+		out, _, err := h.run("sites", "events", "berlin")
+		require.NoError(t, err)
+		require.Equal(t, ""+
+			"TIME                  STATE           CHECKS\n"+
+			"2026-06-07T08:09:10Z  DEGRADED        frontend=HEALTHY, persistence=DEGRADED\n"+
+			"2026-06-07T08:00:00Z  monitoring off  -\n", out)
+
+		reqs := h.Sites.Events.Requests()
+		require.Len(t, reqs, 2)
+		require.Equal(t, "berlin", reqs[0].GetSiteId())
+		require.Equal(t, "next", reqs[1].GetPageToken())
+	})
+
+	for _, cmd := range []string{"health", "events"} {
+		t.Run(cmd+" needs exactly one site ID", func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+
+			_, _, err := h.run("sites", cmd)
+			require.ErrorContains(t, err, "expected exactly one site ID")
+			require.Empty(t, h.Sites.Get.Requests())
+			require.Empty(t, h.Sites.Events.Requests())
+		})
+	}
+}
 
 func TestSites(t *testing.T) {
 	t.Parallel()
@@ -88,12 +203,16 @@ func TestSites(t *testing.T) {
 				Description:     new("Paris"),
 				CreatedAt:       timestamppb.New(time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)),
 				LastContactTime: timestamppb.New(time.Date(2026, 6, 7, 8, 9, 10, 0, time.UTC)),
+				Health:          testHealth(),
 			}.Build(),
 		}}.Build())
 
 		out, _, err := h.run("sites", "list")
 		require.NoError(t, err)
-		require.Equal(t, siteHeader+siteRow+"paris   Paris          2026-05-06T07:08:09Z  2026-06-07T08:09:10Z\n", out)
+		require.Equal(t, ""+
+			"ID      DESCRIPTION    CREATED               LAST CONTACT          HEALTH\n"+
+			"berlin  Berlin office  2026-03-04T05:06:07Z  never                 -\n"+
+			"paris   Paris          2026-05-06T07:08:09Z  2026-06-07T08:09:10Z  DEGRADED\n", out)
 	})
 
 	t.Run("update sends the ID and description", func(t *testing.T) {
