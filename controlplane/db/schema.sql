@@ -26,6 +26,7 @@ CREATE TABLE accounts (
 -- while the site's monitoring is off; it's derived from health_checks
 -- (internal/sitehealth), whose states it must agree with, and
 -- health_changed_at moves only when a check's state or the overall state does.
+-- The three health columns are all set or all NULL.
 CREATE TABLE sites (
   account_id       text NOT NULL REFERENCES accounts (id),
   id               text NOT NULL CHECK (id ~ '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$' AND length(id) <= 63),
@@ -39,7 +40,10 @@ CREATE TABLE sites (
   health_state      text CHECK (health_state IN ('UNKNOWN', 'HEALTHY', 'DEGRADED', 'UNHEALTHY')),
   health_checks     jsonb,
   health_changed_at timestamptz,
-  PRIMARY KEY (account_id, id)
+  PRIMARY KEY (account_id, id),
+  CONSTRAINT sites_health_state_and_checks CHECK (
+    (health_state IS NULL) = (health_checks IS NULL) AND (health_state IS NULL) = (health_changed_at IS NULL)
+  )
 );
 
 -- A site health event is one change to a site's health, as the site workflow

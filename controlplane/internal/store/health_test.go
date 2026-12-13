@@ -47,6 +47,27 @@ func TestSiteHealthStatesMatchTheSchema(t *testing.T) {
 	})
 }
 
+func TestSiteHealthColumnsAgree(t *testing.T) {
+	t.Parallel()
+
+	databaseURL := storetest.NewDatabase(t)
+	s := storetest.OpenStore(t, databaseURL)
+	_, err := s.Migrate(t.Context())
+	require.NoError(t, err)
+	acme, _ := twoAccounts(t, s)
+	ensureSite(t, s, acme.ID, "edge-1")
+
+	conn, err := pgx.Connect(t.Context(), databaseURL)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+
+	_, err = conn.Exec(t.Context(), `UPDATE sites SET health_state = 'HEALTHY' WHERE account_id = $1`, acme.ID)
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "23514", pgErr.Code)
+	require.Equal(t, "sites_health_state_and_checks", pgErr.ConstraintName)
+}
+
 func TestRecordSiteHealth(t *testing.T) {
 	t.Parallel()
 

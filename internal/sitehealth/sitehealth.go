@@ -43,9 +43,9 @@ type (
 	// Check is one check's result. Reason is a fixed string per outcome,
 	// never an address, hostname, or raw error.
 	Check struct {
-		Name   string
-		State  State
-		Reason string
+		Name   string `json:"name"`
+		State  State  `json:"state"`
+		Reason string `json:"reason"`
 	}
 )
 

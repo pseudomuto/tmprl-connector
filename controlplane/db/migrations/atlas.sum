@@ -1,4 +1,4 @@
-h1:KZOEmJvNazNOPikrVlHARlcJscSZGi8YbGBCegjgEJg=
+h1:SE4xHjFfrw7g+y+zO+3o0Dbg4NZFSNo1OExuI37Z3VY=
 20261124234402_add_accounts.sql h1:EPh/YFu7+R989yHodklQKAYsNWfAXqiAFRX47r40CHA=
 20261126130512_identity_providers.sql h1:aS919frLRrja63kqWU4aXh/3nLssBKKlgV+3Gq232gk=
 20261127204132_drop_identity_providers.sql h1:jLaq5JoLod/608RPEgjxHKxKLf/G091P+i3fqJYD/Ws=
@@ -11,3 +11,4 @@ h1:KZOEmJvNazNOPikrVlHARlcJscSZGi8YbGBCegjgEJg=
 20261204230221_task_temporal_access.sql h1:BPd6HdXuGthE1tpURbv97eOaD/F6m4UMavqQroa7l6A=
 20261207195739_task_delivered_report_time.sql h1:q77Zq9Poo/wQpCYLmhK18bjHwANLrFt4h58r0KR6iKA=
 20261213140925_add_site_health.sql h1:u3OTQ+JVVBHxz/VTZ9YGeNOG45NNMFgTk6vx7IYZChE=
+20261213144054_add_site_health_columns_agree.sql h1:kF57ATv1AsvtIQCTfcDGLy4Zay7xkPtvst0CWP1MOOw=

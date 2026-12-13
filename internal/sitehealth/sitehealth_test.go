@@ -1,6 +1,7 @@
 package sitehealth_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -237,4 +238,15 @@ func TestSameStates(t *testing.T) {
 			require.Equal(t, tt.want, sitehealth.SameStates(tt.x, tt.y))
 		})
 	}
+}
+
+func TestCheckEncoding(t *testing.T) {
+	t.Parallel()
+
+	// The encoded form is stored in Postgres (sites.health_checks,
+	// site_health_events.checks) and crosses Temporal, so it must not change
+	// with a Go rename.
+	got, err := json.Marshal(sitehealth.Check{Name: "frontend", State: sitehealth.Healthy, Reason: "up"})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"name":"frontend","state":"HEALTHY","reason":"up"}`, string(got))
 }
