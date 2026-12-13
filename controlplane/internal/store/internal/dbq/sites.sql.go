@@ -108,7 +108,7 @@ func (q *Queries) GetSite(ctx context.Context, arg GetSiteParams) (Site, error) 
 }
 
 const getSiteForUpdate = `-- name: GetSiteForUpdate :one
-SELECT account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images, health_state, health_checks, health_changed_at FROM sites WHERE account_id = $1 AND id = $2 FOR UPDATE
+SELECT account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images, health_state, health_checks, health_changed_at FROM sites WHERE account_id = $1 AND id = $2 FOR NO KEY UPDATE
 `
 
 type GetSiteForUpdateParams struct {
@@ -117,7 +117,9 @@ type GetSiteForUpdateParams struct {
 }
 
 // GetSiteForUpdate locks the site's row for the rest of the transaction, so
-// a health change is decided against the health it replaces.
+// a health change is decided against the health it replaces. NO KEY UPDATE
+// still serializes status writes and deletes, but doesn't block inserts
+// whose foreign keys name the site (a new task, say).
 func (q *Queries) GetSiteForUpdate(ctx context.Context, arg GetSiteForUpdateParams) (Site, error) {
 	row := q.db.QueryRow(ctx, getSiteForUpdate, arg.AccountID, arg.ID)
 	var i Site

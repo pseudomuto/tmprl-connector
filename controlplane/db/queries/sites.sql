@@ -29,9 +29,11 @@ WHERE account_id = $1 AND id = $2;
 DELETE FROM sites WHERE account_id = $1 AND id = $2 RETURNING *;
 
 -- GetSiteForUpdate locks the site's row for the rest of the transaction, so
--- a health change is decided against the health it replaces.
+-- a health change is decided against the health it replaces. NO KEY UPDATE
+-- still serializes status writes and deletes, but doesn't block inserts
+-- whose foreign keys name the site (a new task, say).
 -- name: GetSiteForUpdate :one
-SELECT * FROM sites WHERE account_id = $1 AND id = $2 FOR UPDATE;
+SELECT * FROM sites WHERE account_id = $1 AND id = $2 FOR NO KEY UPDATE;
 
 -- name: SetSiteHealth :exec
 UPDATE sites
