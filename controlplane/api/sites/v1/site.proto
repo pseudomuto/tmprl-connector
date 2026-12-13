@@ -3,6 +3,7 @@ edition = "2024";
 package sites.v1;
 
 import "google/protobuf/timestamp.proto";
+import "sites/v1/site_health.proto";
 
 option features.default_symbol_visibility = STRICT;
 option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1;sites";
@@ -35,4 +36,8 @@ export message Site {
   // The images the site's operator reported it may run tasks with, as of
   // its last heartbeat.
   repeated string allowed_images = 8;
+
+  // The site's health, from the site health monitor; unset while the site's
+  // monitoring is off.
+  SiteHealth health = 9;
 }

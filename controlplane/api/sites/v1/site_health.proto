@@ -1,0 +1,23 @@
+edition = "2024";
+
+package sites.v1;
+
+import "google/protobuf/timestamp.proto";
+import "sites/v1/health_state.proto";
+import "sites/v1/site_health_check.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1;sites";
+
+// SiteHealth is a site's health, from the site health monitor's checks. A
+// site not heard from in over three minutes reads as the monitor check
+// UNKNOWN "no contact".
+export message SiteHealth {
+  // The worst of the checks' states (UNKNOWN only when every check is).
+  HealthState state = 1;
+
+  repeated SiteHealthCheck checks = 2;
+
+  // When a check's state, or the overall state, last changed.
+  google.protobuf.Timestamp changed_time = 3;
+}

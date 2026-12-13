@@ -1,0 +1,21 @@
+edition = "2024";
+
+package sites.v1;
+
+import "sites/v1/health_state.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1;sites";
+
+// SiteHealthCheck is one site health check's result. Top-level because both
+// SiteHealth and SiteHealthEvent carry it.
+export message SiteHealthCheck {
+  // The check, such as frontend or persistence; monitor is the reserved
+  // check reporting the monitor itself (stale, not reporting, no contact).
+  string name = 1;
+
+  HealthState state = 2;
+
+  // A fixed description of the outcome.
+  string reason = 3;
+}

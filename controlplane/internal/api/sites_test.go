@@ -20,6 +20,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
 	"github.com/pseudomuto/tmprl-connector/internal/server/servertest"
+	"github.com/pseudomuto/tmprl-connector/internal/sitehealth"
 )
 
 // The store's rules are tested in store, and the signing rules in server and
@@ -347,6 +348,10 @@ func TestServerRequiresAnAccountAdminForSites(t *testing.T) {
 			_, err := client.ListSites(user, sites.ListSitesRequest_builder{}.Build())
 			return err
 		},
+		"ListSiteHealthEvents": func() error {
+			_, err := client.ListSiteHealthEvents(user, sites.ListSiteHealthEventsRequest_builder{SiteId: new("edge-1")}.Build())
+			return err
+		},
 		"UpdateSite": func() error {
 			_, err := client.UpdateSite(user, sites.UpdateSiteRequest_builder{Id: new("edge-1"), Description: new("x")}.Build())
 			return err
@@ -526,4 +531,128 @@ func writeFile(t *testing.T, name, contents string) string {
 	path := filepath.Join(t.TempDir(), name)
 	require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
 	return path
+}
+
+func TestServerShowsSiteHealth(t *testing.T) {
+	t.Parallel()
+
+	client, ctx, cfg := sitesServer(t, servertest.NewEnv(t))
+	for _, id := range []string{"fresh", "quiet", "unmonitored"} {
+		createSite(t, client, ctx, id)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	checks := []sitehealth.Check{
+		{Name: "frontend", State: sitehealth.Healthy, Reason: "frontend is answering"},
+		{Name: "persistence", State: sitehealth.Degraded, Reason: "persistence is slow"},
+	}
+	require.NoError(t, cfg.Store.RecordSiteStatus(t.Context(), acmeAccountID, "fresh",
+		store.SiteStatus{LastContactAt: now, HealthAt: now, Health: checks}))
+	require.NoError(t, cfg.Store.RecordSiteStatus(t.Context(), acmeAccountID, "quiet",
+		store.SiteStatus{LastContactAt: now.Add(-10 * time.Minute), HealthAt: now.Add(-10 * time.Minute), Health: checks}))
+	require.NoError(t, cfg.Store.RecordSiteStatus(t.Context(), acmeAccountID, "unmonitored",
+		store.SiteStatus{LastContactAt: now, HealthAt: now}))
+
+	get := func(t *testing.T, id string) *sites.Site {
+		t.Helper()
+		got, err := client.GetSite(ctx, sites.GetSiteRequest_builder{Id: new(id)}.Build())
+		require.NoError(t, err)
+		return got.GetSite()
+	}
+
+	t.Run("a site with health shows it", func(t *testing.T) {
+		h := get(t, "fresh").GetHealth()
+		require.Equal(t, sites.HealthState_HEALTH_STATE_DEGRADED, h.GetState())
+		require.Len(t, h.GetChecks(), 2)
+		require.Equal(t, "frontend", h.GetChecks()[0].GetName())
+		require.Equal(t, sites.HealthState_HEALTH_STATE_HEALTHY, h.GetChecks()[0].GetState())
+		require.Equal(t, "frontend is answering", h.GetChecks()[0].GetReason())
+		require.True(t, now.Equal(h.GetChangedTime().AsTime()))
+	})
+
+	t.Run("a site last heard from over three minutes ago reads as no contact", func(t *testing.T) {
+		h := get(t, "quiet").GetHealth()
+		require.Equal(t, sites.HealthState_HEALTH_STATE_UNKNOWN, h.GetState())
+		require.Len(t, h.GetChecks(), 1)
+		require.Equal(t, sitehealth.MonitorCheck, h.GetChecks()[0].GetName())
+		require.Equal(t, "no contact", h.GetChecks()[0].GetReason())
+	})
+
+	t.Run("a site without health has none", func(t *testing.T) {
+		require.False(t, get(t, "unmonitored").HasHealth())
+	})
+
+	t.Run("ListSites shows health too", func(t *testing.T) {
+		list, err := client.ListSites(ctx, sites.ListSitesRequest_builder{}.Build())
+		require.NoError(t, err)
+		byID := map[string]*sites.Site{}
+		for _, s := range list.GetSites() {
+			byID[s.GetId()] = s
+		}
+		require.Equal(t, sites.HealthState_HEALTH_STATE_DEGRADED, byID["fresh"].GetHealth().GetState())
+		require.False(t, byID["unmonitored"].HasHealth())
+	})
+}
+
+func TestServerListsSiteHealthEvents(t *testing.T) {
+	t.Parallel()
+
+	client, ctx, cfg := sitesServer(t, servertest.NewEnv(t))
+	createSite(t, client, ctx, "edge-1")
+
+	t0 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	states := []sitehealth.State{sitehealth.Healthy, sitehealth.Degraded, sitehealth.Unhealthy}
+	for i, st := range states {
+		at := t0.Add(time.Duration(i) * time.Minute)
+		require.NoError(t, cfg.Store.RecordSiteStatus(t.Context(), acmeAccountID, "edge-1", store.SiteStatus{
+			LastContactAt: at, HealthAt: at, Health: []sitehealth.Check{{Name: "frontend", State: st}},
+		}))
+	}
+
+	t.Run("events page newest first", func(t *testing.T) {
+		var got []sites.HealthState
+		token := ""
+		for range 3 {
+			resp, err := client.ListSiteHealthEvents(ctx, sites.ListSiteHealthEventsRequest_builder{
+				SiteId: new("edge-1"), PageSize: new(int32(2)), PageToken: new(token),
+			}.Build())
+			require.NoError(t, err)
+			for _, e := range resp.GetEvents() {
+				got = append(got, e.GetState())
+			}
+			token = resp.GetNextPageToken()
+			if token == "" {
+				break
+			}
+		}
+		require.Equal(t, []sites.HealthState{sites.HealthState_HEALTH_STATE_UNHEALTHY,
+			sites.HealthState_HEALTH_STATE_DEGRADED, sites.HealthState_HEALTH_STATE_HEALTHY}, got)
+	})
+
+	t.Run("an unknown site is NotFound", func(t *testing.T) {
+		_, err := client.ListSiteHealthEvents(ctx, sites.ListSiteHealthEventsRequest_builder{SiteId: new("nope")}.Build())
+		require.Equal(t, codes.NotFound, status.Code(err))
+	})
+
+	t.Run("a bad page token is InvalidArgument", func(t *testing.T) {
+		_, err := client.ListSiteHealthEvents(ctx, sites.ListSiteHealthEventsRequest_builder{
+			SiteId: new("edge-1"), PageToken: new("not-a-token"),
+		}.Build())
+		require.Equal(t, codes.InvalidArgument, status.Code(err))
+		require.Contains(t, status.Convert(err).Message(), "invalid page token")
+	})
+}
+
+func TestSiteHealthStatesCoverEveryState(t *testing.T) {
+	t.Parallel()
+
+	seen := map[sites.HealthState]bool{}
+	for _, s := range sitehealth.States() {
+		v, ok := api.SiteHealthStates[s]
+		require.True(t, ok, "no wire state for %s", s)
+		require.NotEqual(t, sites.HealthState_HEALTH_STATE_UNSPECIFIED, v)
+		require.Equal(t, "HEALTH_STATE_"+string(s), v.String())
+		require.False(t, seen[v], "%s maps to a state already used", s)
+		seen[v] = true
+	}
 }

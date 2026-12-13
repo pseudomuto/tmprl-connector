@@ -6,6 +6,7 @@ import "sites/v1/create_site.proto";
 import "sites/v1/delete_site.proto";
 import "sites/v1/get_site.proto";
 import "sites/v1/issue_certificate.proto";
+import "sites/v1/list_site_health_events.proto";
 import "sites/v1/list_sites.proto";
 import "sites/v1/update_site.proto";
 
@@ -26,6 +27,9 @@ service SitesService {
 
   // ListSites returns all sites of the caller's account.
   rpc ListSites(ListSitesRequest) returns (ListSitesResponse) {}
+
+  // ListSiteHealthEvents lists the changes to a site's health, newest first.
+  rpc ListSiteHealthEvents(ListSiteHealthEventsRequest) returns (ListSiteHealthEventsResponse) {}
 
   // UpdateSite changes a site's description and returns the site.
   rpc UpdateSite(UpdateSiteRequest) returns (UpdateSiteResponse) {}

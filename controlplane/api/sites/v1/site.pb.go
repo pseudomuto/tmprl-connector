@@ -34,6 +34,7 @@ type Site struct {
 	xxx_hidden_OperatorVersion *string                `protobuf:"bytes,6,opt,name=operator_version,json=operatorVersion"`
 	xxx_hidden_TasksEnabled    bool                   `protobuf:"varint,7,opt,name=tasks_enabled,json=tasksEnabled"`
 	xxx_hidden_AllowedImages   []string               `protobuf:"bytes,8,rep,name=allowed_images,json=allowedImages"`
+	xxx_hidden_Health          *SiteHealth            `protobuf:"bytes,9,opt,name=health"`
 	XXX_raceDetectHookData     protoimpl.RaceDetectHookData
 	XXX_presence               [1]uint32
 	unknownFields              protoimpl.UnknownFields
@@ -130,14 +131,21 @@ func (x *Site) GetAllowedImages() []string {
 	return nil
 }
 
+func (x *Site) GetHealth() *SiteHealth {
+	if x != nil {
+		return x.xxx_hidden_Health
+	}
+	return nil
+}
+
 func (x *Site) SetId(v string) {
 	x.xxx_hidden_Id = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 9)
 }
 
 func (x *Site) SetDescription(v string) {
 	x.xxx_hidden_Description = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 9)
 }
 
 func (x *Site) SetCreatedAt(v *timestamppb.Timestamp) {
@@ -154,16 +162,20 @@ func (x *Site) SetLastContactTime(v *timestamppb.Timestamp) {
 
 func (x *Site) SetOperatorVersion(v string) {
 	x.xxx_hidden_OperatorVersion = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 9)
 }
 
 func (x *Site) SetTasksEnabled(v bool) {
 	x.xxx_hidden_TasksEnabled = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 9)
 }
 
 func (x *Site) SetAllowedImages(v []string) {
 	x.xxx_hidden_AllowedImages = v
+}
+
+func (x *Site) SetHealth(v *SiteHealth) {
+	x.xxx_hidden_Health = v
 }
 
 func (x *Site) HasId() bool {
@@ -215,6 +227,13 @@ func (x *Site) HasTasksEnabled() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 6)
 }
 
+func (x *Site) HasHealth() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Health != nil
+}
+
 func (x *Site) ClearId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_Id = nil
@@ -247,6 +266,10 @@ func (x *Site) ClearTasksEnabled() {
 	x.xxx_hidden_TasksEnabled = false
 }
 
+func (x *Site) ClearHealth() {
+	x.xxx_hidden_Health = nil
+}
+
 type Site_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -268,6 +291,9 @@ type Site_builder struct {
 	// The images the site's operator reported it may run tasks with, as of
 	// its last heartbeat.
 	AllowedImages []string
+	// The site's health, from the site health monitor; unset while the site's
+	// monitoring is off.
+	Health *SiteHealth
 }
 
 func (b0 Site_builder) Build() *Site {
@@ -275,25 +301,26 @@ func (b0 Site_builder) Build() *Site {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Id != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 9)
 		x.xxx_hidden_Id = b.Id
 	}
 	if b.Description != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 9)
 		x.xxx_hidden_Description = b.Description
 	}
 	x.xxx_hidden_CreatedAt = b.CreatedAt
 	x.xxx_hidden_UpdatedAt = b.UpdatedAt
 	x.xxx_hidden_LastContactTime = b.LastContactTime
 	if b.OperatorVersion != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 9)
 		x.xxx_hidden_OperatorVersion = b.OperatorVersion
 	}
 	if b.TasksEnabled != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 9)
 		x.xxx_hidden_TasksEnabled = *b.TasksEnabled
 	}
 	x.xxx_hidden_AllowedImages = b.AllowedImages
+	x.xxx_hidden_Health = b.Health
 	return m0
 }
 
@@ -301,7 +328,7 @@ var File_sites_v1_site_proto protoreflect.FileDescriptor
 
 const file_sites_v1_site_proto_rawDesc = "" +
 	"\n" +
-	"\x13sites/v1/site.proto\x12\bsites.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xef\x02\n" +
+	"\x13sites/v1/site.proto\x12\bsites.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1asites/v1/site_health.proto\"\x9d\x03\n" +
 	"\x04Site\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x129\n" +
@@ -312,23 +339,26 @@ const file_sites_v1_site_proto_rawDesc = "" +
 	"\x11last_contact_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x0flastContactTime\x12)\n" +
 	"\x10operator_version\x18\x06 \x01(\tR\x0foperatorVersion\x12#\n" +
 	"\rtasks_enabled\x18\a \x01(\bR\ftasksEnabled\x12%\n" +
-	"\x0eallowed_images\x18\b \x03(\tR\rallowedImagesX\x02B\xa4\x01\n" +
+	"\x0eallowed_images\x18\b \x03(\tR\rallowedImages\x12,\n" +
+	"\x06health\x18\t \x01(\v2\x14.sites.v1.SiteHealthR\x06healthX\x02B\xa4\x01\n" +
 	"\fcom.sites.v1B\tSiteProtoP\x01ZEgithub.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1;sites\xa2\x02\x03SXX\xaa\x02\bSites.V1\xca\x02\bSites\\V1\xe2\x02\x14Sites\\V1\\GPBMetadata\xea\x02\tSites::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_sites_v1_site_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_sites_v1_site_proto_goTypes = []any{
 	(*Site)(nil),                  // 0: sites.v1.Site
 	(*timestamppb.Timestamp)(nil), // 1: google.protobuf.Timestamp
+	(*SiteHealth)(nil),            // 2: sites.v1.SiteHealth
 }
 var file_sites_v1_site_proto_depIdxs = []int32{
 	1, // 0: sites.v1.Site.created_at:type_name -> google.protobuf.Timestamp
 	1, // 1: sites.v1.Site.updated_at:type_name -> google.protobuf.Timestamp
 	1, // 2: sites.v1.Site.last_contact_time:type_name -> google.protobuf.Timestamp
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	2, // 3: sites.v1.Site.health:type_name -> sites.v1.SiteHealth
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_sites_v1_site_proto_init() }
@@ -336,6 +366,7 @@ func file_sites_v1_site_proto_init() {
 	if File_sites_v1_site_proto != nil {
 		return
 	}
+	file_sites_v1_site_health_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

@@ -1,0 +1,22 @@
+edition = "2024";
+
+package sites.v1;
+
+import "google/protobuf/timestamp.proto";
+import "sites/v1/health_state.proto";
+import "sites/v1/site_health_check.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1;sites";
+
+// SiteHealthEvent is one change to a site's health. Events are kept 90 days.
+export message SiteHealthEvent {
+  int64 id = 1;
+
+  google.protobuf.Timestamp time = 2;
+
+  // The overall state after the change; unset when monitoring turned off.
+  HealthState state = 3;
+
+  repeated SiteHealthCheck checks = 4;
+}

@@ -177,3 +177,38 @@ func requireViolationsOn(t *testing.T, err error, field string) {
 		require.Equal(t, field, elems[0].GetFieldName(), "violation: %v", v.Proto)
 	}
 }
+
+func TestListSiteHealthEventsRequestValidation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		req     *sites.ListSiteHealthEventsRequest
+		wantErr bool
+	}{
+		{name: "a site ID", req: sites.ListSiteHealthEventsRequest_builder{SiteId: new("edge-1")}.Build()},
+		{name: "no site ID", req: sites.ListSiteHealthEventsRequest_builder{}.Build(), wantErr: true},
+		{name: "an empty site ID", req: sites.ListSiteHealthEventsRequest_builder{SiteId: new("")}.Build(), wantErr: true},
+		{name: "a page size of 500",
+			req: sites.ListSiteHealthEventsRequest_builder{SiteId: new("edge-1"), PageSize: new(int32(500))}.Build()},
+		{name: "a page size of 501",
+			req:     sites.ListSiteHealthEventsRequest_builder{SiteId: new("edge-1"), PageSize: new(int32(501))}.Build(),
+			wantErr: true},
+		{name: "a negative page size",
+			req:     sites.ListSiteHealthEventsRequest_builder{SiteId: new("edge-1"), PageSize: new(int32(-1))}.Build(),
+			wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := protovalidate.Validate(tt.req)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}

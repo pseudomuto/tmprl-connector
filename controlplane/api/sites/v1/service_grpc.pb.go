@@ -19,12 +19,13 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	SitesService_CreateSite_FullMethodName       = "/sites.v1.SitesService/CreateSite"
-	SitesService_GetSite_FullMethodName          = "/sites.v1.SitesService/GetSite"
-	SitesService_ListSites_FullMethodName        = "/sites.v1.SitesService/ListSites"
-	SitesService_UpdateSite_FullMethodName       = "/sites.v1.SitesService/UpdateSite"
-	SitesService_DeleteSite_FullMethodName       = "/sites.v1.SitesService/DeleteSite"
-	SitesService_IssueCertificate_FullMethodName = "/sites.v1.SitesService/IssueCertificate"
+	SitesService_CreateSite_FullMethodName           = "/sites.v1.SitesService/CreateSite"
+	SitesService_GetSite_FullMethodName              = "/sites.v1.SitesService/GetSite"
+	SitesService_ListSites_FullMethodName            = "/sites.v1.SitesService/ListSites"
+	SitesService_ListSiteHealthEvents_FullMethodName = "/sites.v1.SitesService/ListSiteHealthEvents"
+	SitesService_UpdateSite_FullMethodName           = "/sites.v1.SitesService/UpdateSite"
+	SitesService_DeleteSite_FullMethodName           = "/sites.v1.SitesService/DeleteSite"
+	SitesService_IssueCertificate_FullMethodName     = "/sites.v1.SitesService/IssueCertificate"
 )
 
 // SitesServiceClient is the client API for SitesService service.
@@ -43,6 +44,8 @@ type SitesServiceClient interface {
 	GetSite(ctx context.Context, in *GetSiteRequest, opts ...grpc.CallOption) (*GetSiteResponse, error)
 	// ListSites returns all sites of the caller's account.
 	ListSites(ctx context.Context, in *ListSitesRequest, opts ...grpc.CallOption) (*ListSitesResponse, error)
+	// ListSiteHealthEvents lists the changes to a site's health, newest first.
+	ListSiteHealthEvents(ctx context.Context, in *ListSiteHealthEventsRequest, opts ...grpc.CallOption) (*ListSiteHealthEventsResponse, error)
 	// UpdateSite changes a site's description and returns the site.
 	UpdateSite(ctx context.Context, in *UpdateSiteRequest, opts ...grpc.CallOption) (*UpdateSiteResponse, error)
 	// DeleteSite deletes a site and returns it, so its ID can be reused. It
@@ -88,6 +91,16 @@ func (c *sitesServiceClient) ListSites(ctx context.Context, in *ListSitesRequest
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListSitesResponse)
 	err := c.cc.Invoke(ctx, SitesService_ListSites_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sitesServiceClient) ListSiteHealthEvents(ctx context.Context, in *ListSiteHealthEventsRequest, opts ...grpc.CallOption) (*ListSiteHealthEventsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSiteHealthEventsResponse)
+	err := c.cc.Invoke(ctx, SitesService_ListSiteHealthEvents_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +153,8 @@ type SitesServiceServer interface {
 	GetSite(context.Context, *GetSiteRequest) (*GetSiteResponse, error)
 	// ListSites returns all sites of the caller's account.
 	ListSites(context.Context, *ListSitesRequest) (*ListSitesResponse, error)
+	// ListSiteHealthEvents lists the changes to a site's health, newest first.
+	ListSiteHealthEvents(context.Context, *ListSiteHealthEventsRequest) (*ListSiteHealthEventsResponse, error)
 	// UpdateSite changes a site's description and returns the site.
 	UpdateSite(context.Context, *UpdateSiteRequest) (*UpdateSiteResponse, error)
 	// DeleteSite deletes a site and returns it, so its ID can be reused. It
@@ -169,6 +184,9 @@ func (UnimplementedSitesServiceServer) GetSite(context.Context, *GetSiteRequest)
 }
 func (UnimplementedSitesServiceServer) ListSites(context.Context, *ListSitesRequest) (*ListSitesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListSites not implemented")
+}
+func (UnimplementedSitesServiceServer) ListSiteHealthEvents(context.Context, *ListSiteHealthEventsRequest) (*ListSiteHealthEventsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSiteHealthEvents not implemented")
 }
 func (UnimplementedSitesServiceServer) UpdateSite(context.Context, *UpdateSiteRequest) (*UpdateSiteResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateSite not implemented")
@@ -254,6 +272,24 @@ func _SitesService_ListSites_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SitesService_ListSiteHealthEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSiteHealthEventsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SitesServiceServer).ListSiteHealthEvents(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SitesService_ListSiteHealthEvents_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SitesServiceServer).ListSiteHealthEvents(ctx, req.(*ListSiteHealthEventsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _SitesService_UpdateSite_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(UpdateSiteRequest)
 	if err := dec(in); err != nil {
@@ -326,6 +362,10 @@ var SitesService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListSites",
 			Handler:    _SitesService_ListSites_Handler,
+		},
+		{
+			MethodName: "ListSiteHealthEvents",
+			Handler:    _SitesService_ListSiteHealthEvents_Handler,
 		},
 		{
 			MethodName: "UpdateSite",

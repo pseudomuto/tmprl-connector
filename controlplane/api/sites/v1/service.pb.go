@@ -24,12 +24,13 @@ var File_sites_v1_service_proto protoreflect.FileDescriptor
 
 const file_sites_v1_service_proto_rawDesc = "" +
 	"\n" +
-	"\x16sites/v1/service.proto\x12\bsites.v1\x1a\x1asites/v1/create_site.proto\x1a\x1asites/v1/delete_site.proto\x1a\x17sites/v1/get_site.proto\x1a sites/v1/issue_certificate.proto\x1a\x19sites/v1/list_sites.proto\x1a\x1asites/v1/update_site.proto2\xd6\x03\n" +
+	"\x16sites/v1/service.proto\x12\bsites.v1\x1a\x1asites/v1/create_site.proto\x1a\x1asites/v1/delete_site.proto\x1a\x17sites/v1/get_site.proto\x1a sites/v1/issue_certificate.proto\x1a&sites/v1/list_site_health_events.proto\x1a\x19sites/v1/list_sites.proto\x1a\x1asites/v1/update_site.proto2\xbf\x04\n" +
 	"\fSitesService\x12I\n" +
 	"\n" +
 	"CreateSite\x12\x1b.sites.v1.CreateSiteRequest\x1a\x1c.sites.v1.CreateSiteResponse\"\x00\x12@\n" +
 	"\aGetSite\x12\x18.sites.v1.GetSiteRequest\x1a\x19.sites.v1.GetSiteResponse\"\x00\x12F\n" +
-	"\tListSites\x12\x1a.sites.v1.ListSitesRequest\x1a\x1b.sites.v1.ListSitesResponse\"\x00\x12I\n" +
+	"\tListSites\x12\x1a.sites.v1.ListSitesRequest\x1a\x1b.sites.v1.ListSitesResponse\"\x00\x12g\n" +
+	"\x14ListSiteHealthEvents\x12%.sites.v1.ListSiteHealthEventsRequest\x1a&.sites.v1.ListSiteHealthEventsResponse\"\x00\x12I\n" +
 	"\n" +
 	"UpdateSite\x12\x1b.sites.v1.UpdateSiteRequest\x1a\x1c.sites.v1.UpdateSiteResponse\"\x00\x12I\n" +
 	"\n" +
@@ -38,34 +39,38 @@ const file_sites_v1_service_proto_rawDesc = "" +
 	"\fcom.sites.v1B\fServiceProtoP\x01ZEgithub.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1;sites\xa2\x02\x03SXX\xaa\x02\bSites.V1\xca\x02\bSites\\V1\xe2\x02\x14Sites\\V1\\GPBMetadata\xea\x02\tSites::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_sites_v1_service_proto_goTypes = []any{
-	(*CreateSiteRequest)(nil),        // 0: sites.v1.CreateSiteRequest
-	(*GetSiteRequest)(nil),           // 1: sites.v1.GetSiteRequest
-	(*ListSitesRequest)(nil),         // 2: sites.v1.ListSitesRequest
-	(*UpdateSiteRequest)(nil),        // 3: sites.v1.UpdateSiteRequest
-	(*DeleteSiteRequest)(nil),        // 4: sites.v1.DeleteSiteRequest
-	(*IssueCertificateRequest)(nil),  // 5: sites.v1.IssueCertificateRequest
-	(*CreateSiteResponse)(nil),       // 6: sites.v1.CreateSiteResponse
-	(*GetSiteResponse)(nil),          // 7: sites.v1.GetSiteResponse
-	(*ListSitesResponse)(nil),        // 8: sites.v1.ListSitesResponse
-	(*UpdateSiteResponse)(nil),       // 9: sites.v1.UpdateSiteResponse
-	(*DeleteSiteResponse)(nil),       // 10: sites.v1.DeleteSiteResponse
-	(*IssueCertificateResponse)(nil), // 11: sites.v1.IssueCertificateResponse
+	(*CreateSiteRequest)(nil),            // 0: sites.v1.CreateSiteRequest
+	(*GetSiteRequest)(nil),               // 1: sites.v1.GetSiteRequest
+	(*ListSitesRequest)(nil),             // 2: sites.v1.ListSitesRequest
+	(*ListSiteHealthEventsRequest)(nil),  // 3: sites.v1.ListSiteHealthEventsRequest
+	(*UpdateSiteRequest)(nil),            // 4: sites.v1.UpdateSiteRequest
+	(*DeleteSiteRequest)(nil),            // 5: sites.v1.DeleteSiteRequest
+	(*IssueCertificateRequest)(nil),      // 6: sites.v1.IssueCertificateRequest
+	(*CreateSiteResponse)(nil),           // 7: sites.v1.CreateSiteResponse
+	(*GetSiteResponse)(nil),              // 8: sites.v1.GetSiteResponse
+	(*ListSitesResponse)(nil),            // 9: sites.v1.ListSitesResponse
+	(*ListSiteHealthEventsResponse)(nil), // 10: sites.v1.ListSiteHealthEventsResponse
+	(*UpdateSiteResponse)(nil),           // 11: sites.v1.UpdateSiteResponse
+	(*DeleteSiteResponse)(nil),           // 12: sites.v1.DeleteSiteResponse
+	(*IssueCertificateResponse)(nil),     // 13: sites.v1.IssueCertificateResponse
 }
 var file_sites_v1_service_proto_depIdxs = []int32{
 	0,  // 0: sites.v1.SitesService.CreateSite:input_type -> sites.v1.CreateSiteRequest
 	1,  // 1: sites.v1.SitesService.GetSite:input_type -> sites.v1.GetSiteRequest
 	2,  // 2: sites.v1.SitesService.ListSites:input_type -> sites.v1.ListSitesRequest
-	3,  // 3: sites.v1.SitesService.UpdateSite:input_type -> sites.v1.UpdateSiteRequest
-	4,  // 4: sites.v1.SitesService.DeleteSite:input_type -> sites.v1.DeleteSiteRequest
-	5,  // 5: sites.v1.SitesService.IssueCertificate:input_type -> sites.v1.IssueCertificateRequest
-	6,  // 6: sites.v1.SitesService.CreateSite:output_type -> sites.v1.CreateSiteResponse
-	7,  // 7: sites.v1.SitesService.GetSite:output_type -> sites.v1.GetSiteResponse
-	8,  // 8: sites.v1.SitesService.ListSites:output_type -> sites.v1.ListSitesResponse
-	9,  // 9: sites.v1.SitesService.UpdateSite:output_type -> sites.v1.UpdateSiteResponse
-	10, // 10: sites.v1.SitesService.DeleteSite:output_type -> sites.v1.DeleteSiteResponse
-	11, // 11: sites.v1.SitesService.IssueCertificate:output_type -> sites.v1.IssueCertificateResponse
-	6,  // [6:12] is the sub-list for method output_type
-	0,  // [0:6] is the sub-list for method input_type
+	3,  // 3: sites.v1.SitesService.ListSiteHealthEvents:input_type -> sites.v1.ListSiteHealthEventsRequest
+	4,  // 4: sites.v1.SitesService.UpdateSite:input_type -> sites.v1.UpdateSiteRequest
+	5,  // 5: sites.v1.SitesService.DeleteSite:input_type -> sites.v1.DeleteSiteRequest
+	6,  // 6: sites.v1.SitesService.IssueCertificate:input_type -> sites.v1.IssueCertificateRequest
+	7,  // 7: sites.v1.SitesService.CreateSite:output_type -> sites.v1.CreateSiteResponse
+	8,  // 8: sites.v1.SitesService.GetSite:output_type -> sites.v1.GetSiteResponse
+	9,  // 9: sites.v1.SitesService.ListSites:output_type -> sites.v1.ListSitesResponse
+	10, // 10: sites.v1.SitesService.ListSiteHealthEvents:output_type -> sites.v1.ListSiteHealthEventsResponse
+	11, // 11: sites.v1.SitesService.UpdateSite:output_type -> sites.v1.UpdateSiteResponse
+	12, // 12: sites.v1.SitesService.DeleteSite:output_type -> sites.v1.DeleteSiteResponse
+	13, // 13: sites.v1.SitesService.IssueCertificate:output_type -> sites.v1.IssueCertificateResponse
+	7,  // [7:14] is the sub-list for method output_type
+	0,  // [0:7] is the sub-list for method input_type
 	0,  // [0:0] is the sub-list for extension type_name
 	0,  // [0:0] is the sub-list for extension extendee
 	0,  // [0:0] is the sub-list for field type_name
@@ -80,6 +85,7 @@ func file_sites_v1_service_proto_init() {
 	file_sites_v1_delete_site_proto_init()
 	file_sites_v1_get_site_proto_init()
 	file_sites_v1_issue_certificate_proto_init()
+	file_sites_v1_list_site_health_events_proto_init()
 	file_sites_v1_list_sites_proto_init()
 	file_sites_v1_update_site_proto_init()
 	type x struct{}

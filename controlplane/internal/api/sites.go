@@ -202,6 +202,9 @@ func siteProto(s *store.Site) *sites.Site {
 	if s.LastContactAt != nil {
 		site.SetLastContactTime(timestamppb.New(*s.LastContactAt))
 	}
+	if h := healthProto(s, time.Now()); h != nil {
+		site.SetHealth(h)
+	}
 
 	return site
 }
