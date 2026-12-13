@@ -385,8 +385,9 @@ platform sees the monitor as unknown), `MonitorNotReporting` before the first re
 `spec.heartbeatInterval` is over a minute, which makes the relayed health read as stale. It doesn't affect `Ready`.
 
 Your account's admins see each site's health in the control plane: `GetSite` (and `ListSites`) return it with each
-check, and `ListSiteHealthEvents` lists its changes, newest first, for the last 90 days. A site not heard from in over
-three minutes reads as `UNKNOWN` "no contact".
+check, and `ListSiteHealthEvents` lists its changes, newest first, for the last 90 days. With `ctl`,
+`ctl sites health <site>` shows the checks and `ctl sites events <site>` the changes; `ctl sites list` has a `HEALTH`
+column. A site not heard from in over three minutes reads as `UNKNOWN` "no contact".
 
 Turning the monitor off in the chart leaves the copies in its namespace, so delete the namespace too.
 

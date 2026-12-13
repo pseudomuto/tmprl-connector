@@ -287,10 +287,14 @@ maintainer, not a drive-by fix.
 - `tasks.v1.TasksService` is tenant-scoped and open to any user of the account (it has no `MethodRules` entry). It
   returns only the caller's account's tasks: its RPCs take the account from `identity.TenantFromContext`, so another
   account's task is `NotFound`.
-- The exceptions are `accounts.v1.AccountsService`, `identityadmin.v1.IdentityAdminService`, and
-  `taskadmin.v1.TaskAdminService`: their RPCs act on the account ID in the request, so the control plane requires a
-  global admin for every RPC on them (`policy.GlobalAdminOnly`). Global-admin-only services exist only on the control
-  plane.
+- The exceptions are `accounts.v1.AccountsService`, `identityadmin.v1.IdentityAdminService`,
+  `siteadmin.v1.SiteAdminService`, and `taskadmin.v1.TaskAdminService`: their RPCs act on the account ID in the request,
+  so the control plane requires a global admin for every RPC on them (`policy.GlobalAdminOnly`). Global-admin-only
+  services exist only on the control plane.
+- `siteadmin.v1.SiteAdminService.ListSiteHealth` is the one RPC that reads across accounts with no account field
+  (`store.ListSiteHealth` is the one store read that does). It returns only sites with monitoring on in active accounts,
+  and its state filter is the read-time state the API serves (a site not heard from in over three minutes is `UNKNOWN`),
+  taken at the same instant as the health it returns.
 - Every site workflow ID (`sitewf.WorkflowID`, `site/<account-id>/<site-id>`) comes from the caller's tenant: on the
   data plane, `status.v1.StatusService.Heartbeat` takes the account and site from the verified site identity (mTLS or an
   assertion), never from the request; on the control plane, `DeleteSite` takes the account from
