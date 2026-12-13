@@ -27,3 +27,33 @@ WHERE account_id = $1 AND id = $2;
 
 -- name: DeleteSite :one
 DELETE FROM sites WHERE account_id = $1 AND id = $2 RETURNING *;
+
+-- GetSiteForUpdate locks the site's row for the rest of the transaction, so
+-- a health change is decided against the health it replaces.
+-- name: GetSiteForUpdate :one
+SELECT * FROM sites WHERE account_id = $1 AND id = $2 FOR UPDATE;
+
+-- name: SetSiteHealth :exec
+UPDATE sites
+SET health_state = $3, health_checks = $4, health_changed_at = $5
+WHERE account_id = $1 AND id = $2;
+
+-- name: InsertSiteHealthEvent :exec
+INSERT INTO site_health_events (account_id, site_id, at, state, checks) VALUES ($1, $2, $3, $4, $5);
+
+-- name: PruneSiteHealthEvents :execrows
+DELETE FROM site_health_events WHERE account_id = $1 AND site_id = $2 AND at < $3;
+
+-- name: ListSiteHealthEvents :many
+SELECT id, at, state, checks FROM site_health_events
+WHERE account_id = @account_id AND site_id = @site_id
+ORDER BY at DESC, id DESC
+LIMIT @lim;
+
+-- ListSiteHealthEventsAfter pages past the event at (@at, @id).
+-- name: ListSiteHealthEventsAfter :many
+SELECT id, at, state, checks FROM site_health_events
+WHERE account_id = @account_id AND site_id = @site_id
+  AND (at < @at OR (at = @at AND id < @id))
+ORDER BY at DESC, id DESC
+LIMIT @lim;

@@ -20,9 +20,12 @@ CREATE TABLE accounts (
 -- Deleting a site removes the row, so its ID can be reused, along with its
 -- tasks.
 --
--- The status columns are written by the site workflow from the site's
--- heartbeats, never by users. last_contact_at is NULL until the first
--- heartbeat is recorded and moves at most once a minute.
+-- The status and health columns are written by the site workflow from the
+-- site's heartbeats, never by users. last_contact_at is NULL until the first
+-- heartbeat is recorded and moves at most once a minute. health_state is NULL
+-- while the site's monitoring is off; it's derived from health_checks
+-- (internal/sitehealth), whose states it must agree with, and
+-- health_changed_at moves only when a check's state or the overall state does.
 CREATE TABLE sites (
   account_id       text NOT NULL REFERENCES accounts (id),
   id               text NOT NULL CHECK (id ~ '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$' AND length(id) <= 63),
@@ -33,8 +36,27 @@ CREATE TABLE sites (
   operator_version text NOT NULL DEFAULT '',
   tasks_enabled    boolean NOT NULL DEFAULT false,
   allowed_images   text[] NOT NULL DEFAULT '{}',
+  health_state      text CHECK (health_state IN ('UNKNOWN', 'HEALTHY', 'DEGRADED', 'UNHEALTHY')),
+  health_checks     jsonb,
+  health_changed_at timestamptz,
   PRIMARY KEY (account_id, id)
 );
+
+-- A site health event is one change to a site's health, as the site workflow
+-- recorded it: a check's state or the overall state changed, or monitoring
+-- turned off (state and checks NULL). The site workflow prunes a site's events
+-- older than 90 days, and they go with their site.
+CREATE TABLE site_health_events (
+  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  account_id text NOT NULL,
+  site_id    text NOT NULL,
+  at         timestamptz NOT NULL,
+  state      text CHECK (state IN ('UNKNOWN', 'HEALTHY', 'DEGRADED', 'UNHEALTHY')),
+  checks     jsonb,
+  FOREIGN KEY (account_id, site_id) REFERENCES sites (account_id, id) ON DELETE CASCADE
+);
+
+CREATE INDEX site_health_events_site_at ON site_health_events (account_id, site_id, at DESC, id DESC);
 
 -- A task is a Kubernetes Job a global admin has asked a site to run, with a
 -- Temporal workflow driving it. The store is the authority on the state

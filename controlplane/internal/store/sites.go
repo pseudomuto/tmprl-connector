@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store/internal/dbq"
+	"github.com/pseudomuto/tmprl-connector/internal/sitehealth"
 )
 
 // sitesPkey is the sites primary key constraint, whose violation means the
@@ -35,6 +36,9 @@ type Site struct {
 	// AllowedImages is the task image allowlist the site last reported. It is
 	// never nil.
 	AllowedImages []string
+	// Health is the site's health as last recorded, or nil while its
+	// monitoring is off.
+	Health *SiteHealth
 }
 
 // SiteStatus is what a site's heartbeat reports, as recorded by
@@ -44,6 +48,11 @@ type SiteStatus struct {
 	OperatorVersion string
 	TasksEnabled    bool
 	AllowedImages   []string
+	// Health is the site health monitor's checks, or nil while monitoring is
+	// off. RecordSiteStatus checks it with sitehealth.Validate.
+	Health []sitehealth.Check
+	// HealthAt is when Health was observed: a change is recorded at it.
+	HealthAt time.Time
 }
 
 // CreateSite creates a site with the given ID in the active account
@@ -76,7 +85,7 @@ func (s *Store) CreateSite(ctx context.Context, accountID, id, description strin
 		}
 	}
 
-	return siteFromRow(site), nil
+	return siteFromRow(site)
 }
 
 // DeleteSite deletes accountID's site with the given ID and returns it, so
@@ -112,7 +121,11 @@ func (s *Store) DeleteSite(ctx context.Context, accountID, id string) (*Site, []
 		taskIDs = []string{}
 	}
 
-	return siteFromRow(row), taskIDs, nil
+	deleted, err := siteFromRow(row)
+	if err != nil {
+		return nil, nil, err
+	}
+	return deleted, taskIDs, nil
 }
 
 // GetSite returns accountID's site with the given ID. It returns ErrNotFound
@@ -123,7 +136,7 @@ func (s *Store) GetSite(ctx context.Context, accountID, id string) (*Site, error
 		return nil, siteError(err, "getting", id)
 	}
 
-	return siteFromRow(row), nil
+	return siteFromRow(row)
 }
 
 // ListSites returns accountID's sites, sorted by ID.
@@ -135,37 +148,55 @@ func (s *Store) ListSites(ctx context.Context, accountID string) ([]*Site, error
 
 	sites := make([]*Site, 0, len(rows))
 	for _, row := range rows {
-		sites = append(sites, siteFromRow(row))
+		site, err := siteFromRow(row)
+		if err != nil {
+			return nil, err
+		}
+		sites = append(sites, site)
 	}
 
 	return sites, nil
 }
 
-// RecordSiteStatus replaces the status of accountID's site with the given ID
-// and leaves its updated_at alone, since that tracks user edits. It returns
-// ErrNotFound if the account has no such site.
+// RecordSiteStatus replaces the status and health of accountID's site with
+// the given ID and leaves its updated_at alone, since that tracks user
+// edits. Health is site-authored, so it's checked with sitehealth.Validate
+// first (ErrInvalidHealth, and nothing is written); then, with the site's row
+// locked, a site health event is added only when a check's state or the
+// overall state changes, or monitoring turns off. It returns ErrNotFound if
+// the account has no such site.
 func (s *Store) RecordSiteStatus(ctx context.Context, accountID, id string, st SiteStatus) error {
+	if st.Health != nil {
+		if err := sitehealth.Validate(st.Health); err != nil {
+			return fmt.Errorf("recording status of site %q: %w: %w", id, ErrInvalidHealth, err)
+		}
+	}
+
 	images := st.AllowedImages
 	if images == nil {
 		images = []string{}
 	}
 
-	n, err := s.q.SetSiteStatus(ctx, dbq.SetSiteStatusParams{
-		AccountID:       accountID,
-		ID:              id,
-		LastContactAt:   &st.LastContactAt,
-		OperatorVersion: st.OperatorVersion,
-		TasksEnabled:    st.TasksEnabled,
-		AllowedImages:   images,
+	err := s.inTx(ctx, func(q *dbq.Queries) error {
+		row, err := q.GetSiteForUpdate(ctx, dbq.GetSiteForUpdateParams{AccountID: accountID, ID: id})
+		if err != nil {
+			return err
+		}
+		if _, err := q.SetSiteStatus(ctx, dbq.SetSiteStatusParams{
+			AccountID:       accountID,
+			ID:              id,
+			LastContactAt:   &st.LastContactAt,
+			OperatorVersion: st.OperatorVersion,
+			TasksEnabled:    st.TasksEnabled,
+			AllowedImages:   images,
+		}); err != nil {
+			return err
+		}
+		return recordHealth(ctx, q, row, st)
 	})
 	if err != nil {
-		return fmt.Errorf("recording status of site %q: %w", id, err)
+		return siteError(err, "recording status of", id)
 	}
-
-	if n == 0 {
-		return fmt.Errorf("recording status of site %q: %w", id, ErrNotFound)
-	}
-
 	return nil
 }
 
@@ -182,7 +213,7 @@ func (s *Store) UpdateSiteDescription(ctx context.Context, accountID, id, descri
 		return nil, siteError(err, "updating", id)
 	}
 
-	return siteFromRow(row), nil
+	return siteFromRow(row)
 }
 
 // siteError wraps an error from doing what to site id, mapping a missing row
@@ -196,7 +227,11 @@ func siteError(err error, what, id string) error {
 }
 
 // siteFromRow converts a generated site row to a Site.
-func siteFromRow(row dbq.Site) *Site {
+func siteFromRow(row dbq.Site) (*Site, error) {
+	health, err := healthFromRow(row)
+	if err != nil {
+		return nil, err
+	}
 	return &Site{
 		AccountID:   row.AccountID,
 		ID:          row.ID,
@@ -208,5 +243,6 @@ func siteFromRow(row dbq.Site) *Site {
 		OperatorVersion: row.OperatorVersion,
 		TasksEnabled:    row.TasksEnabled,
 		AllowedImages:   row.AllowedImages,
-	}
+		Health:          health,
+	}, nil
 }

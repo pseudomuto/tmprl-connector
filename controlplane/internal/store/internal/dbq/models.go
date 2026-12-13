@@ -28,6 +28,18 @@ type Site struct {
 	OperatorVersion string
 	TasksEnabled    bool
 	AllowedImages   []string
+	HealthState     pgtype.Text
+	HealthChecks    []byte
+	HealthChangedAt *time.Time
+}
+
+type SiteHealthEvent struct {
+	ID        int64
+	AccountID string
+	SiteID    string
+	At        time.Time
+	State     pgtype.Text
+	Checks    []byte
 }
 
 type Task struct {

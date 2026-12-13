@@ -8,11 +8,13 @@ package dbq
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const createSite = `-- name: CreateSite :one
 
-INSERT INTO sites (account_id, id, description) VALUES ($1, $2, $3) RETURNING account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images
+INSERT INTO sites (account_id, id, description) VALUES ($1, $2, $3) RETURNING account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images, health_state, health_checks, health_changed_at
 `
 
 type CreateSiteParams struct {
@@ -40,12 +42,15 @@ func (q *Queries) CreateSite(ctx context.Context, arg CreateSiteParams) (Site, e
 		&i.OperatorVersion,
 		&i.TasksEnabled,
 		&i.AllowedImages,
+		&i.HealthState,
+		&i.HealthChecks,
+		&i.HealthChangedAt,
 	)
 	return i, err
 }
 
 const deleteSite = `-- name: DeleteSite :one
-DELETE FROM sites WHERE account_id = $1 AND id = $2 RETURNING account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images
+DELETE FROM sites WHERE account_id = $1 AND id = $2 RETURNING account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images, health_state, health_checks, health_changed_at
 `
 
 type DeleteSiteParams struct {
@@ -66,12 +71,15 @@ func (q *Queries) DeleteSite(ctx context.Context, arg DeleteSiteParams) (Site, e
 		&i.OperatorVersion,
 		&i.TasksEnabled,
 		&i.AllowedImages,
+		&i.HealthState,
+		&i.HealthChecks,
+		&i.HealthChangedAt,
 	)
 	return i, err
 }
 
 const getSite = `-- name: GetSite :one
-SELECT account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images FROM sites WHERE account_id = $1 AND id = $2
+SELECT account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images, health_state, health_checks, health_changed_at FROM sites WHERE account_id = $1 AND id = $2
 `
 
 type GetSiteParams struct {
@@ -92,12 +100,169 @@ func (q *Queries) GetSite(ctx context.Context, arg GetSiteParams) (Site, error) 
 		&i.OperatorVersion,
 		&i.TasksEnabled,
 		&i.AllowedImages,
+		&i.HealthState,
+		&i.HealthChecks,
+		&i.HealthChangedAt,
 	)
 	return i, err
 }
 
+const getSiteForUpdate = `-- name: GetSiteForUpdate :one
+SELECT account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images, health_state, health_checks, health_changed_at FROM sites WHERE account_id = $1 AND id = $2 FOR UPDATE
+`
+
+type GetSiteForUpdateParams struct {
+	AccountID string
+	ID        string
+}
+
+// GetSiteForUpdate locks the site's row for the rest of the transaction, so
+// a health change is decided against the health it replaces.
+func (q *Queries) GetSiteForUpdate(ctx context.Context, arg GetSiteForUpdateParams) (Site, error) {
+	row := q.db.QueryRow(ctx, getSiteForUpdate, arg.AccountID, arg.ID)
+	var i Site
+	err := row.Scan(
+		&i.AccountID,
+		&i.ID,
+		&i.Description,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.LastContactAt,
+		&i.OperatorVersion,
+		&i.TasksEnabled,
+		&i.AllowedImages,
+		&i.HealthState,
+		&i.HealthChecks,
+		&i.HealthChangedAt,
+	)
+	return i, err
+}
+
+const insertSiteHealthEvent = `-- name: InsertSiteHealthEvent :exec
+INSERT INTO site_health_events (account_id, site_id, at, state, checks) VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertSiteHealthEventParams struct {
+	AccountID string
+	SiteID    string
+	At        time.Time
+	State     pgtype.Text
+	Checks    []byte
+}
+
+func (q *Queries) InsertSiteHealthEvent(ctx context.Context, arg InsertSiteHealthEventParams) error {
+	_, err := q.db.Exec(ctx, insertSiteHealthEvent,
+		arg.AccountID,
+		arg.SiteID,
+		arg.At,
+		arg.State,
+		arg.Checks,
+	)
+	return err
+}
+
+const listSiteHealthEvents = `-- name: ListSiteHealthEvents :many
+SELECT id, at, state, checks FROM site_health_events
+WHERE account_id = $1 AND site_id = $2
+ORDER BY at DESC, id DESC
+LIMIT $3
+`
+
+type ListSiteHealthEventsParams struct {
+	AccountID string
+	SiteID    string
+	Lim       int32
+}
+
+type ListSiteHealthEventsRow struct {
+	ID     int64
+	At     time.Time
+	State  pgtype.Text
+	Checks []byte
+}
+
+func (q *Queries) ListSiteHealthEvents(ctx context.Context, arg ListSiteHealthEventsParams) ([]ListSiteHealthEventsRow, error) {
+	rows, err := q.db.Query(ctx, listSiteHealthEvents, arg.AccountID, arg.SiteID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSiteHealthEventsRow
+	for rows.Next() {
+		var i ListSiteHealthEventsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.At,
+			&i.State,
+			&i.Checks,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSiteHealthEventsAfter = `-- name: ListSiteHealthEventsAfter :many
+SELECT id, at, state, checks FROM site_health_events
+WHERE account_id = $1 AND site_id = $2
+  AND (at < $3 OR (at = $3 AND id < $4))
+ORDER BY at DESC, id DESC
+LIMIT $5
+`
+
+type ListSiteHealthEventsAfterParams struct {
+	AccountID string
+	SiteID    string
+	At        time.Time
+	ID        int64
+	Lim       int32
+}
+
+type ListSiteHealthEventsAfterRow struct {
+	ID     int64
+	At     time.Time
+	State  pgtype.Text
+	Checks []byte
+}
+
+// ListSiteHealthEventsAfter pages past the event at (@at, @id).
+func (q *Queries) ListSiteHealthEventsAfter(ctx context.Context, arg ListSiteHealthEventsAfterParams) ([]ListSiteHealthEventsAfterRow, error) {
+	rows, err := q.db.Query(ctx, listSiteHealthEventsAfter,
+		arg.AccountID,
+		arg.SiteID,
+		arg.At,
+		arg.ID,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSiteHealthEventsAfterRow
+	for rows.Next() {
+		var i ListSiteHealthEventsAfterRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.At,
+			&i.State,
+			&i.Checks,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSites = `-- name: ListSites :many
-SELECT account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images FROM sites WHERE account_id = $1 ORDER BY id
+SELECT account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images, health_state, health_checks, health_changed_at FROM sites WHERE account_id = $1 ORDER BY id
 `
 
 func (q *Queries) ListSites(ctx context.Context, accountID string) ([]Site, error) {
@@ -119,6 +284,9 @@ func (q *Queries) ListSites(ctx context.Context, accountID string) ([]Site, erro
 			&i.OperatorVersion,
 			&i.TasksEnabled,
 			&i.AllowedImages,
+			&i.HealthState,
+			&i.HealthChecks,
+			&i.HealthChangedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -130,10 +298,28 @@ func (q *Queries) ListSites(ctx context.Context, accountID string) ([]Site, erro
 	return items, nil
 }
 
+const pruneSiteHealthEvents = `-- name: PruneSiteHealthEvents :execrows
+DELETE FROM site_health_events WHERE account_id = $1 AND site_id = $2 AND at < $3
+`
+
+type PruneSiteHealthEventsParams struct {
+	AccountID string
+	SiteID    string
+	At        time.Time
+}
+
+func (q *Queries) PruneSiteHealthEvents(ctx context.Context, arg PruneSiteHealthEventsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneSiteHealthEvents, arg.AccountID, arg.SiteID, arg.At)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setSiteDescription = `-- name: SetSiteDescription :one
 UPDATE sites SET description = $3, updated_at = now()
 WHERE account_id = $1 AND id = $2
-RETURNING account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images
+RETURNING account_id, id, description, created_at, updated_at, last_contact_at, operator_version, tasks_enabled, allowed_images, health_state, health_checks, health_changed_at
 `
 
 type SetSiteDescriptionParams struct {
@@ -155,8 +341,36 @@ func (q *Queries) SetSiteDescription(ctx context.Context, arg SetSiteDescription
 		&i.OperatorVersion,
 		&i.TasksEnabled,
 		&i.AllowedImages,
+		&i.HealthState,
+		&i.HealthChecks,
+		&i.HealthChangedAt,
 	)
 	return i, err
+}
+
+const setSiteHealth = `-- name: SetSiteHealth :exec
+UPDATE sites
+SET health_state = $3, health_checks = $4, health_changed_at = $5
+WHERE account_id = $1 AND id = $2
+`
+
+type SetSiteHealthParams struct {
+	AccountID       string
+	ID              string
+	HealthState     pgtype.Text
+	HealthChecks    []byte
+	HealthChangedAt *time.Time
+}
+
+func (q *Queries) SetSiteHealth(ctx context.Context, arg SetSiteHealthParams) error {
+	_, err := q.db.Exec(ctx, setSiteHealth,
+		arg.AccountID,
+		arg.ID,
+		arg.HealthState,
+		arg.HealthChecks,
+		arg.HealthChangedAt,
+	)
+	return err
 }
 
 const setSiteStatus = `-- name: SetSiteStatus :execrows
