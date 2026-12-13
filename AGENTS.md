@@ -296,6 +296,13 @@ maintainer, not a drive-by fix.
   assertion), never from the request; on the control plane, `DeleteSite` takes the account from
   `identity.TenantFromContext`. The site workflow takes its account and site only from its own ID, never from its input
   or an update's arguments, so a caller can only reach its own site's workflow.
+- A site's health (the `sites` health columns and `site_health_events`) is written only by its site workflow, through
+  `store.RecordSiteStatus`, which re-checks it with `sitehealth.Validate` (health is site-authored) and, under the
+  site's row lock, adds an event only when a check's state or the overall state changes (`sitehealth.SameStates`, shared
+  with the workflow) or monitoring turns off. The workflow records the reserved `monitor` check, UNKNOWN "no contact",
+  for a site that reports health and sends nothing for three minutes, and the API serves that for any site last heard
+  from over three minutes ago. `SitesService.ListSiteHealthEvents` takes the account from `identity.TenantFromContext`
+  and requires an account admin, like the rest of `SitesService`; another account's site is `NotFound`.
 - A heartbeat's response (the site's `PENDING` tasks and the delivered ones it should cancel) comes only from Postgres:
   the site workflow's `Deliveries` activity reads the calling site's tasks from the store. The heartbeat's own status
   (its tasks flag and allowlist) only narrows that read (no tasks without the flag, none whose images the allowlist

@@ -482,6 +482,16 @@ Keep `terminationGracePeriodSeconds` longer than 30s and longer than `shutdownTi
 heartbeat can fail briefly while old and new workers mix; the site retries on its next heartbeat, and no workflows need
 terminating.
 
+The release that stores site health adds a migration (site health columns and a `site_health_events` table; the chart's
+migration Job applies it) and gives the site workflow a timer for sites that go quiet. Running site workflows can't
+replay under the new worker, so once the worker is upgraded, terminate them; each restarts on its site's next heartbeat:
+
+```sh
+temporal workflow terminate --namespace <temporal.namespace> \
+  --query 'WorkflowType="Site" AND ExecutionStatus="Running"' \
+  --reason "site health timer" --yes
+```
+
 Upgrading from a release that kept identity providers in the control plane's database is a breaking change, and not a
 rolling one: its migration drops the providers' table, which the old release's pods still read. The chart and server
 also refuse the old settings. See "Upgrading to the Dex broker" in `.github/CONTRIBUTING.md` for the whole procedure; in

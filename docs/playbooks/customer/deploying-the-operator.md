@@ -384,6 +384,10 @@ The operator relays each Site's latest results on its heartbeat, and its `Monito
 platform sees the monitor as unknown), `MonitorNotReporting` before the first results, and `SlowHeartbeat` when
 `spec.heartbeatInterval` is over a minute, which makes the relayed health read as stale. It doesn't affect `Ready`.
 
+Your account's admins see each site's health in the control plane: `GetSite` (and `ListSites`) return it with each
+check, and `ListSiteHealthEvents` lists its changes, newest first, for the last 90 days. A site not heard from in over
+three minutes reads as `UNKNOWN` "no contact".
+
 Turning the monitor off in the chart leaves the copies in its namespace, so delete the namespace too.
 
 ## Troubleshooting
