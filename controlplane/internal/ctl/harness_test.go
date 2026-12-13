@@ -27,6 +27,7 @@ import (
 	callerv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/caller/v1"
 	identityv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
 	identityadminv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
+	siteadminv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/siteadmin/v1"
 	sitesv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
 	taskadminv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/taskadmin/v1"
 	tasksv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/tasks/v1"
@@ -87,6 +88,8 @@ type (
 		AdminIdentity *fakeAdminIdentity
 		// TaskAdmin is the fake TaskAdminService.
 		TaskAdmin *fakeTaskAdmin
+		// SiteAdmin is the fake SiteAdminService.
+		SiteAdmin *fakeSiteAdmin
 		// Tasks is the fake TasksService.
 		Tasks *fakeTasks
 
@@ -147,6 +150,22 @@ type (
 		List   *call[*taskadminv1.ListTasksRequest, *taskadminv1.ListTasksResponse]
 		Cancel *call[*taskadminv1.CancelTaskRequest, *taskadminv1.CancelTaskResponse]
 		Kinds  *call[*taskadminv1.ListTaskKindsRequest, *taskadminv1.ListTaskKindsResponse]
+	}
+
+	// fakeSiteAdmin is a SiteAdminService, like fakeAdminIdentity.
+	fakeSiteAdmin struct {
+		List   *call[*siteadminv1.ListSitesRequest, *siteadminv1.ListSitesResponse]
+		Get    *call[*siteadminv1.GetSiteRequest, *siteadminv1.GetSiteResponse]
+		Events *call[*siteadminv1.ListSiteHealthEventsRequest, *siteadminv1.ListSiteHealthEventsResponse]
+		Health *call[*siteadminv1.ListSiteHealthRequest, *siteadminv1.ListSiteHealthResponse]
+	}
+
+	// siteAdminServer serves a fakeSiteAdmin, so the RPCs (ListSites, ...)
+	// don't need to share the fields' names.
+	siteAdminServer struct {
+		siteadminv1.UnimplementedSiteAdminServiceServer
+
+		f *fakeSiteAdmin
 	}
 
 	// fakeTasks is a TasksService, like fakeSites.
@@ -255,6 +274,12 @@ func newHarness(t *testing.T) *harness {
 			Cancel: &call[*taskadminv1.CancelTaskRequest, *taskadminv1.CancelTaskResponse]{},
 			Kinds:  &call[*taskadminv1.ListTaskKindsRequest, *taskadminv1.ListTaskKindsResponse]{},
 		},
+		SiteAdmin: &fakeSiteAdmin{
+			List:   &call[*siteadminv1.ListSitesRequest, *siteadminv1.ListSitesResponse]{},
+			Get:    &call[*siteadminv1.GetSiteRequest, *siteadminv1.GetSiteResponse]{},
+			Events: &call[*siteadminv1.ListSiteHealthEventsRequest, *siteadminv1.ListSiteHealthEventsResponse]{},
+			Health: &call[*siteadminv1.ListSiteHealthRequest, *siteadminv1.ListSiteHealthResponse]{},
+		},
 		Tasks: &fakeTasks{
 			Get:  &call[*tasksv1.GetTaskRequest, *tasksv1.GetTaskResponse]{},
 			List: &call[*tasksv1.ListTasksRequest, *tasksv1.ListTasksResponse]{},
@@ -290,6 +315,7 @@ func newHarness(t *testing.T) *harness {
 	identityv1.RegisterIdentityServiceServer(srv, h.Identity)
 	identityadminv1.RegisterIdentityAdminServiceServer(srv, adminIdentityServer{f: h.AdminIdentity})
 	taskadminv1.RegisterTaskAdminServiceServer(srv, taskAdminServer{f: h.TaskAdmin})
+	siteadminv1.RegisterSiteAdminServiceServer(srv, siteAdminServer{f: h.SiteAdmin})
 	tasksv1.RegisterTasksServiceServer(srv, h.Tasks)
 	accountsv1.RegisterAccountsServiceServer(srv, accountsServer{f: h.Accounts})
 	callerv1.RegisterCallerServiceServer(srv, h.Caller)
@@ -687,4 +713,29 @@ func TestHarness(t *testing.T) {
 			ListProviders(t.Context(), identityv1.ListProvidersRequest_builder{}.Build())
 		require.Equal(t, codes.Unimplemented, status.Code(err))
 	})
+}
+
+func (s siteAdminServer) ListSites(
+	_ context.Context,
+	r *siteadminv1.ListSitesRequest,
+) (*siteadminv1.ListSitesResponse, error) {
+	return s.f.List.serve(r)
+}
+
+func (s siteAdminServer) GetSite(_ context.Context, r *siteadminv1.GetSiteRequest) (*siteadminv1.GetSiteResponse, error) {
+	return s.f.Get.serve(r)
+}
+
+func (s siteAdminServer) ListSiteHealthEvents(
+	_ context.Context,
+	r *siteadminv1.ListSiteHealthEventsRequest,
+) (*siteadminv1.ListSiteHealthEventsResponse, error) {
+	return s.f.Events.serve(r)
+}
+
+func (s siteAdminServer) ListSiteHealth(
+	_ context.Context,
+	r *siteadminv1.ListSiteHealthRequest,
+) (*siteadminv1.ListSiteHealthResponse, error) {
+	return s.f.Health.serve(r)
 }

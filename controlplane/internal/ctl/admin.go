@@ -70,6 +70,7 @@ func (e Env) adminSubcommands() []*cli.Command {
 	cmds := []*cli.Command{
 		e.adminAccountsCommand(),
 		e.adminProvidersCommand(),
+		e.adminSitesCommand(),
 		e.adminTasksCommand(),
 	}
 
