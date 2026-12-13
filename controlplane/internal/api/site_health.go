@@ -33,28 +33,52 @@ var siteHealthStates = map[sitehealth.State]sites.HealthState{
 	sitehealth.Unhealthy: sites.HealthState_HEALTH_STATE_UNHEALTHY,
 }
 
+// sitehealthState returns the site health state whose wire form is v, and
+// whether there is one.
+func sitehealthState(v sites.HealthState) (sitehealth.State, bool) {
+	for state, wire := range siteHealthStates {
+		if wire == v {
+			return state, true
+		}
+	}
+	return "", false
+}
+
 // ListSiteHealthEvents lists the changes to the caller's account's site's
 // health, newest first.
 func (s *SitesService) ListSiteHealthEvents(ctx context.Context,
 	req *sites.ListSiteHealthEventsRequest) (*sites.ListSiteHealthEventsResponse, error) {
-	after, err := decodeSiteHealthPageToken(req.GetPageToken())
+	events, next, err := s.events(ctx, accountID(ctx), req.GetSiteId(), req.GetPageSize(), req.GetPageToken())
 	if err != nil {
-		return nil, errInvalidPageToken
+		return nil, err
 	}
-	size := int(req.GetPageSize())
+
+	return sites.ListSiteHealthEventsResponse_builder{Events: events, NextPageToken: new(next)}.Build(), nil
+}
+
+// events returns a page of the changes to accountID's site's health, newest
+// first, and the token for the next page, which is empty on the last one. A
+// page size of 0 means defaultPageSize.
+func (s *siteService) events(ctx context.Context, accountID, siteID string, pageSize int32,
+	pageToken string) ([]*sites.SiteHealthEvent, string, error) {
+	after, err := decodeSiteHealthPageToken(pageToken)
+	if err != nil {
+		return nil, "", errInvalidPageToken
+	}
+	size := int(pageSize)
 	if size == 0 {
 		size = defaultPageSize
 	}
 
-	events, err := s.store.ListSiteHealthEvents(ctx, accountID(ctx), req.GetSiteId(), size+1, after)
+	events, err := s.store.ListSiteHealthEvents(ctx, accountID, siteID, size+1, after)
 	if err != nil {
-		return nil, s.error(err, "listing health events of site", req.GetSiteId())
+		return nil, "", s.error(err, "listing health events of site", siteID)
 	}
 
-	resp := sites.ListSiteHealthEventsResponse_builder{}.Build()
+	var next string
 	if len(events) > size {
 		events = events[:size]
-		resp.SetNextPageToken(encodeSiteHealthPageToken(events[size-1]))
+		next = encodeSiteHealthPageToken(events[size-1])
 	}
 	out := make([]*sites.SiteHealthEvent, 0, len(events))
 	for _, e := range events {
@@ -68,8 +92,7 @@ func (s *SitesService) ListSiteHealthEvents(ctx context.Context,
 		}
 		out = append(out, ev)
 	}
-	resp.SetEvents(out)
-	return resp, nil
+	return out, next, nil
 }
 
 // healthProto is s's health on the wire at now, or nil while its monitoring

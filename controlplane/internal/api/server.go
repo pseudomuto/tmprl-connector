@@ -19,6 +19,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/caller/v1"
 	identityv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/identity/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/identityadmin/v1"
+	"github.com/pseudomuto/tmprl-connector/controlplane/api/siteadmin/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/sites/v1"
 	"github.com/pseudomuto/tmprl-connector/controlplane/api/taskadmin/v1"
 	tasksv1 "github.com/pseudomuto/tmprl-connector/controlplane/api/tasks/v1"
@@ -35,8 +36,9 @@ import (
 const startupCheckTimeout = 10 * time.Second
 
 // policy is who may call what, once authenticated. AccountsService,
-// IdentityAdminService, and TaskAdminService act on the account ID in the
-// request, so only global admins may call them. SitesService mints
+// IdentityAdminService, SiteAdminService, and TaskAdminService act on the
+// account ID in the request (SiteAdminService.ListSiteHealth on every
+// account), so only global admins may call them. SitesService mints
 // identities and IdentityService decides who can sign in to the caller's
 // account, so each of their RPCs needs an account admin. TasksService only
 // reads the caller's own account's tasks, so any of its users may call it.
@@ -44,6 +46,7 @@ var policy = server.Policy{
 	GlobalAdminOnly: []string{
 		accounts.AccountsService_ServiceDesc.ServiceName,
 		identityadmin.IdentityAdminService_ServiceDesc.ServiceName,
+		siteadmin.SiteAdminService_ServiceDesc.ServiceName,
 		taskadmin.TaskAdminService_ServiceDesc.ServiceName,
 	},
 	Tenant: identity.RequireAccount,
@@ -316,13 +319,16 @@ func NewServer(cfg Config) (*server.Server, error) {
 				}
 				tasksv1.RegisterTasksServiceServer(srv, &TasksService{taskService: taskService})
 				taskadmin.RegisterTaskAdminServiceServer(srv, &TaskAdminService{taskService: taskService})
+				siteService := siteService{store: cfg.Store, logger: cfg.Logger.WithName("sites")}
+				// SiteAdminService only reads, so unlike SitesService it doesn't
+				// need the issuing CA.
+				siteadmin.RegisterSiteAdminServiceServer(srv, &SiteAdminService{siteService: siteService})
 				if issuer != nil {
 					sites.RegisterSitesServiceServer(srv, &SitesService{
-						store:     cfg.Store,
-						workflows: cfg.SiteWorkflows,
-						tasks:     cfg.TaskWorkflows,
-						signer:    server.NewCertificateSigner(issuer, denylist, cfg.Logger.WithName("sites")),
-						logger:    cfg.Logger.WithName("sites"),
+						siteService: siteService,
+						workflows:   cfg.SiteWorkflows,
+						tasks:       cfg.TaskWorkflows,
+						signer:      server.NewCertificateSigner(issuer, denylist, cfg.Logger.WithName("sites")),
 					})
 				}
 			},

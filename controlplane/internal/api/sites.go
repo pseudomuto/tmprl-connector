@@ -20,36 +20,46 @@ import (
 // the site's workflow and nudging each of its tasks' workflows.
 const endWorkflowTimeout = 5 * time.Second
 
-// siteWorkflows ends sites' workflows; *sitewf.Client implements it.
-type siteWorkflows interface {
-	End(ctx context.Context, accountID, siteID, reason string) error
-}
+type (
+	// siteWorkflows ends sites' workflows; *sitewf.Client implements it.
+	siteWorkflows interface {
+		End(ctx context.Context, accountID, siteID, reason string) error
+	}
 
-// SitesService implements the sites.v1.SitesService gRPC API: account admins
-// manage their account's sites and issue each site's first certificate.
-// Sites renew their own through the data plane.
-//
-// The server only registers it when an issuing CA is configured, and only
-// lets account admins call it. Every RPC acts on the caller's own account,
-// taken from its tenant, never from the request, so another account's site
-// is NOT_FOUND.
-//
-// Requests are validated by the server's protovalidate interceptor before
-// they reach these methods.
-//
-// Errors are gRPC status errors: NotFound for an unknown site,
-// AlreadyExists for a taken ID, FailedPrecondition for a deleted account,
-// the signer's own status errors from IssueCertificate, and Internal
-// (logged, with the cause kept out of the response) otherwise.
-type SitesService struct {
-	sites.UnimplementedSitesServiceServer
+	// SitesService implements the sites.v1.SitesService gRPC API: account
+	// admins manage their account's sites and issue each site's first
+	// certificate. Sites renew their own through the data plane.
+	//
+	// The server only registers it when an issuing CA is configured, and only
+	// lets account admins call it. Every RPC acts on the caller's own account,
+	// taken from its tenant, never from the request, so another account's site
+	// is NOT_FOUND.
+	//
+	// Requests are validated by the server's protovalidate interceptor before
+	// they reach these methods.
+	//
+	// Errors are gRPC status errors: NotFound for an unknown site,
+	// AlreadyExists for a taken ID, FailedPrecondition for a deleted account,
+	// the signer's own status errors from IssueCertificate, and Internal
+	// (logged, with the cause kept out of the response) otherwise.
+	SitesService struct {
+		sites.UnimplementedSitesServiceServer
+		siteService
 
-	store     *store.Store
-	workflows siteWorkflows
-	tasks     taskWorkflows
-	signer    *server.CertificateSigner
-	logger    logr.Logger
-}
+		workflows siteWorkflows
+		tasks     taskWorkflows
+		signer    *server.CertificateSigner
+	}
+
+	// siteService does the site reads for both SitesService and
+	// SiteAdminService, on whichever account they pass. Callers are
+	// responsible for choosing that account; the store scopes every lookup to
+	// it, so a site ID never chooses it.
+	siteService struct {
+		store  *store.Store
+		logger logr.Logger
+	}
+)
 
 // CreateSite creates a site in the caller's account and returns it.
 func (s *SitesService) CreateSite(ctx context.Context, req *sites.CreateSiteRequest) (*sites.CreateSiteResponse, error) {
@@ -99,12 +109,12 @@ func (s *SitesService) DeleteSite(ctx context.Context, req *sites.DeleteSiteRequ
 
 // GetSite returns one site of the caller's account.
 func (s *SitesService) GetSite(ctx context.Context, req *sites.GetSiteRequest) (*sites.GetSiteResponse, error) {
-	site, err := s.store.GetSite(ctx, accountID(ctx), req.GetId())
+	site, err := s.get(ctx, accountID(ctx), req.GetId())
 	if err != nil {
-		return nil, s.error(err, "getting site", req.GetId())
+		return nil, err
 	}
 
-	return sites.GetSiteResponse_builder{Site: siteProto(site)}.Build(), nil
+	return sites.GetSiteResponse_builder{Site: site}.Build(), nil
 }
 
 // IssueCertificate signs a certificate for a site of the caller's account.
@@ -133,17 +143,12 @@ func (s *SitesService) IssueCertificate(
 
 // ListSites returns the caller's account's sites, sorted by ID.
 func (s *SitesService) ListSites(ctx context.Context, _ *sites.ListSitesRequest) (*sites.ListSitesResponse, error) {
-	list, err := s.store.ListSites(ctx, accountID(ctx))
+	list, err := s.list(ctx, accountID(ctx))
 	if err != nil {
-		return nil, s.error(err, "listing sites", "")
+		return nil, err
 	}
 
-	out := make([]*sites.Site, 0, len(list))
-	for _, site := range list {
-		out = append(out, siteProto(site))
-	}
-
-	return sites.ListSitesResponse_builder{Sites: out}.Build(), nil
+	return sites.ListSitesResponse_builder{Sites: list}.Build(), nil
 }
 
 // UpdateSite changes a site's description and returns the site.
@@ -156,9 +161,35 @@ func (s *SitesService) UpdateSite(ctx context.Context, req *sites.UpdateSiteRequ
 	return sites.UpdateSiteResponse_builder{Site: siteProto(site)}.Build(), nil
 }
 
+// get returns accountID's site id in its API form.
+func (s *siteService) get(ctx context.Context, accountID, id string) (*sites.Site, error) {
+	site, err := s.store.GetSite(ctx, accountID, id)
+	if err != nil {
+		return nil, s.error(err, "getting site", id)
+	}
+
+	return siteProto(site), nil
+}
+
+// list returns accountID's sites in their API form, sorted by ID.
+func (s *siteService) list(ctx context.Context, accountID string) ([]*sites.Site, error) {
+	list, err := s.store.ListSites(ctx, accountID)
+	if err != nil {
+		return nil, s.error(err, "listing sites", "")
+	}
+
+	now := time.Now()
+	out := make([]*sites.Site, 0, len(list))
+	for _, site := range list {
+		out = append(out, siteProtoAt(site, now))
+	}
+
+	return out, nil
+}
+
 // error converts a store error from doing what to siteID into a status
 // error, logging anything unexpected.
-func (s *SitesService) error(err error, what, siteID string) error {
+func (s *siteService) error(err error, what, siteID string) error {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return status.Errorf(codes.NotFound, "site %q not found", siteID)
@@ -187,8 +218,14 @@ func accountID(ctx context.Context) string {
 	return t.AccountID
 }
 
-// siteProto converts a stored site to its API form.
+// siteProto converts a stored site to its API form, as of now.
 func siteProto(s *store.Site) *sites.Site {
+	return siteProtoAt(s, time.Now())
+}
+
+// siteProtoAt converts a stored site to its API form as of now, which decides
+// whether its health reads as "no contact".
+func siteProtoAt(s *store.Site, now time.Time) *sites.Site {
 	site := sites.Site_builder{
 		Id:              new(s.ID),
 		Description:     new(s.Description),
@@ -202,7 +239,7 @@ func siteProto(s *store.Site) *sites.Site {
 	if s.LastContactAt != nil {
 		site.SetLastContactTime(timestamppb.New(*s.LastContactAt))
 	}
-	if h := healthProto(s, time.Now()); h != nil {
+	if h := healthProto(s, now); h != nil {
 		site.SetHealth(h)
 	}
 

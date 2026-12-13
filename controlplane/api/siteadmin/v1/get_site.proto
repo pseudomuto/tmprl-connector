@@ -1,0 +1,33 @@
+edition = "2024";
+
+package siteadmin.v1;
+
+import "accounts/v1/validate.proto";
+import "buf/validate/validate.proto";
+import "sites/v1/site.proto";
+import "sites/v1/validate.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/siteadmin/v1;siteadmin";
+
+// GetSiteRequest is the input to SiteAdminService.GetSite.
+export message GetSiteRequest {
+  // The ID of the account that owns the site. Must be a valid account ID
+  // (see the account_id rule in accounts/v1/validate.proto).
+  string account_id = 1 [
+    (buf.validate.field).string.(accounts.v1.account_id) = true,
+    (buf.validate.field).required = true
+  ];
+
+  // The site's ID.
+  string id = 2 [
+    (buf.validate.field).string.(sites.v1.site_id) = true,
+    (buf.validate.field).required = true
+  ];
+}
+
+// GetSiteResponse is the result of SiteAdminService.GetSite.
+export message GetSiteResponse {
+  // The site.
+  sites.v1.Site site = 1;
+}

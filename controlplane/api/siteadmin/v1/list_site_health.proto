@@ -1,0 +1,52 @@
+edition = "2024";
+
+package siteadmin.v1;
+
+import "buf/validate/validate.proto";
+import "sites/v1/health_state.proto";
+import "sites/v1/site.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/siteadmin/v1;siteadmin";
+
+// ListSiteHealthRequest is the input to SiteAdminService.ListSiteHealth. It
+// has no account: it reads every active account.
+export message ListSiteHealthRequest {
+  // Only return sites in this state, as served (a site not heard from in
+  // over three minutes is UNKNOWN). Leave it unset for every state. When set
+  // it must be a defined state other than HEALTH_STATE_UNSPECIFIED.
+  sites.v1.HealthState state = 1 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+
+  // The most items to return, from 0 to 500. 0 means the default, 100.
+  int32 page_size = 2 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 500
+  }];
+
+  // The next_page_token of the previous response, to get the page after it.
+  // Leave it empty to get the first page. A token that isn't one this RPC
+  // returned, or that is malformed, is INVALID_ARGUMENT ("invalid page
+  // token").
+  string page_token = 3;
+}
+
+// ListSiteHealthResponse is the result of SiteAdminService.ListSiteHealth.
+export message ListSiteHealthResponse {
+  // Entry is one site and the account that owns it.
+  message Entry {
+    // The ID of the account that owns the site.
+    string account_id = 1;
+
+    // The site, with its health.
+    sites.v1.Site site = 2;
+  }
+
+  // One page of sites, ordered by account then site.
+  repeated Entry entries = 1;
+
+  // The page_token that gets the next page, or empty if this is the last one.
+  string next_page_token = 2;
+}

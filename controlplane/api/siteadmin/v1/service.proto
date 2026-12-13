@@ -1,0 +1,32 @@
+edition = "2024";
+
+package siteadmin.v1;
+
+import "siteadmin/v1/get_site.proto";
+import "siteadmin/v1/list_site_health.proto";
+import "siteadmin/v1/list_site_health_events.proto";
+import "siteadmin/v1/list_sites.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/siteadmin/v1;siteadmin";
+
+// SiteAdminService reads any account's sites and their health. It's intended
+// for global admins only, which is why requests name the target account;
+// ListSiteHealth is the one RPC that reads every account at once.
+service SiteAdminService {
+  // ListSites returns the account's sites, sorted by ID.
+  rpc ListSites(ListSitesRequest) returns (ListSitesResponse) {}
+
+  // GetSite returns one site of the account. An unknown site is NOT_FOUND.
+  rpc GetSite(GetSiteRequest) returns (GetSiteResponse) {}
+
+  // ListSiteHealthEvents returns a page of the changes to a site's health,
+  // newest first. An unknown site is NOT_FOUND.
+  rpc ListSiteHealthEvents(ListSiteHealthEventsRequest) returns (ListSiteHealthEventsResponse) {}
+
+  // ListSiteHealth returns a page of the sites with monitoring on in every
+  // active account, ordered by account then site, optionally only those in
+  // one state. A site not heard from in over three minutes is UNKNOWN, both
+  // in what's returned and for the filter.
+  rpc ListSiteHealth(ListSiteHealthRequest) returns (ListSiteHealthResponse) {}
+}

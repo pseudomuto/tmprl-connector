@@ -1,0 +1,50 @@
+edition = "2024";
+
+package siteadmin.v1;
+
+import "accounts/v1/validate.proto";
+import "buf/validate/validate.proto";
+import "sites/v1/site_health_event.proto";
+import "sites/v1/validate.proto";
+
+option features.default_symbol_visibility = STRICT;
+option go_package = "github.com/pseudomuto/tmprl-connector/controlplane/api/siteadmin/v1;siteadmin";
+
+// ListSiteHealthEventsRequest is the input to
+// SiteAdminService.ListSiteHealthEvents.
+export message ListSiteHealthEventsRequest {
+  // The ID of the account that owns the site. Must be a valid account ID
+  // (see the account_id rule in accounts/v1/validate.proto).
+  string account_id = 1 [
+    (buf.validate.field).string.(accounts.v1.account_id) = true,
+    (buf.validate.field).required = true
+  ];
+
+  // The site's ID.
+  string site_id = 2 [
+    (buf.validate.field).string.(sites.v1.site_id) = true,
+    (buf.validate.field).required = true
+  ];
+
+  // The most items to return, from 0 to 500. 0 means the default, 100.
+  int32 page_size = 3 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 500
+  }];
+
+  // The next_page_token of the previous response, to get the page after it.
+  // Leave it empty to get the first page. A token that isn't one this RPC
+  // returned, or that is malformed, is INVALID_ARGUMENT ("invalid page
+  // token").
+  string page_token = 4;
+}
+
+// ListSiteHealthEventsResponse is the result of
+// SiteAdminService.ListSiteHealthEvents.
+export message ListSiteHealthEventsResponse {
+  // One page of events, newest first.
+  repeated sites.v1.SiteHealthEvent events = 1;
+
+  // The page_token that gets the next page, or empty if this is the last one.
+  string next_page_token = 2;
+}
