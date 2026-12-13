@@ -35,6 +35,27 @@ const (
 	// is off, and it doesn't affect Ready.
 	ConditionMonitoring = "Monitoring"
 
+	// ConditionClustersEnabled reports whether the Site can use managed
+	// Temporal clusters: the operator has managed namespaces, and every
+	// namespace in spec.clusters is one of them and belongs to this Site.
+	// It doesn't affect Ready.
+	ConditionClustersEnabled = "ClustersEnabled"
+
+	// ReasonNoManagedNamespaces means the operator has no
+	// --managed-namespaces, so no Site can use managed clusters.
+	ReasonNoManagedNamespaces = "NoManagedNamespaces"
+
+	// ReasonNamespaceNotManaged means spec.clusters lists a namespace that
+	// isn't one of the operator's managed namespaces.
+	ReasonNamespaceNotManaged = "NamespaceNotManaged"
+
+	// ReasonNamespaceClaimed means spec.clusters lists a namespace an older
+	// Site also lists, which makes it that Site's.
+	ReasonNamespaceClaimed = "NamespaceClaimed"
+
+	// ReasonClustersEnabled means the Site can use managed clusters.
+	ReasonClustersEnabled = "Enabled"
+
 	// ReasonMonitorReporting means the monitor's latest results are relayed.
 	ReasonMonitorReporting = "MonitorReporting"
 
@@ -146,6 +167,65 @@ type (
 		// It needs spec.temporal.
 		// +optional
 		Monitoring *SiteMonitoring `json:"monitoring,omitempty"`
+
+		// Clusters is the Site's consent to managed Temporal clusters, which
+		// the control plane asks for and the operator builds, and the
+		// Site's limits on them. Managed clusters stay off while it's unset.
+		// See ADR-0016.
+		// +optional
+		Clusters *SiteClusters `json:"clusters,omitempty"`
+	}
+
+	// SiteClusters holds a Site's limits on its managed Temporal clusters.
+	// The operator refuses anything the control plane asks for outside
+	// them.
+	SiteClusters struct {
+		// Namespaces lists the namespaces this Site's managed clusters may
+		// live in, one cluster each. Each must be one of the operator's
+		// managed namespaces (the chart's temporal.managedNamespaces), and
+		// belongs to the oldest Site listing it.
+		// +kubebuilder:validation:MinItems=1
+		// +kubebuilder:validation:MaxItems=20
+		// +kubebuilder:validation:items:MaxLength=63
+		// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+		// +listType=set
+		Namespaces []string `json:"namespaces"`
+
+		// AllowedImages lists the Temporal server, admin-tools, and UI
+		// images managed clusters may run, each pinned by digest
+		// (name@sha256:<64 hex digits>).
+		// +kubebuilder:validation:MinItems=1
+		// +kubebuilder:validation:MaxItems=100
+		// +kubebuilder:validation:items:Pattern=`^.+@sha256:[0-9a-f]{64}$`
+		// +listType=set
+		AllowedImages []string `json:"allowedImages"`
+
+		// MaxReplicas caps each service's replicas in every managed cluster
+		// of this Site.
+		MaxReplicas ClusterReplicas `json:"maxReplicas"`
+	}
+
+	// ClusterReplicas holds a replica count per Temporal service.
+	ClusterReplicas struct {
+		// Frontend is the frontend service's replicas.
+		// +kubebuilder:validation:Minimum=1
+		// +kubebuilder:validation:Maximum=100
+		Frontend int32 `json:"frontend"`
+
+		// History is the history service's replicas.
+		// +kubebuilder:validation:Minimum=1
+		// +kubebuilder:validation:Maximum=100
+		History int32 `json:"history"`
+
+		// Matching is the matching service's replicas.
+		// +kubebuilder:validation:Minimum=1
+		// +kubebuilder:validation:Maximum=100
+		Matching int32 `json:"matching"`
+
+		// Worker is the internal worker service's replicas.
+		// +kubebuilder:validation:Minimum=1
+		// +kubebuilder:validation:Maximum=100
+		Worker int32 `json:"worker"`
 	}
 
 	// SiteMonitoring holds a Site's site health monitoring settings.

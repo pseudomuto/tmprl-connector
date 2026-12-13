@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/internal/build"
 	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
+	"github.com/pseudomuto/tmprl-connector/operator/internal/clusters"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/dataplane"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/monitorcreds"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/sites"
@@ -40,6 +42,7 @@ func main() {
 		namespace       string
 		taskNamespace   string
 		monitorNS       string
+		managedNSFlag   string
 	)
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Address the metrics endpoint binds to. Use 0 to disable.")
@@ -58,6 +61,10 @@ func main() {
 	flag.StringVar(&monitorNS, "monitor-namespace", "",
 		"Namespace the site health monitor runs in, where the operator copies opted-in Sites' Temporal credentials. "+
 			"Must not be the operator's own or the task namespace. Empty disables the copies.")
+
+	flag.StringVar(&managedNSFlag, "managed-namespaces", "",
+		"Comma-separated namespaces managed Temporal clusters may live in. None may be the operator's own, the task, "+
+			"or the monitor namespace. Empty disables managed clusters.")
 
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(flag.CommandLine)
@@ -89,6 +96,17 @@ func main() {
 	case monitorNS != "" && monitorNS == taskNamespace:
 		setupLog.Error(nil, "--monitor-namespace must differ from --task-namespace: task ServiceAccounts write Secrets "+
 			"there", "namespace", taskNamespace)
+		os.Exit(1)
+	}
+
+	// Split only when set, so "a,,b" reaches the check as an empty entry
+	// rather than being dropped.
+	var managedNS []string
+	if managedNSFlag != "" {
+		managedNS = strings.Split(managedNSFlag, ",")
+	}
+	if err := clusters.ValidateNamespaces(managedNS, namespace, taskNamespace, monitorNS); err != nil {
+		setupLog.Error(err, "invalid --managed-namespaces")
 		os.Exit(1)
 	}
 
@@ -137,12 +155,13 @@ func main() {
 
 	dp := dataplane.NewClient(dataplaneAddr, rootCAs)
 	if err := (&sites.Reconciler{
-		Client:          mgr.GetClient(),
-		Scheme:          mgr.GetScheme(),
-		DataPlane:       dp,
-		Namespace:       namespace,
-		TaskNamespace:   taskNamespace,
-		OperatorVersion: build.Version,
+		Client:            mgr.GetClient(),
+		Scheme:            mgr.GetScheme(),
+		DataPlane:         dp,
+		Namespace:         namespace,
+		TaskNamespace:     taskNamespace,
+		ManagedNamespaces: managedNS,
+		OperatorVersion:   build.Version,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "site")
 		os.Exit(1)

@@ -36,6 +36,20 @@ spec:
   # turns on (monitor.namespace tmprl-monitor); see kubectl get sitehealth.
   monitoring:
     enabled: true
+  # Opts in to managed Temporal clusters (ADR-0016) in temporal-a, which the
+  # Tiltfile adds to the chart's temporal.managedNamespaces; see the Site's
+  # ClustersEnabled condition. The image digest is a placeholder until the
+  # operator builds clusters.
+  clusters:
+    namespaces:
+      - temporal-a
+    allowedImages:
+      - docker.io/temporalio/server@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    maxReplicas:
+      frontend: 1
+      history: 1
+      matching: 1
+      worker: 1
   # A production cluster with TLS and credentials looks like this.
   # credentialsSecretName names an Opaque Secret in the operator's namespace
   # with tls.crt, tls.key, ca.crt, token, prometheus-token, or

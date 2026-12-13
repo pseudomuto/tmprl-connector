@@ -1,0 +1,34 @@
+{{- /*
+The namespaces the chart creates, each under Pod Security `restricted`. The
+release namespace isn't one: use `helm install --create-namespace`. Managed
+namespaces are kept on uninstall, since they hold customers' Temporal
+clusters.
+*/ -}}
+{{- $managed := include "tmprl-connector.managedNamespaces" . -}}
+{{- if .Values.createNamespaces }}
+{{- $names := list -}}
+{{- with include "tmprl-connector.taskNamespace" . }}{{ $names = append $names . }}{{ end -}}
+{{- with include "tmprl-connector.monitorNamespace" . }}{{ $names = append $names . }}{{ end -}}
+{{- range $names }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ . }}
+  labels:
+    {{- include "tmprl-connector.labels" $ | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+{{- end }}
+{{- range include "tmprl-connector.managedNamespaceList" $ | fromJsonArray }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ . }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "tmprl-connector.labels" $ | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+{{- end }}
+{{- end }}

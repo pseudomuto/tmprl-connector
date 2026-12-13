@@ -49,3 +49,49 @@ namespace, which holds the site credentials.
 {{- . -}}
 {{- end -}}
 {{- end -}}
+
+{{- /*
+The managed namespaces, comma-joined, or empty when there are none. Each must
+differ from the release namespace (the site credentials), the task namespace,
+and the monitor namespace, and appear once. The operator checks the same at
+startup (operator/internal/clusters.ValidateNamespaces).
+*/ -}}
+{{- define "tmprl-connector.managedNamespaces" -}}
+{{- $task := include "tmprl-connector.taskNamespace" . -}}
+{{- $monitor := include "tmprl-connector.monitorNamespace" . -}}
+{{- $seen := dict -}}
+{{- $managed := include "tmprl-connector.managedNamespaceList" . | fromJsonArray -}}
+{{- range $i, $ns := $managed -}}
+{{- if not $ns -}}
+{{- fail (printf "temporal.managedNamespaces: entry %d is empty" (add1 $i)) -}}
+{{- end -}}
+{{- if or (gt (len $ns) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $ns)) -}}
+{{- fail (printf "temporal.managedNamespaces: %q isn't a DNS label" $ns) -}}
+{{- end -}}
+{{- end -}}
+{{- range $managed -}}
+{{- if eq . $.Release.Namespace -}}
+{{- fail (printf "temporal.managedNamespaces: %q is the release namespace, which holds the site credentials" .) -}}
+{{- end -}}
+{{- if and $task (eq . $task) -}}
+{{- fail (printf "temporal.managedNamespaces: %q is tasks.namespace" .) -}}
+{{- end -}}
+{{- if and $monitor (eq . $monitor) -}}
+{{- fail (printf "temporal.managedNamespaces: %q is monitor.namespace" .) -}}
+{{- end -}}
+{{- if hasKey $seen . -}}
+{{- fail (printf "temporal.managedNamespaces: %q is listed twice" .) -}}
+{{- end -}}
+{{- $_ := set $seen . true -}}
+{{- end -}}
+{{- join "," $managed -}}
+{{- end -}}
+
+{{- /*
+temporal.managedNamespaces as a JSON array, empty when unset. Values reused
+from a chart that predates it (`helm upgrade --reuse-values`) have no
+temporal key at all.
+*/ -}}
+{{- define "tmprl-connector.managedNamespaceList" -}}
+{{- (.Values.temporal | default dict).managedNamespaces | default list | toJson -}}
+{{- end -}}

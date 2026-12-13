@@ -1,0 +1,108 @@
+suite: namespaces
+templates:
+  - templates/namespaces.yaml
+release:
+  name: tmprl-connector
+  namespace: tmprl-system
+set:
+  dataplane.address: dataplane.example.com:9443
+tests:
+  - it: creates the task and monitor namespaces by default, under Pod Security restricted
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: Namespace
+      - equal:
+          path: metadata.name
+          value: tmprl-controller-tasks
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: tmprl-controller-monitoring
+        documentIndex: 1
+      - equal:
+          path: metadata.labels["pod-security.kubernetes.io/enforce"]
+          value: restricted
+
+  - it: doesn't keep the task and monitor namespaces after uninstall
+    asserts:
+      - notExists:
+          path: metadata.annotations["helm.sh/resource-policy"]
+
+  - it: creates no namespaces when createNamespaces is off
+    set:
+      createNamespaces: false
+      temporal.managedNamespaces: [temporal-a]
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: creates each managed namespace, kept after uninstall, under Pod Security restricted
+    set:
+      temporal.managedNamespaces: [temporal-a]
+    documentIndex: 2
+    asserts:
+      - hasDocuments:
+          count: 3
+      - equal:
+          path: metadata.name
+          value: temporal-a
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+      - equal:
+          path: metadata.labels["pod-security.kubernetes.io/enforce"]
+          value: restricted
+
+  - it: refuses a managed namespace equal to the release namespace
+    set:
+      temporal.managedNamespaces: [tmprl-system]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'temporal.managedNamespaces: "tmprl-system" is the release namespace'
+
+  - it: refuses a managed namespace equal to tasks.namespace
+    set:
+      temporal.managedNamespaces: [tmprl-controller-tasks]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'temporal.managedNamespaces: "tmprl-controller-tasks" is tasks.namespace'
+
+  - it: refuses a managed namespace equal to monitor.namespace
+    set:
+      temporal.managedNamespaces: [tmprl-controller-monitoring]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'temporal.managedNamespaces: "tmprl-controller-monitoring" is monitor.namespace'
+
+  - it: refuses a managed namespace listed twice
+    set:
+      temporal.managedNamespaces: [temporal-a, temporal-a]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'temporal.managedNamespaces: "temporal-a" is listed twice'
+
+  # `helm upgrade --reuse-values` from a chart before temporal.* and
+  # createNamespaces existed renders with neither key.
+  - it: renders values from a chart that had no temporal or createNamespaces keys
+    set:
+      temporal: null
+      createNamespaces: null
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: refuses an empty managed namespace
+    set:
+      temporal.managedNamespaces: [temporal-a, ""]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'temporal.managedNamespaces: entry 2 is empty'
+
+  - it: refuses a managed namespace that isn't a DNS label
+    set:
+      temporal.managedNamespaces: [Temporal_A]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'temporal.managedNamespaces: "Temporal_A" isn''t a DNS label'

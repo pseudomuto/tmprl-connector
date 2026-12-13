@@ -90,8 +90,8 @@ Give the operator a namespace of its own. It reads and caches every Secret in it
 other workloads' secrets:
 
 ```sh
-kubectl create namespace tmprl-connector
-kubectl -n tmprl-connector create secret tls my-site-tls --cert=site.pem --key=site-key.pem
+kubectl create namespace tmprl-controller-system
+kubectl -n tmprl-controller-system create secret tls my-site-tls --cert=site.pem --key=site-key.pem
 ```
 
 `site.pem` must stay as the control plane returned it, the leaf followed by the issuing CA. Delete `site-key.pem` from
@@ -103,7 +103,7 @@ put the old certificate back (a GitOps sync or External Secrets, for example).
 To replace the certificate later, for example after issuing a new one, update the Secret in place:
 
 ```sh
-kubectl -n tmprl-connector create secret tls my-site-tls --cert=site.pem --key=site-key.pem \
+kubectl -n tmprl-controller-system create secret tls my-site-tls --cert=site.pem --key=site-key.pem \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
@@ -113,9 +113,9 @@ The chart needs the data plane's address as `host:port`. If the data plane's ser
 put its CA (`ca.pem`) in a Secret and point the chart at it; only that key is mounted into the operator:
 
 ```sh
-kubectl -n tmprl-connector create secret generic dataplane-ca --from-file=ca.crt=ca.pem
+kubectl -n tmprl-controller-system create secret generic dataplane-ca --from-file=ca.crt=ca.pem
 
-helm install tmprl-connector charts/tmprl-connector -n tmprl-connector \
+helm install tmprl-connector charts/tmprl-connector -n tmprl-controller-system \
   --set dataplane.address=dp.example.com:443 \
   --set dataplane.ca.secretName=dataplane-ca \
   --set dataplane.ca.key=ca.crt
@@ -124,12 +124,46 @@ helm install tmprl-connector charts/tmprl-connector -n tmprl-connector \
 Leave out the `dataplane.ca` settings for a publicly trusted data plane. The chart installs the `Site` and `Task` custom
 resource definitions (`sites.tmprl.pseudomuto.com`, `tasks.tmprl.pseudomuto.com`), the operator Deployment, and a Role
 that lets it read and update Secrets in its own namespace only. `values.yaml` covers the image, replicas, and resources.
-Tasks stay off until you set `tasks.namespace` (step 6).
+
+The chart also creates the task namespace (`tmprl-controller-tasks`) and the site health monitor's namespace
+(`tmprl-controller-monitoring`), both under Pod Security `restricted`, and runs the monitor. Nothing runs tasks or is
+monitored until a `Site` opts in (steps 6 and 7). If you'd rather create those namespaces yourself, set
+`createNamespaces=false`; Helm refuses to install over a namespace it didn't create.
+
+`temporal.managedNamespaces` lists namespaces for managed Temporal clusters
+([ADR-0016](../../adr/0016-managed-temporal-clusters-are-desired-state.md)). The chart keeps them on `helm uninstall`
+(`helm.sh/resource-policy: keep`), so uninstalling never deletes a cluster or its data. Leave it empty for now: the
+operator doesn't build clusters yet.
+
+### Upgrading from a chart that didn't create namespaces
+
+Earlier charts left tasks and the monitor off by default and asked you to create their namespaces. If you created either
+namespace yourself, the upgrade fails with "exists and cannot be imported into the current release". Either keep
+creating them yourself:
+
+```sh
+helm upgrade tmprl-connector charts/tmprl-connector -n tmprl-controller-system --reuse-values \
+  --set createNamespaces=false
+```
+
+or let the release adopt them by adding Helm's ownership metadata to each before upgrading:
+
+```sh
+kubectl label namespace <name> app.kubernetes.io/managed-by=Helm
+kubectl annotate namespace <name> meta.helm.sh/release-name=tmprl-connector \
+  meta.helm.sh/release-namespace=tmprl-controller-system
+```
+
+An adopted namespace belongs to the release, so `helm uninstall` deletes it along with everything in it, including the
+task ServiceAccount and RBAC you created there. Use `createNamespaces=false` to keep owning them.
+
+If you upgrade with `--reuse-values` and never set `tasks.namespace` or `monitor.enabled`, those stay off; set them to
+turn tasks and the monitor on.
 
 Check it's running:
 
 ```sh
-kubectl -n tmprl-connector rollout status deployment/tmprl-connector
+kubectl -n tmprl-controller-system rollout status deployment/tmprl-connector
 ```
 
 ## 5. Create the Site
@@ -161,17 +195,13 @@ its lifetime have passed, writing the new one back to the Secret.
 ## 6. Enable tasks (optional)
 
 Tasks are jobs the platform runs in your cluster on your site's behalf: the operator picks them up from heartbeat
-responses and runs each as a Kubernetes Job. They're off until you give the operator a task namespace and turn them on
-for the `Site`. Ask your platform admin which task kinds they'll run for you, and for each one its image (pinned by
-digest) and the permissions it declares (for example, `update` on `secrets`).
+responses and runs each as a Kubernetes Job. The chart creates the task namespace (`tmprl-controller-tasks`, under Pod
+Security `restricted`); tasks stay off until you turn them on for the `Site`. Ask your platform admin which task kinds
+they'll run for you, and for each one its image (pinned by digest) and the permissions it declares (for example,
+`update` on `secrets`).
 
-Create a namespace just for tasks, separate from the operator's: the operator's namespace holds the site credentials,
-and the chart refuses to use it for tasks. Enforce Pod Security `restricted` there:
-
-```sh
-kubectl create namespace tmprl-tasks
-kubectl label namespace tmprl-tasks pod-security.kubernetes.io/enforce=restricted
-```
+The task namespace is separate from the operator's: the operator's namespace holds the site credentials, and the chart
+refuses to use it for tasks.
 
 Create the ServiceAccount every task runs as, and grant it, in the task namespace only, the permissions the kinds you
 run declare. Every task writes its result to a Secret the operator creates for it, so it needs at least `update` on
@@ -182,13 +212,13 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: tmprl-task
-  namespace: tmprl-tasks
+  namespace: tmprl-controller-tasks
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: tmprl-task
-  namespace: tmprl-tasks
+  namespace: tmprl-controller-tasks
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
@@ -198,7 +228,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: tmprl-task
-  namespace: tmprl-tasks
+  namespace: tmprl-controller-tasks
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -206,23 +236,16 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: tmprl-task
-    namespace: tmprl-tasks
+    namespace: tmprl-controller-tasks
 ```
 
-Never grant the task ServiceAccount anything in the operator's namespace (`tmprl-connector`), and don't bind it to a
-ClusterRole with a ClusterRoleBinding: either would let a task read the site credentials. The operator checks each
+Never grant the task ServiceAccount anything in the operator's namespace (`tmprl-controller-system`), and don't bind it
+to a ClusterRole with a ClusterRoleBinding: either would let a task read the site credentials. The operator checks each
 task's declared permissions against this ServiceAccount before it runs the task, and fails the task if any is missing;
 it never grants them itself.
 
-Point the chart at the task namespace:
-
-```sh
-helm upgrade tmprl-connector charts/tmprl-connector -n tmprl-connector --reuse-values \
-  --set tasks.namespace=tmprl-tasks
-```
-
-This gives the operator a Role in `tmprl-tasks` to manage its `Task`s, Jobs, result Secrets, and Temporal credentials
-copies there (with `delete` on Secrets, for those copies only), and nowhere else.
+The chart gives the operator a Role in `tmprl-controller-tasks` to manage its `Task`s, Jobs, result Secrets, and
+Temporal credentials copies there (with `delete` on Secrets, for those copies only), and nowhere else.
 
 Then turn tasks on for the `Site`, listing every image it may run and the ServiceAccount:
 
@@ -259,7 +282,7 @@ Some limits are yours to set, because the operator doesn't:
 
 Some task kinds need to reach your Temporal namespace or Prometheus. A task gets that access only when its kind asks for
 it and your `Site` shares it, so the platform can't grant it alone. Put the credentials in a Secret in the operator's
-namespace (`tmprl-connector`). The operator copies only these keys:
+namespace (`tmprl-controller-system`). The operator copies only these keys:
 
 | Key                  | Holds                                |
 | -------------------- | ------------------------------------ |
@@ -308,7 +331,7 @@ How it works:
   Secret in the namespace. `update` is all a task needs to write its result.
 
 Each task is a `Task` in the task namespace, named for its ID, with a Job named `task-<id>` and a result Secret named
-`task-<id>-result`. Watch them with `kubectl -n tmprl-tasks get tasks`.
+`task-<id>-result`. Watch them with `kubectl -n tmprl-controller-tasks get tasks`.
 
 Your platform admin creates tasks; you can see every task on your account's sites, with its state and reason, as an
 account user:
@@ -335,15 +358,8 @@ The site health monitor checks your Temporal cluster every 15 seconds and report
 your account's users. It runs in its own namespace, and the operator copies each monitored Site's Temporal credentials
 there, so the monitor never reads the operator's namespace or your site's certificate.
 
-Create the namespace (it can't be the operator's or the task namespace), then turn the monitor on in the chart:
-
-```sh
-kubectl create namespace tmprl-monitor
-helm upgrade tmprl-connector oci://<registry>/charts/tmprl-connector -n tmprl-connector --reuse-values \
-  --set monitor.enabled=true --set monitor.namespace=tmprl-monitor
-```
-
-Then opt each `Site` in. It needs `spec.temporal`, set up as in
+The chart runs the monitor in `tmprl-controller-monitoring` by default (it can't be the operator's or the task
+namespace). Opt each `Site` in. It needs `spec.temporal`, set up as in
 [Sharing Temporal access with tasks](#sharing-temporal-access-with-tasks-optional), though `allowedImages` (and tasks)
 are optional when only the monitor uses it:
 
@@ -395,8 +411,8 @@ Turning the monitor off in the chart leaves the copies in its namespace, so dele
 
 `kubectl describe site my-site` shows these conditions: `Heartbeating`, `CertificateRenewed` (once a renewal has been
 attempted), `TasksEnabled`, `TasksDelivered` (while tasks are on), and `Ready`, which is `False` with the reason below
-when anything is wrong. The operator's logs (`kubectl -n tmprl-connector logs deployment/tmprl-connector`) have the
-details.
+when anything is wrong. The operator's logs (`kubectl -n tmprl-controller-system logs deployment/tmprl-connector`) have
+the details.
 
 | `Ready` reason       | What it means                                                                                                                                                                                                                                                                                                                                          | What to do                                                                                                                                                                                                                           |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

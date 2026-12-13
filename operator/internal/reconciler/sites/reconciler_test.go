@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/pem"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -337,6 +338,108 @@ func TestReconcilerReturnsStatusUpdateErrors(t *testing.T) {
 
 	require.ErrorIs(t, err, errUpdate)
 	require.ErrorContains(t, err, "updating status for site edge-1")
+}
+
+func TestReconcilerReportsClusterAvailability(t *testing.T) {
+	t.Parallel()
+
+	issuing := newIssuing(t)
+	limits := func(namespaces ...string) *v1alpha1.SiteClusters {
+		return &v1alpha1.SiteClusters{
+			Namespaces:    namespaces,
+			AllowedImages: []string{"temporalio/server@sha256:" + strings.Repeat("a", 64)},
+			MaxReplicas:   v1alpha1.ClusterReplicas{Frontend: 1, History: 1, Matching: 1, Worker: 1},
+		}
+	}
+
+	tests := []struct {
+		name       string
+		managed    []string
+		clusters   *v1alpha1.SiteClusters
+		others     []client.Object
+		wantStatus metav1.ConditionStatus
+		wantReason string
+		wantMsg    string
+	}{
+		{
+			name:       "no managed namespaces disables clusters",
+			clusters:   limits("temporal-a"),
+			wantStatus: metav1.ConditionFalse,
+			wantReason: v1alpha1.ReasonNoManagedNamespaces,
+			wantMsg:    "the operator has no --managed-namespaces",
+		},
+		{
+			name:       "managed namespaces without spec.clusters disables clusters",
+			managed:    []string{"temporal-a"},
+			wantStatus: metav1.ConditionFalse,
+			wantReason: v1alpha1.ReasonNotConfigured,
+			wantMsg:    "the Site has no spec.clusters",
+		},
+		{
+			name:       "a namespace the operator doesn't manage is named",
+			managed:    []string{"temporal-a"},
+			clusters:   limits("temporal-a", "temporal-z"),
+			wantStatus: metav1.ConditionFalse,
+			wantReason: v1alpha1.ReasonNamespaceNotManaged,
+			wantMsg:    `namespace "temporal-z" isn't one of the operator's managed namespaces`,
+		},
+		{
+			// Both Sites have the fake client's zero creation time, so the
+			// tie goes to the lower name.
+			name:     "a namespace another Site owns is named with its owner",
+			managed:  []string{"temporal-a", "temporal-b"},
+			clusters: limits("temporal-b", "temporal-a"),
+			others: []client.Object{&v1alpha1.Site{
+				Name: "alpha",
+				Spec: v1alpha1.SiteSpec{CredentialsSecretName: "alpha-tls", Clusters: limits("temporal-a")},
+			}},
+			wantStatus: metav1.ConditionFalse,
+			wantReason: v1alpha1.ReasonNamespaceClaimed,
+			wantMsg:    `namespace "temporal-a" belongs to Site "alpha"`,
+		},
+		{
+			name:     "managed namespaces this Site owns enable clusters",
+			managed:  []string{"temporal-a", "temporal-b"},
+			clusters: limits("temporal-a", "temporal-b"),
+			others: []client.Object{&v1alpha1.Site{
+				Name: "zulu",
+				Spec: v1alpha1.SiteSpec{CredentialsSecretName: "zulu-tls", Clusters: limits("temporal-a")},
+			}},
+			wantStatus: metav1.ConditionTrue,
+			wantReason: v1alpha1.ReasonClustersEnabled,
+			wantMsg:    "managed clusters may use namespaces temporal-a, temporal-b",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dp := newFakeDataPlane()
+			c := fakeClient(t, "edge-1", 30*time.Second, issuing.IssueSite(t, "acmeco", "edge-1"), interceptor.Funcs{})
+			for _, obj := range tt.others {
+				require.NoError(t, c.Create(t.Context(), obj))
+			}
+			var site v1alpha1.Site
+			require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: "edge-1"}, &site))
+			site.Spec.Clusters = tt.clusters
+			require.NoError(t, c.Update(t.Context(), &site))
+			r := &sites.Reconciler{Client: c, Scheme: c.Scheme(), DataPlane: dp, Namespace: namespace,
+				ManagedNamespaces: tt.managed}
+
+			_, err := r.Reconcile(t.Context(), siteRequest("edge-1"))
+			require.NoError(t, err)
+
+			require.Len(t, dp.heartbeatsFor("edge-1"), 1)
+
+			var got v1alpha1.Site
+			require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: "edge-1"}, &got))
+			requireCondition(t, &got, v1alpha1.ConditionClustersEnabled, tt.wantStatus, tt.wantReason)
+			require.Equal(t, tt.wantMsg, meta.FindStatusCondition(got.Status.Conditions,
+				v1alpha1.ConditionClustersEnabled).Message)
+			requireCondition(t, &got, v1alpha1.ConditionReady, metav1.ConditionTrue, v1alpha1.ReasonHeartbeating)
+		})
+	}
 }
 
 func TestReconcilerReportsTaskAvailability(t *testing.T) {
