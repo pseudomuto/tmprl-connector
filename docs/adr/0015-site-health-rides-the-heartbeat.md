@@ -52,7 +52,10 @@ have to reach the control plane without a new way in.
 - Health is site-authored data reaching an activity, like a task report (an exception to
   [ADR-0009](0009-postgres-is-every-activitys-authority.md)), so the store checks it again with `internal/sitehealth`
   before storing it.
-- The heartbeat now carries health as well as the operator's status, and health is only as fresh as the heartbeat.
+- The heartbeat now carries health as well as the operator's status, and health is only as fresh as the heartbeat. The
+  data plane refuses a heartbeat whose health breaks the rules, which also loses its task delivery, so the rules and the
+  state enum change in one order only: loosen or add on the data plane first, and never tighten past what deployed
+  operators send.
 - The site workflow gains a timer to notice a site going quiet, which changes its commands, so running site workflows
   are terminated on deploy ([ADR-0010](0010-workflows-are-not-versioned.md)).
 - This doesn't change [ADR-0012](0012-task-temporal-access-needs-both-sides.md), which covers tasks: the monitor is a

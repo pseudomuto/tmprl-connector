@@ -336,12 +336,16 @@ maintainer, not a drive-by fix.
   never given the issuing CA, Dex's API client certificate, or serving TLS material.
   ([ADR-0008](docs/adr/0008-data-plane-reaches-control-plane-through-temporal.md))
 - A heartbeat's `health` (`status.v1.SiteHealth`) comes only from the operator, and only from a `SiteHealth` its Site
-  controls: results over a minute old go as the reserved `monitor` check, UNKNOWN "monitor stale", and a missing,
-  foreign, empty, or invalid one as "monitor not reporting", so a bad `SiteHealth` never fails the heartbeat. Health
-  carries checks with fixed reasons and an age measured on the site, never an overall state (the control plane derives
-  it). The data plane refuses a heartbeat whose health `sitehealth.Validate` refuses (`InvalidArgument`), and passes the
-  rest to the site workflow as `sitewf.Heartbeat.Health`; the wire states are pinned to `sitehealth.States()` on both
-  sides.
+  controls (which limits it to what the monitor and cluster admins wrote: a controller reference proves who can create
+  `SiteHealth`s, not who did; only the monitor's ClusterRole grants that): results over a minute old go as the reserved
+  `monitor` check, UNKNOWN "monitor stale", and a missing, foreign, empty, or invalid one as "monitor not reporting", so
+  a bad `SiteHealth` never fails the heartbeat. Health carries checks with fixed reasons and an age measured on the
+  site, never an overall state (the control plane derives it). The data plane refuses a heartbeat whose health
+  `sitehealth.Validate` refuses (`InvalidArgument`), and passes the rest to the site workflow as
+  `sitewf.Heartbeat.Health`; the wire states are pinned to `sitehealth.States()` on both sides. Since a refused
+  heartbeat also loses its task delivery, health's rules and states only ever loosen or grow on the data plane before
+  operators send anything new: add an enum value, or relax a rule, on the data plane first; never tighten a rule
+  operators may already break without a release in between that stops them breaking it.
 - The site health monitor reads Secrets only in its own namespace, and only the operator's credentials copies there (its
   cache selects them by label, its Role grants nothing more); it never reads the operator's namespace and never talks to
   the data plane. Its cluster-wide access is read on `sites` and write on `sitehealths`. Each `SiteHealth` is named for
