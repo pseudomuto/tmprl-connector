@@ -38,6 +38,8 @@ type (
 		nudges      []call
 		// prunes are the cutoffs PruneSiteHealthEvents got.
 		prunes []time.Time
+		// pruneErr is what PruneSiteHealthEvents returns.
+		pruneErr error
 		// refuseHealth makes RecordSiteStatus fail as the store does for
 		// invalid health, when it's given exactly these checks.
 		refuseHealth []sitehealth.Check
@@ -449,7 +451,7 @@ func newHarness(t *testing.T, workflowID string) *harness {
 
 			h.prunes = append(h.prunes, before)
 
-			return nil
+			return h.pruneErr
 		},
 	)
 	env.OnActivity(a.NudgeTasks, mock.Anything, mock.Anything, mock.Anything).Return(
@@ -616,6 +618,18 @@ func TestWorkflowHealth(t *testing.T) {
 			"the next heartbeat records the real health")
 	})
 
+	t.Run("a site whose health is already unknown records nothing when it goes quiet", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.heartbeat(time.Second, sitewf.Heartbeat{Health: &sitewf.Health{Checks: []sitehealth.Check{
+			{Name: sitehealth.MonitorCheck, State: sitehealth.Unknown, Reason: "monitor not reporting"},
+		}}})
+		h.runFor(9 * time.Minute)
+
+		require.Len(t, h.records, 1, "the state is already unknown, so silence changes nothing to record")
+	})
+
 	t.Run("a site without health never records no contact", func(t *testing.T) {
 		t.Parallel()
 
@@ -639,6 +653,19 @@ func TestWorkflowHealth(t *testing.T) {
 		require.Len(t, h.prunes, 2)
 		require.Equal(t, beats[0].at.Add(-90*24*time.Hour), h.prunes[0].UTC())
 		require.Equal(t, beats[24].at.Add(-90*24*time.Hour), h.prunes[1].UTC())
+	})
+
+	t.Run("a failing prune gives up after a few attempts and runs again on the next write", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.pruneErr = errors.New("database unavailable")
+		h.heartbeat(time.Second, sitewf.Heartbeat{Health: healthy})
+		h.heartbeat(time.Minute, sitewf.Heartbeat{Health: degraded})
+		h.runFor(2 * time.Minute)
+
+		require.Len(t, h.prunes, 6, "three attempts for each of the two writes")
+		require.Equal(t, degraded.Checks, h.records[len(h.records)-1].status.Health)
 	})
 
 	t.Run("continue-as-new carries the health and the last prune", func(t *testing.T) {

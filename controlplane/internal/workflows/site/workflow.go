@@ -51,9 +51,16 @@ const (
 	errTypeInvalidHealth = "InvalidHealth"
 )
 
-// activityOptions are the options every activity of the workflow starts
-// from.
-var activityOptions = workflow.ActivityOptions{StartToCloseTimeout: activityTimeout}
+var (
+	// activityOptions are the options every activity of the workflow starts
+	// from.
+	activityOptions = workflow.ActivityOptions{StartToCloseTimeout: activityTimeout}
+
+	// pruneRetries bounds the prune's attempts. Pruning can wait a day, so a
+	// failing prune gives up after a few tries rather than holding up the
+	// site's next write; the next write tries it again.
+	pruneRetries = &temporal.RetryPolicy{MaximumAttempts: 3}
+)
 
 type (
 	// State is the site's last reported status, carried across
@@ -300,7 +307,10 @@ func (r *run) record(ctx workflow.Context, a *Activities, accountID, siteID stri
 	r.state.WrittenHealth = st.Health
 
 	if now.Sub(r.state.LastPrunedAt) >= pruneEvery {
-		err := workflow.ExecuteActivity(ctx, a.PruneSiteHealthEvents, accountID, siteID,
+		pruneOpts := activityOptions
+		pruneOpts.RetryPolicy = pruneRetries
+		pruneCtx := workflow.WithActivityOptions(ctx, pruneOpts)
+		err := workflow.ExecuteActivity(pruneCtx, a.PruneSiteHealthEvents, accountID, siteID,
 			now.Add(-retainHealthEvents)).Get(ctx, nil)
 		if err != nil {
 			workflow.GetLogger(ctx).Warn("pruning the site's health events; trying again on the next write",
@@ -319,7 +329,9 @@ func (r *run) record(ctx workflow.Context, a *Activities, accountID, siteID stri
 func (r *run) wait(ctx workflow.Context) error {
 	ready := func() bool { return r.dirty || workflow.GetInfo(ctx).GetContinueAsNewSuggested() }
 	for {
-		if r.state.Health == nil || isNoContact(r.state.Health) {
+		// Health that's already unknown, the no contact health included,
+		// has nothing to add by going quiet.
+		if r.state.Health == nil || sitehealth.Overall(r.state.Health) == sitehealth.Unknown {
 			return workflow.Await(ctx, ready)
 		}
 
@@ -349,11 +361,6 @@ func unrecordableHealth() []sitehealth.Check {
 	return []sitehealth.Check{
 		{Name: sitehealth.MonitorCheck, State: sitehealth.Unknown, Reason: "health couldn't be recorded"},
 	}
-}
-
-// isNoContact reports whether health is noContactHealth.
-func isNoContact(health []sitehealth.Check) bool {
-	return len(health) == 1 && health[0].Name == sitehealth.MonitorCheck && health[0].Reason == reasonNoContact
 }
 
 // awaitHandlers waits for every update handler to finish, which the workflow
