@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/pseudomuto/tmprl-connector/internal/sitehealth"
@@ -122,4 +124,38 @@ func TestRelayHealth(t *testing.T) {
 			require.Equal(t, tt.wantReason, cond.Reason)
 		})
 	}
+}
+
+func TestRelayHealthBoundsTheRead(t *testing.T) {
+	t.Parallel()
+
+	site := &v1alpha1.Site{
+		Name: "relay-hung",
+		Spec: v1alpha1.SiteSpec{
+			CredentialsSecretName: "s",
+			Temporal:              &v1alpha1.SiteTemporal{HostPort: "t:7233"},
+			Monitoring:            &v1alpha1.SiteMonitoring{Enabled: true},
+		},
+	}
+
+	// A cache that never syncs (say the operator can't list SiteHealths)
+	// blocks until the context ends.
+	hung := interceptor.NewClient(k8sClient, interceptor.Funcs{
+		Get: func(ctx context.Context, _ client.WithWatch, _ client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	start := time.Now()
+	got, cond, sent := sites.RelayHealth(ctx, hung, site, 30*time.Second, time.Now())
+
+	require.Less(t, time.Since(start), 10*time.Second, "the read must give up well before the caller's deadline")
+	require.True(t, sent)
+	require.Equal(t, []sitehealth.Check{
+		{Name: sitehealth.MonitorCheck, State: sitehealth.Unknown, Reason: "monitor not reporting"},
+	}, got.Checks)
+	require.Equal(t, v1alpha1.ReasonMonitorNotReporting, cond.Reason)
 }

@@ -20,6 +20,12 @@ const (
 	// relayed; older ones are reported as the monitor being stale.
 	monitorStaleAfter = time.Minute
 
+	// readTimeout bounds reading a Site's SiteHealth. The first read starts
+	// a cache informer and waits for it to sync, which never happens if the
+	// operator can't list SiteHealths (RBAC out of step with the image), and
+	// one stuck read would hold up every Site's heartbeat.
+	readTimeout = 5 * time.Second
+
 	reasonMonitorStale        = "monitor stale"
 	reasonMonitorNotReporting = "monitor not reporting"
 )
@@ -61,8 +67,11 @@ func relayHealth(ctx context.Context, c client.Reader, site *v1alpha1.Site, inte
 // condition's reason and message.
 func monitorHealth(ctx context.Context, c client.Reader, site *v1alpha1.Site,
 	now time.Time) (*dataplane.HeartbeatHealth, string, string) {
+	readCtx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+
 	var sh v1alpha1.SiteHealth
-	err := c.Get(ctx, types.NamespacedName{Name: site.Name}, &sh)
+	err := c.Get(readCtx, types.NamespacedName{Name: site.Name}, &sh)
 	switch {
 	case err != nil && !apierrors.IsNotFound(err):
 		log.FromContext(ctx).Error(err, "reading the site's SiteHealth")
