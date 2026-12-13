@@ -316,7 +316,7 @@ func (r *Reconciler) sitesForIdentity(ctx context.Context, o client.Object) []re
 // sourceName is the Temporal credentials Secret site wants copied, or empty
 // when it wants no copy.
 func sourceName(site *v1alpha1.Site) string {
-	if site.Spec.Monitoring == nil || !site.Spec.Monitoring.Enabled || site.Spec.Temporal == nil {
+	if !site.Monitored() {
 		return ""
 	}
 	return site.Spec.Temporal.CredentialsSecretName

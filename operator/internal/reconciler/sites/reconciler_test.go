@@ -5,8 +5,6 @@ import (
 	"crypto/tls"
 	"encoding/pem"
 	"errors"
-	"github.com/pseudomuto/tmprl-connector/internal/sitehealth"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,8 +20,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/pseudomuto/tmprl-connector/internal/identity/identitytest"
+	"github.com/pseudomuto/tmprl-connector/internal/sitehealth"
 	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/dataplane"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/sites"
@@ -955,4 +955,88 @@ func TestReconcilerRelaysSiteHealth(t *testing.T) {
 		}
 		return false
 	}, 10*time.Second, 50*time.Millisecond, "no heartbeat carried the site's health")
+}
+
+func TestReconcilerMonitoringCondition(t *testing.T) {
+	t.Parallel()
+
+	monitoredSite := func(t *testing.T, name string, observedAgo time.Duration) *v1alpha1.Site {
+		t.Helper()
+
+		createSecret(t, name+"-tls", newIssuing(t).IssueSite(t, "acmeco", name))
+		site := &v1alpha1.Site{
+			Name: name,
+			Spec: v1alpha1.SiteSpec{
+				CredentialsSecretName: name + "-tls",
+				Temporal:              &v1alpha1.SiteTemporal{HostPort: "t:7233"},
+				Monitoring:            &v1alpha1.SiteMonitoring{Enabled: true},
+			},
+		}
+		require.NoError(t, k8sClient.Create(t.Context(), site))
+		t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), site) })
+
+		sh := &v1alpha1.SiteHealth{Name: name}
+		require.NoError(t, controllerutil.SetControllerReference(site, sh, k8sClient.Scheme()))
+		require.NoError(t, k8sClient.Create(t.Context(), sh))
+		t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), sh) })
+		observed := metav1.NewTime(time.Now().Add(-observedAgo))
+		sh.Status = v1alpha1.SiteHealthStatus{ObservedTime: &observed, Checks: []v1alpha1.SiteHealthCheck{
+			{Name: "frontend", State: "HEALTHY", LastTransitionTime: observed},
+		}}
+		require.NoError(t, k8sClient.Status().Update(t.Context(), sh))
+		return site
+	}
+
+	t.Run("a stale SiteHealth still heartbeats, relaying the monitor as stale", func(t *testing.T) {
+		t.Parallel()
+
+		site := monitoredSite(t, "stale-health", 5*time.Minute)
+		got := waitForCondition(t, site.Name, v1alpha1.ConditionMonitoring, metav1.ConditionFalse,
+			v1alpha1.ReasonMonitorStale)
+		requireCondition(t, got, v1alpha1.ConditionHeartbeating, metav1.ConditionTrue, v1alpha1.ReasonHeartbeating)
+		require.Eventually(t, func() bool {
+			for _, c := range fakeDP.heartbeatsFor(site.Name) {
+				if c.health != nil && c.health.Checks[0].Reason == "monitor stale" {
+					return true
+				}
+			}
+			return false
+		}, 10*time.Second, 50*time.Millisecond)
+	})
+
+	t.Run("turning monitoring off removes the condition", func(t *testing.T) {
+		t.Parallel()
+
+		site := monitoredSite(t, "monitoring-turned-off", 0)
+		waitForCondition(t, site.Name, v1alpha1.ConditionMonitoring, metav1.ConditionTrue,
+			v1alpha1.ReasonMonitorReporting)
+
+		require.Eventually(t, func() bool {
+			var cur v1alpha1.Site
+			if err := k8sClient.Get(t.Context(), client.ObjectKeyFromObject(site), &cur); err != nil {
+				return false
+			}
+			cur.Spec.Monitoring.Enabled = false
+			return k8sClient.Update(t.Context(), &cur) == nil
+		}, 10*time.Second, 50*time.Millisecond)
+		require.Eventually(t, func() bool {
+			var cur v1alpha1.Site
+			return k8sClient.Get(t.Context(), client.ObjectKeyFromObject(site), &cur) == nil &&
+				meta.FindStatusCondition(cur.Status.Conditions, v1alpha1.ConditionMonitoring) == nil
+		}, 10*time.Second, 50*time.Millisecond)
+	})
+
+	t.Run("credentials that break remove the condition, since no heartbeat relays anything", func(t *testing.T) {
+		t.Parallel()
+
+		site := monitoredSite(t, "creds-break", 0)
+		waitForCondition(t, site.Name, v1alpha1.ConditionMonitoring, metav1.ConditionTrue,
+			v1alpha1.ReasonMonitorReporting)
+
+		secret := &corev1.Secret{Namespace: namespace, Name: site.Spec.CredentialsSecretName}
+		require.NoError(t, k8sClient.Delete(t.Context(), secret))
+		got := waitForCondition(t, site.Name, v1alpha1.ConditionReady, metav1.ConditionFalse,
+			v1alpha1.ReasonCredentialsInvalid)
+		require.Nil(t, meta.FindStatusCondition(got.Status.Conditions, v1alpha1.ConditionMonitoring))
+	})
 }

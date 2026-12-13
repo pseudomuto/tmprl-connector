@@ -175,7 +175,7 @@ func (r *Reconciler) site(ctx context.Context, name string) (*v1alpha1.Site, boo
 		}
 		return nil, false, fmt.Errorf("reading site %s: %w", name, err)
 	}
-	monitored := site.Spec.Monitoring != nil && site.Spec.Monitoring.Enabled && site.Spec.Temporal != nil
+	monitored := site.Monitored()
 	return &site, monitored, nil
 }
 

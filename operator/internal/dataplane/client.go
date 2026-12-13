@@ -172,6 +172,11 @@ func (c *Client) Close() error {
 // cancel. The error is the data plane's gRPC status error.
 func (c *Client) Heartbeat(ctx context.Context, site string, creds *Credentials, operatorVersion string,
 	tasks HeartbeatTasks, health *HeartbeatHealth) (*HeartbeatResult, error) {
+	wireHealth, err := health.proto()
+	if err != nil {
+		return nil, err
+	}
+
 	conn, err := c.conn(site, creds)
 	if err != nil {
 		return nil, err
@@ -184,7 +189,7 @@ func (c *Client) Heartbeat(ctx context.Context, site string, creds *Credentials,
 		OperatorVersion: &operatorVersion,
 		TasksEnabled:    &tasks.Enabled,
 		AllowedImages:   tasks.AllowedImages,
-		Health:          health.proto(),
+		Health:          wireHealth,
 	}.Build())
 	if err != nil {
 		return nil, err
@@ -316,18 +321,24 @@ func (c *Client) conn(site string, creds *Credentials) (*grpc.ClientConn, error)
 	return conn, nil
 }
 
-// proto is h on the wire, or nil (no health) when h is nil.
-func (h *HeartbeatHealth) proto() *statusv1.SiteHealth {
+// proto is h on the wire, or nil (no health) when h is nil. A state with no
+// wire form is an error rather than UNSPECIFIED, which the data plane would
+// refuse along with the whole heartbeat.
+func (h *HeartbeatHealth) proto() (*statusv1.SiteHealth, error) {
 	if h == nil {
-		return nil
+		return nil, nil
 	}
 	checks := make([]*statusv1.SiteHealth_Check, 0, len(h.Checks))
 	for _, c := range h.Checks {
+		state, ok := healthStates[c.State]
+		if !ok {
+			return nil, fmt.Errorf("can't send site health: check %q has an unknown state %q", c.Name, c.State)
+		}
 		checks = append(checks, statusv1.SiteHealth_Check_builder{
 			Name:   &c.Name,
-			State:  healthStates[c.State].Enum(),
+			State:  state.Enum(),
 			Reason: &c.Reason,
 		}.Build())
 	}
-	return statusv1.SiteHealth_builder{Age: durationpb.New(h.Age), Checks: checks}.Build()
+	return statusv1.SiteHealth_builder{Age: durationpb.New(h.Age), Checks: checks}.Build(), nil
 }

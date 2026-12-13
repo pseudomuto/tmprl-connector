@@ -635,6 +635,22 @@ func TestClientHeartbeatsHealth(t *testing.T) {
 		require.Nil(t, calls[0].health)
 	})
 
+	t.Run("a state the client can't map is refused before anything is sent", func(t *testing.T) {
+		t.Parallel()
+
+		srv := startServer(t, "")
+		client := newClient(t, srv)
+		_, err := client.Heartbeat(t.Context(), "acme", siteCredentials(t, srv.env, "acme", "1"), "v1",
+			dataplane.HeartbeatTasks{}, &dataplane.HeartbeatHealth{Checks: []sitehealth.Check{
+				{Name: "frontend", State: "OK"},
+			}})
+		// Refused by the client itself, not the data plane's validation.
+		require.ErrorContains(t, err, "can't send site health")
+		_, isStatus := status.FromError(err)
+		require.False(t, isStatus, "the data plane shouldn't have been called: %v", err)
+		require.Empty(t, srv.status.heartbeats())
+	})
+
 	t.Run("every sitehealth state maps to a wire state", func(t *testing.T) {
 		t.Parallel()
 

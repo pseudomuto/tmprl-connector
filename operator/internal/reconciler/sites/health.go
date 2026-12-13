@@ -26,6 +26,12 @@ const (
 	// one stuck read would hold up every Site's heartbeat.
 	readTimeout = 5 * time.Second
 
+	// futureSlack is how far in the future the monitor's results may be
+	// stamped (its node's clock ahead of the operator's) and still count;
+	// further, and they'd keep a dead monitor's results fresh past
+	// monitorStaleAfter, so they're treated as not reporting.
+	futureSlack = 30 * time.Second
+
 	reasonMonitorStale        = "monitor stale"
 	reasonMonitorNotReporting = "monitor not reporting"
 )
@@ -34,13 +40,15 @@ const (
 // how often the Site heartbeats and the time now. It returns the health to
 // send, the Monitoring condition to set, and false when monitoring is off,
 // in which case there's nothing to send and the condition goes. It relays
-// only a SiteHealth the Site controls, so nothing else can speak for the
-// site's health, and it never sends health sitehealth would refuse: what it
-// can't relay, it reports as the monitor not reporting, so a bad SiteHealth
-// never fails the heartbeat.
+// only a SiteHealth the Site controls, which limits who can speak for the
+// site's health to those who can write SiteHealths (the monitor and cluster
+// admins; a controller reference can be set by anyone with create), and it
+// never sends health sitehealth would refuse: what it can't relay, it
+// reports as the monitor not reporting, so a bad SiteHealth never fails the
+// heartbeat.
 func relayHealth(ctx context.Context, c client.Reader, site *v1alpha1.Site, interval time.Duration,
 	now time.Time) (*dataplane.HeartbeatHealth, metav1.Condition, bool) {
-	if site.Spec.Monitoring == nil || !site.Spec.Monitoring.Enabled || site.Spec.Temporal == nil {
+	if !site.Monitored() {
 		return nil, metav1.Condition{}, false
 	}
 
@@ -55,10 +63,18 @@ func relayHealth(ctx context.Context, c client.Reader, site *v1alpha1.Site, inte
 	if reason == v1alpha1.ReasonMonitorReporting {
 		cond.Status = metav1.ConditionTrue
 	}
+	// A slow heartbeat matters when the monitor is reporting; when it isn't,
+	// that's the bigger problem, so its reason stays and the warning joins
+	// the message.
+	const slow = "spec.heartbeatInterval is over a minute, so the control plane reads the relayed health as stale"
 	if interval > monitorStaleAfter {
-		cond.Status = metav1.ConditionFalse
-		cond.Reason = v1alpha1.ReasonSlowHeartbeat
-		cond.Message = "spec.heartbeatInterval is over a minute, so the control plane reads the relayed health as stale"
+		if reason == v1alpha1.ReasonMonitorReporting {
+			cond.Status = metav1.ConditionFalse
+			cond.Reason = v1alpha1.ReasonSlowHeartbeat
+			cond.Message = slow
+		} else {
+			cond.Message += "; " + slow
+		}
 	}
 	return health, cond, true
 }
@@ -85,6 +101,10 @@ func monitorHealth(ctx context.Context, c client.Reader, site *v1alpha1.Site,
 			"the monitor hasn't reported any results yet"
 	}
 
+	if sh.Status.ObservedTime.After(now.Add(futureSlack)) {
+		return monitorOnly(0, reasonMonitorNotReporting), v1alpha1.ReasonMonitorNotReporting,
+			"the monitor's results are stamped in the future; check the clocks of the monitor's node and the operator's"
+	}
 	age := max(now.Sub(sh.Status.ObservedTime.Time), 0)
 	if age > monitorStaleAfter {
 		return monitorOnly(age, reasonMonitorStale), v1alpha1.ReasonMonitorStale,

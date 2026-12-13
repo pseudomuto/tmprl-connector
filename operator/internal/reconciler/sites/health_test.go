@@ -2,6 +2,7 @@ package sites_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -44,6 +45,8 @@ func TestRelayHealth(t *testing.T) {
 		want       *dataplane.HeartbeatHealth
 		wantReason string
 		wantStatus metav1.ConditionStatus
+		// wantMessage is a substring the condition's message must have.
+		wantMessage string
 	}{
 		{name: "monitoring off sends nothing", monitoring: false, health: &health{controlled: true, observed: ago(0), checks: healthy}},
 		{name: "no SiteHealth isn't reporting", monitoring: true, wantSent: true, want: notReporting,
@@ -72,6 +75,19 @@ func TestRelayHealth(t *testing.T) {
 			wantSent: true, want: &dataplane.HeartbeatHealth{Age: 61 * time.Second, Checks: []sitehealth.Check{
 				{Name: sitehealth.MonitorCheck, State: sitehealth.Unknown, Reason: "monitor stale"}}},
 			wantReason: v1alpha1.ReasonMonitorStale, wantStatus: metav1.ConditionFalse},
+		{name: "results stamped well in the future aren't reporting", monitoring: true,
+			health: &health{controlled: true, observed: ago(-31 * time.Second), checks: healthy}, wantSent: true,
+			want: notReporting, wantReason: v1alpha1.ReasonMonitorNotReporting, wantStatus: metav1.ConditionFalse},
+		{name: "results stamped slightly in the future are relayed", monitoring: true,
+			health:   &health{controlled: true, observed: ago(-5 * time.Second), checks: healthy},
+			wantSent: true, want: &dataplane.HeartbeatHealth{Age: 0, Checks: []sitehealth.Check{
+				{Name: "frontend", State: sitehealth.Healthy, Reason: "frontend is answering"}}},
+			wantReason: v1alpha1.ReasonMonitorReporting, wantStatus: metav1.ConditionTrue},
+		{name: "a slow heartbeat doesn't hide a stale monitor", monitoring: true, interval: 61 * time.Second,
+			health:   &health{controlled: true, observed: ago(90 * time.Second), checks: healthy},
+			wantSent: true, want: &dataplane.HeartbeatHealth{Age: 90 * time.Second, Checks: []sitehealth.Check{
+				{Name: sitehealth.MonitorCheck, State: sitehealth.Unknown, Reason: "monitor stale"}}},
+			wantReason: v1alpha1.ReasonMonitorStale, wantStatus: metav1.ConditionFalse, wantMessage: "heartbeatInterval"},
 		{name: "a heartbeat interval over 60s is slow", monitoring: true, interval: 61 * time.Second,
 			health:   &health{controlled: true, observed: ago(5 * time.Second), checks: healthy},
 			wantSent: true, want: &dataplane.HeartbeatHealth{Age: 5 * time.Second, Checks: []sitehealth.Check{
@@ -122,8 +138,33 @@ func TestRelayHealth(t *testing.T) {
 			require.Equal(t, v1alpha1.ConditionMonitoring, cond.Type)
 			require.Equal(t, tt.wantStatus, cond.Status)
 			require.Equal(t, tt.wantReason, cond.Reason)
+			require.Contains(t, cond.Message, tt.wantMessage)
 		})
 	}
+}
+
+func TestRelayHealthReadError(t *testing.T) {
+	t.Parallel()
+
+	site := &v1alpha1.Site{
+		Name: "relay-read-error",
+		Spec: v1alpha1.SiteSpec{
+			CredentialsSecretName: "s",
+			Temporal:              &v1alpha1.SiteTemporal{HostPort: "t:7233"},
+			Monitoring:            &v1alpha1.SiteMonitoring{Enabled: true},
+		},
+	}
+	failing := interceptor.NewClient(k8sClient, interceptor.Funcs{
+		Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+			return errors.New("forbidden")
+		},
+	})
+
+	got, cond, sent := sites.RelayHealth(t.Context(), failing, site, 30*time.Second, time.Now())
+	require.True(t, sent)
+	require.Equal(t, sitehealth.MonitorCheck, got.Checks[0].Name)
+	require.Equal(t, v1alpha1.ReasonMonitorNotReporting, cond.Reason)
+	require.Contains(t, cond.Message, "couldn't be read")
 }
 
 func TestRelayHealthBoundsTheRead(t *testing.T) {

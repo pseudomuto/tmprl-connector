@@ -311,3 +311,11 @@ type (
 		Items []Site `json:"items"`
 	}
 )
+
+// Monitored reports whether the site health monitor checks this Site:
+// spec.monitoring is enabled and spec.temporal says how to reach its
+// cluster. The monitor, the operator's credentials copy, and its heartbeat
+// relay all go by it.
+func (s *Site) Monitored() bool {
+	return s.Spec.Monitoring != nil && s.Spec.Monitoring.Enabled && s.Spec.Temporal != nil
+}

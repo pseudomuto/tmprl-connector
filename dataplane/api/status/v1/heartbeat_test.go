@@ -83,6 +83,8 @@ func TestHeartbeatRequestValidation(t *testing.T) {
 			wantErr: true, field: "health"},
 		{name: "no check name", req: withHealth(durationpb.New(0), status.SiteHealth_Check_builder{
 			State: status.HealthState_HEALTH_STATE_HEALTHY.Enum()}.Build()), wantErr: true, field: "health"},
+		{name: "an empty check name", req: withHealth(durationpb.New(0), check("", status.HealthState_HEALTH_STATE_HEALTHY, "")),
+			wantErr: true, field: "health"},
 		{name: "an unspecified state", req: withHealth(durationpb.New(0), check("frontend", status.HealthState_HEALTH_STATE_UNSPECIFIED, "")),
 			wantErr: true, field: "health"},
 		{name: "no state", req: withHealth(durationpb.New(0), status.SiteHealth_Check_builder{Name: new("frontend")}.Build()),

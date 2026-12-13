@@ -113,8 +113,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	case err != nil:
 		setReady(&site, metav1.ConditionFalse, v1alpha1.ReasonCredentialsInvalid, err.Error())
+		// No heartbeat goes out, so nothing is relayed: don't keep claiming
+		// whatever the last one said.
+		meta.RemoveStatusCondition(&site.Status.Conditions, v1alpha1.ConditionMonitoring)
 	case creds.SiteID != site.Name:
 		site.Status.AccountID = creds.AccountID
+		meta.RemoveStatusCondition(&site.Status.Conditions, v1alpha1.ConditionMonitoring)
 		setReady(&site, metav1.ConditionFalse, v1alpha1.ReasonSiteMismatch, fmt.Sprintf(
 			"the certificate in Secret %s/%s is for site %q, not %q",
 			r.Namespace, site.Spec.CredentialsSecretName, creds.SiteID, site.Name))
