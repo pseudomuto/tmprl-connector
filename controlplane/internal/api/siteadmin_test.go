@@ -189,8 +189,8 @@ func TestSiteAdminListsSiteHealth(t *testing.T) {
 		require.NotEmpty(t, events.GetNextPageToken(), "an events token to send where it doesn't belong")
 
 		for name, token := range map[string]string{
-			"an events token":   events.GetNextPageToken(),
-			"not base64":        "not-a-token",
+			"an events token":    events.GetNextPageToken(),
+			"not base64":         "not-a-token",
 			"an invalid account": base64.RawURLEncoding.EncodeToString([]byte("Acme/edge-1")),
 		} {
 			_, err := s.client.ListSiteHealth(s.admin, siteadmin.ListSiteHealthRequest_builder{
