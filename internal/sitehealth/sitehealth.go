@@ -116,6 +116,25 @@ func Validate(checks []Check) error {
 	return nil
 }
 
+// SameStates reports whether a and b hold the same checks in the same
+// states, whatever their order and reasons: whether a change between them is
+// one to record. nil means monitoring is off, so it's the same only as nil.
+func SameStates(a, b []Check) bool {
+	if (a == nil) != (b == nil) || len(a) != len(b) {
+		return false
+	}
+	states := make(map[string]State, len(a))
+	for _, c := range a {
+		states[c.Name] = c.State
+	}
+	for _, c := range b {
+		if s, ok := states[c.Name]; !ok || s != c.State {
+			return false
+		}
+	}
+	return true
+}
+
 // Valid reports whether s is one of States.
 func (s State) Valid() bool {
 	return severity(s) >= 0

@@ -11,6 +11,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
+	"github.com/pseudomuto/tmprl-connector/internal/sitehealth"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/sitewf"
 )
 
@@ -32,6 +33,22 @@ const (
 	// contact time waits for its write, so steady heartbeats cost at most one
 	// write a minute.
 	contactInterval = time.Minute
+
+	// noContactAfter is how long a site that reports health may go without a
+	// heartbeat before the workflow records it as out of contact.
+	noContactAfter = 3 * time.Minute
+
+	// retainHealthEvents is how long a site's health events are kept, and
+	// pruneEvery how often the workflow prunes older ones.
+	retainHealthEvents = 90 * 24 * time.Hour
+	pruneEvery         = 24 * time.Hour
+
+	// reasonNoContact is the reason of the health recorded for a quiet site.
+	reasonNoContact = "no contact"
+
+	// errTypeInvalidHealth is the application error type RecordSiteStatus
+	// fails with when the store refuses the health.
+	errTypeInvalidHealth = "InvalidHealth"
 )
 
 // activityOptions are the options every activity of the workflow starts
@@ -50,6 +67,12 @@ type (
 		OperatorVersion      string
 		TasksEnabled         bool
 		AllowedImages        []string
+		// Health is the site's latest health, nil while monitoring is off;
+		// WrittenHealth is the health last written to the store.
+		Health        []sitehealth.Check
+		WrittenHealth []sitehealth.Check
+		// LastPrunedAt is when the site's old health events were last pruned.
+		LastPrunedAt time.Time
 	}
 
 	// run is one run of a site's workflow. The workflow's coroutines never run
@@ -105,9 +128,7 @@ func Workflow(ctx workflow.Context, state *State) error {
 	r.checked = true
 
 	for r.exists {
-		if err := workflow.Await(ctx, func() bool {
-			return r.dirty || workflow.GetInfo(ctx).GetContinueAsNewSuggested()
-		}); err != nil {
+		if err := r.wait(ctx); err != nil {
 			return err
 		}
 
@@ -181,12 +202,21 @@ func (r *run) heartbeat(ctx workflow.Context, hb sitewf.Heartbeat) (sitewf.Heart
 		!slices.Equal(hb.AllowedImages, r.state.AllowedImages)
 	changed := tasksChanged || hb.OperatorVersion != r.state.OperatorVersion
 
+	var health []sitehealth.Check
+	if hb.Health != nil {
+		health = hb.Health.Checks
+	}
+	// A health change is written at once; new reasons alone wait for the
+	// next contact write.
+	healthChanged := !sitehealth.SameStates(health, r.state.WrittenHealth)
+
 	r.state.LastContactAt = now
 	r.state.OperatorVersion = hb.OperatorVersion
 	r.state.TasksEnabled = hb.TasksEnabled
 	r.state.AllowedImages = hb.AllowedImages
+	r.state.Health = health
 
-	if changed || now.Sub(r.state.LastWrittenContactAt) >= contactInterval {
+	if changed || healthChanged || now.Sub(r.state.LastWrittenContactAt) >= contactInterval {
 		r.dirty = true
 	}
 
@@ -213,17 +243,31 @@ func (r *run) heartbeat(ctx workflow.Context, hb sitewf.Heartbeat) (sitewf.Heart
 // exists clears r.exists rather than failing the workflow.
 func (r *run) record(ctx workflow.Context, a *Activities, accountID, siteID string) error {
 	r.dirty = false
+	now := workflow.Now(ctx)
 	st := store.SiteStatus{
 		LastContactAt:   r.state.LastContactAt,
 		OperatorVersion: r.state.OperatorVersion,
 		TasksEnabled:    r.state.TasksEnabled,
 		AllowedImages:   slices.Clone(r.state.AllowedImages),
+		Health:          slices.Clone(r.state.Health),
+		HealthAt:        now,
 	}
 
 	err := workflow.ExecuteActivity(ctx, a.RecordSiteStatus, accountID, siteID, st).Get(ctx, nil)
-	if appErr, ok := errors.AsType[*temporal.ApplicationError](err); ok && appErr.Type() == sitewf.ErrTypeUnknownSite {
-		r.exists = false
-		return nil
+	if appErr, ok := errors.AsType[*temporal.ApplicationError](err); ok {
+		switch appErr.Type() {
+		case sitewf.ErrTypeUnknownSite:
+			r.exists = false
+			return nil
+		case errTypeInvalidHealth:
+			// The data plane validates health, so this only comes from a
+			// forged call: keep the health last written and write again.
+			workflow.GetLogger(ctx).Warn("the store refused the site's health; keeping the last written health",
+				"error", appErr.Error())
+			r.state.Health = slices.Clone(r.state.WrittenHealth)
+			r.dirty = true
+			return nil
+		}
 	}
 
 	if err != nil {
@@ -231,8 +275,55 @@ func (r *run) record(ctx workflow.Context, a *Activities, accountID, siteID stri
 	}
 
 	r.state.LastWrittenContactAt = st.LastContactAt
+	r.state.WrittenHealth = st.Health
+
+	if now.Sub(r.state.LastPrunedAt) >= pruneEvery {
+		err := workflow.ExecuteActivity(ctx, a.PruneSiteHealthEvents, accountID, siteID,
+			now.Add(-retainHealthEvents)).Get(ctx, nil)
+		if err != nil {
+			workflow.GetLogger(ctx).Warn("pruning the site's health events; trying again on the next write",
+				"error", err.Error())
+		} else {
+			r.state.LastPrunedAt = now
+		}
+	}
 
 	return nil
+}
+
+// wait blocks until there's something to write or the run should continue
+// as new. While the site reports health, it also wakes once the site has
+// been quiet for noContactAfter, and records that.
+func (r *run) wait(ctx workflow.Context) error {
+	ready := func() bool { return r.dirty || workflow.GetInfo(ctx).GetContinueAsNewSuggested() }
+	for {
+		if r.state.Health == nil || isNoContact(r.state.Health) {
+			return workflow.Await(ctx, ready)
+		}
+
+		left := r.state.LastContactAt.Add(noContactAfter).Sub(workflow.Now(ctx))
+		if left <= 0 {
+			r.state.Health = noContactHealth()
+			r.dirty = true
+			return nil
+		}
+		ok, err := workflow.AwaitWithTimeout(ctx, left, ready)
+		if err != nil || ok {
+			return err
+		}
+		// Timed out, but a heartbeat may have arrived without anything to
+		// write: the next pass measures from its contact.
+	}
+}
+
+// noContactHealth is the health recorded for a site that went quiet.
+func noContactHealth() []sitehealth.Check {
+	return []sitehealth.Check{{Name: sitehealth.MonitorCheck, State: sitehealth.Unknown, Reason: reasonNoContact}}
+}
+
+// isNoContact reports whether health is noContactHealth.
+func isNoContact(health []sitehealth.Check) bool {
+	return len(health) == 1 && health[0].Name == sitehealth.MonitorCheck && health[0].Reason == reasonNoContact
 }
 
 // awaitHandlers waits for every update handler to finish, which the workflow

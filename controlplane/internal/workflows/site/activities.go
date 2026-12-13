@@ -141,10 +141,22 @@ func (a *Activities) SiteExists(ctx context.Context, accountID, siteID string) (
 // type sitewf.ErrTypeUnknownSite, since retrying can't bring the site back.
 func (a *Activities) RecordSiteStatus(ctx context.Context, accountID, siteID string, st store.SiteStatus) error {
 	err := a.Store.RecordSiteStatus(ctx, accountID, siteID, st)
-	if errors.Is(err, store.ErrNotFound) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
 		return temporal.NewNonRetryableApplicationError(err.Error(), sitewf.ErrTypeUnknownSite, err)
+	case errors.Is(err, store.ErrInvalidHealth):
+		// Retrying can't make it valid, and the workflow falls back on the
+		// health it last wrote.
+		return temporal.NewNonRetryableApplicationError(err.Error(), errTypeInvalidHealth, err)
 	}
 
+	return err
+}
+
+// PruneSiteHealthEvents deletes accountID's site siteID's health events from
+// before before.
+func (a *Activities) PruneSiteHealthEvents(ctx context.Context, accountID, siteID string, before time.Time) error {
+	_, err := a.Store.PruneSiteHealthEvents(ctx, accountID, siteID, before)
 	return err
 }
 

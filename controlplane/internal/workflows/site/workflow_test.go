@@ -18,6 +18,7 @@ import (
 
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/store"
 	"github.com/pseudomuto/tmprl-connector/controlplane/internal/workflows/site"
+	"github.com/pseudomuto/tmprl-connector/internal/sitehealth"
 	"github.com/pseudomuto/tmprl-connector/internal/temporal/sitewf"
 )
 
@@ -35,6 +36,11 @@ type (
 		existsCalls []call
 		records     []call
 		nudges      []call
+		// prunes are the cutoffs PruneSiteHealthEvents got.
+		prunes []time.Time
+		// refuseHealth makes RecordSiteStatus fail as the store does for
+		// invalid health, when it's given exactly these checks.
+		refuseHealth []sitehealth.Check
 		// deliveries is what Deliveries returns, and deliveryCalls the calls
 		// it got.
 		deliveries    sitewf.HeartbeatResult
@@ -99,6 +105,7 @@ func TestWorkflow(t *testing.T) {
 				OperatorVersion: hb.OperatorVersion,
 				TasksEnabled:    hb.TasksEnabled,
 				AllowedImages:   hb.AllowedImages,
+				HealthAt:        first.at,
 			},
 		}, h.records[0])
 		require.Equal(t, []call{{accountID: "acmeco", siteID: "gcp-1"}}, h.existsCalls)
@@ -198,6 +205,7 @@ func TestWorkflow(t *testing.T) {
 			OperatorVersion:      hb.OperatorVersion,
 			TasksEnabled:         hb.TasksEnabled,
 			AllowedImages:        hb.AllowedImages,
+			LastPrunedAt:         first.at,
 		}, state)
 	})
 
@@ -419,6 +427,9 @@ func newHarness(t *testing.T, workflowID string) *harness {
 			h.records = append(h.records, call{accountID: accountID, siteID: siteID, status: st})
 			h.events = append(h.events, "record")
 
+			if h.refuseHealth != nil && sitehealth.SameStates(st.Health, h.refuseHealth) {
+				return temporal.NewNonRetryableApplicationError("invalid site health", "InvalidHealth", nil)
+			}
 			return h.recordErr
 		},
 	).AfterFn(func() time.Duration {
@@ -427,6 +438,16 @@ func newHarness(t *testing.T, workflowID string) *harness {
 
 		return h.recordDelay
 	})
+	env.OnActivity(a.PruneSiteHealthEvents, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(
+		func(_ context.Context, _, _ string, before time.Time) error {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+
+			h.prunes = append(h.prunes, before)
+
+			return nil
+		},
+	)
 	env.OnActivity(a.NudgeTasks, mock.Anything, mock.Anything, mock.Anything).Return(
 		func(_ context.Context, accountID, siteID string) error {
 			h.mu.Lock()
@@ -485,6 +506,12 @@ func (h *harness) run() {
 	h.env.ExecuteWorkflow(sitewf.WorkflowType)
 }
 
+// runFor executes the workflow, canceling it after d.
+func (h *harness) runFor(d time.Duration) {
+	h.env.RegisterDelayedCallback(h.env.CancelWorkflow, d)
+	h.env.ExecuteWorkflow(sitewf.WorkflowType)
+}
+
 // runFrom executes the workflow as if continued from a run that left state,
 // written to the store an hour before the test's start.
 func (h *harness) runFrom(state site.State) {
@@ -513,4 +540,136 @@ func requireUnknownSite(t *testing.T, err error) {
 	appErr, ok := errors.AsType[*temporal.ApplicationError](err)
 	require.True(t, ok, "want an application error, got %v", err)
 	require.Equal(t, sitewf.ErrTypeUnknownSite, appErr.Type())
+}
+
+func TestWorkflowHealth(t *testing.T) {
+	t.Parallel()
+
+	healthy := &sitewf.Health{Checks: []sitehealth.Check{{Name: "frontend", State: sitehealth.Healthy, Reason: "up"}}}
+	withReason := func(reason string) *sitewf.Health {
+		return &sitewf.Health{Checks: []sitehealth.Check{{Name: "frontend", State: sitehealth.Healthy, Reason: reason}}}
+	}
+	degraded := &sitewf.Health{Checks: []sitehealth.Check{{Name: "frontend", State: sitehealth.Degraded, Reason: "slow"}}}
+	noContact := []sitehealth.Check{{Name: sitehealth.MonitorCheck, State: sitehealth.Unknown, Reason: "no contact"}}
+
+	t.Run("a heartbeat's health is recorded when it was observed", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		first := h.heartbeat(time.Second, sitewf.Heartbeat{Health: healthy})
+		h.runFor(time.Minute)
+
+		require.Len(t, h.records, 1)
+		require.Equal(t, healthy.Checks, h.records[0].status.Health)
+		require.Equal(t, first.at, h.records[0].status.HealthAt.UTC())
+	})
+
+	t.Run("health with only new reasons isn't recorded before the next contact write", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.heartbeat(time.Second, sitewf.Heartbeat{Health: withReason("one")})
+		h.heartbeat(10*time.Second, sitewf.Heartbeat{Health: withReason("two")})
+		h.runFor(time.Minute)
+
+		require.Len(t, h.records, 1)
+	})
+
+	t.Run("health appearing, changing a state, or going is recorded at once", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.heartbeat(time.Second, sitewf.Heartbeat{})
+		h.heartbeat(10*time.Second, sitewf.Heartbeat{Health: healthy})
+		h.heartbeat(20*time.Second, sitewf.Heartbeat{Health: degraded})
+		h.heartbeat(30*time.Second, sitewf.Heartbeat{})
+		h.runFor(time.Minute)
+
+		require.Len(t, h.records, 4)
+		require.Nil(t, h.records[0].status.Health)
+		require.Equal(t, healthy.Checks, h.records[1].status.Health)
+		require.Equal(t, degraded.Checks, h.records[2].status.Health)
+		require.Nil(t, h.records[3].status.Health)
+	})
+
+	t.Run("a monitored site that goes quiet records no contact after three minutes, once", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		first := h.heartbeat(time.Second, sitewf.Heartbeat{Health: healthy})
+		h.heartbeat(8*time.Minute, sitewf.Heartbeat{Health: healthy})
+		h.runFor(9 * time.Minute)
+
+		var quiet []call
+		for _, r := range h.records {
+			if sitehealth.SameStates(r.status.Health, noContact) && r.status.Health[0].Reason == "no contact" {
+				quiet = append(quiet, r)
+			}
+		}
+		require.Len(t, quiet, 1)
+		require.Equal(t, first.at.Add(3*time.Minute), quiet[0].status.HealthAt.UTC())
+		require.Equal(t, healthy.Checks, h.records[len(h.records)-1].status.Health,
+			"the next heartbeat records the real health")
+	})
+
+	t.Run("a site without health never records no contact", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.heartbeat(time.Second, sitewf.Heartbeat{})
+		h.runFor(9 * time.Minute)
+
+		require.Len(t, h.records, 1)
+	})
+
+	t.Run("events are pruned at most once a day", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		var beats []*sent
+		for i := range 26 {
+			beats = append(beats, h.heartbeat(time.Duration(i)*time.Hour+time.Second, sitewf.Heartbeat{}))
+		}
+		h.runFor(26 * time.Hour)
+
+		require.Len(t, h.prunes, 2)
+		require.Equal(t, beats[0].at.Add(-90*24*time.Hour), h.prunes[0].UTC())
+		require.Equal(t, beats[24].at.Add(-90*24*time.Hour), h.prunes[1].UTC())
+	})
+
+	t.Run("continue-as-new carries the health and the last prune", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		first := h.heartbeat(time.Second, sitewf.Heartbeat{Health: healthy})
+		h.env.RegisterDelayedCallback(func() { h.env.SetContinueAsNewSuggested(true) }, 10*time.Second)
+		h.runFor(time.Minute)
+
+		canErr, ok := errors.AsType[*workflow.ContinueAsNewError](h.env.GetWorkflowError())
+		require.True(t, ok, "want continue-as-new, got %v", h.env.GetWorkflowError())
+		var state site.State
+		require.NoError(t, converter.GetDefaultDataConverter().FromPayloads(canErr.Input, &state))
+		require.Equal(t, healthy.Checks, state.Health)
+		require.Equal(t, healthy.Checks, state.WrittenHealth)
+		require.Equal(t, first.at, state.LastPrunedAt.UTC())
+	})
+}
+
+func TestWorkflowInvalidHealth(t *testing.T) {
+	t.Parallel()
+
+	t.Run("health the store refuses falls back on the health last written", func(t *testing.T) {
+		t.Parallel()
+
+		good := &sitewf.Health{Checks: []sitehealth.Check{{Name: "frontend", State: sitehealth.Healthy}}}
+		bad := &sitewf.Health{Checks: []sitehealth.Check{{Name: "frontend", State: sitehealth.Degraded}}}
+		h := newHarness(t, sitewf.WorkflowID("acmeco", "gcp-1"))
+		h.refuseHealth = bad.Checks
+		h.heartbeat(time.Second, sitewf.Heartbeat{Health: good})
+		h.heartbeat(10*time.Second, sitewf.Heartbeat{Health: bad})
+		h.runFor(time.Minute)
+
+		require.Len(t, h.records, 3, "the good write, the refused one, and the retry with the last good health")
+		require.Equal(t, good.Checks, h.records[2].status.Health)
+	})
 }

@@ -207,3 +207,34 @@ func repeat(s sitehealth.State, n int) []sitehealth.State {
 	}
 	return out
 }
+
+func TestSameStates(t *testing.T) {
+	t.Parallel()
+
+	a := []sitehealth.Check{{Name: "a", State: sitehealth.Healthy, Reason: "x"}, {Name: "b", State: sitehealth.Degraded}}
+	tests := []struct {
+		name string
+		x, y []sitehealth.Check
+		want bool
+	}{
+		{name: "both nil are the same", want: true},
+		{name: "nil and some checks differ", y: a},
+		{name: "new reasons alone are the same", x: a,
+			y:    []sitehealth.Check{{Name: "b", State: sitehealth.Degraded, Reason: "new"}, {Name: "a", State: sitehealth.Healthy}},
+			want: true},
+		{name: "a changed state differs", x: a,
+			y: []sitehealth.Check{{Name: "a", State: sitehealth.Degraded}, {Name: "b", State: sitehealth.Degraded}}},
+		{name: "a different check differs", x: a,
+			y: []sitehealth.Check{{Name: "a", State: sitehealth.Healthy}, {Name: "c", State: sitehealth.Degraded}}},
+		{name: "an extra check differs", x: a, y: append(a[:2:2], sitehealth.Check{Name: "c", State: sitehealth.Healthy})},
+		{name: "an empty list and nil differ", x: []sitehealth.Check{}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			require.Equal(t, tt.want, sitehealth.SameStates(tt.x, tt.y))
+		})
+	}
+}

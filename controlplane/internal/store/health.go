@@ -125,7 +125,7 @@ func recordHealth(ctx context.Context, q *dbq.Queries, row dbq.Site, st SiteStat
 		return fmt.Errorf("encoding the health of site %q: %w", row.ID, err)
 	}
 	state := sitehealth.Overall(st.Health)
-	changed := prev == nil || prev.State != state || !sameStates(prev.Checks, st.Health)
+	changed := prev == nil || prev.State != state || !sitehealth.SameStates(prev.Checks, st.Health)
 	changedAt := row.HealthChangedAt
 	if changed {
 		changedAt = &st.HealthAt
@@ -161,22 +161,4 @@ func healthFromRow(row dbq.Site) (*SiteHealth, error) {
 		return nil, fmt.Errorf("reading the health of site %q: %w", row.ID, err)
 	}
 	return h, nil
-}
-
-// sameStates reports whether a and b have the same checks in the same
-// states; reasons don't count.
-func sameStates(a, b []sitehealth.Check) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	states := make(map[string]sitehealth.State, len(a))
-	for _, c := range a {
-		states[c.Name] = c.State
-	}
-	for _, c := range b {
-		if s, ok := states[c.Name]; !ok || s != c.State {
-			return false
-		}
-	}
-	return true
 }
