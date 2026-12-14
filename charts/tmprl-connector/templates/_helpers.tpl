@@ -52,8 +52,9 @@ namespace, which holds the site credentials.
 
 {{- /*
 The managed namespaces, comma-joined, or empty when there are none. Each must
-differ from the release namespace (the site credentials), the task namespace,
-and the monitor namespace, and appear once. The operator checks the same at
+be a DNS label, differ from the release namespace (the site credentials), the
+task namespace, the monitor namespace, and the system namespaces (default and
+kube-*), and appear once. The operator checks the same at
 startup (operator/internal/clusters.ValidateNamespaces).
 */ -}}
 {{- define "tmprl-connector.managedNamespaces" -}}
@@ -67,6 +68,9 @@ startup (operator/internal/clusters.ValidateNamespaces).
 {{- end -}}
 {{- if or (gt (len $ns) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $ns)) -}}
 {{- fail (printf "temporal.managedNamespaces: %q isn't a DNS label" $ns) -}}
+{{- end -}}
+{{- if or (eq $ns "default") (hasPrefix "kube-" $ns) -}}
+{{- fail (printf "temporal.managedNamespaces: %q is a system namespace" $ns) -}}
 {{- end -}}
 {{- end -}}
 {{- range $managed -}}

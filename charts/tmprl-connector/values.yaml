@@ -47,7 +47,7 @@ monitor:
 temporal:
   # The namespaces managed Temporal clusters may live in, one cluster each. A
   # Site uses one by listing it in spec.clusters.namespaces. None may be the
-  # release namespace, tasks.namespace, or monitor.namespace. The chart keeps
+  # release namespace, tasks.namespace, monitor.namespace, default, or kube-*. The chart keeps
   # them on `helm uninstall` (helm.sh/resource-policy: keep), so uninstalling
   # never deletes a cluster or its data; delete them yourself when you're done.
   managedNamespaces: []

@@ -3,6 +3,7 @@ package clusters
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/util/validation"
 
@@ -34,9 +35,11 @@ func Owner(sites []v1alpha1.Site, namespace string) (name string, ok bool) {
 
 // ValidateNamespaces checks the operator's managed namespaces: each must be a
 // DNS label, listed once, and none may be the operator's namespace (operatorNS,
-// which holds the site credentials), the task namespace, or the monitor
-// namespace. An empty taskNS or monitorNS means that feature is off and
-// reserves nothing. Positions in errors count from 1.
+// which holds the site credentials), the task namespace, the monitor
+// namespace, or a system namespace (default, or any starting with kube-),
+// since the operator gets write access in every managed namespace. An empty
+// taskNS or monitorNS means that feature is off and reserves nothing.
+// Positions in errors count from 1.
 func ValidateNamespaces(managed []string, operatorNS, taskNS, monitorNS string) error {
 	reserved := map[string]string{operatorNS: "the operator's namespace"}
 	if taskNS != "" {
@@ -57,6 +60,8 @@ func ValidateNamespaces(managed []string, operatorNS, taskNS, monitorNS string) 
 			return fmt.Errorf("managed namespace %q is listed twice", ns)
 		case reserved[ns] != "":
 			return fmt.Errorf("managed namespace %q is %s", ns, reserved[ns])
+		case isSystem(ns):
+			return fmt.Errorf("managed namespace %q is a system namespace", ns)
 		}
 		seen[ns] = true
 	}
@@ -71,4 +76,10 @@ func older(a, b *v1alpha1.Site) bool {
 		return at.Before(bt)
 	}
 	return a.Name < b.Name
+}
+
+// isSystem reports whether ns is one of Kubernetes' own namespaces: default,
+// or any starting with kube- (kube-system, kube-public, kube-node-lease).
+func isSystem(ns string) bool {
+	return ns == "default" || strings.HasPrefix(ns, "kube-")
 }

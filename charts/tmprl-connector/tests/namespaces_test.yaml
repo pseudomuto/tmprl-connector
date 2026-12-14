@@ -106,3 +106,17 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'temporal.managedNamespaces: "Temporal_A" isn''t a DNS label'
+
+  - it: refuses kube-system as a managed namespace
+    set:
+      temporal.managedNamespaces: [kube-system]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'temporal.managedNamespaces: "kube-system" is a system namespace'
+
+  - it: refuses the default namespace as a managed namespace
+    set:
+      temporal.managedNamespaces: [default]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'temporal.managedNamespaces: "default" is a system namespace'

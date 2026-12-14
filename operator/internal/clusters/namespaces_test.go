@@ -62,6 +62,25 @@ func TestValidateNamespaces(t *testing.T) {
 			wantErr: `"tmprl-monitor" is the monitor namespace`,
 		},
 		{
+			name:    "kube-system is refused",
+			managed: []string{"kube-system"}, taskNS: taskNS, monitorNS: monitorNS,
+			wantErr: `"kube-system" is a system namespace`,
+		},
+		{
+			name:    "any kube- namespace is refused",
+			managed: []string{"kube-anything"}, taskNS: taskNS, monitorNS: monitorNS,
+			wantErr: `"kube-anything" is a system namespace`,
+		},
+		{
+			name:    "the default namespace is refused",
+			managed: []string{"temporal-a", "default"}, taskNS: taskNS, monitorNS: monitorNS,
+			wantErr: `"default" is a system namespace`,
+		},
+		{
+			name:    "a name that only contains kube is allowed",
+			managed: []string{"my-kube-temporal"}, taskNS: taskNS, monitorNS: monitorNS,
+		},
+		{
 			name:    "an unset task namespace doesn't reserve anything",
 			managed: []string{"temporal-a"},
 		},

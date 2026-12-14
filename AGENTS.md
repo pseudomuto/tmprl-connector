@@ -376,11 +376,11 @@ maintainer, not a drive-by fix.
   empty source, or the Site deleted). A Secret there that the Site doesn't control is never changed or deleted, even
   with the copy's name. ([ADR-0015](docs/adr/0015-site-health-rides-the-heartbeat.md))
 - Managed Temporal clusters live only in the managed namespaces (`--managed-namespaces`, the chart's
-  `temporal.managedNamespaces`), which are never the operator's own, the task, or the monitor namespace, and never
-  repeat: the operator refuses to start and the chart fails to render otherwise. The chart creates them with
-  `helm.sh/resource-policy: keep`, so `helm uninstall` never deletes a customer's Temporal. The operator's access there
-  is Roles the chart creates, never a ClusterRole or kubebuilder marker. A Site uses one only when its `spec.clusters`
-  lists it and no older Site does (`clusters.Owner`).
+  `temporal.managedNamespaces`), which are never the operator's own, the task, or the monitor namespace, never a system
+  namespace (`default`, `kube-*`), and never repeat: the operator refuses to start and the chart fails to render
+  otherwise. The chart creates them with `helm.sh/resource-policy: keep`, so `helm uninstall` never deletes a customer's
+  Temporal. The operator's access there is Roles the chart creates, never a ClusterRole or kubebuilder marker. A Site
+  uses one only when its `spec.clusters` lists it and no older Site does (`clusters.Owner`).
   ([ADR-0016](docs/adr/0016-managed-temporal-clusters-are-desired-state.md))
 - The operator runs tasks only in its task namespace (`--task-namespace`, the chart's `tasks.namespace`), which is never
   its own namespace, where the site credentials live: the operator refuses to start and the chart fails to render when
