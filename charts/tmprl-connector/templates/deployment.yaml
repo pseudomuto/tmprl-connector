@@ -38,6 +38,9 @@ spec:
             {{- with include "tmprl-connector.monitorNamespace" . }}
             - --monitor-namespace={{ . }}
             {{- end }}
+            {{- with include "tmprl-connector.managedNamespaces" . }}
+            - --managed-namespaces={{ . }}
+            {{- end }}
           env:
             - name: POD_NAMESPACE
               valueFrom:

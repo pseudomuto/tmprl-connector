@@ -9,6 +9,11 @@ set:
     address: dp.example.com:443
 tests:
   - it: runs the manager with leader election and its probe and metrics ports
+    set:
+      tasks:
+        namespace: ""
+      monitor:
+        enabled: false
     asserts:
       - isKind:
           of: Deployment
@@ -45,6 +50,10 @@ tests:
 
   - it: passes the configured ports and leader election to the manager
     set:
+      tasks:
+        namespace: ""
+      monitor:
+        enabled: false
       leaderElect: false
       probes:
         port: 9091
@@ -160,12 +169,44 @@ tests:
           path: spec.template.spec.containers[0].args
           content: --monitor-namespace=tmprl-monitor
 
-  - it: passes no monitor namespace by default
+  - it: passes the chart's task and monitor namespaces by default
     asserts:
-      - notContains:
+      - contains:
           path: spec.template.spec.containers[0].args
-          content: --monitor-namespace=
-          any: true
+          content: --task-namespace=tmprl-controller-tasks
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --monitor-namespace=tmprl-controller-monitoring
+
+  - it: passes no managed namespaces by default
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --leader-elect=true
+            - --health-probe-bind-address=:8081
+            - --metrics-bind-address=:8080
+            - --dataplane-address=dp.example.com:443
+            - --task-namespace=tmprl-controller-tasks
+            - --monitor-namespace=tmprl-controller-monitoring
+
+  - it: passes the managed namespaces to the manager, comma-joined
+    set:
+      temporal:
+        managedNamespaces: [temporal-a, temporal-b]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --managed-namespaces=temporal-a,temporal-b
+
+  - it: refuses an unsafe managed namespace even when the chart doesn't create it
+    set:
+      createNamespaces: false
+      temporal:
+        managedNamespaces: [tmprl-system]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'temporal.managedNamespaces: "tmprl-system" is the release namespace'
 
   - it: refuses a task namespace equal to the release namespace
     set:
@@ -174,3 +215,11 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: tasks.namespace must differ from the release namespace
+
+  - it: renders values from a chart that had no temporal key
+    set:
+      temporal: null
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --managed-namespaces=

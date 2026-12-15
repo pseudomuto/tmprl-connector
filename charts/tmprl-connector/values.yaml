@@ -17,26 +17,40 @@ dataplane:
     secretName: ""
     key: ca.crt
 
+# Create tasks.namespace, monitor.namespace, and temporal.managedNamespaces,
+# each under Pod Security `restricted`. Turn it off if you create them
+# yourself; an existing namespace Helm didn't create makes the install fail.
+createNamespaces: true
+
 # Tasks the control plane sends a Site run as Jobs in this namespace. Empty
 # turns tasks off. It must not be the release namespace, which holds the
-# site credentials; create it (with Pod Security `restricted`) and the task
-# ServiceAccount yourself. The chart gives the operator a Role there for the
-# Tasks, Jobs, and result Secrets it manages.
+# site credentials. Create the task ServiceAccount there yourself. The chart
+# gives the operator a Role there for the Tasks, Jobs, and result Secrets it
+# manages.
 tasks:
-  namespace: ""
+  namespace: tmprl-controller-tasks
 
 # The site health monitor, which checks the Temporal cluster of each Site with
 # spec.monitoring.enabled. The operator copies those Sites' Temporal
 # credentials into monitor.namespace, so the monitor never reads the release
-# namespace, which holds the site credentials. Create the namespace yourself;
-# it must differ from the release namespace and tasks.namespace. The chart
-# gives the operator a Role there for the copies. Disabling the monitor leaves
-# any copies behind, so delete the namespace too.
+# namespace, which holds the site credentials. It must differ from the release
+# namespace and tasks.namespace. The chart gives the operator a Role there for
+# the copies. Disabling the monitor leaves any copies behind, so delete the
+# namespace too.
 monitor:
-  enabled: false
-  namespace: ""
+  enabled: true
+  namespace: tmprl-controller-monitoring
   # The monitor's container resources.
   resources: {}
+
+# Managed Temporal clusters (ADR-0016).
+temporal:
+  # The namespaces managed Temporal clusters may live in, one cluster each. A
+  # Site uses one by listing it in spec.clusters.namespaces. None may be the
+  # release namespace, tasks.namespace, monitor.namespace, default, or kube-*. The chart keeps
+  # them on `helm uninstall` (helm.sh/resource-policy: keep), so uninstalling
+  # never deletes a cluster or its data; delete them yourself when you're done.
+  managedNamespaces: []
 
 leaderElect: true
 

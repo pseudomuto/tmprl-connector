@@ -1,18 +1,10 @@
-# Where the operator runs the sample Site's tasks in the kind environment,
-# deployed by Tilt (see the Tiltfile, which also sets the operator chart's
-# tasks.namespace to it): the namespace, under Pod Security `restricted`,
-# and the ServiceAccount every task Job runs as
-# (operator/config/samples/site.yaml), with the permissions the task kinds
-# declare. noop and get-site-details declare only `update` on Secrets, which a
+# The ServiceAccount every task Job of the sample Site runs as in the kind
+# environment, deployed by Tilt in the operator chart's tasks.namespace
+# (tmprl-tasks, which the chart creates under Pod Security `restricted`),
+# named in operator/config/samples/site.yaml, with the permissions the task
+# kinds declare. noop and get-site-details declare only `update` on Secrets, which a
 # task uses to write its result Secret. Grant it nothing in tmprl-system, which holds the site
 # credentials. Dev only.
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: tmprl-tasks
-  labels:
-    pod-security.kubernetes.io/enforce: restricted
----
 apiVersion: v1
 kind: ServiceAccount
 metadata:

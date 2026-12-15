@@ -38,6 +38,18 @@ func TestSiteValidation(t *testing.T) {
 		return tmp
 	}
 
+	clusters := func(mutate func(*v1alpha1.SiteClusters)) *v1alpha1.SiteClusters {
+		c := &v1alpha1.SiteClusters{
+			Namespaces:    []string{"temporal-a"},
+			AllowedImages: []string{digest("b")},
+			MaxReplicas:   v1alpha1.ClusterReplicas{Frontend: 1, History: 1, Matching: 1, Worker: 1},
+		}
+		if mutate != nil {
+			mutate(c)
+		}
+		return c
+	}
+
 	tests := []struct {
 		name      string
 		site      *v1alpha1.Site
@@ -309,6 +321,45 @@ func TestSiteValidation(t *testing.T) {
 			},
 			wantField: "spec.temporal.prometheus.url",
 		},
+		{
+			name: "minimal cluster limits",
+			site: clusterSite("clusters-ok", clusters(nil)),
+		},
+		{
+			name: "a cluster namespace that isn't a DNS label",
+			site: clusterSite("clusters-bad-ns", clusters(func(c *v1alpha1.SiteClusters) {
+				c.Namespaces = []string{"Bad_NS"}
+			})),
+			wantField: "spec.clusters.namespaces[0]",
+		},
+		{
+			name: "a cluster namespace listed twice",
+			site: clusterSite("clusters-dup-ns", clusters(func(c *v1alpha1.SiteClusters) {
+				c.Namespaces = []string{"temporal-a", "temporal-a"}
+			})),
+			wantField: "spec.clusters.namespaces[1]",
+		},
+		{
+			name: "a cluster image without a digest",
+			site: clusterSite("clusters-no-digest", clusters(func(c *v1alpha1.SiteClusters) {
+				c.AllowedImages = []string{"temporalio/server:1.32.3"}
+			})),
+			wantField: "spec.clusters.allowedImages[0]",
+		},
+		{
+			name: "a replica cap of zero",
+			site: clusterSite("clusters-zero-history", clusters(func(c *v1alpha1.SiteClusters) {
+				c.MaxReplicas.History = 0
+			})),
+			wantField: "spec.clusters.maxReplicas.history",
+		},
+		{
+			name: "a replica cap over 100",
+			site: clusterSite("clusters-big-frontend", clusters(func(c *v1alpha1.SiteClusters) {
+				c.MaxReplicas.Frontend = 101
+			})),
+			wantField: "spec.clusters.maxReplicas.frontend",
+		},
 	}
 
 	for _, tt := range tests {
@@ -342,6 +393,14 @@ func TestSiteDefaultsTheHeartbeatInterval(t *testing.T) {
 	require.NoError(t, k8sClient.Get(t.Context(), client.ObjectKeyFromObject(site), &got))
 	require.NotNil(t, got.Spec.HeartbeatInterval)
 	require.Equal(t, v1alpha1.DefaultHeartbeatInterval, got.Spec.HeartbeatInterval.Duration)
+}
+
+// clusterSite returns a Site named name with the given cluster limits.
+func clusterSite(name string, c *v1alpha1.SiteClusters) *v1alpha1.Site {
+	return &v1alpha1.Site{
+		Name: name,
+		Spec: v1alpha1.SiteSpec{CredentialsSecretName: "s", Clusters: c},
+	}
 }
 
 // manyImages returns n distinct digest-pinned images.
@@ -422,6 +481,26 @@ func TestSiteValidationAsWritten(t *testing.T) {
 				"temporal":              map[string]any{"hostPort": "t:7233", "allowedImages": []any{}},
 			},
 			wantField: "spec.temporal.allowedImages",
+		},
+		{
+			name: "cluster limits with no namespaces are rejected",
+			spec: map[string]any{
+				"credentialsSecretName": "s",
+				"clusters": map[string]any{
+					"namespaces":    []any{},
+					"allowedImages": []any{digest},
+					"maxReplicas":   map[string]any{"frontend": 1, "history": 1, "matching": 1, "worker": 1},
+				},
+			},
+			wantField: "spec.clusters.namespaces",
+		},
+		{
+			name: "cluster limits without replica caps are rejected",
+			spec: map[string]any{
+				"credentialsSecretName": "s",
+				"clusters":              map[string]any{"namespaces": []any{"temporal-a"}, "allowedImages": []any{digest}},
+			},
+			wantField: "spec.clusters.maxReplicas",
 		},
 	}
 

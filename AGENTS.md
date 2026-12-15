@@ -157,6 +157,10 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   `site-health` controller, its hysteresis (`Tracker`), and its checks (`checks`, each a pure function of a `Target`
   returning a state and a fixed reason). It's the only writer of `SiteHealth`.
   ([ADR-0015](docs/adr/0015-site-health-rides-the-heartbeat.md))
+- `operator/internal/clusters` owns the managed namespace rules: which namespaces managed Temporal clusters may live in
+  (`ValidateNamespaces`, checked against the operator's `--managed-namespaces` at startup) and which Site owns each one
+  (`Owner`: the oldest Site whose `spec.clusters` lists it, then the lowest name).
+  ([ADR-0016](docs/adr/0016-managed-temporal-clusters-are-desired-state.md))
 - `operator/internal/reconciler/monitorcreds` keeps the site health monitor's copy of each opted-in Site's Temporal
   credentials (`SecretName`, `site-<name>-temporal`) in the monitor namespace. It's the only writer of those copies.
   ([ADR-0015](docs/adr/0015-site-health-rides-the-heartbeat.md))
@@ -371,6 +375,13 @@ maintainer, not a drive-by fix.
   monitor is long-lived), and deletes it as soon as it isn't wanted (monitoring off, no credentials Secret, a missing or
   empty source, or the Site deleted). A Secret there that the Site doesn't control is never changed or deleted, even
   with the copy's name. ([ADR-0015](docs/adr/0015-site-health-rides-the-heartbeat.md))
+- Managed Temporal clusters live only in the managed namespaces (`--managed-namespaces`, the chart's
+  `temporal.managedNamespaces`), which are never the operator's own, the task, or the monitor namespace, never a system
+  namespace (`default`, `kube-*`), and never repeat: the operator refuses to start and the chart fails to render
+  otherwise. The chart creates them with `helm.sh/resource-policy: keep`, so `helm uninstall` never deletes a customer's
+  Temporal. The operator's access there is Roles the chart creates, never a ClusterRole or kubebuilder marker. A Site
+  uses one only when its `spec.clusters` lists it and no older Site does (`clusters.Owner`).
+  ([ADR-0016](docs/adr/0016-managed-temporal-clusters-are-desired-state.md))
 - The operator runs tasks only in its task namespace (`--task-namespace`, the chart's `tasks.namespace`), which is never
   its own namespace, where the site credentials live: the operator refuses to start and the chart fails to render when
   they're equal. Jobs, result Secrets, Temporal access copies, and `Task`s exist only there, and the operator's access

@@ -4,6 +4,14 @@ templates:
 release:
   name: tmprl-connector
   namespace: tmprl-system
+# Tasks and the monitor are on by default; these tests turn on what they
+# need.
+set:
+  tasks:
+    namespace: ""
+  monitor:
+    enabled: false
+    namespace: ""
 tests:
   - it: grants the manager the rules controller-gen generated
     documentSelector:
@@ -195,7 +203,7 @@ tests:
       - failedTemplate:
           errorPattern: tasks.namespace must differ from the release namespace
 
-  - it: renders no monitor role by default
+  - it: renders no monitor role when monitoring is off
     asserts:
       - hasDocuments:
           count: 6

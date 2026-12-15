@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc/status"
@@ -22,6 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/pseudomuto/tmprl-connector/operator/api/v1alpha1"
+	"github.com/pseudomuto/tmprl-connector/operator/internal/clusters"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/dataplane"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/sitecreds"
 )
@@ -63,6 +66,11 @@ type (
 		// never the operator's own namespace, which holds the site
 		// credentials. Empty disables tasks for every Site.
 		TaskNamespace string
+
+		// ManagedNamespaces are the namespaces managed Temporal clusters may
+		// live in, already checked by clusters.ValidateNamespaces. Empty
+		// disables managed clusters for every Site.
+		ManagedNamespaces []string
 
 		// OperatorVersion is reported with each heartbeat.
 		OperatorVersion string
@@ -106,6 +114,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	var storeErr error
 
 	tasksEnabled := r.setTasksEnabled(&site)
+	if err := r.setClustersEnabled(ctx, &site); err != nil {
+		return ctrl.Result{}, err
+	}
 
 	secret, creds, err := sitecreds.Load(ctx, r.Client, r.Namespace, &site)
 	switch {
@@ -223,6 +234,49 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.sitesForSecret)).
 		Named("site").
 		Complete(r)
+}
+
+// setClustersEnabled sets site's ClustersEnabled condition: whether the
+// operator has managed namespaces, and every namespace site's spec.clusters
+// lists is one of them and owned by site (clusters.Owner). The first
+// namespace that fails, in spec order, is named. Another Site's change
+// shows here at this Site's next reconcile, at the latest its next
+// heartbeat interval: watching other Sites would send extra heartbeats,
+// since every reconcile sends one.
+func (r *Reconciler) setClustersEnabled(ctx context.Context, site *v1alpha1.Site) error {
+	switch {
+	case len(r.ManagedNamespaces) == 0:
+		setCondition(site, v1alpha1.ConditionClustersEnabled, metav1.ConditionFalse,
+			v1alpha1.ReasonNoManagedNamespaces, "the operator has no --managed-namespaces")
+		return nil
+	case site.Spec.Clusters == nil:
+		setCondition(site, v1alpha1.ConditionClustersEnabled, metav1.ConditionFalse, v1alpha1.ReasonNotConfigured,
+			"the Site has no spec.clusters")
+		return nil
+	}
+
+	var all v1alpha1.SiteList
+	if err := r.List(ctx, &all); err != nil {
+		return fmt.Errorf("listing sites to check managed namespace owners: %w", err)
+	}
+
+	for _, ns := range site.Spec.Clusters.Namespaces {
+		if !slices.Contains(r.ManagedNamespaces, ns) {
+			setCondition(site, v1alpha1.ConditionClustersEnabled, metav1.ConditionFalse,
+				v1alpha1.ReasonNamespaceNotManaged,
+				fmt.Sprintf("namespace %q isn't one of the operator's managed namespaces", ns))
+			return nil
+		}
+		if owner, _ := clusters.Owner(all.Items, ns); owner != site.Name {
+			setCondition(site, v1alpha1.ConditionClustersEnabled, metav1.ConditionFalse,
+				v1alpha1.ReasonNamespaceClaimed, fmt.Sprintf("namespace %q belongs to Site %q", ns, owner))
+			return nil
+		}
+	}
+
+	setCondition(site, v1alpha1.ConditionClustersEnabled, metav1.ConditionTrue, v1alpha1.ReasonClustersEnabled,
+		"managed clusters may use namespaces "+strings.Join(site.Spec.Clusters.Namespaces, ", "))
+	return nil
 }
 
 // setTasksEnabled sets site's TasksEnabled condition and reports whether
