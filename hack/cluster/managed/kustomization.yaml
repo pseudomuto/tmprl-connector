@@ -1,0 +1,12 @@
+# The sample Site's managed Temporal cluster (ADR-0016) in temporal-a, which
+# the operator chart creates under Pod Security `restricted` (see the
+# Tiltfile's temporal.managedNamespaces): the Postgres it runs on, a Job that
+# creates its two databases, the database Secret, and the TemporalCluster the
+# operator builds from. Dev only.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: temporal-a
+resources:
+  - postgres.yaml
+  - createdb.yaml
+  - temporalcluster.yaml

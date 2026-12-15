@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -27,6 +29,7 @@ import (
 	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/monitorcreds"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/sites"
 	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/tasks"
+	"github.com/pseudomuto/tmprl-connector/operator/internal/reconciler/temporalclusters"
 )
 
 const leaderElectionID = "tmprl-connector.tmprl.pseudomuto.com"
@@ -123,10 +126,16 @@ func main() {
 	// Credentials Secrets only live in the operator's namespace, and it's
 	// only cached and watched there. With a monitor namespace, the
 	// monitor's credentials copies (only those, by label) are cached and
-	// watched there too (its access is a Role in that namespace). With a task namespace, it also
-	// reads Tasks and their Jobs there, and nowhere else: its access to them
-	// is a Role in that namespace. Task Secrets are never cached: the Task
-	// reconciler reads them through the API reader and only creates them.
+	// watched there too (its access is a Role in that namespace). With a task
+	// namespace, it also reads Tasks and their Jobs there, and nowhere else:
+	// its access to them is a Role in that namespace. Task Secrets are never
+	// cached: the Task reconciler reads them through the API reader and only
+	// creates them. With managed namespaces, it caches TemporalClusters,
+	// Deployments, Services, ConfigMaps, and Jobs there (no label selector:
+	// the reconciler must see objects it didn't create to refuse them), each
+	// with its access a Role in that namespace. Secrets there are never
+	// cached either, so the TemporalCluster reconciler reads them through the
+	// API reader. Nothing but the reconcilers for those kinds reads them.
 	secretNamespaces := map[string]cache.Config{namespace: {}}
 	if monitorNS != "" {
 		secretNamespaces[monitorNS] = cache.Config{LabelSelector: monitorcreds.CacheSelector()}
@@ -137,7 +146,24 @@ func main() {
 	if taskNamespace != "" {
 		inTaskNamespace := cache.ByObject{Namespaces: map[string]cache.Config{taskNamespace: {}}}
 		cacheByObject[&v1alpha1.Task{}] = inTaskNamespace
-		cacheByObject[&batchv1.Job{}] = inTaskNamespace
+	}
+	jobNamespaces := map[string]cache.Config{}
+	if taskNamespace != "" {
+		jobNamespaces[taskNamespace] = cache.Config{}
+	}
+	if len(managedNS) > 0 {
+		inManaged := cache.ByObject{Namespaces: map[string]cache.Config{}}
+		for _, ns := range managedNS {
+			inManaged.Namespaces[ns] = cache.Config{}
+			jobNamespaces[ns] = cache.Config{}
+		}
+		cacheByObject[&v1alpha1.TemporalCluster{}] = inManaged
+		cacheByObject[&appsv1.Deployment{}] = inManaged
+		cacheByObject[&corev1.Service{}] = inManaged
+		cacheByObject[&corev1.ConfigMap{}] = inManaged
+	}
+	if len(jobNamespaces) > 0 {
+		cacheByObject[&batchv1.Job{}] = cache.ByObject{Namespaces: jobNamespaces}
 	}
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
@@ -191,6 +217,18 @@ func main() {
 			MonitorNamespace: monitorNS,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create controller", "controller", "site-monitoring")
+			os.Exit(1)
+		}
+	}
+
+	if len(managedNS) > 0 {
+		if err := (&temporalclusters.Reconciler{
+			Client:     mgr.GetClient(),
+			APIReader:  mgr.GetAPIReader(),
+			Namespaces: managedNS,
+			Now:        time.Now,
+		}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create controller", "controller", "temporalcluster")
 			os.Exit(1)
 		}
 	}

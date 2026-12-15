@@ -1,0 +1,102 @@
+# The managed cluster's Postgres. It passes Pod Security `restricted`: it runs
+# as the image's postgres user (999), drops every capability, and writes only
+# to emptyDirs, so its state resets whenever the pod restarts
+# (docs/playbooks/local.md says how to set the cluster up again). The temporal_a
+# role is the superuser, so the createdb Job can create the databases.
+# temporal-a-db is the Secret the TemporalCluster names (keys host, port,
+# user, password, database, visibilityDatabase); it has no ca.crt, so the
+# cluster connects without TLS. Tilt hides every Secret value it deploys in
+# its logs, so no value here is a word as common there as `temporal`. Dev
+# only: the credentials are throwaway.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: temporal-a-db
+stringData:
+  host: temporal-a-postgres
+  port: "5432"
+  user: temporal_a
+  password: temporal-a-pg-dev-pw
+  database: temporal_a
+  visibilityDatabase: temporal_a_visibility
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: temporal-a-postgres
+  labels:
+    app.kubernetes.io/name: temporal-a-postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: temporal-a-postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: temporal-a-postgres
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: temporal-a-db
+                  key: user
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: temporal-a-db
+                  key: password
+            - name: POSTGRES_DB
+              value: postgres
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - name: postgres
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: [pg_isready, -U, temporal_a, -d, postgres, -h, 127.0.0.1]
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: temporal-a-postgres
+spec:
+  selector:
+    app.kubernetes.io/name: temporal-a-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

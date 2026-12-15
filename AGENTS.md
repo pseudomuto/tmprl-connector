@@ -161,6 +161,18 @@ Use the `dev` tasks, not ad hoc commands, so you match CI:
   (`ValidateNamespaces`, checked against the operator's `--managed-namespaces` at startup) and which Site owns each one
   (`Owner`: the oldest Site whose `spec.clusters` lists it, then the lowest name).
   ([ADR-0016](docs/adr/0016-managed-temporal-clusters-are-desired-state.md))
+- `operator/internal/clusters/pki` owns a managed cluster's certificates: its CA (`NewCA`, `ParseCA`) and the leaves it
+  signs (`CA.Issue`, described by a `Leaf`), and checks one (`CA.Signed`). It's pure (no Kubernetes imports); the
+  reconciler stores what it makes. ([ADR-0016](docs/adr/0016-managed-temporal-clusters-are-desired-state.md))
+- `operator/internal/clusters/build` owns the typed objects a managed cluster runs as: its ConfigMaps, Services,
+  Deployments, and schema Job, with the names and the cluster label (`ClusterLabel`) every one carries. It's pure (no
+  client calls), takes the database credentials only as `secretKeyRef`s, and makes only ClusterIP or headless Services.
+  ([ADR-0016](docs/adr/0016-managed-temporal-clusters-are-desired-state.md))
+- `operator/internal/reconciler/temporalclusters` builds each `TemporalCluster` in a managed namespace: CA, leaf
+  Secrets, schema Job, Deployments, Services, and the cluster's conditions. It never creates owner references, never
+  deletes anything, and writes only objects that carry its own cluster's label: an object of the same name that has
+  another cluster's label, or none, is a `NameConflict` and is left alone. Its Secret reads go through the API reader.
+  ([ADR-0016](docs/adr/0016-managed-temporal-clusters-are-desired-state.md))
 - `operator/internal/reconciler/monitorcreds` keeps the site health monitor's copy of each opted-in Site's Temporal
   credentials (`SecretName`, `site-<name>-temporal`) in the monitor namespace. It's the only writer of those copies.
   ([ADR-0015](docs/adr/0015-site-health-rides-the-heartbeat.md))
@@ -382,6 +394,25 @@ maintainer, not a drive-by fix.
   Temporal. The operator's access there is Roles the chart creates, never a ClusterRole or kubebuilder marker. A Site
   uses one only when its `spec.clusters` lists it and no older Site does (`clusters.Owner`).
   ([ADR-0016](docs/adr/0016-managed-temporal-clusters-are-desired-state.md))
+- Everything a managed cluster is built from lives in the managed namespaces, where the operator's access is a Role per
+  namespace the chart creates, never a ClusterRole or kubebuilder marker (so `temporalclusters` carries no RBAC marker).
+  The Role has no `delete` and no `list` or `watch` on Secrets. Secrets there are never cached: the reconciler reads
+  them through the API reader (never add the managed namespaces to the Secret cache or watch Secrets) and creates or
+  updates them through the client. Its other kinds (`TemporalCluster`, Deployments, Services, ConfigMaps, Jobs) are
+  cached there with no label selector, so it sees objects it didn't create.
+  ([ADR-0016](docs/adr/0016-managed-temporal-clusters-are-desired-state.md))
+- A cluster's CA Secret (`<cluster>-ca`) is created once and never overwritten or deleted by the operator: one that
+  can't be parsed stops the reconcile and says so, since replacing the CA would invalidate every leaf. Leaves are
+  renewed 30 days before they expire (replaced once `CA.Signed` fails 30 days ahead, and always when the CA didn't sign
+  them), and a renewed leaf rolls the pods that mount it: a hash of the leaf's certificate (never its key) rides on the
+  Pod template. A Ready cluster is requeued every 12 hours so renewal doesn't wait on the manager's resync.
+- Nothing the reconciler creates has an owner reference, and it never deletes: a cluster that loses its authority, or
+  whose `TemporalCluster` is deleted, keeps running. It never takes over an object that another cluster, or anyone else,
+  owns: every object it writes carries `build.ClusterLabel` with its own cluster's name, and one that exists without it
+  is a `NameConflict` (the cluster reports it and stops) rather than being updated.
+- The operator never reads a cluster's database password. The pods reach it through `secretKeyRef`s to the customer's
+  database Secret; the operator reads that Secret (uncached) only to check it holds every required non-empty key, and
+  its values never reach a log line, status, condition, or event.
 - The operator runs tasks only in its task namespace (`--task-namespace`, the chart's `tasks.namespace`), which is never
   its own namespace, where the site credentials live: the operator refuses to start and the chart fails to render when
   they're equal. Jobs, result Secrets, Temporal access copies, and `Task`s exist only there, and the operator's access

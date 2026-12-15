@@ -1,0 +1,71 @@
+# Creates the managed cluster's databases (the database Secret's database and
+# visibilityDatabase) when they're missing, which is the customer's job: the
+# operator's schema Job only sets up schemas. It waits for Postgres through
+# its Service first, so it doesn't fail while Postgres starts. It passes Pod
+# Security `restricted` and is safe to run again. Dev only.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: temporal-a-createdb
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: createdb
+          image: docker.io/library/postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+          command:
+            - sh
+            - -ec
+            - |
+              timeout 120 sh -c 'until pg_isready -q; do sleep 1; done'
+              for db in "$DATABASE" "$VISIBILITY_DATABASE"; do
+                psql -v ON_ERROR_STOP=1 -v db="$db" -d postgres <<'SQL'
+              SELECT format('CREATE DATABASE %I', :'db')
+              WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'db')\gexec
+              SQL
+              done
+          env:
+            - name: PGHOST
+              valueFrom:
+                secretKeyRef:
+                  name: temporal-a-db
+                  key: host
+            - name: PGPORT
+              valueFrom:
+                secretKeyRef:
+                  name: temporal-a-db
+                  key: port
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: temporal-a-db
+                  key: user
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: temporal-a-db
+                  key: password
+            - name: DATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: temporal-a-db
+                  key: database
+            - name: VISIBILITY_DATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: temporal-a-db
+                  key: visibilityDatabase
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

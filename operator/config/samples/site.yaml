@@ -38,13 +38,15 @@ spec:
     enabled: true
   # Opts in to managed Temporal clusters (ADR-0016) in temporal-a, which the
   # Tiltfile adds to the chart's temporal.managedNamespaces; see the Site's
-  # ClustersEnabled condition. The image digest is a placeholder until the
-  # operator builds clusters.
+  # ClustersEnabled condition. hack/cluster/managed runs a cluster there with
+  # these images (each a multi-arch index digest).
   clusters:
     namespaces:
       - temporal-a
     allowedImages:
-      - docker.io/temporalio/server@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      - docker.io/temporalio/server@sha256:58396de462cc6bba5fc9590412ca1a1e7a112f2a1ae048b1db93b0ca5d8aa3a3
+      - docker.io/temporalio/admin-tools@sha256:3543f8b37ea077e2a220e56644ddb87024ad1b4311d217de57faed0b49ef40d5
+      - docker.io/temporalio/ui@sha256:ab8e1e9a4e7b06a297dc25f6eff131a5a1b83338d7e88341bd25f5e9ef10db89
     maxReplicas:
       frontend: 1
       history: 1

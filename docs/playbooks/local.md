@@ -318,6 +318,47 @@ kubectl --context kind-tmprl-connector patch site acme-local --type=json \
 The sample `Site`, `gcp-us-east1-001`, is set up the same way, once `dev issue-site gcp-us-east1-001 --secret` gives it
 a certificate.
 
+## The managed Temporal cluster
+
+Tilt also deploys the sample Site's managed Temporal cluster
+([ADR-0016](../adr/0016-managed-temporal-clusters-are-desired-state.md)) into `temporal-a`, a namespace the operator
+chart creates under Pod Security `restricted`. `hack/cluster/managed` holds its Postgres, a Job that creates its two
+databases, the database Secret `temporal-a-db`, and the `TemporalCluster` `temporal-a` (Temporal 1.32.3, one replica of
+each service). It doesn't need the Site's certificate: the operator builds it from the Site's `spec.clusters` alone.
+`tilt ci` doesn't wait for it, so check it yourself; it takes a few minutes on a fresh cluster while the images
+download:
+
+```sh
+kubectl --context kind-tmprl-connector -n temporal-a wait temporalcluster/temporal-a --for=condition=Ready --timeout=10m
+kubectl --context kind-tmprl-connector -n temporal-a get temporalcluster,pods
+```
+
+`Ready` means the schema Job succeeded and every Deployment is available. `kubectl describe temporalcluster temporal-a`
+shows the condition holding it back. The UI talks to the frontend over mTLS with the cluster's own certificates; reach
+it with a port-forward:
+
+```sh
+kubectl --context kind-tmprl-connector -n temporal-a port-forward svc/temporal-a-ui 8080
+curl -fsS localhost:8080/healthz
+```
+
+Postgres keeps its data in an emptyDir, so it starts empty whenever its pod restarts. Restarting Tilt doesn't run the
+finished `temporal-a-createdb` Job again, but triggering it in the Tilt UI (or `tilt trigger temporal-a-createdb`) does:
+Tilt deletes and recreates it. To set the cluster up again, trigger it, wait for it to finish, then have the operator
+run the schema Job again and restart the servers, which read the database settings only at startup:
+
+```sh
+tilt trigger temporal-a-createdb
+kubectl --context kind-tmprl-connector -n temporal-a wait job/temporal-a-createdb --for=condition=Complete
+kubectl --context kind-tmprl-connector -n temporal-a delete job temporal-a-schema-1-32-3
+kubectl --context kind-tmprl-connector -n temporal-a wait job/temporal-a-schema-1-32-3 --for=condition=Complete
+kubectl --context kind-tmprl-connector -n temporal-a rollout restart \
+  deploy/temporal-a-frontend deploy/temporal-a-history deploy/temporal-a-matching deploy/temporal-a-worker
+```
+
+The operator recreates the schema Job a moment after the delete, so if the second `wait` says it's not found, run it
+again. On a new database the services race to write the cluster's metadata, and one may crash and restart once.
+
 ## Cleaning up
 
 As the account admin, remove the site, then as the global admin, delete the account:

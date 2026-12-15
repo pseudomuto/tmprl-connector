@@ -1,0 +1,22 @@
+# The sample Site's managed Temporal cluster. Its images are the ones
+# operator/config/samples/site.yaml allows, and its replicas are within that
+# Site's maxReplicas. Dev only.
+apiVersion: tmprl.pseudomuto.com/v1alpha1
+kind: TemporalCluster
+metadata:
+  name: temporal-a
+spec:
+  siteName: gcp-us-east1-001
+  version: 1.32.3
+  images:
+    server: docker.io/temporalio/server@sha256:58396de462cc6bba5fc9590412ca1a1e7a112f2a1ae048b1db93b0ca5d8aa3a3
+    adminTools: docker.io/temporalio/admin-tools@sha256:3543f8b37ea077e2a220e56644ddb87024ad1b4311d217de57faed0b49ef40d5
+    ui: docker.io/temporalio/ui@sha256:ab8e1e9a4e7b06a297dc25f6eff131a5a1b83338d7e88341bd25f5e9ef10db89
+  replicas:
+    frontend: 1
+    history: 1
+    matching: 1
+    worker: 1
+  historyShards: 4
+  database:
+    secretName: temporal-a-db

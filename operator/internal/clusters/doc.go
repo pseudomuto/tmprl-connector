@@ -1,6 +1,7 @@
 // Package clusters holds the operator's rules for managed Temporal clusters
-// that don't need the API server: which namespaces they may live in, and
-// which Site owns each one.
+// that don't need the API server: which namespaces they may live in, which
+// Site owns each one, and the gate (Check) that holds a TemporalCluster to its
+// Site's limits before anything is built.
 //
 // The operator's managed namespaces come from --managed-namespaces, which the
 // chart sets from temporal.managedNamespaces. They're never the operator's
