@@ -121,6 +121,14 @@ k8s_yaml(helm(
 k8s_yaml("hack/cluster/tasks.yaml")
 k8s_yaml("operator/config/samples/site.yaml")
 
+# The sample Site's managed Temporal cluster in temporal-a: its Postgres, a
+# Job creating its databases, and the TemporalCluster the operator builds
+# from (see hack/cluster/managed). The TemporalCluster waits for the
+# databases, since the operator's schema Job needs them and gives up after a
+# few tries. tilt ci doesn't wait for the cluster itself to be Ready; see
+# docs/playbooks/local.md for checking it.
+k8s_yaml(kustomize("hack/cluster/managed"))
+
 k8s_resource("dex", labels = ["identity"])
 k8s_resource("upstream-dex", labels = ["identity"])
 # helm() renders the chart like `helm template`, so the migration Job's Helm
@@ -211,4 +219,21 @@ k8s_resource(
     SITE_TEMPORAL_NAMESPACE_JOB,
     labels = ["site"],
     resource_deps = ["site-temporal-frontend-service", "site-temporal-matching", "site-temporal-worker"],
+)
+
+k8s_resource(
+    "temporal-a-postgres",
+    objects = ["temporal-a-db:secret"],
+    labels = ["managed"],
+)
+k8s_resource(
+    "temporal-a-createdb",
+    labels = ["managed"],
+    resource_deps = ["temporal-a-postgres"],
+)
+k8s_resource(
+    new_name = "temporal-a",
+    objects = ["temporal-a:temporalcluster"],
+    labels = ["managed"],
+    resource_deps = ["temporal-a-createdb", "tmprl-connector"],
 )

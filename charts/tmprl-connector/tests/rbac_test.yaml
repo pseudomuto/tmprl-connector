@@ -280,3 +280,107 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: monitor.namespace must differ from tasks.namespace
+
+  - it: renders no managed cluster role without managed namespaces
+    asserts:
+      - hasDocuments:
+          count: 6
+
+  - it: gives the manager a role in each managed namespace
+    set:
+      temporal:
+        managedNamespaces: [temporal-a, temporal-b]
+    asserts:
+      - hasDocuments:
+          count: 10
+      - isKind:
+          of: Role
+        documentIndex: 6
+      - equal:
+          path: metadata.name
+          value: tmprl-connector-managed-cluster
+        documentIndex: 6
+      - equal:
+          path: metadata.namespace
+          value: temporal-a
+        documentIndex: 6
+      - equal:
+          path: rules
+          value:
+            - apiGroups: ["tmprl.pseudomuto.com"]
+              resources: ["temporalclusters"]
+              verbs: ["get", "list", "watch"]
+            - apiGroups: ["tmprl.pseudomuto.com"]
+              resources: ["temporalclusters/status"]
+              verbs: ["get", "update", "patch"]
+            - apiGroups: [""]
+              resources: ["secrets"]
+              verbs: ["get", "create", "update"]
+            - apiGroups: [""]
+              resources: ["configmaps", "services"]
+              verbs: ["get", "list", "watch", "create", "update", "patch"]
+            - apiGroups: ["apps"]
+              resources: ["deployments"]
+              verbs: ["get", "list", "watch", "create", "update", "patch"]
+            - apiGroups: ["batch"]
+              resources: ["jobs"]
+              verbs: ["get", "list", "watch", "create", "update", "patch"]
+        documentIndex: 6
+      - isKind:
+          of: RoleBinding
+        documentIndex: 7
+      - equal:
+          path: metadata.namespace
+          value: temporal-a
+        documentIndex: 7
+      - equal:
+          path: roleRef.name
+          value: tmprl-connector-managed-cluster
+        documentIndex: 7
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: tmprl-connector
+              namespace: tmprl-system
+        documentIndex: 7
+      - isKind:
+          of: Role
+        documentIndex: 8
+      - equal:
+          path: metadata.namespace
+          value: temporal-b
+        documentIndex: 8
+      - equal:
+          path: metadata.namespace
+          value: temporal-b
+        documentIndex: 9
+
+  - it: grants no delete in managed namespaces
+    set:
+      temporal:
+        managedNamespaces: [temporal-a]
+    documentIndex: 6
+    asserts:
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["batch"]
+            resources: ["jobs"]
+            verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+      - notMatchRegex:
+          path: rules[*].verbs[*]
+          pattern: delete
+
+  - it: grants no list or watch on secrets in managed namespaces
+    set:
+      temporal:
+        managedNamespaces: [temporal-a]
+    documentIndex: 6
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["secrets"]
+            verbs: ["get", "create", "update"]

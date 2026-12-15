@@ -169,3 +169,54 @@ subjects:
     name: {{ $fullname }}
     namespace: {{ $.Release.Namespace }}
 {{- end }}
+{{- range $ns := splitList "," (include "tmprl-connector.managedNamespaces" .) }}
+{{- if $ns }}
+---
+# The manager builds managed Temporal clusters here: it creates their CA and
+# leaf Secrets and their ConfigMaps, Services, Deployments, and schema Jobs,
+# and reports on each TemporalCluster. It never deletes anything, and it never
+# lists or watches Secrets (it reads them uncached, one by name).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-managed-cluster
+  namespace: {{ $ns }}
+  labels:
+    {{- include "tmprl-connector.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: ["tmprl.pseudomuto.com"]
+    resources: ["temporalclusters"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["tmprl.pseudomuto.com"]
+    resources: ["temporalclusters/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "update"]
+  - apiGroups: [""]
+    resources: ["configmaps", "services"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-managed-cluster
+  namespace: {{ $ns }}
+  labels:
+    {{- include "tmprl-connector.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-managed-cluster
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fullname }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}

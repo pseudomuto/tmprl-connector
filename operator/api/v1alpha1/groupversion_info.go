@@ -27,6 +27,8 @@ func addKnownTypes(s *runtime.Scheme) error {
 		&SiteHealthList{},
 		&Task{},
 		&TaskList{},
+		&TemporalCluster{},
+		&TemporalClusterList{},
 	)
 	metav1.AddToGroupVersion(s, GroupVersion)
 	return nil

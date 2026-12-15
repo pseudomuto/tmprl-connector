@@ -7,7 +7,8 @@ What runs where, and what talks to what, for the two people who deploy tmprl-con
   what they depend on;
 - each **customer**, who installs the operator from `charts/tmprl-connector` in their site's cluster.
 
-The ports below are the charts' defaults.
+The ports below are the charts' defaults. The diagram doesn't yet show the managed Temporal clusters (the server
+services, Web UI, and schema Job in the Components table); it still needs the same change.
 
 ![Architecture](architecture.excalidraw.svg)
 
@@ -20,16 +21,19 @@ says when it has to change.
 
 The charts install these.
 
-| Component            | Runs in                                    | Chart                                     | Listens on                                                                                                                        |
-| -------------------- | ------------------------------------------ | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Control plane API    | Platform                                   | `tmprl-connector-api`                     | gRPC 8443 (`controlplane.service.port`), auth HTTPS 8444 (`controlplane.auth.port`), health HTTP 8081 (`controlplane.healthPort`) |
-| Control plane worker | Platform                                   | `tmprl-connector-api`                     | health HTTP 8082 (`controlplane.worker.healthPort`)                                                                               |
-| Migrate Job          | Platform, on install and upgrade           | `tmprl-connector-api`                     | nothing                                                                                                                           |
-| Bootstrap Job        | Platform, on install and upgrade           | `tmprl-connector-api`                     | nothing                                                                                                                           |
-| Data plane API       | Platform                                   | `tmprl-connector-api`                     | gRPC 9443 (`dataplane.service.port`), health HTTP 9081 (`dataplane.healthPort`)                                                   |
-| Operator             | Each site's cluster, its own namespace     | `tmprl-connector`                         | metrics 8080 (`metrics.port`), probes 8081 (`probes.port`)                                                                        |
-| Task Jobs            | Each site's cluster, the task namespace    | created by the operator                   | nothing                                                                                                                           |
-| Site health monitor  | Each site's cluster, the monitor namespace | `tmprl-connector`, with `monitor.enabled` | metrics 8080 (`metrics.port`), probes 8081 (`probes.port`)                                                                        |
+| Component                                                              | Runs in                                    | Chart                                            | Listens on                                                                                                                        |
+| ---------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| Control plane API                                                      | Platform                                   | `tmprl-connector-api`                            | gRPC 8443 (`controlplane.service.port`), auth HTTPS 8444 (`controlplane.auth.port`), health HTTP 8081 (`controlplane.healthPort`) |
+| Control plane worker                                                   | Platform                                   | `tmprl-connector-api`                            | health HTTP 8082 (`controlplane.worker.healthPort`)                                                                               |
+| Migrate Job                                                            | Platform, on install and upgrade           | `tmprl-connector-api`                            | nothing                                                                                                                           |
+| Bootstrap Job                                                          | Platform, on install and upgrade           | `tmprl-connector-api`                            | nothing                                                                                                                           |
+| Data plane API                                                         | Platform                                   | `tmprl-connector-api`                            | gRPC 9443 (`dataplane.service.port`), health HTTP 9081 (`dataplane.healthPort`)                                                   |
+| Operator                                                               | Each site's cluster, its own namespace     | `tmprl-connector`                                | metrics 8080 (`metrics.port`), probes 8081 (`probes.port`)                                                                        |
+| Task Jobs                                                              | Each site's cluster, the task namespace    | created by the operator                          | nothing                                                                                                                           |
+| Site health monitor                                                    | Each site's cluster, the monitor namespace | `tmprl-connector`, with `monitor.enabled`        | metrics 8080 (`metrics.port`), probes 8081 (`probes.port`)                                                                        |
+| Managed Temporal server services (frontend, history, matching, worker) | Each site's cluster, a managed namespace   | created by the operator from a `TemporalCluster` | frontend gRPC 7233 and HTTP 7243, membership 6933 to 6939, history 7234, matching 7235, worker 7239, metrics 9090                 |
+| Managed Temporal Web UI                                                | Each site's cluster, a managed namespace   | created by the operator from a `TemporalCluster` | HTTP 8080                                                                                                                         |
+| Managed Temporal schema Job                                            | Each site's cluster, a managed namespace   | created by the operator from a `TemporalCluster` | nothing                                                                                                                           |
 
 ## What you supply
 
@@ -76,10 +80,16 @@ Temporal ([ADR-0008](adr/0008-data-plane-reaches-control-plane-through-temporal.
 control plane reaches it, and its NetworkPolicy (`docs/playbooks/admin/dex-networkpolicy.example.yaml`) enforces that.
 The health and probe ports are plain HTTP for kubelet and load balancers only.
 
-Calls to each cluster's Kubernetes API are left out: the operator watching `Site`s and `Task`s, creating Jobs and
-`SubjectAccessReview`s, and copying Secrets (into the task namespace for tasks, and into the monitor namespace for the
-site health monitor), and tasks writing their result Secrets. They stay inside a cluster and need no ports or
-credentials beyond the charts' RBAC.
+Managed Temporal clusters are reached only inside the site's cluster: every Service the operator creates is ClusterIP or
+headless, and each cluster talks to the customer's database (the Secret named in its spec). The operator reaches none of
+them over the network; it only builds their objects through the Kubernetes API. The ports in the Components table are
+the managed cluster's pod and Service ports.
+
+Calls to each cluster's Kubernetes API are left out: the operator watching `Site`s, `Task`s, and `TemporalCluster`s,
+creating Jobs and `SubjectAccessReview`s, creating each managed cluster's Deployments, Services, ConfigMaps, and TLS
+Secrets, and copying Secrets (into the task namespace for tasks, and into the monitor namespace for the site health
+monitor), and tasks writing their result Secrets. They stay inside a cluster and need no ports or credentials beyond the
+charts' RBAC.
 
 ## Trust material the platform holds
 
